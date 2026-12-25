@@ -5132,7 +5132,11 @@ private:
       pending_attr_sites_[target][std::string(key_sv)] = nid;
       if (key_sv == "ports") {
         if (auto mit = mem_map_.find(target); mit != mem_map_.end()) {
-          mit->second.has_port_budget = true;
+          mit->second.reads_enabled = true;
+        }
+      } else if (key_sv == "ordering" && val_sv.find("none") != std::string_view::npos) {
+        if (auto mit = mem_map_.find(target); mit != mem_map_.end()) {
+          mit->second.reads_enabled = true;
         }
       }
       return;
@@ -8528,7 +8532,10 @@ private:
     bool elem_signed = false;
     bool is_array = false;  // type=2: mut/const array (no clock, no persistence)
     bool is_pub = false;    // pub reg: a remote regref may attach accesses — no diagnostics
-    bool has_port_budget = false;  // the declaration carries `ports=`
+    // The declaration says something about when its reads happen: `ports=`, or
+    // `ordering="none"` (no read meets a write). Each read port then carries
+    // the condition of its statement as its enable.
+    bool reads_enabled = false;
     bool init_wired = false;
     int n_user_wr = 0;  // pre-scanned program write sites
     int wr_next = 0;
@@ -9770,7 +9777,8 @@ private:
     // to file scope), but the gate is mode-keyed so it activates with regref.
     info.is_pub = std::string_view(lnast_->get_name(mode_nid)).find("pub") != std::string_view::npos;
     if (auto pit = pending_attrs_.find(std::string(name)); pit != pending_attrs_.end()) {
-      info.has_port_budget = pit->second.contains("ports");
+      const auto ordering = pit->second.find("ordering");
+      info.reads_enabled = pit->second.contains("ports") || (ordering != pit->second.end() && ordering->second.find("none") != std::string::npos);
     }
     info.n_user_wr = user_sites;
     info.legacy_fwd_mask = legacy_fwd_mask;
@@ -11473,8 +11481,10 @@ private:
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 0)).connect_driver(addr);  // addr
     // The value of a read under an `if` reaches nothing when the condition is
     // false. A memory with a declared port budget says so on the port, so that
-    // the read can share it with an access of the other branch (pass/memport).
-    auto en = mi.has_port_budget ? current_path_cond() : Pin{};
+    // the read can share it with an access of the other branch (pass/memport);
+    // one with `ordering="none"`, so that `lhd sim` reports a collision only
+    // for a read that happens (pass/lg2lnast).
+    auto en = mi.reads_enabled ? current_path_cond() : Pin{};
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 4)).connect_driver(en.is_invalid() ? en_const(true) : en);
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 10))
         .connect_driver(create_const(*g_, *Dlop::create_integer(1)));  // rdport = 1 (read)

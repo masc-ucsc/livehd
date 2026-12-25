@@ -1,0 +1,89 @@
+// Each port takes the edges of its own clock: a write or a synchronous read
+// behind a closed clock gate does not happen, so it meets nothing.
+mod two_writes(c0:Clock, c1:Clock, a0:U2, a1:U2, ra:U2, d:U8) -> (q:U8@[0]) {
+  mut res = __memory(
+    addr      = (ra, a0, a1),
+    bits      = 8,
+    size      = 4,
+    din       = (0, d, d),
+    enable    = (1, 1, 1),
+    clock_pin = (c0, c0, c1),
+    fwd       = false,
+    undef     = true,
+    `type`    = 0,
+    wensize   = 1,
+    rdport    = (1, 0, 0),
+  )
+  q = res[0]
+}
+
+pub mod write_clocks(clk:Clock, g0:Bool, g1:Bool, d:U8) -> (q:U8@[0]) {
+  const k0 = Clock(clock_pin=clk, enable=g0)
+  const k1 = Clock(clock_pin=clk, enable=g1)
+  mut x = two_writes(c0=k0, c1=k1, a0=1, a1=2, ra=1, d=d)
+  q = x.q
+}
+
+test write_clocks.meets {
+  mut x = write_clocks
+  tick 12 {
+    x.g0 = clock == 4
+    x.g1 = false
+    x.d  = 3
+    step
+  }
+}
+
+test write_clocks.closed {
+  mut x = write_clocks
+  tick 12 {
+    x.g0 = false
+    x.g1 = true
+    x.d  = 3
+    step
+  }
+}
+
+mod sync_read(rclk:Clock, wclk:Clock, d:U8) -> (q:U8@[]) {
+  mut res = __memory(
+    addr      = (1, 1),
+    bits      = 8,
+    size      = 4,
+    din       = (0, d),
+    enable    = (1, 1),
+    clock_pin = (rclk, wclk),
+    fwd       = false,
+    undef     = true,
+    `type`    = 1,
+    wensize   = 1,
+    rdport    = (1, 0),
+  )
+  q = res[0]
+}
+
+pub mod read_clock(clk:Clock, gr:Bool, gw:Bool, d:U8) -> (q:U8@[]) {
+  const r = Clock(clock_pin=clk, enable=gr)
+  const w = Clock(clock_pin=clk, enable=gw)
+  mut x = sync_read(rclk=r, wclk=w, d=d)
+  q = x.q
+}
+
+test read_clock.meets {
+  mut x = read_clock
+  tick 12 {
+    x.gr = clock == 3 or clock == 5
+    x.gw = clock == 4 or clock == 5
+    x.d  = 3
+    step
+  }
+}
+
+test read_clock.closed {
+  mut x = read_clock
+  tick 12 {
+    x.gr = false
+    x.gw = true
+    x.d  = 3
+    step
+  }
+}

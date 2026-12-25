@@ -67,7 +67,9 @@ Keys in the order `Test::emit` writes them.
 | `unknowns` | objects | One per literal with `?` bits (below). `Rt::unknown` gets an index into it. |
 
 The function is `int64_t tb_<n>(Rt* rt, uint64_t* state, const int64_t* args)` and returns the
-number of failed asserts (`tb_abi.hpp`).
+number of failed asserts (`tb_abi.hpp`). Once `Rt::period` reaches `Rt::stop_period` it returns
+instead of taking another DUT step, and leaves `prp_tb::kStopped` there: the runtime sets that
+limit `sim.stop_after_fail` steps after the first failure.
 
 ### `params`
 

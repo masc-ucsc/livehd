@@ -528,7 +528,9 @@ Sim_emitted emit_sim(const Sim_request& request) {
       dut.sim_init = std::move(it->second);
     }
     for (const auto& site : dut.undefined) {
-      result.invalid_checks += site.fatal;
+      const bool collision = site.what.starts_with(graph_util::lgundef_memory_collision);
+      result.collision_checks += collision;
+      result.invalid_checks += site.fatal && !collision;
     }
     if (!sim::write_dut(request.odir, dut)) {
       return fail("could not write " + base + ".dut.json");

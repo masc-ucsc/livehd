@@ -33,8 +33,7 @@ test unknown_bits_random.drawn_once {
     }
   }
   assert(stable, "the x-fill changed between cycles — it must be drawn once, not per cycle")
-  // Not an assertion about a PARTICULAR random value (see mem_none_color_random
-  // for the same discipline): 64 independently drawn bits are all-zero with
+  // Not an assertion about a PARTICULAR random value: 64 independently drawn bits are all-zero with
   // probability 2^-64, so this only fails if the `?` bits were never drawn.
   assert(first != 0, "the x-fill was all zero — with sim.unknown_zero off the `?` bits must be random")
 }

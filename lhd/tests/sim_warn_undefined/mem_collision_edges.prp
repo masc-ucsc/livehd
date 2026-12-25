@@ -1,0 +1,33 @@
+// The check is made at the clock edge of the memory: a falling-edge memory, and
+// one behind a clock gate that opens at cycle 9.
+pub mod fall_mem(clock:Clock, b:U2, d:U8) -> (q:U8@[0]) {
+  reg m:[4]U8:[ordering="none", posclk=false] = nil
+  m[1] = d
+  q = m[b]
+}
+
+test fall_mem.meets {
+  mut x = fall_mem
+  tick 20 {
+    x.b = if clock == 6 { 1 } else { 0 }
+    x.d = clock#[0..<8]
+    step
+  }
+}
+
+pub mod gated_mem(clock:Clock, en:Bool, b:U2, d:U8) -> (q:U8@[0]) {
+  const g = Clock(clock_pin=clock, enable=en)
+  reg m:[4]U8:[ordering="none", clock_pin=g] = nil
+  m[b] = d
+  q = m[b]
+}
+
+test gated_mem.meets {
+  mut x = gated_mem
+  tick 20 {
+    x.en = clock >= 9
+    x.b  = 1
+    x.d  = clock#[0..<8]
+    step
+  }
+}

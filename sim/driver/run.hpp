@@ -20,7 +20,7 @@ struct Run_request {
   bool unknown_zero = false;
   bool use_profile = false;
   bool pretty = false;
-  std::string warn_undefined;
+  std::string warn_undefined, stop_after_fail;
 
   std::string ckpt_dir, ckpt_min_secs, ckpt_max, ckpt_max_overhead, ckpt_every;
   long restart_cycle = -1;

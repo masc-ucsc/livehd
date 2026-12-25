@@ -86,7 +86,11 @@ with `latch`/`enable`/`enable_high` attributes (the front end's `reg l:[latch=tr
 A REGISTERED memory's `fwd` rows must each be a prefix of
 its write ports (each read forwards the colliding data of the first writes, in port order); a runtime or
 non-prefix matrix, or `fwd` and `undef` both driven, is declined (a matrix is never read as "absent"). An
-`undef` (ordering none) collision reads the committed value. A compact loop with a run-time `break` or
+`undef` (ordering none) collision reads the committed value; for `lhd sim` (`sim_markers`) each read port with an
+`undef` row also gets a `memory collision` marker, `fcall(<marker name>, lgundef, store(cond, c), store(memory, m)[, store(clock, c)])`,
+whose condition is "enabled read and enabled write at one address". `lnast_llvm` evaluates it at the clock
+edge of the write (`__store_clock_pin`; one marker per write clock) and, for a sync read with another clock, of the read
+(`clock`), and fails the test. There is no marker for a whole-array read, a fluid-gated memory or a memory with an `update` bus. A compact loop with a run-time `break` or
 `continue`, or a run-time activation, stays one `for` whose trips are predicated (`Lowering::lower_loop`:
 the first trip takes the loop's activation, trip k is active when trip k-1 was and set its
 `next_active`). Memory ports may use different clock inputs of the module, without `reset` or `fwd`; `lnast_llvm`

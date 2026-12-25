@@ -1,0 +1,22 @@
+// The reads are inside a loop: iteration 1 is the only one that reads the
+// written entry, at cycle 7. The ordering is a named constant.
+const ORDER = "none"
+
+pub mod mem_collision_loop(clock:Clock, s:U3, d:U8) -> (q:U8@[0]) {
+  reg m:[8]U8:[ordering=ORDER] = nil
+  m[1] = d
+  mut acc:U8 = 0
+  for i in 0..<4 {
+    if s == i { acc = m[i] }
+  }
+  q = acc
+}
+
+test mem_collision_loop.meets {
+  mut x = mem_collision_loop
+  tick 20 {
+    x.s = if clock == 7 { 1 } else { 2 }
+    x.d = clock#[0..<8]
+    step
+  }
+}

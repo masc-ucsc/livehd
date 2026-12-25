@@ -3504,6 +3504,8 @@ _SIM_WARN_CASES = [
     "invalid",  # residual invalid-read checks fail the test
     "pipe",  # A pipe token lost in a fluid body fails the test
     "fluidreq",  # A fluid request's payload, `and` order
+    "collision",  # A read of an ordering="none" memory at an address it writes fails the test
+    "stop",  # sim.stop_after_fail: the cycles a test runs after its first failure
 ]
 
 [

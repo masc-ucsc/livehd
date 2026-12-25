@@ -2001,6 +2001,9 @@ protected:
     absl::flat_hash_set<std::string> regs;       // declared `reg`
     absl::flat_hash_set<std::string> arrays;     // declared with an array type (also via a `type` alias)
     absl::flat_hash_set<std::string> comptimes;  // declared `comptime` (never a carry of a rolled body)
+    // Declared `ordering="none"`: each read is checked against the writes, and a
+    // rolled body reads the whole array instead of an entry.
+    absl::flat_hash_set<std::string> no_collision;
     // The names whose valid may be false -- a `= nil` store or an
     // explicit `x.[valid] = …` write, closed forward through every statement
     // that reads one (flow-insensitive, so conservative). A valid does not cross

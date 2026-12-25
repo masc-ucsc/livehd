@@ -1,0 +1,23 @@
+// `ordering="none"` promises that no read meets a write at one address in the
+// same cycle. `lhd sim` checks it like an assert.
+pub mod mem_collision(clock:Clock, we:Bool, re:Bool, a:U2, b:U2, d:U8) -> (q:U8@[0]) {
+  reg m:[4]U8:[ordering="none"] = nil
+  q = 0
+  if we { m[a] = d }
+  if re { q = m[b] }
+}
+
+// Cycle 2: same address, but no write. Cycle 3: same address, but no read.
+// Cycle 5: both.
+test mem_collision.meets {
+  mut x = mem_collision
+  tick 20 {
+    x.we = clock != 2
+    x.re = clock != 3
+    x.a  = 1
+    x.b  = if clock == 2 or clock == 3 or clock == 5 or clock == 6 { 1 } else { 2 }
+    x.d  = clock#[0..<8]
+    step
+    puts("cycle {clock}")
+  }
+}

@@ -13149,6 +13149,27 @@ void gather_loop_decls(const Lnast& ln, const Lnast_nid& definition, absl::flat_
   }
 }
 
+// The names under `definition` (not inside a nested lambda) whose `ordering`
+// attribute is "none", or a name that may hold it. Shape: attr_set( ref(name), const(ordering), const(value) ).
+void gather_no_collision_memories(const Lnast& ln, const Lnast_nid& definition, absl::flat_hash_set<std::string>& out) {
+  for (auto c : ln.children(definition)) {
+    const auto type = ln.get_type(c);
+    if (Lnast_ntype::is_func_def(type)) {
+      continue;
+    }
+    if (Lnast_ntype::is_attr_set(type)) {
+      const auto target = ln.get_first_child(c);
+      const auto key = target.is_invalid() ? target : ln.get_sibling_next(target);
+      const auto value = key.is_invalid() ? key : ln.get_sibling_next(key);
+      if (!value.is_invalid() && ln.get_name(key) == "ordering"
+          && (!Lnast_ntype::is_const(ln.get_type(value)) || ln.get_name(value).find("none") != std::string_view::npos)) {
+        out.emplace(ln.get_name(target));
+      }
+    }
+    gather_no_collision_memories(ln, c, out);
+  }
+}
+
 // Loop_scope_facts::maybe_invalid: the names under `definition`
 // (not inside a nested lambda) whose valid may be false. Seeds: a `x = nil`
 // store (not a wire's forward declaration, not an array, which keeps no valid)
@@ -14396,6 +14417,7 @@ uPass_runner::Loop_scope_facts& uPass_runner::loop_scope_facts(const Lnast_nid& 
   if (fresh) {
     gather_loop_decls(*tree, definition, it->second.wires, it->second.regs, it->second.arrays, it->second.comptimes);
     gather_maybe_invalid(*tree, definition, it->second.wires, it->second.arrays, it->second.maybe_invalid);
+    gather_no_collision_memories(*tree, definition, it->second.no_collision);
   }
   return it->second;
 }
@@ -14737,6 +14759,8 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   //    ordinal and write it back;
   //  * a body that reads a `wire` (prp2lnast rejects a drive): the wire is a
   //    module-wide net whose driver may follow the loop and depend on it;
+  //  * a body that reads an `ordering="none"` memory: unrolled, each indexed read
+  //    stays a read port, which `lhd sim` checks against the writes;
   //  * a loop whose own output rings back into its inputs through a wire (see
   //    loop_output_rings_back).
   // A body with a runtime `break`/`continue` has no unrolled form (unroll_for
@@ -14800,6 +14824,13 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
                   "exit condition comptime so the loop unrolls");
       }
       return refuse(std::format("the body writes memory `{}` (a reg array)", n));
+    }
+  }
+  if (!must_roll && !facts.no_collision.empty()) {
+    for (const auto& n : read) {
+      if (!is_local(n) && facts.no_collision.contains(n)) {
+        return refuse(std::format("the body reads memory `{}`, whose ordering may be \"none\": every read is checked", n));
+      }
     }
   }
   if (!must_roll && !facts.wires.empty()) {

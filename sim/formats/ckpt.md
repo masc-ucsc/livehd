@@ -71,6 +71,7 @@ temporary directory, and the runtime prints `lhd sim: checkpoint write failed in
 | `stmt` | integer | The top-level statement index of that tick (`Rt::resume_stmt` on a restore). |
 | `tick_index` | integer | The local clock index (`Rt::tick_index`). With a legacy manifest it is the cycle. |
 | `period` | integer | The DUT steps already taken, across all tick blocks (`Rt::period`). |
+| `failed_period` | integer | The DUT steps taken by the first failure. The run that starts here sets `Rt::stop_period` from it and from its own `sim.stop_after_fail`. Written only after a failure. |
 | `words` | number | The words in `state.bin`. |
 | `slots` | number | The words in `frame.bin`. |
 | `layout_version` | number | The state layout `state.bin`'s memories follow: `native_layout_version` (1), the same as each `<stem>.dut.json`'s `layout_version` ([dut.md](dut.md#version)). |
@@ -78,7 +79,7 @@ temporary directory, and the runtime prints `lhd sim: checkpoint write failed in
 | `args` | string | The run's arguments and parameter values (below). |
 | `strings` | strings | The string pool: a string value in the testbench is its position here, counted from 1. |
 | `first_failure` | object | The first failed assert so far: `cycle`, `line`, `cond`, `file`, `msg`, `loc`. Written only when there is one. |
-| `undefined_errors` | number | The fatal undefined-value checks (invalid reads) hit so far. Each fails the test. |
+| `undefined_errors` | number | The fatal undefined-value checks (invalid reads and memory collisions) hit so far. Each fails the test. |
 | `undefined_reported` | array | The undefined-value sites already reported, as `[what, where]` pairs, so a resumed run does not report them again. |
 
 `layout_version` is the only version key. Otherwise a checkpoint is matched to a run by its
@@ -122,6 +123,7 @@ skips those past the target cycle. It skips a checkpoint unless:
 - `tick_index` and `period` (both 0 or more) and `strings` (all strings) are there. A legacy
   manifest (`schema_version` below 2) may leave all three out;
 - `first_failure`, when there, is an object with integer `cycle` and `line`;
+- `failed_period`, when there, is an integer;
 - `undefined_errors`, when there, is an unsigned number.
 
 Malformed `undefined_reported` pairs are ignored.
@@ -135,7 +137,7 @@ With no compatible checkpoint the run says `no compatible checkpoint <= N; repla
 
 `restore_checkpoint` reads `state.bin` and `frame.bin`. Each must hold exactly the expected number
 of words; otherwise the restore fails (`could not restore checkpoint <dir>`). Then it sets the
-resume point (`Rt::resume`, `resume_stmt`, `tick_index`, `period`) and the string pool. Outside a
+resume point (`Rt::resume`, `resume_stmt`, `tick_index`, `period`, and `stop_period` from `failed_period`) and the string pool. Outside a
 replay it also restores the first failure, `undefined_errors` and the reported sites.
 
 The test resumes at that tick and statement: the test object skips the top-level statements before

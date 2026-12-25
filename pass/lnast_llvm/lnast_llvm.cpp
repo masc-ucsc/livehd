@@ -222,7 +222,6 @@ public:
     loop_end,         // a: its loop_begin; x, n: refs_ (carry next values)
     loop_final,       // a: its loop_end; imm: carry number
     clock,            // the root clock's level in the view being replayed (0: low, 1: high)
-    edge,             // 1 in a view that performs the memory writes (the clock edge), 0 in the views that read the settled outputs
     latch,            // a: enable (1 bit), b: data, c: the held value (an input); imm: register index
     wire,             // a: the value it carries, known later (set_wire): a net read at its settled value
     lane_get,         // a: a wide value, b: bit position (+ imm); the `width` bits from there (recognize_lanes)
@@ -269,7 +268,7 @@ public:
 
   static Ref ref(const V& v) { return Ref{static_cast<uint32_t>(v.id), v.width, v.unsign}; }
   V value(uint32_t id) const { return V{id, ops[id].width, ops[id].unsign}; }
-  static bool is_free(K k) { return k == K::input || k == K::constant || k == K::constant_words || k == K::clock || k == K::edge; }
+  static bool is_free(K k) { return k == K::input || k == K::constant || k == K::constant_words || k == K::clock; }
 
   // The root clock as a value: a constant in each view (a clock gate, a latch on a clock phase and
   // any logic that reads the clock fold accordingly).
@@ -280,24 +279,6 @@ public:
       clock_ = static_cast<uint32_t>(add(o, 1, true).id);
     }
     return value(clock_);
-  }
-  // Whether the writes of this period are still PENDING: 1 while the edge kernels run, 0 in the settle views, which
-  // read the state those writes already committed. A read that forwards a write (`ordering` fwd/program) only
-  // sees the pending write in the edge view: afterwards the memory holds it, and re-forwarding the next edge's
-  // data would make the settled outputs show a value no step has committed (the stepped model: settle, commit,
-  // settle -- the second settle reads the committed word).
-  // An array is an instance, so its physical write edge can be resolved after
-  // following the clock binding through the instance hierarchy. Keys 0/1 also
-  // support pre-existing LNAST with fixed rising/falling forwarding markers.
-  V edge_phase(size_t key) {
-    auto [it, fresh] = edges_.try_emplace(key, none);
-    if (fresh) {
-      Op o;
-      o.kind = K::edge;
-      o.imm = key;
-      it->second = static_cast<uint32_t>(add(o, 1, true).id);
-    }
-    return value(it->second);
   }
   // A transparent latch, as its readers see it: `enable ? data : held`. Created when the walk first
   // needs the latch's value and completed (set_latch) once its data and enable are known, so the
@@ -336,8 +317,7 @@ public:
         case K::array_write   :
         case K::array_clear   :
         case K::input         :
-        case K::clock         :
-        case K::edge          :
+        case K::clock:
         case K::constant      :
         case K::constant_words: return id;
         default               : break;
@@ -929,7 +909,6 @@ private:
   std::map<std::tuple<uint64_t, uint32_t, bool>, uint32_t> constants_;
   std::vector<uint32_t> open_;
   uint32_t clock_ = none;
-  absl::flat_hash_map<size_t, uint32_t> edges_;
 
 public:
   absl::flat_hash_map<uint32_t, Loop_site> expandable_loops;
@@ -1444,24 +1423,6 @@ private:
     return it != fr_->reg_idx.end() && regs_[it->second].mem_size == 0;
   }
   void put(Env& env, const std::string& name_in, V v) {
-    // `__fwdhit*` (pass.lg2lnast): the condition under which a read forwards a pending memory write; it only holds
-    // while the writes are pending (Tape::edge_phase)
-    if (k_ && name_in.starts_with("__fwdhit")) {
-      std::string_view suffix{name_in};
-      suffix.remove_prefix(8);
-      size_t key = 0;
-      if (auto sep = suffix.find('_'); sep != std::string_view::npos) {
-        const auto it = fr_->reg_idx.find(suffix.substr(sep + 1));
-        key = it != fr_->reg_idx.end() && regs_[it->second].mem_size ? it->second + 2 : Tape::none;
-        suffix = suffix.substr(0, sep);
-      } else if (suffix.starts_with("fall") || suffix.starts_with("rise")) {
-        key = suffix.starts_with("fall") ? 1 : 0;
-        suffix.remove_prefix(4);
-      }
-      if (key != Tape::none && !suffix.empty() && suffix.find_first_not_of("0123456789") == std::string_view::npos) {
-        v = k_->binary(Op_kind::bit_and, v, k_->edge_phase(key), v.width, v.unsign);
-      }
-    }
     const std::string name = (!name_in.empty() && name_in.back() != next_tag && is_scalar_reg(name_in)) ? name_in + next_tag : name_in;
     auto it = env.find(name);
     log_.push_back({&env, name, it == env.end() ? std::nullopt : std::optional<V>(it->second)});
@@ -1564,6 +1525,7 @@ private:
     size_t idx;
     V active;  // 1 bit: this register is being reset
     Literal init;
+    V asserted;  // its reset condition alone: a sync reset is `active` only when the clock gate is open
   };
   std::vector<Reset_item> reset_items_;
   absl::flat_hash_map<std::string, V> reset_active_;  // reset pin name (+ polarity) -> its active condition
@@ -1622,6 +1584,15 @@ private:
   };
   bool warn_undefined_ = false;
   std::vector<Undefined_site> undefined_sites_;
+  // The memory-collision checks: made at the clock edge of the memory, and not during reset (both known
+  // only after the walk).
+  struct Collision_site {
+    std::string what, where;
+    V hit;
+    size_t memory = 0;
+  };
+  std::vector<Collision_site> collision_sites_;
+  void finish_collisions();
   void undefined_if(V condition, std::string_view what, const Lnast_nid& stmt, bool path = true);
   void undefined_at(V condition, std::string_view what, std::string where, bool path);
   // Out-of-range condition of a memory address (none when the address cannot leave the array).
@@ -1754,6 +1725,93 @@ void Gen::undefined_at(V condition, std::string_view what, std::string where, bo
   const size_t array = k_->arrays.size() - 1;
   undefined_sites_.push_back({std::string(what), std::move(where), array});
   (void)k_->array_write(array, hit, k_->constant(1, 0, true), k_->constant(64, 1, true));
+}
+
+// A collision counts when the memory takes the edge, outside reset: like an `assert`, the check is off
+// while a reset input of the design holds registers in reset (their state, hence the addresses, is
+// arbitrary until then).
+void Gen::finish_collisions() {
+  if (collision_sites_.empty()) {
+    return;
+  }
+  absl::flat_hash_set<uint64_t> inputs;
+  for (const auto& f : top_->in) {
+    inputs.insert(f.word);
+  }
+  // `id` depends on inputs of the design and on nothing else.
+  const auto from_inputs = [&](uint32_t id) {
+    std::vector<uint32_t> work{id};
+    absl::flat_hash_set<uint32_t> visited{id};
+    bool input = false;
+    while (!work.empty()) {
+      const auto& o = k_->ops[work.back()];
+      work.pop_back();
+      switch (o.kind) {
+        case Tape::K::constant: break;
+        case Tape::K::input:
+          if (!inputs.contains(o.imm)) {
+            return false;
+          }
+          input = true;
+          break;
+        case Tape::K::resize:
+        case Tape::K::unary_not:
+        case Tape::K::reduce_or:
+        case Tape::K::binary:
+        case Tape::K::mux:
+        case Tape::K::wire:
+          if (o.a.id == Tape::none) {
+            return false;
+          }
+          for (const auto operand : {o.a.id, o.b.id, o.c.id}) {
+            if (operand != Tape::none && visited.insert(operand).second) {
+              work.push_back(operand);
+            }
+          }
+          break;
+        default: return false;
+      }
+    }
+    return input;
+  };
+  V reset;
+  absl::flat_hash_set<uint32_t> seen;
+  std::vector<V> terms;  // the alternatives of a reset condition (`reset or flush`)
+  for (const auto& item : reset_items_) {
+    terms.push_back(item.asserted);
+    while (!terms.empty()) {
+      const V term = terms.back();
+      terms.pop_back();
+      const auto id = static_cast<uint32_t>(term.id);
+      if (!seen.insert(id).second) {
+        continue;
+      }
+      if (from_inputs(id)) {
+        const V on = k_->binary(Op::ne, term, k_->constant(term.width, 0, true), 1, true);
+        reset = reset.width == 0 ? on : k_->binary(Op::bit_or, reset, on, 1, true);
+        continue;
+      }
+      const auto o = k_->ops[id];
+      const auto value = [](const Tape::Ref& ref) { return V{ref.id, ref.width, ref.unsign}; };
+      const auto zero = [&](const Tape::Ref& ref) { return ref.id != Tape::none && k_->ops[ref.id].kind == Tape::K::constant && k_->ops[ref.id].imm == 0; };
+      if (o.kind == Tape::K::binary && static_cast<Op>(o.bop) == Op::bit_or) {
+        terms.push_back(value(o.a));
+        terms.push_back(value(o.b));
+      } else if (o.kind == Tape::K::reduce_or || (o.kind == Tape::K::resize && o.width >= o.a.width)
+                 || (o.kind == Tape::K::binary && static_cast<Op>(o.bop) == Op::ne && zero(o.b))) {
+        terms.push_back(value(o.a));
+      }
+    }
+  }
+  for (auto& site : collision_sites_) {
+    const V hit = reset.width == 0 ? site.hit : k_->binary(Op::bit_and, site.hit, k_->binary(Op::eq, reset, k_->constant(1, 0, true), 1, true), 1, true);
+    const size_t before = undefined_sites_.size();
+    undefined_at(hit, site.what, std::move(site.where), false);
+    if (undefined_sites_.size() != before) {
+      k_->arrays.back().negedge = k_->arrays[site.memory].negedge;
+    }
+  }
+  collision_sites_.clear();
 }
 
 V Gen::outside(V address, uint64_t size) {
@@ -2371,7 +2429,10 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
           nm(c[1]) == livehd::graph_util::lgundef_module_name && !lib_.contains(livehd::graph_util::lgundef_module_name)) {
         // A sim.warn_undefined marker (pass.lg2lnast, `lhd sim` only): `cond` is true while the access it
         // guards stays defined, the path condition already folded in; the name is "<prefix><what>\x1f<loc>".
-        if (c.size() != 3 || ty(c[2]) != NT::Lnast_ntype_store || kids(c[2]).size() != 2) {
+        // A memory-collision marker names its memory in a second argument, and in a third one the clock of
+        // the read when it is not the clock of the write.
+        if (c.size() < 3 || c.size() > 5
+            || !std::all_of(c.begin() + 2, c.end(), [&](const Lnast_nid& a) { return ty(a) == NT::Lnast_ntype_store && kids(a).size() == 2; })) {
           bail("lgundef marker shape");
         }
         std::string text = nm(c[0]);
@@ -2398,6 +2459,20 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
           what.erase(0, sp + 1);
         }
         const V cond = operand(kids(c[2])[1], env);
+        if (c.size() >= 4) {
+          if (warn_undefined_) {
+            const auto name = nm(kids(c[3])[1]);
+            const size_t memory = mem_array(name, env);
+            V met = k_->binary(Op::eq, cond, k_->constant(1, 0, true), 1, true);
+            if (c.size() == 5) {
+              if (const V gate = all_of(clock_enables(operand(kids(c[4])[1], env), "a read of memory '" + name + "'")); gate.width != 0) {
+                met = k_->binary(Op::bit_and, met, gate, 1, true);
+              }
+            }
+            collision_sites_.push_back({what, where, k_->binary(Op::bit_and, met, write_enable(regs_[memory], env), 1, true), memory});
+          }
+          break;
+        }
         undefined_at(k_->binary(Op::eq, cond, k_->constant(1, 0, true), 1, true), what, std::move(where), true);
         break;
       }
@@ -3491,7 +3566,8 @@ void Gen::finish_frame(Frame& f, const Env& pre, const Env& end) {
         act = k_->binary(Op::bit_and, act, k_->resize(gate_all, 1, true), 1, true);
       }
       reset_items_.push_back({
-          idx, act, r.initial ? *r.initial : Literal{false, {0}}
+          idx, act, r.initial ? *r.initial : Literal{false, {0}},
+                ai->second
       });
     }
     next_[idx] = k_->resize(n, r.field.bits, !r.field.sign);
@@ -3605,7 +3681,7 @@ std::optional<uint64_t> fold(const Tape& t, View& v, uint32_t id, int depth = 0)
   const auto& o = t.ops[id];
   const auto mask = [](uint32_t w) { return w >= 64 ? ~uint64_t{0} : (uint64_t{1} << w) - 1; };
   std::optional<uint64_t> r;
-  // Clock and edge leaves have no operands and must fold in every view.
+  // A clock leaf has no operands and must fold in every view.
   // A deep fan-in can first encounter one at the recursion limit. Do not
   // cache that leaf as nonconstant: the scheduler never emits it as an op.
   if (o.width >= 1 && o.width <= 64 && (depth < 128 || Tape::is_free(o.kind))) {
@@ -3618,7 +3694,6 @@ std::optional<uint64_t> fold(const Tape& t, View& v, uint32_t id, int depth = 0)
     };
     switch (o.kind) {
       case K::clock   : r = static_cast<uint64_t>(v.level); break;
-      case K::edge    : r = v.effects && (o.imm < 2 ? o.imm == 1 : t.arrays[o.imm - 2].negedge) == v.neg_mem; break;
       case K::constant: r = o.imm & mask(o.width); break;
       case K::resize:
         if (auto a = get(o.a); a && (o.a.unsign || ((*a >> (o.a.width - 1)) & 1) == 0)) {
@@ -5931,8 +6006,7 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
       case K::input         :
       case K::constant      :
       case K::constant_words:
-      case K::clock         :
-      case K::edge          : break;  // on demand
+      case K::clock         : break;  // on demand
       case K::resize        : made(i, k.resize(val(o.a), o.width, o.unsign)); break;
       case K::concat        : {
         std::vector<V> lanes;
@@ -6283,6 +6357,7 @@ Result Gen::run(const Sim_objects& out) {
         }
       }
     }
+    finish_collisions();
     {
       std::string clocks;
       size_t count = 0;
@@ -7890,7 +7965,7 @@ Result Gen::run(const Sim_objects& out) {
     }
     res.undefined_any_word = gate.undefined_any_word;
     for (const auto& site : undefined_sites_) {
-      res.undefined.push_back({site.what, site.where, tape.locs[tape.arrays[site.array].loc], site.what.starts_with(livehd::graph_util::lgundef_invalid_read)});
+      res.undefined.push_back({site.what, site.where, tape.locs[tape.arrays[site.array].loc], livehd::graph_util::is_lgundef_error(site.what)});
     }
     for (const auto& h : hidden_) {  // a clock gate's enable latch: state like any other (checkpoints)
       Field f;

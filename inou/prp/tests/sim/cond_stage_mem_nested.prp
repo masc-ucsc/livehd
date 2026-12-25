@@ -39,8 +39,6 @@ test cond_stage_mem_nested.write_under_both_terms {
     dut.start = start
     dut.b     = b
     dut.a     = a
-    // The read forwards this cycle's write (as sim/cond_stage_mem_write).
-    const want:U8 = if s2 and c2 and !rst { a2 } else { mem }
     if rst { mem = 0 } elif s2 and c2 { mem = a2 }
     s2 = if rst { false } else { s1 }
     c2 = c1
@@ -48,6 +46,9 @@ test cond_stage_mem_nested.write_under_both_terms {
     s1 = if rst { false } else { start }
     c1 = b > 3
     a1 = a
+    // The read forwards the write in flight after the edge (as
+    // sim/cond_stage_mem_write).
+    const want:U8 = if s2 and c2 and !rst { a2 } else { mem }
     step
     assert(dut.q == want, "the write lands at stage 2 under both path terms")
   }

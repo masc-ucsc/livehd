@@ -1,0 +1,56 @@
+// The addresses meet only while the reset holds the registers: no check then,
+// whatever the form of the reset condition.
+pub mod gated_reset(clock:Clock, reset:Reset, en:Bool, a:U2, b:U2) -> (q:U8@[0]) {
+  const g = Clock(clock_pin=clock, enable=en)
+  reg w:U2:[clock_pin=g] = 0
+  reg r:U2:[clock_pin=g] = 1
+  reg m:[4]U8:[ordering="none", clock_pin=g] = nil
+  m[w ^ a] = 3
+  q = m[r ^ b]
+  if !en { w = 3 }
+  if !en { r = 3 }
+}
+
+test gated_reset.clean {
+  mut x = gated_reset
+  tick 12 {
+    x.reset = clock < 3
+    x.en    = true
+    x.a     = if clock < 2 { 0 } else { 1 }
+    x.b     = if clock < 2 { 1 } else { 2 }
+    step
+  }
+}
+
+pub mod or_reset(clock:Clock, reset:Reset, soft:Bool, a:U2, b:U2) -> (q:U8@[0]) {
+  const any:Bool = reset or soft
+  reg w:U2:[clock_pin=clock, reset_pin=any] = 0
+  reg r:U2:[clock_pin=clock, reset_pin=any] = 1
+  reg m:[4]U8:[ordering="none", clock_pin=clock] = nil
+  m[w ^ a] = 3
+  q = m[r ^ b]
+  if a == 3 { w = 3 }
+  if a == 3 { r = 3 }
+}
+
+test or_reset.clean {
+  mut x = or_reset
+  tick 12 {
+    x.reset = clock < 3
+    x.soft  = false
+    x.a     = if clock < 2 { 0 } else { 1 }
+    x.b     = if clock < 2 { 1 } else { 2 }
+    step
+  }
+}
+
+test or_reset.meets {
+  mut x = or_reset
+  tick 12 {
+    x.reset = clock < 3
+    x.soft  = false
+    x.a     = if clock == 6 { 0 } else { 1 }
+    x.b     = if clock == 6 { 1 } else { 2 }
+    step
+  }
+}

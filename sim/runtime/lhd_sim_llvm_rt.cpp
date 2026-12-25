@@ -344,6 +344,9 @@ struct Site_report {
 
 struct Checkpoint;
 
+constexpr int64_t kNoStop = std::numeric_limits<int64_t>::max();
+constexpr int64_t kStopAfterFail = 4;
+
 struct Rt_ctx : prp_tb::Rt {
   const std::vector<Site>* sites = nullptr;
   const std::vector<Print_site>* prints = nullptr;
@@ -376,6 +379,7 @@ struct Rt_ctx : prp_tb::Rt {
   bool legacy = false;
   // sim.warn_undefined
   bool warn_undefined = true;
+  int64_t stop_after_fail = kStopAfterFail;  // sim.stop_after_fail; negative: none
   std::vector<const Dut*> inst_duts;  // per instance of the running test
   std::vector<size_t> inst_bases;
   std::set<std::pair<std::string, std::string>> reported;
@@ -384,6 +388,26 @@ struct Rt_ctx : prp_tb::Rt {
   // `reported`; restore_checkpoint replaces `reported` and clears it.
   std::vector<std::vector<uint8_t>> inst_seen;
   size_t undefined_errors = 0;  // fatal sites hit: each fails the test
+
+  int64_t failed_period = -1;  // the DUT steps taken by the first failure; -1: none yet
+
+  // A check failed once `steps` DUT steps were taken: run a few more, then stop.
+  void failed_after(int64_t steps) {
+    if (failed_period < 0) {
+      failed_period = steps;
+      stop_period = stop_after_fail < 0 ? kNoStop : steps + stop_after_fail;
+    }
+  }
+  // Start at `steps` with the failure of an earlier part of the run. A start past the limit comes
+  // from a run that was allowed to go further: it gets the full count from here.
+  void resume_failure(int64_t failed, int64_t steps) {
+    failed_period = failed;
+    if (failed < 0 || stop_after_fail < 0) {
+      stop_period = kNoStop;
+    } else {
+      stop_period = (failed + stop_after_fail < steps ? steps : failed) + stop_after_fail;
+    }
+  }
   std::string test_id;
   const std::vector<std::pair<std::string, std::string>>* descriptors = nullptr;
   std::vector<Settle> mark, settle;
@@ -410,6 +434,7 @@ struct Checkpoint {
   size_t undefined_errors = 0;
   std::vector<std::pair<std::string, std::string>> reported;
   int64_t iteration = -1;
+  int64_t failed_period = -1;
   std::vector<uint64_t> state;
   std::vector<int64_t> frame;
   std::optional<Step_values> last_step;
@@ -460,6 +485,7 @@ Step_values changed_since_step(const Rt_ctx& rt, const uint64_t* state) {
 Checkpoint checkpoint_here(const Rt_ctx& rt, const uint64_t* state, int64_t cycle, int64_t stmt) {
   Checkpoint at{.cycle = cycle, .stmt = stmt, .tick_index = rt.legacy ? cycle : rt.tick_index, .period = rt.period, .pool = rt.pool.values()};
   at.iteration = rt.iteration;
+  at.failed_period = rt.failed_period;
   at.frame.assign(rt.frame, rt.frame + rt.frame_slots);
   if (rt.step_cycle == cycle - 1) {
     at.last_step = changed_since_step(rt, state);
@@ -528,6 +554,10 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
         w.String(value->data(), static_cast<rapidjson::SizeType>(value->size()));
       }
       w.EndObject();
+    }
+    if (at.failed_period >= 0) {
+      w.Key("failed_period");
+      w.Int64(at.failed_period);
     }
     w.Key("undefined_errors");
     w.Uint64(rt.undefined_errors);
@@ -652,6 +682,12 @@ bool read_progress(const rapidjson::Document& md, bool legacy, Checkpoint& ck) {
       }
     }
   }
+  if (has("failed_period")) {
+    if (!md["failed_period"].IsInt64()) {
+      return false;
+    }
+    ck.failed_period = md["failed_period"].GetInt64();
+  }
   if (has("undefined_errors")) {
     if (!md["undefined_errors"].IsUint64()) {
       return false;
@@ -733,6 +769,7 @@ void start_at(Rt_ctx& rt, const Checkpoint& ck) {
   rt.resume_stmt = ck.stmt;
   rt.tick_index = ck.tick_index;
   rt.period = ck.period;
+  rt.resume_failure(ck.failed_period, ck.period);
   if (!rt.replaying) {
     *rt.first = ck.first;
     rt.undefined_errors = ck.undefined_errors;
@@ -834,6 +871,7 @@ std::expected<Start, std::string> read_start(const Rt_ctx& rt, const fs::path& d
     return std::unexpected("is damaged");
   }
   at.first = {};
+  at.failed_period = -1;
   at.reported.clear();
   at.undefined_errors = 0;
   if (!at.frame.empty()) {
@@ -948,7 +986,7 @@ struct Segment {
   Checkpoint end;
   int64_t to = 0, loop_budget = 0;
   bool ran = false, informed = false;
-  int64_t fails = 0, cycle = -1;
+  int64_t fails = 0, cycle = -1, period = 0, stop_period = kNoStop, failed_period = -1;
   Fail_info first;
   std::string out, plusarg_err;
   std::vector<Site_report> sites;
@@ -992,6 +1030,9 @@ void run_segment(const Rt_ctx& original, const std::vector<int64_t>& args, Test_
     s.fails = run(&rt, state.data(), args.data());
     s.end.state = std::move(state);
     s.cycle = rt.cycle;
+    s.period = rt.period;
+    s.stop_period = rt.stop_period;
+    s.failed_period = rt.failed_period;
     s.pool = rt.pool.values();
     s.plusarg_err = std::move(rt.plusarg_err);
     s.ran = front || s.end.iteration >= 0 || rt.loop_budget >= 0;
@@ -1050,6 +1091,11 @@ void take_results(Rt_ctx& rt, const Segment& s) {
   rt.consumed->insert(s.consumed.begin(), s.consumed.end());
   rt.pool.restore(s.pool);
   rt.cycle = s.cycle;
+  rt.period = s.period;
+  rt.stop_period = s.stop_period;
+  if (rt.failed_period < 0) {
+    rt.failed_period = s.failed_period;
+  }
 }
 
 void save_checkpoint(Rt_ctx& rt, const Checkpoint& at) {
@@ -1136,12 +1182,13 @@ int64_t run_from_checkpoints(Rt_ctx& rt, const std::string& dir, Checkpoint powe
       fails += s.fails;
       auto& here = s.end;
       if (here.iteration < 0) {
-        if (!line.empty() && report.cycle < 0) {
+        if (!line.empty() && report.cycle < 0 && s.stop_period != prp_tb::kStopped) {
           report.cycle = s.cycle + 1;
           report.where = "the length of the test";
         }
         return fails;
       }
+      here.failed_period = rt.failed_period;
       if (rt.ckpt.enabled && here.last_step) {
         here.frame[0] = fails;
         save_checkpoint(rt, here);
@@ -1164,7 +1211,8 @@ int64_t run_from_checkpoints(Rt_ctx& rt, const std::string& dir, Checkpoint powe
         report.cycle = here.cycle;
         report.where = where;
       }
-      if (found == Match::same && following.ran) {
+      // A failure stops the run in the next segment, which did not know of it when it ran ahead.
+      if (found == Match::same && following.ran && (here.failed_period < 0 || rt.stop_after_fail < 0)) {
         continue;
       }
       following.start.at = std::move(here);
@@ -1591,6 +1639,9 @@ void integer_plusarg_cb(prp_tb::Rt* base, int64_t key_handle, uint32_t bits, uin
   std::copy_n(value.getRawData(), value.getNumWords(), words);
 }
 
+// The memory-collision checks among the fatal sites (graph/node_util.hpp lgundef_memory_collision).
+bool is_collision(std::string_view what) { return what.starts_with("memory collision"); }
+
 // An edge kernel flagged an undefined access in instance `inst`: report each site ONCE (what and where), then clear its
 // word. The power-on settle runs no edge kernel, so the evaluation before the testbench drives anything never warns.
 void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
@@ -1607,7 +1658,10 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
       continue;
     }
     st[u.word] = 0;
-    if (!rt->warn_undefined || (seen != nullptr && seen[k] != 0)) {
+    if (u.fatal && rt->warn_undefined) {
+      rt->failed_after(rt->period + 1);  // the step being taken is not counted yet
+    }
+    if (rt->replaying || !rt->warn_undefined || (seen != nullptr && seen[k] != 0)) {
       continue;
     }
     if (seen != nullptr) {
@@ -1620,16 +1674,14 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
     if (rt->cycle >= 0) {
       std::snprintf(when, sizeof when, " (cycle %lld)", static_cast<long long>(rt->cycle));
     }
-    if (u.fatal && rt->replaying) {
-      continue;  // a trace replay re-runs a test that already reported
-    }
     if (u.fatal) {
-      // A value that may be invalid (`nil`) reached a
-      // commit point the compiler could not prove valid, and it was invalid.
+      // A value that may be invalid (`nil`) reached a commit point the compiler could not prove valid,
+      // and it was invalid; or an `ordering="none"` memory was read at an address it was writing.
       report_site(*rt, u,
-                  std::format("lhd sim: error: {} at {}{}: the committed value is invalid (nil); later occurrences at this site are not "
-                              "reported (--set sim.warn_undefined=false silences)\n",
-                              u.what, u.where, when));
+                  std::format("lhd sim: error: {} at {}{}: {}; later occurrences at this site are not reported (--set sim.warn_undefined=false "
+                              "silences)\n",
+                              u.what, u.where, when,
+                              is_collision(u.what) ? "its ordering=\"none\" promises that this never happens" : "the committed value is invalid (nil)"));
       ++rt->undefined_errors;
       if (!rt->first->has) {
         rt->first->has = true;
@@ -1658,6 +1710,7 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
 
 void assert_fail(prp_tb::Rt* base, uint32_t site, int64_t cycle, const uint64_t* lhs, const uint64_t* rhs) {
   auto* rt = static_cast<Rt_ctx*>(base);
+  rt->failed_after(rt->period);
   if (rt->replaying) {
     return;
   }
@@ -1947,7 +2000,6 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
       std::vector<uint64_t> resolved(args.size());
       rt.resolved_params = resolved.data();
       rt.replaying = true;
-      rt.warn_undefined = false;
       rt.ckpt.enabled = false;
       rt.ckpt_left = int64_t{1} << 60;
       std::set<std::string> consumed;
@@ -2078,6 +2130,7 @@ int main(int argc, char** argv) {
   std::vector<std::string> only;
   std::string result_json;
   bool list_tests = false, init_zero = false, unknown_zero = false, warn_undefined = true, use_profile = false;
+  int64_t stop_after_fail = kStopAfterFail;
   uint64_t seed = 1;
   Ckpt_cfg ckpt;
   long restart_cycle = -1;
@@ -2106,6 +2159,9 @@ int main(int argc, char** argv) {
         unknown_zero = true;
       } else if (kv == "sim.warn_undefined=false") {
         warn_undefined = false;
+      } else if (constexpr std::string_view stop = "sim.stop_after_fail="; kv.starts_with(stop)) {
+        const auto cycles = kv.substr(stop.size());
+        stop_after_fail = cycles == "none" ? -1 : std::strtoll(cycles.c_str(), nullptr, 10);
       } else if (kv == "sim.tune.profile=on") {
         use_profile = true;
       } else if (kv == "sim.init_zero=true") {
@@ -2458,7 +2514,7 @@ int main(int argc, char** argv) {
     }
 
     long fails = -1;
-    long invalid_reads = 0;  // invalid-read checks hit (part of `fails`)
+    long invalid_reads = 0, collisions = 0;  // the checks of the design itself that failed (part of `fails`)
     Fail_info first;
     std::string eval_json, restart_json;
     uint64_t sim_cycles = 0;
@@ -2571,6 +2627,7 @@ int main(int argc, char** argv) {
           rt.consumed = &consumed;
           rt.args_id = args_id;
           rt.warn_undefined = warn_undefined;
+          rt.stop_after_fail = stop_after_fail;
           rt.strings = &strings;
           rt.unknowns = &unknowns;
           rt.seed = seed;
@@ -2583,6 +2640,8 @@ int main(int argc, char** argv) {
           rt.resume_stmt = -1;
           rt.stop = 0;
           rt.loop_budget = std::numeric_limits<int64_t>::max();
+          rt.stop_period = kNoStop;
+          rt.failed_period = -1;
           rt.frame = frame.data();
           // checkpoints: <dir>/<test>/c<cycle>/{state.bin,frame.bin,meta.json,complete}
           rt.ckpt = ckpt;
@@ -2693,8 +2752,15 @@ int main(int argc, char** argv) {
               }
             }
             if (fails >= 0 && rt.undefined_errors > 0) {
-              invalid_reads = static_cast<long>(rt.undefined_errors);
-              fails += invalid_reads;  // An invalid read fails the test
+              collisions = std::ranges::count_if(rt.reported, [](const auto& site) { return is_collision(site.first); });
+              invalid_reads = static_cast<long>(rt.undefined_errors) - collisions;
+              fails += invalid_reads + collisions;  // each fails the test
+            }
+            if (rt.stop_period == prp_tb::kStopped) {
+              std::fprintf(stderr,
+                           "lhd sim: %s stopped %lld cycles after its first failure (--set sim.stop_after_fail=N changes it, "
+                           "none runs to the end)\n",
+                           name.c_str(), static_cast<long long>(rt.period - rt.failed_period));
             }
             for (const auto& inst : t["instances"].GetArray()) {
               if (!inst.HasMember("eval_word")) {
@@ -2784,10 +2850,16 @@ int main(int argc, char** argv) {
       std::printf("FAIL %s (%s)\n", name.c_str(), err.c_str());
       ++fail_tests;
     } else if (fails > 0) {
-      // An invalid read is counted apart from the failed asserts.
-      std::string what = std::format("{} assert(s) failed", fails - invalid_reads);
-      if (invalid_reads > 0) {
-        what = fails == invalid_reads ? std::format("{} invalid read(s)", invalid_reads) : std::format("{}, {} invalid read(s)", what, invalid_reads);
+      // The checks of the design are counted apart from the failed asserts of the test.
+      const auto asserts = fails - invalid_reads - collisions;
+      std::string what = asserts > 0 ? std::format("{} assert(s) failed", asserts) : std::string{};
+      for (const auto& [count, kind] : {
+               std::pair{invalid_reads,     "invalid read(s)"},
+               std::pair{   collisions, "memory collision(s)"}
+      }) {
+        if (count > 0) {
+          what += std::format("{}{} {}", what.empty() ? "" : ", ", count, kind);
+        }
       }
       if (first.has) {
         std::printf("FAIL %s (%s; first at %s clock=%ld)\n", name.c_str(), what.c_str(), first.loc.c_str(), static_cast<long>(first.cycle));
@@ -2809,6 +2881,9 @@ int main(int argc, char** argv) {
               + "\",\"line\":" + std::to_string(first.line);
         if (invalid_reads > 0) {
           rj += ",\"invalid_reads\":" + std::to_string(invalid_reads);
+        }
+        if (collisions > 0) {
+          rj += ",\"memory_collisions\":" + std::to_string(collisions);
         }
         if (!first.msg.empty()) {
           rj += ",\"msg\":\"" + escape(first.msg) + "\"";

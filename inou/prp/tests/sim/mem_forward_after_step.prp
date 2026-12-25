@@ -1,0 +1,126 @@
+/*
+:name: mem_forward_after_step
+:type: simulation
+*/
+// The outputs read after `step` come from an evaluation of the design like any
+// other: a memory read resolves against the writes that evaluation makes, by its
+// `ordering`. "program" shows the writes placed before the read, "fwd" every
+// write, "old" none. A read between two writes to one entry must show the first
+// one, in the registers it feeds and after `step` alike. (After `step` it once
+// showed the stored entry, i.e. the second write.)
+//
+// `by_hand` spells the bypass with a mux over an "old" memory. It and the
+// memory's own forwarding are one LGraph function, so they must agree.
+
+pub mod between(clock:Clock, we:Bool, a:U2, b:U2, d1:U8, d0:U8) -> (before:U8@[0], mid:U8@[0], after:U8@[0], cap:U8@[]) {
+  reg m:[4]U8 = nil
+  reg c:U8 = nil
+  cap    = c
+  before = m[b]
+  if we { m[a] = d1 }
+  mid = m[b]
+  if we { m[a] = d0 }
+  after = m[b]
+  c = mid
+}
+
+pub mod by_hand(clock:Clock, we:Bool, a:U2, b:U2, d1:U8, d0:U8) -> (before:U8@[0], mid:U8@[0], after:U8@[0], cap:U8@[]) {
+  reg m:[4]U8:[ordering="old"] = nil
+  reg c:U8 = nil
+  cap = c
+  const stored = m[b]
+  const hit    = we and a == b
+  before = stored
+  mid    = if hit { d1 } else { stored }
+  after  = if hit { d0 } else { stored }
+  if we { m[a] = d0 }
+  c = mid
+}
+
+pub mod positions(clock:Clock, we:Bool, a:U2, b:U2, d1:U8, d0:U8) -> (old_mid:U8@[0], old_after:U8@[0], fwd_before:U8@[0], fwd_mid:U8@[0]) {
+  reg o:[4]U8:[ordering="old"] = nil
+  reg f:[4]U8:[ordering="fwd"] = nil
+  fwd_before = f[b]
+  if we {
+    o[a] = d1
+    f[a] = d0
+  }
+  old_mid = o[b]
+  fwd_mid = f[b]
+  if we { o[a] = d0 }
+  old_after = o[b]
+}
+
+test between.read_between_two_writes {
+  mut x = between
+  mut y = by_hand
+  mut z = positions
+  // entry 0 holds 2, then the same writes again: only the bypass can show d1
+  tick 8 {
+    const we    = clock < 6
+    const d1:U8 = 5 + clock * 16
+    const d0:U8 = 2 + clock * 16
+    x.we = we
+    y.we = we
+    z.we = we
+    x.a = 0
+    y.a = 0
+    z.a = 0
+    x.b = 0
+    y.b = 0
+    z.b = 0
+    x.d1 = d1
+    y.d1 = d1
+    z.d1 = d1
+    x.d0 = d0
+    y.d0 = d0
+    z.d0 = d0
+    step
+    const stored:U8 = if we { d0 } else { 0x52 }   // the last write of the cycle just committed
+    const want:U8   = if we { d1 } else { 0x52 }
+    assert(x.before == stored, "program: a read before the writes shows the stored entry")
+    assert(x.mid == want, "program: a read between the writes shows the first")
+    assert(x.after == stored, "program: a read after the writes shows the last")
+    assert(x.cap == want, "the register fed by the read agrees with it")
+    assert(y.before == x.before, "the bypass by hand is the same function")
+    assert(y.mid == x.mid, "the bypass by hand is the same function")
+    assert(y.after == x.after, "the bypass by hand is the same function")
+    assert(y.cap == x.cap, "the bypass by hand is the same function")
+    assert(z.old_mid == stored, "old: no write of the cycle is visible")
+    assert(z.old_after == stored, "old: no write of the cycle is visible")
+    assert(z.fwd_before == stored, "fwd: every read shows the write")
+    assert(z.fwd_mid == stored, "fwd: every read shows the write")
+  }
+}
+
+// The state changes at the edge while the write stays enabled: "program" and
+// "fwd" show the word to be written next, "old" the word just stored.
+pub mod counted(clock:Clock) -> (old_q:U8@[0], fwd_q:U8@[0], pre_q:U8@[0], post_q:U8@[0]) {
+  reg n:U8 = 0
+  reg o:[2]U8:[ordering="old"] = 0
+  reg f:[2]U8:[ordering="fwd"] = 0
+  reg p:[2]U8 = 0
+  const now = n
+  fwd_q = f[1]
+  pre_q = p[1]
+  o[1]  = now
+  f[1]  = now
+  p[1]  = now
+  old_q  = o[1]
+  post_q = p[1]
+  wrap n = now + 1
+}
+
+test counted.next_word {
+  mut c = counted
+  tick 8 {
+    c.reset = clock == 0
+    step
+    if clock >= 1 {
+      assert(c.old_q == clock - 1, "old: the word the edge stored")
+      assert(c.pre_q == clock - 1, "program, before the write: the word the edge stored")
+      assert(c.fwd_q == clock, "fwd: the word being written")
+      assert(c.post_q == clock, "program, after the write: the word being written")
+    }
+  }
+}

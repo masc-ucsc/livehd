@@ -629,8 +629,10 @@ old `fwd=` attribute): `reg mem:[4]U2:[ordering="fwd"] = 0`.
   (what `mut` arrays always do).
 * `"fwd"`: transparent — a read of an address written this cycle returns the
   new data regardless of textual position.
-* `"none"`: cheapest, collision is **undefined** — X in formal, random in
-  simulation.
+* `"none"`: cheapest, a promise that no read meets a write at one address in the
+  same cycle. `lhd sim` checks it like an assert (`memory collision`, the test
+  fails); X in formal. A read counts even if its value is not used: read under
+  the condition that needs it (`if re { q = m[b] }`).
 * `"old"`: a read always returns the *committed* (previous-cycle) value —
   defined; what an imported Verilog reg memory means.
 
@@ -723,8 +725,9 @@ test counter.run_for(cycles:U8=5) {   // runtime param: --arg cycles=9
 }
 ```
 
-Assertions inside the test are checked as it runs; the test reports failure at
-the end rather than stopping.
+Assertions inside the test are checked as it runs. After the first failure (an
+assert, an invalid read or a memory collision) the test runs
+`--set sim.stop_after_fail=N` more cycles (default 4; `none` runs to the end).
 
 * Parameters: `p:T=v` is optional (default used), `p:T` (or `=nil`) is
   **required** — the runner must pass `--arg p=v` or the run errors (never a

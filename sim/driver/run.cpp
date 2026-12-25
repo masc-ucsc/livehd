@@ -152,6 +152,9 @@ Run_result run(const Run_request& request, const Run_phase& with_phase) {
   if (!request.warn_undefined.empty()) {
     run_config += " --set " + shell_quote("sim.warn_undefined=" + request.warn_undefined);
   }
+  if (!request.stop_after_fail.empty()) {
+    run_config += " --set " + shell_quote("sim.stop_after_fail=" + request.stop_after_fail);
+  }
   if (request.use_profile) {
     run_config += " --set sim.tune.profile=on";
   }

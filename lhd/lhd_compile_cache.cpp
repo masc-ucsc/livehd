@@ -3349,8 +3349,8 @@ std::string compile_cache_sim_artifact_key(const Options& opts, const Result& re
   std::ranges::sort(sets);
   for (const auto& [k, v] : sets) {
     // Skip runtime/testbench-only options that do not affect DUT kernel objects or dut.json.
-    if (k == "sim.eval_counts" || k == "sim.vcd" || k == "sim.vcd_fake_delay" || k == "sim.init_zero" || k == "sim.warn_undefined" || k == "lhd.jobs"
-        || k.starts_with("sim.checkpoint") || k.starts_with("sim.tune.profile")) {
+    if (k == "sim.eval_counts" || k == "sim.vcd" || k == "sim.vcd_fake_delay" || k == "sim.init_zero" || k == "sim.warn_undefined" || k == "sim.stop_after_fail"
+        || k == "lhd.jobs" || k.starts_with("sim.checkpoint") || k.starts_with("sim.tune.profile")) {
       continue;
     }
     raw += '|';

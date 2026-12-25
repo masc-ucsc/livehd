@@ -208,6 +208,9 @@ public:
     args_ = fn->getArg(2);
     failures_ = b_.CreateAlloca(module_.i64_);
     b_.CreateStore(i64(0), failures_);
+    tick_period_ = b_.CreateAlloca(module_.i64_);
+    b_.CreateStore(i64(-1), tick_period_);
+    failed_stop_ = nullptr;
 
     out.StartObject();
     text(out, "name", ln_.test_name());
@@ -1050,6 +1053,7 @@ private:
   }
 
   void advance() {
+    return_if_failed();
     if (!in_tick_) {
       advance_cycle();
     }
@@ -1100,6 +1104,26 @@ private:
     b_.CreateCondBr(b_.CreateICmpSLT(b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtLoopBudget)), i64(0)), spent, next);
     b_.SetInsertPoint(spent);
     b_.CreateRet(b_.CreateLoad(module_.i64_, failures_));
+    b_.SetInsertPoint(next);
+  }
+
+  // A failed check ends the test a few steps later (Rt::stop_period).
+  void return_if_failed() {
+    auto* fn = b_.GetInsertBlock()->getParent();
+    if (failed_stop_ == nullptr) {  // one exit for every step: an unrolled test has thousands
+      failed_stop_ = BasicBlock::Create(module_.ctx(), "failed.stop", fn);
+      llvm::IRBuilder<>::InsertPointGuard guard(b_);
+      b_.SetInsertPoint(failed_stop_);
+      b_.CreateStore(i64(prp_tb::kStopped), word(rt_, prp_tb::kRtStopPeriod));
+      // A tick iteration that took no step yet was not simulated: its cycle does not count.
+      const auto cycle = word(rt_, prp_tb::kRtCycle);
+      const auto idle = b_.CreateICmpEQ(b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtPeriod)), b_.CreateLoad(module_.i64_, tick_period_));
+      b_.CreateStore(b_.CreateSub(b_.CreateLoad(module_.i64_, cycle), b_.CreateZExt(idle, module_.i64_)), cycle);
+      b_.CreateRet(b_.CreateLoad(module_.i64_, failures_));
+    }
+    auto* next = BasicBlock::Create(module_.ctx(), "failed.next", fn);
+    const auto period = b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtPeriod));
+    b_.CreateCondBr(b_.CreateICmpSGE(period, b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtStopPeriod))), failed_stop_, next);
     b_.SetInsertPoint(next);
   }
 
@@ -1314,6 +1338,7 @@ private:
           if (callback) {
             checkpoint(callback, frame, *top_index, index);
           }
+          b_.CreateStore(b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtPeriod)), tick_period_);
           for (auto n = ln_.get_sibling_next(start); n.is_valid(); n = ln_.get_sibling_next(n)) {
             statement(n);
             if (terminated()) {
@@ -1325,6 +1350,7 @@ private:
     continue_target_ = nullptr;
     break_target_ = nullptr;
     in_tick_ = false;
+    b_.CreateStore(i64(-1), tick_period_);
     locals_.erase(std::string(clock));
     if (!saved.empty()) {
       locals_.insert(std::move(saved));
@@ -2203,6 +2229,8 @@ private:
   Value* state_ = nullptr;
   Value* args_ = nullptr;
   llvm::AllocaInst* failures_ = nullptr;
+  llvm::AllocaInst* tick_period_ = nullptr;  // Rt::period at the start of the tick iteration; -1 outside a tick
+  BasicBlock* failed_stop_ = nullptr;
   size_t state_words_ = 0;
   size_t frame_words_ = 0;
   uint64_t frames_ = hash_util::kFnv1a64_offset;

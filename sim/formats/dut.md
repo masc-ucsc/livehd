@@ -179,7 +179,8 @@ zero, then:
 ## `undefined` sites
 
 Each statement that can compute a value the source leaves undefined (a division or remainder by
-zero, a memory access outside its array) owns one state word. The edge kernels set it non-zero when
+zero, a memory access outside its array, a read of an `ordering="none"` memory at an address written
+in the same cycle) owns one state word. The edge kernels set it non-zero when
 that happens. The words are consecutive, in the order of the array. `emit_sim` always asks for
 these sites; `sim.warn_undefined` is a run-time switch. After a step, `undefined_cb` clears each
 word that is set, and reports its site once, unless `sim.warn_undefined` is off.
@@ -189,7 +190,7 @@ word that is set, and reports its site once, unless `sim.warn_undefined` is off.
 | `what` | string | What happened, for example `division by zero`. |
 | `where` | string | `file:line`, else `module.value`. |
 | `word` | number | The site's state word. |
-| `fatal` | bool | `true`: an invalid read, which fails the test. Written only when `true`. |
+| `fatal` | bool | `true`: an invalid read or a memory collision, which fails the test. Written only when `true`. |
 
 ## What `read_dut` checks
 

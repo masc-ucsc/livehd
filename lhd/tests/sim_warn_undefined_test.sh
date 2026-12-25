@@ -13,7 +13,7 @@
 # counts the residual checks (`pass.lnast_sim ... invalid_checks:N`).
 #
 # Usage: sim_warn_undefined_test.sh [<case>]
-#   case: div | mem | vmem | invalid | pipe | fluidreq    (default: all six)
+#   case: div | mem | vmem | invalid | pipe | fluidreq | collision | stop    (default: all)
 #
 # A pipe token that its fluid stage may leave unread is
 # checked the same way where the compiler cannot prove it (`pipe`).
@@ -21,20 +21,24 @@
 # The payload of a `fluid mut` request commits where
 # the fluid call takes it, while the request is valid, and `and` short-circuits
 # validity left to right (`fluidreq`).
+#
+# A read of an `ordering="none"` memory at an address written in the same cycle
+# is an ERROR too (`collision`). Any failure, a test's assert included, stops
+# the test sim.stop_after_fail cycles later (`stop`).
 # Each bazel target (sim_warn_undefined_<case>, grouped by the sim_warn_undefined_test suite) runs one case.
 set -euo pipefail
 
 LHD="${LHD:-lhd/lhd}"
 [ -x "$LHD" ] || LHD="./bazel-bin/lhd/lhd"
 D=lhd/tests/sim_warn_undefined
-cases="${1:-div mem vmem invalid pipe fluidreq}"
+cases="${1:-div mem vmem invalid pipe fluidreq collision stop}"
 W=$(mktemp -d "${TEST_TMPDIR:-/tmp}/simwarn.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 has_case() { [[ " $cases " == *" $1 "* ]]; }
 
 for c in $cases; do
-  case "$c" in div | mem | vmem | invalid | pipe | fluidreq) ;; *) fail "unknown case '$c' (div|mem|vmem|invalid|pipe|fluidreq)" ;; esac
+  case "$c" in div | mem | vmem | invalid | pipe | fluidreq | collision | stop) ;; *) fail "unknown case '$c' (div|mem|vmem|invalid|pipe|fluidreq|collision|stop)" ;; esac
 done
 
 if has_case div; then
@@ -208,6 +212,86 @@ be=sim
     fi
     grep -q 'invalid read (output .wrong.) at .*and_order.prp:16 (cycle 2)' "$W/ao$be.err" ||
       { cat "$W/ao$be.err"; fail "$be: reversed-and site"; }
+  fi
+  if has_case collision; then
+    if "$LHD" sim "$D/mem_collision.prp" --workdir "$W/mc" >"$W/mc.out" 2>"$W/mc.err"; then
+      cat "$W/mc.err"; fail "mem_collision.prp must fail (a read meets a write)"
+    fi
+    grep 'lhd sim: error:' "$W/mc.err" >"$W/mc.e" || true
+    [ "$(wc -l <"$W/mc.e")" -eq 1 ] || { cat "$W/mc.err"; fail "expected 1 collision error (one per site)"; }
+    grep -q 'memory collision (.m. is read at an address it writes in the same cycle) at .*mem_collision.prp:7 (cycle 5)' "$W/mc.e" ||
+      { cat "$W/mc.e"; fail "collision site (an idle read or write must not count)"; }
+    grep -q 'collision_checks:1' "$W/mc.out" || { cat "$W/mc.out"; fail "expected collision_checks:1 in the recipe"; }
+    grep -q '"cycle":5,.*"prp_file":"[^"]*mem_collision.prp","line":7,"memory_collisions":1,"sim_cycles":10,' "$W/mc/sim/sim_tests.json" ||
+      { cat "$W/mc/sim/sim_tests.json"; fail "the result JSON must name the collision, and the run must stop 4 cycles later"; }
+    "$LHD" sim "$D/mem_collision.prp" --set sim.warn_undefined=false --workdir "$W/mc" >/dev/null 2>"$W/mc.off" ||
+      { cat "$W/mc.off"; fail "sim.warn_undefined=false must silence the collision"; }
+    "$LHD" sim "$D/mem_collision_clean.prp" --workdir "$W/cc" >"$W/cc.out" 2>"$W/cc.err" ||
+      { cat "$W/cc.err" "$W/cc.out"; fail "mem_collision_clean.prp must pass"; }
+    grep -q 'collision_checks:2' "$W/cc.out" || { cat "$W/cc.out"; fail "expected collision_checks:2 (one per read)"; }
+    if "$LHD" sim "$D/mem_collision_edges.prp" --workdir "$W/ce" >"$W/ce.out" 2>"$W/ce.err"; then
+      cat "$W/ce.err"; fail "mem_collision_edges.prp must fail"
+    fi
+    grep -q 'memory collision .* at .*mem_collision_edges.prp:6 (cycle 6)' "$W/ce.err" || { cat "$W/ce.err"; fail "falling-edge memory"; }
+    grep -q 'memory collision .* at .*mem_collision_edges.prp:22 (cycle 9)' "$W/ce.err" || { cat "$W/ce.err"; fail "gated memory"; }
+    if "$LHD" sim "$D/mem_collision_loop.prp" --workdir "$W/cl" >"$W/cl.out" 2>"$W/cl.err"; then
+      cat "$W/cl.err"; fail "mem_collision_loop.prp must fail (a loop keeps the check of each read)"
+    fi
+    grep -q 'memory collision .* at .*mem_collision_loop.prp:10 (cycle 7)' "$W/cl.err" || { cat "$W/cl.err"; fail "reads inside a loop"; }
+    if "$LHD" sim "$D/mem_collision_clocks.prp" --diag-fmt pretty --workdir "$W/ck" >"$W/ck.out" 2>"$W/ck.err"; then
+      cat "$W/ck.err"; fail "mem_collision_clocks.prp must fail"
+    fi
+    for want in 'FAIL write_clocks.meets .* clock=4)' 'PASS write_clocks.closed' 'FAIL read_clock.meets .* clock=5)' 'PASS read_clock.closed'; do
+      grep -q "$want" "$W/ck.out" || { cat "$W/ck.out"; fail "a port behind a closed clock gate: $want"; }
+    done
+    grep -q 'at .*mem_collision_clocks.prp:4 (cycle 4)' "$W/ck.err" || { cat "$W/ck.err"; fail "the site of a __memory cell"; }
+    if "$LHD" sim "$D/mem_collision_reset.prp" --diag-fmt pretty --workdir "$W/cr" >"$W/cr.out" 2>"$W/cr.err"; then
+      cat "$W/cr.err"; fail "mem_collision_reset.prp must fail"
+    fi
+    for want in 'PASS gated_reset.clean' 'PASS or_reset.clean' 'FAIL or_reset.meets .* clock=6)'; do
+      grep -q "$want" "$W/cr.out" || { cat "$W/cr.out"; fail "no check during reset: $want"; }
+    done
+    # The cycle that fails counts, and is in the waveform, when the stop comes before the cycle ends.
+    sed 's/^    step$/    step 10/' "$D/mem_collision.prp" >"$W/steps.prp"
+    ! "$LHD" sim "$W/steps.prp" --workdir "$W/cs" --vcd-on-fail >"$W/cs.out" 2>"$W/cs.err" || fail "steps.prp must fail"
+    grep -q '"sim_cycles":6,' "$W/cs/sim/sim_tests.json" || { cat "$W/cs/sim/sim_tests.json"; fail "cycles 0 to 5 ran"; }
+    [ "$(grep -h '^#' "$W"/cs/*.vcd | tail -1)" = "#545" ] || fail "the waveform must hold the failing cycle"
+  fi
+  if has_case stop; then
+    # <workdir> <options...>: the failing asserts of each test, the cycles it ran and its `puts`.
+    run_stop() {
+      local w="$1"; shift
+      if "$LHD" sim "$D/stop_after_fail.prp" --diag-fmt pretty --workdir "$W/$w" "$@" >"$W/$w.out" 2>"$W/$w.err"; then
+        cat "$W/$w.out"; fail "stop_after_fail.prp must fail ($*)"
+      fi
+      grep -q 'PASS stop_after_fail.passes' "$W/$w.out" || { cat "$W/$w.out"; fail "the passing test must run to its end ($*)"; }
+    }
+    ran() { grep -oE '"sim_cycles":[0-9]+' "$W/$1/sim/sim_tests.json" | grep -oE '[0-9]+' | tr '\n' ' '; }
+    run_stop s4 --set sim.checkpoint_every=5
+    [ "$(ran s4)" = "28 5 8 " ] || { cat "$W/s4/sim/sim_tests.json"; fail "the default is 4 cycles after the failure"; }
+    grep -q 'stop_after_fail.in_a_tick stopped 4 cycles after its first failure' "$W/s4.err" || { cat "$W/s4.err"; fail "the stop must be reported"; }
+    grep -q '2 assert(s) failed' "$W/s4.out" || { cat "$W/s4.out"; fail "the asserts of the remaining cycles still count"; }
+    grep -q 'five steps' "$W/s4.out" && ! grep -q 'six steps' "$W/s4.out" || { cat "$W/s4.out"; fail "steps written one by one stop too"; }
+    run_stop s0 --set sim.stop_after_fail=0
+    [ "$(ran s0)" = "24 1 8 " ] || { cat "$W/s0/sim/sim_tests.json"; fail "0 stops at the next step"; }
+    run_stop sn --set sim.stop_after_fail=none
+    [ "$(ran sn)" = "100 6 8 " ] || { cat "$W/sn/sim/sim_tests.json"; fail "none runs to the end"; }
+    grep -q '3 assert(s) failed' "$W/sn.out" || { cat "$W/sn.out"; fail "none counts every failed assert"; }
+    ! grep -q 'after its first failure' "$W/sn.err" || { cat "$W/sn.err"; fail "none must not stop"; }
+    # A restart between the failure and the stop, a run spread over the checkpoints,
+    # and the waveform replay all stop at the same cycle.
+    cp -r "$W/s4" "$W/saved"
+    run_stop s4 --run-only --restart-cycle 25 --set sim.checkpoint_every=5
+    [ "$(ran s4)" = "28 5 8 " ] || { cat "$W/s4/sim/sim_tests.json"; fail "a restart must keep the stop"; }
+    # A start after the failure counts from that failure with the option of its own run.
+    cp -r "$W/saved" "$W/sm"
+    run_stop sm --run-only --restart-cycle 25 --set sim.checkpoint_every=5 --set sim.stop_after_fail=none
+    [ "$(ran sm)" = "100 6 8 " ] || { cat "$W/sm/sim/sim_tests.json"; fail "a restart must follow its own sim.stop_after_fail"; }
+    run_stop sr --restart-from "$W/saved" --set sim.checkpoint_every=5
+    [ "$(ran sr)" = "28 5 8 " ] || { cat "$W/sr/sim/sim_tests.json"; fail "a run from the checkpoints must stop at the same cycle"; }
+    grep -q '5 of 5 checkpoints .* agree' "$W/sr.err" || { cat "$W/sr.err"; fail "the checkpoints must agree"; }
+    run_stop sv --set sim.vcd=true --set sim.checkpoint_every=5
+    [ "$(grep '^#' "$W/sv/stop_after_fail.in_a_tick.vcd" | tail -1)" = "#275" ] || fail "the waveform must end at the last cycle that ran (27)"
   fi
   echo "($cases) - success"
 }

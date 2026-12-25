@@ -1,0 +1,38 @@
+// The first failure of a test lets it run sim.stop_after_fail more cycles.
+pub mod stop_after_fail(clock:Clock, d:U8) -> (q:U8@[]) {
+  reg r:U8 = nil
+  q = r
+  r = d
+}
+
+test stop_after_fail.in_a_tick {
+  mut x = stop_after_fail
+  tick 100 {
+    x.d = clock#[0..<8]
+    step
+    assert(clock != 23 and clock != 26 and clock != 60, "late")
+  }
+}
+
+test stop_after_fail.by_hand {
+  mut x = stop_after_fail
+  x.d = 1
+  step
+  assert(x.q == 9)
+  step
+  step
+  step
+  step
+  puts("five steps")
+  step
+  puts("six steps")
+}
+
+test stop_after_fail.passes {
+  mut x = stop_after_fail
+  tick 8 {
+    x.d = clock#[0..<8]
+    step
+    assert(x.q == clock)
+  }
+}

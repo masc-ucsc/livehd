@@ -1,0 +1,35 @@
+// No check fires: the addresses are the arbitrary power-on state of two counters
+// until reset has run, a gated memory takes no edge, and a partial write reads
+// its own entry.
+mod bank(clock:Clock, we:Bool, a:U2, b:U2, d:U8) -> (q:U8@[0]) {
+  reg m:[4]U8:[ordering="none"] = nil
+  if we {
+    m[a]#[0..<4] = d#[0..<4]
+    m[a]#[4..<8] = d#[0..<4]
+  }
+  q = m[b]
+}
+
+pub mod mem_collision_clean(clock:Clock, reset:Reset, on:Bool, d:U8) -> (q:U8@[0], off:U8@[0]) {
+  reg w:U2:[clock_pin=clock] = 0
+  reg r:U2:[clock_pin=clock] = 2
+  mut l = bank(clock=clock, we=true, a=w, b=r, d=d)
+  q = l.q
+  wrap w = w + 1
+  wrap r = r + 1
+
+  const gated = Clock(clock_pin=clock, enable=on)
+  reg idle:[4]U8:[ordering="none", clock_pin=gated] = nil
+  idle[w] = d
+  off = idle[w]
+}
+
+test mem_collision_clean.runs {
+  mut x = mem_collision_clean
+  tick 20 {
+    x.reset = clock < 3
+    x.on    = false
+    x.d     = 3
+    step
+  }
+}

@@ -64,18 +64,18 @@ test stage_hold_random.model {
   dut.reset = true
   dut.r = 0
   step 2
-  for i in 0..<3000 {
+  tick 3000 {
     x = x ^ (x << 13)#[0..<32]
     x = x ^ (x >> 17)
     x = x ^ (x << 5)#[0..<32]
     dut.r     = x
     dut.reset = x#[27..<32] == 0
     step
-    if i > 4 {
+    if clock > 4 {
       assert(dut.ok1 and dut.ok2 and dut.ok3, "the stage matches the register model")
     }
-    if dut.ov { seen += 1 }
-    if i > 4 and dut.wrong { wrong += 1 }
+    if dut.ov { sat seen += 1 }
+    if clock > 4 and dut.wrong { sat wrong += 1 }
   }
   assert(seen > 40, "tokens reach the output")
   assert(wrong > 20, "a model that holds through a kill differs")

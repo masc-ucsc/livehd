@@ -271,6 +271,15 @@ inline constexpr std::string_view lgundef_name_prefix = "\x1flgundef\x1f";
 // simulation ERROR: the simulator fails the test. Recognized by
 // this prefix.
 inline constexpr std::string_view lgundef_invalid_read = "invalid read";
+// The <what> of a memory-collision check, built by pass/lg2lnast for `lhd sim` from the
+// `undef` matrix of a Memory (`ordering="none"`): a read port reads the address a write port
+// writes in the same cycle, which the declaration promises never happens. A hit is a
+// simulation ERROR like an invalid read. The marker carries a second argument, the memory,
+// whose clock (edge and gates) says when the check is made; it is not made during reset.
+inline constexpr std::string_view lgundef_memory_collision = "memory collision";
+[[nodiscard]] inline bool is_lgundef_error(std::string_view what) {
+  return what.starts_with(lgundef_invalid_read) || what.starts_with(lgundef_memory_collision);
+}
 // A <what> prefix for a check that applies only while its module
 // is the TOP of the simulation (an output commit point: inside an instance the
 // output's valid crosses the call port and the consumer checks it), followed

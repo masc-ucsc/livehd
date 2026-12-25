@@ -77,8 +77,10 @@ test mwe.memory_write_survives_a_negedge_flop {
   }
 }
 
-// The rising write takes the previous data. A falling memory also commits,
-// so a falling flop must read the rising memory's committed entry here.
+// The rising edge stores the previous `data` in `rising`. The write stays
+// enabled, so after that edge the "fwd" read shows the `data` written next, both
+// to the falling flop and to the output. The falling memory is
+// ordering="old": its read shows the entry the falling edge stored.
 pub mod mixed(a:U2, d:U8) -> (sample:U8@[1], rd:U8@[0], fallword:U8@[0]) {
   reg data:U8 = 0
   reg rising:[4]U8:[ordering="fwd"] = 0
@@ -98,9 +100,8 @@ test mixed.edges {
     m.a = clock & 3
     m.d = clock + 40
     step
-    const previous = if clock == 0 { 0 } else { clock + 39 }
-    assert(m.rd == previous)
-    assert(m.sample == previous)
+    assert(m.rd == clock + 40)
+    assert(m.sample == clock + 40)
     assert(m.fallword == clock + 40)
   }
 }

@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -222,6 +223,7 @@ TEST(Elaborated_testbench, FoldRuntimeParameterAndRunWithoutSource) {
   rt.cycle = rt.resume = rt.resume_stmt = -1;
   rt.frame = frame.data();
   rt.loop_budget = 15;
+  rt.stop_period = std::numeric_limits<int64_t>::max();
   rt.assert_fail = [](prp_tb::Rt* runtime, uint32_t, int64_t, const uint64_t*, const uint64_t*) { ++static_cast<Run*>(runtime->user)->assertions; };
   rt.str = [](prp_tb::Rt*, uint32_t site, const uint64_t* words) -> int64_t {
     EXPECT_EQ(site, 0);
@@ -291,7 +293,16 @@ TEST(Elaborated_testbench, FoldRuntimeParameterAndRunWithoutSource) {
   std::array<uint64_t, 4> first{255, 0, 0, 0};
   EXPECT_EQ(test(&limited, first.data(), matched.data()), 0);
   EXPECT_EQ(limited.period, 4);
-  EXPECT_EQ(run.steps, 4U);
+  EXPECT_EQ(std::exchange(run.steps, 0U), 4U);
+  auto failed = rt;  // a failure lets the test take three steps in all
+  failed.cycle = -1;
+  failed.period = 0;
+  failed.stop_period = 3;
+  std::array<uint64_t, 4> third{255, 0, 0, 0};
+  EXPECT_EQ(test(&failed, third.data(), matched.data()), 0);
+  EXPECT_EQ(failed.period, 3);
+  EXPECT_EQ(failed.stop_period, prp_tb::kStopped);
+  EXPECT_EQ(run.steps, 3U);
   rt.step_done = nullptr;
   rt.period = 0;
   state = {};

@@ -16,7 +16,7 @@
 //   P  "program": qp0 is read before the writes (committed), qp1 after them
 //   O  "old":     qo sees the committed entry
 //   F  "fwd":     qf, placed before the writes, still sees all of them
-//   N  "none":    a colliding read is undefined, so qn only reads when idle
+//   N  "none":    a read must not meet a write, so qn only reads when idle
 //   R  default ("program"), whole-entry + runtime-position writes: `#[k]` and
 //      `#[j..+4]` have no constant lane, so R takes single-bit lanes
 // The lanes of P/O/F/N are 2 bits wide: the half-word writes and the [2..<6]
@@ -51,8 +51,8 @@ pub mod mem_partial_write_lanes(we0:Bool, we1:Bool, we2:Bool, we3:Bool, a:U2, b:
   }
   qp1 = P[ra]
   qo  = O[ra]
-  const nread = N[ra]
-  qn = if we0 or we1 or we2 { 0 } else { nread }
+  qn  = 0
+  if not (we0 or we1 or we2) { qn = N[ra] }
 
   if we3 { R[c] = w }
   if we0 { R[a]#[k] = bv }

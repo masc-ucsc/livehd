@@ -607,7 +607,8 @@ struct Sim_set_option {
   //   num_or_auto  auto|N, N a whole number in [1, 2^20] (0 is spelled `auto`)
   //   path         FILE/DIR text; empty = unset; the consumer checks it
   //   count        a whole number
-  enum class Kind { boolean, non_neg_num, bool_or_file, backend, tri, tune_mode, fence, num_or_auto, path, count };
+  //   num_or_none  none|N, N a whole number
+  enum class Kind { boolean, non_neg_num, bool_or_file, backend, tri, tune_mode, fence, num_or_auto, path, count, num_or_none };
   // Where the value takes effect: lhd itself, the generated C++ (baked into
   // drv.bin, so a --run-only value must match what setup baked -- drv.bin's
   // `--set` parser checks it), the run (a drv.bin argument), or both.
@@ -681,6 +682,12 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
      "or remainder by zero, a memory write or read outside its array -- naming the source location and cycle. One "
      "line per site (a soft limit, not a count); the simulated value is unchanged (X for a division, a dropped write, "
      "a 0 read). Usually a design bug, hence on by default", Sim_set_option::Stage::run},
+    {"stop_after_fail",
+     "4", Sim_set_option::Kind::num_or_none,
+     "none|N — the clock cycles a test still runs after its first failure: a failed assert, an invalid (`nil`) value "
+     "that commits, or a read of an ordering=\"none\" memory at an address it writes. A log or a waveform then shows "
+     "what the failure led to. none runs every test to its end, as needed to count every failure",
+     Sim_set_option::Stage::run},
     // ---- sim.fuzz.* / sim.fluid.*: the randomized fluid harness and the fluid-flop jitter (
     // lhd_sim_fuzz.hpp). Off by default; one seed for both, lhd.seed (--seed).
     {"fuzz.lambda",

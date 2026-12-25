@@ -19,6 +19,7 @@
 #include "lnast_builder.hpp"
 #include "lnast_stream.hpp"
 #include "memory_ports.hpp"
+#include "memory_view.hpp"
 #include "node_util.hpp"
 #include "sim_names.hpp"
 
@@ -124,7 +125,8 @@ private:
   // Memory: declared up front, read ports are worklist items (async) or registers (sync),
   // write ports and sync-read loads are emitted after every combinational cell, like a flop.
   struct Mem_port {
-    int kind = 0;  // Ntype::Memory_rdport_*
+    int kind = 0;   // Ntype::Memory_rdport_*
+    int block = 0;  // the cell's port number
     hhds::Pin_class addr;
     hhds::Pin_class en;
     hhds::Pin_class din;
@@ -160,6 +162,9 @@ private:
     // ordering). Empty or 0: it reads the committed contents (old ordering; a `none` row is a don't-care
     // and is read the same way).
     std::vector<int> fwd_prefix;
+    // The `undef` matrix: (read, write) pairs of ports (indices into `ports`) that the declaration promises
+    // never meet at one address. `lhd sim` checks it (mark_collisions).
+    std::vector<std::pair<size_t, size_t>> never_meet;
     bool array = false;
     std::vector<int> rd_prefix;  // per port index (reads only): writes that precede it
     int n_wr = 0;
@@ -205,6 +210,8 @@ private:
   std::optional<std::string> bus_after_write(const Mem_rec& m, const std::string& cur, const Mem_port& pt);
   std::optional<std::string> array_bus(const Mem_rec& m, int writes);
   bool lower_memory_tail(const Mem_rec& m);
+  std::optional<std::string> port_clock(const Mem_rec& m, const Mem_port& pt);
+  bool mark_collisions(const Mem_rec& m, std::string store_clock);
 
   static std::string max_str(int bits, bool uns) {
     if (bits <= 0) {
@@ -970,6 +977,7 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
   std::vector<Mem_port> raw_ports;
   for (int i = 0; i < n_ports; ++i) {
     Mem_port pt;
+    pt.block = i;
     auto rd = get_driver_of_sink_name(node, mem_sink(i, "rdport"));
     pt.kind = (!rd.is_invalid() && rd.is_const() && const_of(rd).is_just_i64()) ? static_cast<int>(const_of(rd).to_just_i64()) : 0;
     if (sync_memory && pt.kind != Ntype::Memory_rdport_write) {
@@ -1037,7 +1045,7 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     // writes whose new data the read sees on a collision; an `undef` (ordering none) collision is a
     // don't-care, read as the committed value; both at once has no ordering spelling.
     const Dlop* fwd_mat = nullptr;
-    bool undef_set = false;
+    const Dlop* undef_mat = nullptr;
     if (auto d = get_driver_of_sink_name(node, "fwd"); !d.is_invalid() && !(d.is_const() && const_of(d).is_known_zero())) {
       if (!d.is_const()) {
         why = "memory with a runtime forwarding matrix";
@@ -1050,15 +1058,25 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
         why = "memory with a runtime undefined-collision matrix";
         return false;
       }
-      undef_set = true;
+      undef_mat = &const_of(d);
     }
-    if (fwd_mat != nullptr && undef_set) {
+    if (fwd_mat != nullptr && undef_mat != nullptr) {
       why = "memory driving both the forwarding and the undefined-collision matrix";
       return false;
     }
     if (fwd_mat != nullptr && split_clocks) {
       why = "memory forwarding with ports on different clocks";
       return false;
+    }
+    if (undef_mat != nullptr) {
+      for (size_t r = 0; r < accesses.reads.size(); ++r) {
+        const livehd::graph_util::Memory_forwarding_row row(*undef_mat, n_write_total, static_cast<int>(r));
+        for (size_t w = 0; w < accesses.writes.size(); ++w) {
+          if (row.selects(static_cast<int>(w))) {
+            m.never_meet.emplace_back(accesses.reads[r], accesses.writes[w]);
+          }
+        }
+      }
     }
     if (fwd_mat != nullptr) {
       m.fwd_prefix.assign(m.ports.size(), 0);
@@ -1274,13 +1292,6 @@ std::optional<std::string> Lowering::forward_writes(const Mem_rec& m, size_t por
   }
   std::string cur = committed;
   int seen = 0;
-  // The condition under which this read sees the write, kept in a variable named `__fwdhit*`: the simulator folds it
-  // away in the views that read the settled outputs (the write has committed there; see Tape::edge_phase).
-  const auto mark_hit = [&](const std::string& expr) {
-    const auto name = std::format("__fwdhit{}_{}", wlane_cnt_++, m.name);
-    store_raw(name, expr);  // a Bool (the result of a comparison): used as the `if` condition itself
-    return name;
-  };
   for (const auto& wp : m.ports) {
     if (wp.kind != Ntype::Memory_rdport_write) {
       continue;
@@ -1317,7 +1328,7 @@ std::optional<std::string> Lowering::forward_writes(const Mem_rec& m, size_t por
           const auto lane_en = b_.create_get_mask_stmts(en_all, std::to_string(j), std::to_string(j + 1));
           both = emit(Lnast_ntype::create_bit_and(), {hit, lane_en}, wp.addr);
         }
-        const auto lane_cnd = mark_hit(emit(Lnast_ntype::create_ne(), {both, "0"}, wp.addr, false));
+        const auto lane_cnd = emit(Lnast_ntype::create_ne(), {both, "0"}, wp.addr, false);
         auto n = b_.create_if_stmt(false);
         b_.add_if_cond(n, lane_cnd);
         auto th = b_.add_if_stmts(n);
@@ -1342,7 +1353,7 @@ std::optional<std::string> Lowering::forward_writes(const Mem_rec& m, size_t por
       const auto en_i = cmp_as_int(Lnast_ntype::create_ne(), {*we, "0"}, wp.addr);
       hit = emit(Lnast_ntype::create_bit_and(), {hit, en_i}, wp.addr);
     }
-    const auto cnd = mark_hit(emit(Lnast_ntype::create_ne(), {hit, "0"}, wp.addr, false));
+    const auto cnd = emit(Lnast_ntype::create_ne(), {hit, "0"}, wp.addr, false);
     const auto next = b_.create_lnast_tmp();
     auto n = b_.create_if_stmt(false);
     b_.add_if_cond(n, cnd);
@@ -1522,18 +1533,12 @@ bool Lowering::lower_memory_tail(const Mem_rec& m) {
     }
   }
   std::string store_clock = clock_op;
-  auto port_clock = [&](const Mem_port& pt) -> std::optional<std::string> {
-    if (pt.clock.is_invalid() || pt.clock.get_class_index() == m.clock.get_class_index()) {
-      return clock_op;
-    }
-    return operand(pt.clock);
-  };
   for (size_t port_i = 0; port_i < m.ports.size(); ++port_i) {
     const auto& pt = m.ports[port_i];
     if (pt.kind == Ntype::Memory_rdport_write) {
       auto a = operand(pt.addr);
       auto d = operand(pt.din);
-      auto k = port_clock(pt);
+      auto k = port_clock(m, pt);
       if (!a || !d || !k) {
         return false;
       }
@@ -1593,7 +1598,7 @@ bool Lowering::lower_memory_tail(const Mem_rec& m) {
       }
     } else if (pt.kind == Ntype::Memory_rdport_sync && !pt.rd_reg.empty()) {
       auto a = operand(pt.addr);
-      auto k = port_clock(pt);
+      auto k = port_clock(m, pt);
       if (!a || !k) {
         return false;
       }
@@ -1619,6 +1624,107 @@ bool Lowering::lower_memory_tail(const Mem_rec& m) {
                  })
           || forward_failed) {
         return false;
+      }
+    }
+  }
+  return !root_->sim_markers || mark_collisions(m, std::move(store_clock));
+}
+
+// The clock of one port (empty: the default clock); the memory's unless the port has its own.
+std::optional<std::string> Lowering::port_clock(const Mem_rec& m, const Mem_port& pt) {
+  const auto& clock = pt.clock.is_invalid() ? m.clock : pt.clock;
+  return clock.is_invalid() ? std::optional<std::string>{std::in_place} : operand(clock);
+}
+
+// One marker per read port that must not meet a write, and per clock of those writes: `cond` holds while
+// the read is idle or no write it is paired with is enabled at its address. `store_clock` is the
+// memory's current `__store_clock_pin`, which gates the marker like a write.
+bool Lowering::mark_collisions(const Mem_rec& m, std::string store_clock) {
+  const auto never = [](const hhds::Pin_class& en) { return !en.is_invalid() && en.is_const() && const_of(en).is_known_false(); };
+  livehd::graph_util::Memory_port_sources sources;
+  if (const auto attr = m.node.attr(livehd::attrs::memory_port_src); !m.never_meet.empty() && attr.has()) {
+    sources = livehd::graph_util::Memory_port_sources::parse(attr.get());
+  }
+  // `hit` while the port enable `en` (a condition, or one bit per lane) is on.
+  const auto while_enabled = [&](const std::string& hit, const hhds::Pin_class& en) -> std::optional<std::string> {
+    if (en.is_invalid() || en.is_const()) {
+      return hit;
+    }
+    const auto on = operand(en);
+    if (!on) {
+      return std::nullopt;
+    }
+    return typed_tmp(Lnast_ntype::create_bit_and(), {hit, cmp_as_int(Lnast_ntype::create_ne(), {*on, "0"}, en)}, 1);
+  };
+  for (size_t k = 0; k < m.never_meet.size();) {
+    const auto read = m.never_meet[k].first;
+    const auto& rp = m.ports[read];
+    const auto ra = operand(rp.addr);
+    if (!ra) {
+      return false;
+    }
+    std::vector<std::pair<std::string, std::string>> met_by_clock;
+    for (; k < m.never_meet.size() && m.never_meet[k].first == read; ++k) {
+      const auto& wp = m.ports[m.never_meet[k].second];
+      if (never(rp.en) || never(wp.en)) {
+        continue;
+      }
+      const auto wa = operand(wp.addr);
+      const auto wk = port_clock(m, wp);
+      if (!wa || !wk) {
+        return false;
+      }
+      const auto hit = while_enabled(cmp_as_int(Lnast_ntype::create_eq(), {*ra, *wa}, wp.addr), wp.en);
+      if (!hit) {
+        return false;
+      }
+      if (const auto it = std::ranges::find(met_by_clock, *wk, &std::pair<std::string, std::string>::first); it != met_by_clock.end()) {
+        it->second = typed_tmp(Lnast_ntype::create_bit_or(), {it->second, *hit}, 1);
+      } else {
+        met_by_clock.emplace_back(*wk, *hit);
+      }
+    }
+    std::string where = m.name;
+    if (const auto& sites = sources.of(rp.block); !sites.empty()) {
+      where = std::format("{}:{}", sites.front().file, sites.front().line);
+    } else if (const auto src = src_of(m.node); src != hhds::SourceId_invalid) {
+      const auto span = b_.lnast->source_locator().resolve_span(src);
+      where = std::format("{}:{}", span.file, *span.start_line);
+    }
+    for (const auto& [clock, met] : met_by_clock) {
+      const auto hit = while_enabled(met, rp.en);
+      if (!hit) {
+        return false;
+      }
+      std::vector<std::pair<std::string_view, std::string>> args{
+          {"cond", cmp_as_int(Lnast_ntype::create_eq(), {*hit, "0"}, rp.addr)},
+          {"memory", m.name}
+      };
+      if (rp.kind == Ntype::Memory_rdport_sync) {
+        const auto rk = port_clock(m, rp);
+        if (!rk) {
+          return false;
+        }
+        if (!rk->empty() && *rk != clock) {
+          args.emplace_back("clock", *rk);
+        }
+      }
+      if (clock != store_clock) {
+        const auto n = b_.add_child(Lnast_ntype::create_attr_set());
+        b_.lnast->add_child(n, Lnast_node::create_ref(m.name));
+        b_.lnast->add_child(n, Lnast_node::create_const("__store_clock_pin"));
+        b_.add_value_child_pub(n, clock);
+        store_clock = clock;
+      }
+      const auto call = b_.add_child(Lnast_ntype::create_func_call());
+      b_.lnast->add_child(
+          call, Lnast_node::create_ref(std::format("{}{} (`{}` is read at an address it writes in the same cycle)\x1f{}",
+                                                   livehd::graph_util::lgundef_name_prefix, livehd::graph_util::lgundef_memory_collision, m.name, where)));
+      b_.lnast->add_child(call, Lnast_node::create_ref(std::string(livehd::graph_util::lgundef_module_name)));
+      for (const auto& [port, value] : args) {
+        const auto st = b_.lnast->add_child(call, Lnast_ntype::create_store());
+        b_.lnast->add_child(st, Lnast_node::create_ref(port));
+        b_.lnast->add_child(st, Lnast_node::create_ref(value));
       }
     }
   }

@@ -96,13 +96,18 @@ std::pair<std::string, std::string> sim_set_value_error(const Sim_set_option& op
       return livehd::sim::parse_tune_live_words(value).ok
                  ? std::pair<std::string, std::string>{}
                  : bad("auto|N (N a whole number in [1, 1048576])", value == "0" ? "the default budget is spelled `auto`" : "");
+    case K::num_or_none:
+      if (value == "none") {
+        return {};
+      }
+      [[fallthrough]];
     case K::count: {
       // The same range drv.bin accepts, checked here so a bad value fails at
       // parse time rather than after a full build (or silently, when the run
       // does not profile).
       uint64_t n = 0;
       if (!livehd::sim::tune_detail::whole(value, 0, livehd::sim::kTuneMaxNumber, n)) {
-        return bad("a whole number in [0, 1048576]");
+        return bad(opt.kind == K::num_or_none ? "none|N (N a whole number in [0, 1048576])" : "a whole number in [0, 1048576]");
       }
       return {};
     }

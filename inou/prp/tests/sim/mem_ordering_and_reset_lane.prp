@@ -118,27 +118,20 @@ test arr.full_reset_window {
 //   ordering="none"     -> UNDEFINED (a PRNG draw in Slop), so only the
 //                          NON-colliding address is asserted here
 //
-// WHAT THIS FIXTURE CAN AND CANNOT SEE (bare dotted reads + `regref` writes).
-// A testbench read is a reference into the outputs `step` settled, and `step` is
-// settle -> commit -> settle. Both settles run with the SAME driven inputs, so
-// by the time a read can happen the write has committed and every mode reads the
-// same committed word: the four collision modes are indistinguishable from
-// outside the design. This fixture used to see the difference only because each
-// pre-`step` read was its own `peek()` — a fresh recompute against the
-// just-driven inputs, with no commit — and `peek` is gone.
+// WHAT THIS FIXTURE SEES. A testbench read shows the outputs `step` settled last:
+// `step` is settle -> commit -> settle, and the last settle evaluates the design
+// on the committed state with the inputs still driven. The write enable is still
+// on there, so each read resolves against that write by its mode. With the same
+// `wd` as the word just committed, all four modes show one value; the
+// read-modify-write is where they differ, because its next write (`seen + 1`)
+// is not the word it just stored. sim/mem_forward_after_step.prp drives the
+// modes apart. prp-equiv-mem_ordering_{old,fwd,program,none} LEC each mode
+// against a Verilog golden, and prp-v2prp2v-mem_ordering_{old,fwd,program,none}
+// round-trip it.
 //
-// So the same-cycle COLLISION semantics is gated elsewhere, and more strongly:
-// prp-equiv-mem_ordering_{old,fwd,program,none} LEC each mode against a Verilog
-// golden, and prp-v2prp2v-mem_ordering_{old,fwd,program,none} round-trip it.
-// Do NOT re-add pre-`step` reads here to "restore" the distinction — they would
-// assert one-cycle-stale values, which is how this fixture failed when the model
-// changed.
-//
-// What is still checked here, and is worth checking: all four memory types
-// COMMIT correctly through cgen.sim, a non-colliding read is defined, and the
-// read-modify-write chain (a write whose data depends on an earlier read of the
-// same memory) simulates as legal hardware rather than being mis-scheduled as a
-// combinational cycle — the reason `m_rmw` is in this fixture at all.
+// `m_rmw` also checks that a write whose data depends on an earlier read of the
+// same memory simulates as legal hardware rather than being mis-scheduled as a
+// combinational cycle.
 mod ord_sim(wa:U2, wd:U4, ra:U2) -> (o_old:U4@[0], f_pre:U4@[0], p_pre:U4@[0], p_post:U4@[0], n_clean:U4@[0], rmw_pre:U4@[0], rmw_post:U4@[0]) {
   reg m_old:[4]U4:[ordering="old"] = 0
   o_old      = m_old[wa]
@@ -211,7 +204,7 @@ test ord_sim.modes {
   // if it were mis-scheduled as a combinational cycle, or the read were resolved
   // against the write it feeds, this would not count cleanly.
   assert(rmw_a == 6, "read-modify-write: 6 edges, +1 per edge")
-  assert(rmw_b == 6, "read-modify-write: both reads see the same committed word")
+  assert(rmw_b == 7, "read-modify-write: the read after the write forwards seen+1")
 }
 
 // ============================================================
@@ -432,8 +425,8 @@ test mem_bulk_vs_entry_order.orders {
 // (the sim used to refuse a partial write after another write), `mr` has a
 // reset value and `mu` a whole-array clear in the cycle of one write, which
 // the lanes must land on. Writes happen on even cycles and the entry is read
-// back on the odd ones, when nothing is written (an "none" read of an entry
-// written in the same cycle is undefined).
+// back on the odd ones, when nothing is written: a "none" memory must not be
+// read at an address it writes, so its read is under the condition that says so.
 // equiv/mem_partial_write_ordering_old.prp and mem_partial_write_update.prp
 // prove the same shapes against Verilog goldens.
 mod mem_partial_write_ordering_old(clk:Clock, wclk:Clock, we:U1, clr:U1, a:U2, d:U32, be:U4, ra:U2) -> (qo:U32@[0], qf:U32@[0], qn:U32@[0], qr:U32@[0], qu:U32@[0]) {
@@ -458,7 +451,10 @@ mod mem_partial_write_ordering_old(clk:Clock, wclk:Clock, we:U1, clr:U1, a:U2, d
   }
   qo = mo[ra]
   qf = mf[ra]
-  qn = mn[ra]
+  qn = 0
+  if we == 0 {
+    qn = mn[ra]
+  }
   qr = mr[ra]
   qu = mu[ra]
 }

@@ -17,7 +17,8 @@ fail() {
   exit 1
 }
 
-EVERY="--set sim.checkpoint_every=34 --set sim.checkpoint_max=0"
+# A failing run goes to its end too, so every case compares all the checkpoints.
+EVERY="--set sim.checkpoint_every=34 --set sim.checkpoint_max=0 --set sim.stop_after_fail=none"
 
 cat > base/tank.prp <<'PRP'
 pub mod valve(open:Bool, flow:U12) -> (out:U12@[0]) {
@@ -178,6 +179,19 @@ for item in rewritten:11 late:5 early:0 hidden:0 renamed:11 wider:11 kept:0 used
   cmp <(lines plain.out) <(lines next.out) || fail "$v, again: other lines"
   grep -q "^lhd sim: 11 of 11 checkpoints in .*/w4/ckpt/drain agree with this run$" next.err || fail "$v, again: $(cat next.err)"
 done
+# The default stop after a failure lands on the same cycle whatever ran ahead.
+(
+  cd "$W/late" || fail "no folder late"
+  STOP="+bias=3 --set sim.checkpoint_every=34 --set sim.checkpoint_max=0 --diag-fmt pretty"
+  "$LHD" sim tb.prp $STOP --workdir stop --result-json stop.json > stop.out 2> stop.err
+  result=$(python3 ../result.py stop.json) || fail "stop: $(cat stop.out stop.err)"
+  [ "${result%% \{*}" = "fail 221" ] || fail "stop: $result"
+  for jobs in 1 4; do
+    "$LHD" sim tb.prp $STOP --workdir stop$jobs --set lhd.jobs=$jobs --restart-from ../base/w --result-json stop$jobs.json > stop$jobs.out 2> stop$jobs.err
+    [ "$(python3 ../result.py stop$jobs.json)" = "$result" ] || fail "stop, $jobs jobs: $(cat stop$jobs.json)"
+    cmp <(lines stop.out) <(lines stop$jobs.out) || fail "stop, $jobs jobs: other lines"
+  done
+) || exit 1
 [ "$(lines plain.out | wc -l)" -gt 50 ] || fail "only $(lines plain.out | wc -l) lines"
 grep -c 'division by zero' plain.err | grep -qx 1 || fail "expected one warning: $(cat plain.err)"
 

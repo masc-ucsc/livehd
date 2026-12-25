@@ -262,8 +262,8 @@ std::vector<livehd::sim::Dut> setup_dut_kernels(Options& opts, Result& res, cons
   if (!emitted.ok) {
     throw Lhd_error{"unsupported", std::format("`lhd sim` does not cover this run: {}", emitted.why), ""};
   }
-  res.recipe_steps.emplace_back(
-      std::format("pass.lnast_sim words:{} instructions:{} invalid_checks:{}", emitted.words, emitted.instructions, emitted.invalid_checks));
+  res.recipe_steps.emplace_back(std::format("pass.lnast_sim words:{} instructions:{} invalid_checks:{} collision_checks:{}", emitted.words,
+                                            emitted.instructions, emitted.invalid_checks, emitted.collision_checks));
   std::vector<Eprp_var::Emitted_file> manifest;
   std::vector<std::string> emitted_files;
   for (const auto& dut : emitted.duts) {
@@ -520,7 +520,7 @@ void sim_command(Options& opts, Result& res) {
   // writes none. The runtime owns the fork cadence and the prune.
   bool ckpt_on = true;
   bool init_zero = false;
-  std::string warn_undefined;
+  std::string warn_undefined, stop_after_fail;
   bool unknown_zero = false;
   std::string ckpt_min_secs, ckpt_max, ckpt_max_overhead, ckpt_every;
   for (const auto& [k, v] : opts.sets) {
@@ -538,6 +538,8 @@ void sim_command(Options& opts, Result& res) {
       init_zero = str_tools::parse_bool(v).value_or(false);
     } else if (k == "sim.warn_undefined") {
       warn_undefined = str_tools::parse_bool(v).value_or(false) ? "true" : "false";
+    } else if (k == "sim.stop_after_fail") {
+      stop_after_fail = v;
     } else if (k == "compile.unknown_zero") {
       unknown_zero = str_tools::parse_bool(v).value_or(false);  // the testbench's `?` literals too (the DUT side gets the same flag)
     }
@@ -753,6 +755,7 @@ void sim_command(Options& opts, Result& res) {
   request.use_profile = profile_use;
   request.pretty = pretty;
   request.warn_undefined = warn_undefined;
+  request.stop_after_fail = stop_after_fail;
   request.ckpt_dir = ckpt_dir;
   request.ckpt_min_secs = ckpt_min_secs;
   request.ckpt_max = ckpt_max;
