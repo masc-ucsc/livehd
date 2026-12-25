@@ -13,8 +13,12 @@ module (Mathlib-free), and the quick tier runs `.build-proj.sh`.
 
 This is a module of its own because LegacyFast is linked into every legacy driver: importing the
 gate (`Lean.Elab.Command`) there would link Lean's front end into each of them.
+
+The theorems of `Translation/LegacyMem` (the model's memories as data: what each operation reads,
+and that two memories reading the same are equal) are gated here too, after the `@[csimp]` list.
 -/
 import LeanSemanticPrimitives.Translation.LegacyFast
+import LeanSemanticPrimitives.Translation.LegacyMem
 import LeanSemanticPrimitives.Projection.AxiomGate
 import Lean.Compiler.CSimpAttr
 
@@ -92,3 +96,17 @@ elab "#legacy_fast_csimps_are " ids:ident* : command => do
   LegacyFast.byte_mask_word_eq_fast
   LegacyFast.masked_word_update_eq_fast
   mem_write_be_eq_fast
+
+-- Translation/LegacyMem: the model's memories as data
+#audit_axioms LMem.Raw.read_write
+#audit_axioms LMem.loadTable_get
+#audit_axioms LMem.Raw.read_load
+#audit_axioms LMem.read_ofFn
+#audit_axioms LMem.read_write
+#audit_axioms LMem.read_writeBE
+#audit_axioms LMem.read_load
+#audit_axioms LMem.ext
+#audit_axioms LMem.ofFn_read
+#audit_axioms LMem.writeIf_eq
+#audit_axioms LMem.writeBEIf_eq
+#audit_axioms LMem.loadIf_eq

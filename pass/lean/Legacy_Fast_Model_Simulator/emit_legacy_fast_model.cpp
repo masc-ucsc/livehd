@@ -209,23 +209,37 @@ FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_
         e.text = "(sem_set_mask " + ext(0, w) + " " + dep(1) + " " + dep(2) + ")";
       }
       break;
-    case Operation::MemRead : e.text = sel("bitvec_nonzero " + dep(2), "bitvec_nonzero " + dep(2), "mem_read " + dep(0) + " " + dep(1), lit_zero(w)); break;
+    // A memory is an `LMem` (Translation/LegacyMem.lean), a value, not a function: Lean's compiler
+    // eta-expands a definition or an `if` whose value is a function, which made every read run the
+    // write cone of the memory's cycle again (k reads per cycle: k^n at cycle n). A read node reads
+    // the function `LMem.read m`, so OpBridge's `mem_read_bridge` and `mem_to_bus_bridge` apply as
+    // they are. A node that makes a memory is `LMem.write` / `writeBE` / `load` under its enable:
+    // the bridge model's `if` (its proof, `lmem_*_bridge`, names that form), the let chain's
+    // `LMem.*If` call (a call, as `lmux` is, but the table changes only when the enable is on).
+    case Operation::MemRead:
+      e.text = sel("bitvec_nonzero " + dep(2), "bitvec_nonzero " + dep(2), "mem_read (LMem.read " + dep(0) + ") " + dep(1), lit_zero(w));
+      break;
     case Operation::MemWrite:
     case Operation::MemWriteBE:
-      e.type = "(BitVec " + std::to_string(address_width(c, n.deps.at(0))) + " -> BitVec " + std::to_string(w) + ")";
-      if (n.op.kind == Operation::MemWrite) {
-        e.text = sel("bitvec_nonzero " + dep(3), "bitvec_nonzero " + dep(3), "mem_write " + dep(0) + " " + dep(1) + " " + dep(2), dep(0));
+    case Operation::MemLoad: {
+      e.type = legacy_memory_type(address_width(c, n.deps.at(0)), w);
+      const auto p = std::to_string(n.op.parameter);
+      const auto en = n.op.kind == Operation::MemLoad ? dep(2) : dep(3);
+      // the operation's arguments after the memory
+      const auto args = n.op.kind == Operation::MemWrite ? dep(1) + " " + dep(2)
+                        : n.op.kind == Operation::MemWriteBE ? dep(1) + " " + dep(2) + " " + dep(3) + " " + p
+                                                             : dep(1) + " " + p;  // a whole-array load (decision #2)
+      const auto fn = n.op.kind == Operation::MemWrite ? "write" : n.op.kind == Operation::MemWriteBE ? "writeBE" : "load";
+      if (mux_as_call) {
+        e.text = std::string("(LMem.") + fn + "If (bitvec_nonzero " + en + ") " + dep(0) + " " + args + ")";
       } else {
-        e.text = sel("bitvec_nonzero " + dep(3), "bitvec_nonzero " + dep(3),
-                     "mem_write_be " + dep(0) + " " + dep(1) + " " + dep(2) + " " + dep(3) + " " + std::to_string(n.op.parameter), dep(0));
+        e.text = "(if bitvec_nonzero " + en + " then LMem." + fn + " " + dep(0) + " " + args + " else " + dep(0) + ")";
       }
       break;
-    case Operation::MemLoad:
-      // A whole-array load (decision #2; Translation/WholeArray.lean).
-      e.type = "(BitVec " + std::to_string(address_width(c, n.deps.at(0))) + " -> BitVec " + std::to_string(w) + ")";
-      e.text = sel("bitvec_nonzero " + dep(2), "bitvec_nonzero " + dep(2), "mem_load " + dep(0) + " " + dep(1) + " " + std::to_string(n.op.parameter), dep(0));
+    }
+    case Operation::MemToBus:
+      e.text = "(mem_to_bus (LMem.read " + dep(0) + ") " + std::to_string(n.op.parameter) + " " + std::to_string(w) + ")";
       break;
-    case Operation::MemToBus: e.text = "(mem_to_bus " + dep(0) + " " + std::to_string(n.op.parameter) + " " + std::to_string(w) + ")"; break;
   }
   return e;
 }
@@ -257,6 +271,7 @@ std::string legacy_source_leaf(const CertificateIR& c, const LegacyNames& n, con
     }
     case SourceKind::MemImage: return "s." + n.memories.at(c.memories.at(s.ordinal).origin);
     case SourceKind::RomConst: {
+      // a ROM is a constant memory: the function of its table, as an `LMem` (read through it)
       std::string values = "#[";
       for (size_t i = 0; i < s.rom_contents.size(); ++i) {
         if (i) {
@@ -264,7 +279,8 @@ std::string legacy_source_leaf(const CertificateIR& c, const LegacyNames& n, con
         }
         values += lean_integer(s.rom_contents[i]);
       }
-      return "fun a : BitVec " + std::to_string(s.addr_w) + " => BitVec.ofInt " + std::to_string(s.width) + " ((" + values + "] : Array Int)[a.toNat]?.getD 0)";
+      return "LMem.ofFn (fun a : BitVec " + std::to_string(s.addr_w) + " => BitVec.ofInt " + std::to_string(s.width) + " ((" + values
+             + "] : Array Int)[a.toNat]?.getD 0))";
     }
   }
   throw std::invalid_argument("unknown certificate source");
@@ -275,7 +291,7 @@ std::string legacy_value_wrap(const LegacyNames& n, std::string value, bool memo
 std::string legacy_source_value(const CertificateIR& c, const LegacyNames& n, const Source& s) {
   const bool memory = s.kind == SourceKind::MemImage || s.kind == SourceKind::RomConst;
   const auto leaf = legacy_source_leaf(c, n, s);
-  const auto inner = memory                        ? "memenc (" + leaf + ")"
+  const auto inner = memory                        ? "memenc (LMem.read (" + leaf + "))"
                      : s.kind == SourceKind::Const ? "mk_bv " + std::to_string(s.width) + " (" + lean_integer(s.const_int) + ")"
                                                    : "mk_bv " + std::to_string(s.width) + " (Int.ofNat (BitVec.toNat (" + leaf + ")))";
   return legacy_value_wrap(n, inner, memory);
@@ -478,7 +494,7 @@ void emit_legacy_fast_model(const DesignScan& d, const CertificateIR& c, const L
   for (const auto& m : c.memories) {
     const auto field = n.memories.at(m.origin);
     fields.push_back(field);
-    next << "  let new_" << field << " : (BitVec " << m.addr_w << " -> BitVec " << m.data_w << ") := " << legacy_memory_next(m, n, ref, "s." + field) << '\n';
+    next << "  let new_" << field << " : " << legacy_memory_type(m.addr_w, m.data_w) << " := " << legacy_memory_next(m, n, ref, "s." + field) << '\n';
   }
   // A memory nothing reads has no certificate driver (the scan never reaches
   // its write cone) but still has a state field: it holds, unobservably.

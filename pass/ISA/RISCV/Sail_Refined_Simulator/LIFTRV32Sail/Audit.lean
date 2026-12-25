@@ -5,20 +5,21 @@
 Every theorem of the route gets an `#audit_axioms` line here (only `propext`, `Classical.choice`,
 `Quot.sound`). A root of `.build-proj.sh`; nothing imports it.
 
-It also imports `Arch_Model` (`LIFTRV32Sail/Arch_Model/*.lean`), the simulator `Fast_Engine` (`LIFTRV32Sail/Fast_Engine/*.lean`)
-and the proof that `Fast_Engine` refines `Arch_Model` (`LIFTRV32Sail/Fast_Arch_Proof/*.lean`), so `.build-proj.sh` builds
-them, and gates their entry points: `Arch_Model`'s step, its driver step with the clock, its decoder and
+It also imports `RV32_Arch_Model` (`LIFTRV32Sail/RV32_Arch_Model/*.lean`), the simulator `Fast_Engine` (`LIFTRV32Sail/Fast_Engine/*.lean`)
+and the proof that `Fast_Engine` refines `RV32_Arch_Model` (`LIFTRV32Sail/Fast_Arch_Proof/*.lean`), so `.build-proj.sh` builds
+them, and gates their entry points: `RV32_Arch_Model`'s step, its driver step with the clock, its decoder and
 its reset state, and `Fast_Engine`'s step, run loop and start state rest on no axiom outside the three (no
 `sorry`, no native evaluation).
 -/
 import LIFTRV32Sail.ISA_Profile
-import LIFTRV32Sail.Arch_Model.Step
+import LIFTRV32Sail.RV32_Arch_Model.Step
 import LIFTRV32Sail.Fast_Engine.Step
 import LIFTRV32Sail.Fast_Engine.Lockstep
 import LIFTRV32Sail.Fast_Arch_Proof.ArchFast
 import LIFTRV32Sail.Fast_Arch_Proof.Loader
 import LIFTRV32Sail.Engine
 import LIFTRV32Sail.EngineSound
+import LIFTRV32Sail.Arch_Engine.Fold
 import LIFTRV32Sail.ISemTerms
 import LIFTRV32Sail.ISemTerms_Compressed
 import LIFTRV32Sail.EngineLockstep
@@ -32,17 +33,17 @@ import LIFTRV32Sail.Step_Dispatch.Sound
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRV32Sail.rv32i_eq
-#audit_axioms LIFTRV32Sail.Arch_Model.try_step
-#audit_axioms LIFTRV32Sail.Arch_Model.driverStep
-#audit_axioms LIFTRV32Sail.Arch_Model.tick_clock
-#audit_axioms LIFTRV32Sail.Arch_Model.ext_decode
-#audit_axioms LIFTRV32Sail.Arch_Model.init
+#audit_axioms LIFTRV32Sail.RV32_Arch_Model.try_step
+#audit_axioms LIFTRV32Sail.RV32_Arch_Model.driverStep
+#audit_axioms LIFTRV32Sail.RV32_Arch_Model.tick_clock
+#audit_axioms LIFTRV32Sail.RV32_Arch_Model.ext_decode
+#audit_axioms LIFTRV32Sail.RV32_Arch_Model.init
 #audit_axioms LIFTRV32Sail.Fast_Engine.step
 #audit_axioms LIFTRV32Sail.Fast_Engine.runN
 #audit_axioms LIFTRV32Sail.Fast_Engine.loop
 #audit_axioms LIFTRV32Sail.Fast_Engine.init
 #audit_axioms LIFTRV32Sail.FastLockstep.stepK_map
--- `Fast_Engine` refines `Arch_Model` (milestone M2.3, `Fast_Arch_Proof/ArchFast.lean`)
+-- `Fast_Engine` refines `RV32_Arch_Model` (milestone M2.3, `Fast_Arch_Proof/ArchFast.lean`)
 #audit_axioms LIFTRV32Sail.Fast_Engine.step_view
 #audit_axioms LIFTRV32Sail.Fast_Engine.runN_view
 #audit_axioms LIFTRV32Sail.Fast_Engine.loop_eq_runN
@@ -75,15 +76,45 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.fastEngine_run_view
 #audit_axioms LIFTRV32Sail.fastEngine_load_inv
 #audit_axioms LIFTRV32Sail.compactX_eq
-#audit_axioms LIFTRV32Sail.archStep_eq
+#audit_axioms LIFTRV32Sail.archView_load
+#audit_axioms LIFTRV32Sail.archStep_view
 #audit_axioms LIFTRV32Sail.archEngine_sound
 #audit_axioms LIFTRV32Sail.archEngine_run_view
 #audit_axioms LIFTRV32Sail.selectEngine_sound
 #audit_axioms LIFTRV32Sail.selectEngine_run
 #audit_axioms LIFTRV32Sail.fastEngine
 #audit_axioms LIFTRV32Sail.archEngine
--- milestone G1, `ISem` (`ISemIface.lean`, `ISemTerms.lean`): `Arch_Model`'s helpers as `ISem` operators; each
--- instruction kind's term equals `Arch_Model.execute` (by definition since G5a, `isem_row_eqs`); the dispatch `semOf`
+#audit_axioms LIFTRV32Sail.archStep
+-- the engine `arch`'s page table and fold (`Arch_Engine/Pages.lean`, `Arch_Engine/Fold.lean`): the frame of each
+-- instruction table, the table's memory after a write (no invariant), the fold keeps the step's memory
+#audit_axioms LIFTRV32Sail.Arch_Engine.fold
+#audit_axioms LIFTRV32Sail.ISem.semOf_frame
+#audit_axioms LIFTRV32Sail.ISem.semOfC_frame
+#audit_axioms LIFTRV32Sail.Arch_Engine.pageByte_eq_bget
+#audit_axioms LIFTRV32Sail.Arch_Engine.mkPage_size
+#audit_axioms LIFTRV32Sail.Arch_Engine.pageByte_mkPage
+#audit_axioms LIFTRV32Sail.Arch_Engine.pageOf_size
+#audit_axioms LIFTRV32Sail.Arch_Engine.div_mod_page
+#audit_axioms LIFTRV32Sail.Arch_Engine.pageByte_pageOf
+#audit_axioms LIFTRV32Sail.Arch_Engine.pageByte_pageSet
+#audit_axioms LIFTRV32Sail.Arch_Engine.overlay_setByte
+#audit_axioms LIFTRV32Sail.Arch_Engine.overlay_setBytes_map
+#audit_axioms LIFTRV32Sail.Arch_Engine.overlay_empty
+#audit_axioms LIFTRV32Sail.Arch_Engine.fold_mem
+-- the frame of a step's parts (`Fast_Arch_Proof/Frame.lean`, the frame `driverStep_frame` rests on): the handlers,
+-- the clock and the CSR file write no memory; a store writes only its bytes
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.trap_handler_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.exception_handler_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.handle_exception_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.handle_interrupt_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.tick_clock_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.write_CSR_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.doCSR_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.checked_mem_write_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.vmem_write_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.try_step_stepped
+-- milestone G1, `ISem` (`ISemIface.lean`, `ISemTerms.lean`): `RV32_Arch_Model`'s helpers as `ISem` operators; each
+-- instruction kind's term equals `RV32_Arch_Model.execute` (by definition since G5a, `isem_row_eqs`); the dispatch `semOf`
 #audit_axioms LIFTRV32Sail.ISem.translateAddr_eq
 #audit_axioms LIFTRV32Sail.ISem.access_eq
 #audit_axioms LIFTRV32Sail.ISem.bool_to_bits_eq
@@ -166,8 +197,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.ISem.execute_eq_isem
 #audit_axioms LIFTRV32Sail.ISem.archTable_sound
 -- milestone G5a: the terms are read off Sail's own `execute` (`ISemTerms.lean`, generated by
--- `Generator/gen_isem_terms.py`; checked against the reading in the bridge's build); `Arch_Model.execute` runs them
--- (`Arch_Model/Exec.lean`): each dispatch's rows (`disp`, by `rfl`), the compressed rows' equations, the hand-written
+-- `Generator/gen_isem_terms.py`; checked against the reading in the bridge's build); `RV32_Arch_Model.execute` runs them
+-- (`RV32_Arch_Model/Exec.lean`): each dispatch's rows (`disp`, by `rfl`), the compressed rows' equations, the hand-written
 -- bodies (M2.1, `Exec_Hand.lean`) equal to the terms (the cross-check, G1's proof per row), `execute = execute_hand`
 #audit_axioms LIFTRV32Sail.ISem.sem_LUI.disp
 #audit_axioms LIFTRV32Sail.ISem.sem_AUIPC.disp
@@ -291,8 +322,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.ISem.semOfC.sound
 #audit_axioms LIFTRV32Sail.ISem.execute_hand_eq_isem
 #audit_axioms LIFTRV32Sail.ISem.execute_hand_eq_isemC
-#audit_axioms LIFTRV32Sail.Arch_Model.execute_eq_hand
-#audit_axioms LIFTRV32Sail.Arch_Model.execute_hand_expandC
+#audit_axioms LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand
+#audit_axioms LIFTRV32Sail.RV32_Arch_Model.execute_hand_expandC
 -- with the loader proved: the start of every engine, and the selector with no assumption
 #audit_axioms LIFTRV32Sail.archStart_image
 #audit_axioms LIFTRV32Sail.fastEngine_load_inv_image
@@ -354,7 +385,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.Generated_Engine.gen_REM.eq
 #audit_axioms LIFTRV32Sail.Generated_Engine.gen_REMU.eq
 -- milestone G3: the engine `generated` (`Generated_Engine/Step.lean`, `Generated_Engine/Sound.lean`, `EngineSound.lean`): every arm of its step
--- from the compiler's theorem and `semOf.sound`, its step as `Arch_Model`'s driver step on the view, its loops,
+-- from the compiler's theorem and `semOf.sound`, its step as `RV32_Arch_Model`'s driver step on the view, its loops,
 -- and its contract
 #audit_axioms LIFTRV32Sail.Generated_Engine.genFin_spec
 #audit_axioms LIFTRV32Sail.Generated_Engine.genK_spec
@@ -392,12 +423,12 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.generatedEngine_load_inv
 -- the RTL link for `lift_run`'s engines (`RTL_Link.lean`, milestone M3a)
 #audit_axioms LIFTRV32Sail.lift_rtl_streams
--- milestone M4, C: `Arch_Model` decodes and executes the compressed instructions (`Arch_Model/Decode.lean`,
--- `Arch_Model/Exec.lean`): each compressed instruction executes as its base instruction (`expandC`); every
--- parcel decodes to a compressed instruction, never to `C_UNSUPPORTED`, so `Arch_Model`'s step never stops; the
+-- milestone M4, C: `RV32_Arch_Model` decodes and executes the compressed instructions (`RV32_Arch_Model/Decode.lean`,
+-- `RV32_Arch_Model/Exec.lean`): each compressed instruction executes as its base instruction (`expandC`); every
+-- parcel decodes to a compressed instruction, never to `C_UNSUPPORTED`, so `RV32_Arch_Model`'s step never stops; the
 -- frame of a step with a compressed store (`Fast_Arch_Proof/Frame.lean`)
-#audit_axioms LIFTRV32Sail.Arch_Model.ext_decode_compressed
-#audit_axioms LIFTRV32Sail.Arch_Model.execute_expandC
+#audit_axioms LIFTRV32Sail.RV32_Arch_Model.ext_decode_compressed
+#audit_axioms LIFTRV32Sail.RV32_Arch_Model.execute_expandC
 #audit_axioms LIFTRV32Sail.Fast_Arch_Proof.isC_expandC
 #audit_axioms LIFTRV32Sail.Fast_Arch_Proof.execute_mem_base
 #audit_axioms LIFTRV32Sail.Fast_Arch_Proof.execute_mem
@@ -449,7 +480,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.blockEngine_ne_unsupported
 -- milestone G4, the instruction codes (`Instruction_Code/*.lean`): the contract every dispatch needs (the code's
 -- arms in continuation style are their direct form's `elim`; `miss` only at the unknown instruction; a store
--- writes its own word; the code's step is `Arch_Model`'s driver step on the view), met by the hand-written arms
+-- writes its own word; the code's step is `RV32_Arch_Model`'s driver step on the view), met by the hand-written arms
 -- (their step is `Fast_Engine.stepF`) and by the generated arms (their step is `Generated_Engine.genStepF`)
 #audit_axioms LIFTRV32Sail.Instruction_Code.stepOf
 #audit_axioms LIFTRV32Sail.Instruction_Code.resultOf
@@ -482,7 +513,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.Instruction_Code.generated_store_ok
 #audit_axioms LIFTRV32Sail.Instruction_Code.generatedContract
 -- milestone G4, the step dispatch (`Step_Dispatch/*.lean`), for any code with the contract: a fast step keeps `k`,
--- a step that stops keeps the state, the step is `Arch_Model`'s driver step on the view, the loop is
+-- a step that stops keeps the state, the step is `RV32_Arch_Model`'s driver step on the view, the loop is
 -- `runByStep`; for the hand code the loop is `Fast_Engine.loop`, for the generated code `genLoop`
 #audit_axioms LIFTRV32Sail.Step_Dispatch.loop
 #audit_axioms LIFTRV32Sail.Step_Dispatch.fin_next_k

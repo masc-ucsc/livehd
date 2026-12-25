@@ -62,9 +62,11 @@ memory's synchronous read register, flop `<memory>.rd<port>`, is `st_<memory>_rd
 A name the record lacks, a width that differs, or a state field no certificate flop or memory
 names is refused: the checkpoint would not hold the whole state. A restored memory is a table
 of its words below its depth, built once, and its default past them. A model with one clock
-domain has no quiet cycle: a schedule in which its clock does not fire is refused. Its memories
-are closures, one layer per write, so the driver compacts as cert_trace does. Build it with
-build-opt.sh and EXTRA_MODULES=Translation/LegacyFast (--build ROOT does that).
+domain has no quiet cycle: a schedule in which its clock does not fire is refused. The model keeps
+each memory as data (`LMem`, Translation/LegacyMem.lean: a word table over a base function), so a
+read costs the same at every cycle and the driver compacts only when asked (compact:<K>: the state
+becomes its restored checkpoint every K cycles). Build it with build-opt.sh and
+EXTRA_MODULES=Translation/LegacyFast (--build ROOT does that).
 
 With --module-prefix P, the --trace file holds the driver only and imports P.<Top>_Lgraph, the
 model compiled on its own (a lake library, or a `lean -R` root on LEAN_PATH). That runs a model
@@ -270,7 +272,7 @@ def sanitize_lean(name: str) -> str:
 
 
 def mem_fields(text: str, struct: str) -> dict:
-    """{field: (aw, dw)} for the memory fields `(BitVec aw -> BitVec dw)` of `<struct>`."""
+    """{field: (aw, dw)} for the memory fields `(LMem aw dw)` of `<struct>`."""
     m = re.search(r"^structure %s where$" % re.escape(struct), text, re.M)
     out = {}
     if not m:
@@ -278,7 +280,7 @@ def mem_fields(text: str, struct: str) -> dict:
     for line in text[m.end():].split("\n")[1:]:
         if line.startswith("deriving") or (line and not line.startswith("  ")):
             break
-        f = re.match(r"\s+(\w+)\s*:\s*\(BitVec\s+(\d+)\s*->\s*BitVec\s+(\d+)\)\s*$", line)
+        f = re.match(r"\s+(\w+)\s*:\s*\(LMem\s+(\d+)\s+(\d+)\)\s*$", line)
         if f:
             out[f.group(1)] = (int(f.group(2)), int(f.group(3)))
     return out
@@ -358,8 +360,10 @@ def trace_driver(a, src, text, top, ins, outs, stateful) -> int:
             print(f"{src}: --trace refused: the model uses OpBridge (Mathlib), which build-opt.sh does not build",
                   file=sys.stderr)
             return 2
+    # LegacyMem: the driver's memImage names LMem, whether or not the model has a memory
     imports = list(dict.fromkeys(model_imports + ["import HDLProof.Run.Trace",
-                                                  "import LeanSemanticPrimitives.Compiler.CertIOCodec"]))
+                                                  "import LeanSemanticPrimitives.Compiler.CertIOCodec",
+                                                  "import LeanSemanticPrimitives.Translation.LegacyMem"]))
     state_ty = f"{top}_state" if stateful else "Unit"
     init_reset = f"{top}_initState" if stateful else "()"
     init_zero = f"(default : {top}_state)" if stateful else "()"
@@ -367,7 +371,8 @@ def trace_driver(a, src, text, top, ins, outs, stateful) -> int:
     mems_v = ", ".join(f"memImage (D.memories[{k}]!) s.{fld}" for k, fld, _, _ in mem_map)
     restore_fields = ",\n    ".join(
         [f"{fld} := BitVec.ofNat {w} (c.flops[{k}]!).2" for k, fld, w in flop_map] +
-        [f"{fld} := tabRead (memTab {dw} c.mems[{k}]!) (BitVec.ofNat {dw} c.mems[{k}]!.dflt)" for k, fld, _, dw in mem_map])
+        [f"{fld} := LMem.ofFn (tabRead (memTab {dw} c.mems[{k}]!) (BitVec.ofNat {dw} c.mems[{k}]!.dflt))"
+         for k, fld, _, dw in mem_map])
     restore_body = (f"{{ ({top}_initState) with\n    {restore_fields} }}" if stateful and restore_fields
                     else init_reset)
     in_v = ",\n    ".join(f"{n} := BitVec.ofNat {w} (bv_uint (i.getD {k} (mk_bv 0 0))).toNat" for k, (n, w) in enumerate(ins))
@@ -392,8 +397,8 @@ set_option linter.unusedVariables false
 namespace {top}_LegacyTrace
 open {top}_Lgraph Compiler
 
-/-- A memory restored from a checkpoint: its words below its depth, a table built once, and the
-default past them. -/
+/-- A memory restored from a checkpoint reads this: its words below its depth, a table built once,
+and the default past them. -/
 @[noinline] def tabRead {{aw dw : Nat}} (t : Array (BitVec dw)) (dflt : BitVec dw) (a : BitVec aw) :
     BitVec dw :=
   if h : a.toNat < t.size then t[a.toNat] else dflt
@@ -402,8 +407,8 @@ def memTab (dw : Nat) (m : Ckpt.MemCk) : Array (BitVec dw) := (Ckpt.memTable m).
 
 /-- A model memory as a reference image: its word at every address the model has, the
 certificate's power-on image at any other (where every route keeps it). -/
-def memImage {{aw dw : Nat}} (md : MemoryDesc) (f : BitVec aw → BitVec dw) : Int → BV :=
-  fun a => if 0 ≤ a ∧ a < 2 ^ aw then mk_bv dw ((f (BitVec.ofNat aw a.toNat)).toNat : Int) else md.powerOnImg a
+def memImage {{aw dw : Nat}} (md : MemoryDesc) (m : LMem aw dw) : Int → BV :=
+  fun a => if 0 ≤ a ∧ a < 2 ^ aw then mk_bv dw ((m.read (BitVec.ofNat aw a.toNat)).toNat : Int) else md.powerOnImg a
 
 /-- The state a checkpoint is taken of, by certificate ordinal. -/
 def view (D : DesignCert) (s : {state_ty}) : RuntimeState :=
@@ -421,6 +426,17 @@ def outs (o : {top}_out) : Array BV := #[{out_v}]
 def step (e : ClockEdges) (i : RuntimeInput) (s : {state_ty}) : Except String (Array BV × {state_ty}) :=
 {step_body}
 
+/-- The model as `traceRun` drives it. Its memories are data (`LMem`), so a read costs the same
+at every cycle: compaction (the state replaced by its restored checkpoint, a table per memory)
+runs only when asked (`compact:<K>`), as for vc's tables. -/
+def sim (D : DesignCert) : HDLProof.Run.TraceSim {state_ty} where
+  init z := if z then {init_zero} else {init_reset}
+  step := step
+  view := view D
+  restore := restore
+  compact := some fun hash k s => restore (Ckpt.save D hash k #[] (view D s))
+  autoCompact := false
+
 end {top}_LegacyTrace
 
 open {top}_Lgraph in
@@ -435,15 +451,7 @@ def main (args : List String) : IO UInt32 := do
       IO.eprintln s!"{{cert}}: not the certificate this model was emitted with: {{D.flops.size}} flops, \
 {{D.memories.size}} memories, {{D.outputs.size}} outputs (the model: {len(flop_map)}, {len(mem_map)}, {len(outs)})"
       return 2
-    HDLProof.Run.traceRun "legacy" D
-      {{ init := fun z => if z then {init_zero} else {init_reset}
-        step := {top}_LegacyTrace.step
-        view := {top}_LegacyTrace.view D
-        restore := {top}_LegacyTrace.restore
-        -- the model's memories are closures, one layer per write: compaction replaces the
-        -- state by its restored checkpoint (a table per memory), as cert_trace does
-        compact := some fun hash k s =>
-          {top}_LegacyTrace.restore (Compiler.Ckpt.save D hash k #[] ({top}_LegacyTrace.view D s)) }} rest
+    HDLProof.Run.traceRun "legacy" D ({top}_LegacyTrace.sim D) rest
   | [] =>
     IO.eprintln "usage: <legacy trace> <cert.dcert> <cycles> <stim> [edges:all|edges:third|edges:file:<path>] \
 [init:reset|init:zero] [ckpt-in:<file>] [ckpt-at:<cycle>:<file>] [ckpt-out:<file>]"

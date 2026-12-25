@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bridge_test.sh OUT_DIR [--text-only]: the bridge, `Arch_Model` equal to Sail's model on ClassI
+# bridge_test.sh OUT_DIR [--text-only]: the bridge, `RV32_Arch_Model` equal to Sail's model on ClassI
 # (milestone M2.4, LIFTRV32Sail/Sail_Bridge).
 #   1. LIFTRV32Sail/Sail_Bridge/Gen/*.lean is what Sail_Bridge/gen_bridge.py makes (the 32-way register
 #      lemmas come from one template);

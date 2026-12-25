@@ -2,12 +2,12 @@
 /-
 # LIFT route 1 on RV64 (G5c): the start, the run loop and the commit log
 
-What `lift_run64` (`sim/lift_run64.lean`) runs: the RV64 `Arch_Model` itself, step by step (Sail's `try_step` and
-the clock, `Arch_Model.driverStep`). A fast engine for RV64 is not in stage 1: correctness first.
+What `lift_run64` (`sim/lift_run64.lean`) runs: the RV64 `RV64_Arch_Model` itself, step by step (Sail's `try_step` and
+the clock, `RV64_Arch_Model.driverStep`). A fast engine for RV64 is not in stage 1: correctness first.
 - **The start** is `lift_oracle64`'s (`Sail_Oracle/Start.lean`): the ELF's segments in memory (every other byte
   reads 0), the pc at its entry, HTIF at its `tohost` symbol when it has one, Sail's reset and
-  `init_boot_requirements` (`Arch_Model.init`).
-- **Memory** starts as the image's pages (4 KiB, in a hash map). `Arch_Model`'s memory is a function, so each
+  `init_boot_requirements` (`RV64_Arch_Model.init`).
+- **Memory** starts as the image's pages (4 KiB, in a hash map). `RV64_Arch_Model`'s memory is a function, so each
   store adds a layer (`LIFT.Mem.write`) that every later read, page-walk reads among them, goes through. The run
   loop folds each retired store's bytes back into the page table and gives the machine the table's function again
   (`fold`): the same function (only store instructions write RAM: no PTE is written, A/D updates are off), with
@@ -19,11 +19,11 @@ the clock, `Arch_Model.driverStep`). A fast engine for RV64 is not in stage 1: c
   which reports traps, can be compared with it.
 -/
 import HDLProof.Run.Image
-import LIFTRV64Sail.Arch_Model.Step
+import LIFTRV64Sail.RV64_Arch_Model.Step
 
 namespace LIFTRV64Sail.Run
 
-open LIFTRV64Sail.Arch_Model LIFTRV
+open LIFTRV64Sail.RV64_Arch_Model LIFTRV
 
 /-! ## The start -/
 
@@ -46,9 +46,9 @@ def memOfPages (pages : Std.HashMap Nat ByteArray) : LIFT.Mem :=
 
 def memOfImage (img : HDLProof.Run.Image) : LIFT.Mem := memOfPages (pagesOfImage img)
 
-/-- The machine at the start: `Arch_Model.init` on the image, with a core profile's settings (Sail's by default). -/
+/-- The machine at the start: `RV64_Arch_Model.init` on the image, with a core profile's settings (Sail's by default). -/
 def start (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Profile64 := {}) : Machine :=
-  Arch_Model.init (BitVec.ofNat 64 img.entry) (tohost.map (BitVec.ofNat 64)) (memOfImage img) prof
+  RV64_Arch_Model.init (BitVec.ofNat 64 img.entry) (tohost.map (BitVec.ofNat 64)) (memOfImage img) prof
 
 /-! ## The commit log -/
 

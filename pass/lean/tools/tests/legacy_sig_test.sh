@@ -21,7 +21,7 @@
 #   VX_core    the complexity check: Vortex's core from the census (1017 flops, 27 memories, one
 #              clock), its legacy model and certificate written by this lhd from the census row's
 #              single_edge LGraph, VX_CYCLES cycles (the row's stimulus, then seeded random inputs
-#              with the reset low; past cycle 256 the driver has compacted its memories once). A
+#              with the reset low; the driver does not compact: the model keeps its memories as data). A
 #              model with one clock domain fires its clock on every cycle. Its build and run times
 #              are printed (`time VX_core ...`).
 # Self-contained: it exports, builds and runs everything it compares. (vref_test.sh PERDESIGN=1
@@ -259,9 +259,10 @@ else
     if exe=$(legacy_build "$d" "$row/s2" $top "$io"); then
       t4=$(now); run "$d/legacy.txt" "$exe" "$cert" "$VX_CYCLES" "$d/stim.txt" edges:all; t5=$(now)
       same $b "legacy = route:ir, every cycle" "$d/legacy.txt" "$d/ir.txt" "$VX_CYCLES" "$io"
-      # past cycle 256 the driver replaces its memories (closures) by tables: that ran too
-      if [[ $VX_CYCLES -gt 256 ]] && ! grep -q '^compactions [1-9]' "$d/legacy.txt.err"; then
-        fail "$b: $VX_CYCLES cycles and the legacy driver did not compact ($(head -c 200 "$d/legacy.txt.err"))"
+      # the model keeps its memories as data (LMem): the driver compacts only when asked, and a run
+      # of any length needs no compaction
+      if grep -q '^compactions' "$d/legacy.txt.err"; then
+        fail "$b: the legacy driver compacted without being asked ($(head -c 200 "$d/legacy.txt.err"))"
       fi
       echo "time $b certificate $(secs "$t0" "$t1") $(cat "$d/legacy.time") run $(secs "$t4" "$t5")" \
            "(route:ir run $(secs "$t2" "$t3")) ($VX_CYCLES cycles)"

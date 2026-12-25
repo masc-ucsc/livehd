@@ -5,7 +5,9 @@ set -euo pipefail
 #
 # The design (a register, a memory, a sub-instance with its own register, an output that reads an
 # input in the same cycle) runs 12 cycles of changing inputs under `lhd sim`, which writes its VCD
-# and prints a TRACE line per cycle. It is exported (flattened, verified_compiler); the native
+# and prints a TRACE line per cycle. Each register is read before the cycle's write to it: in
+# Pyrope's program order a read after the write sees the written value, which reads en and din in
+# the same cycle. It is exported (flattened, verified_compiler); the native
 # VCD's inputs become `stim v1` (`sim_compare.py stim`) and `cert_run` runs them on ir and vc with
 # `trace:` and `vcd:`. Checks:
 #   vcd      the native VCD and each Lean VCD agree on every variable of both, every cycle, after
@@ -13,8 +15,9 @@ set -euo pipefail
 #            names (the memory through o_mem), with no variable on one side only
 #   trace    lhd sim's TRACE lines (after the edge) against the Lean VCD: the same 12 cycles
 #   step     the native VCD against steps.trace (before the edge), STEP k+1 against native k, on the
-#            outputs that read no input in the same cycle: o_reg and o_sub (o_mem reads arr[3] in the
-#            cycle that writes it, so it reads wa, wd and we too)
+#            outputs that read no input in the same cycle: o_reg and o_sub, each its register read
+#            before the write (o_mem reads arr[3] in the cycle that writes it, so it reads wa, wd and
+#            we too)
 # Controls (each must fail):
 #   input    one changed `at` line of the stimulus: the first difference is at that cycle
 #   mealy    o_mix (acc ^ din) against steps.trace: the shift does not hold, and the note names the
@@ -61,19 +64,19 @@ cat > x.prp <<'EOF'
 */
 mod leaf(en:Bool, d:U8) -> (q:U8@[0]) {
   reg r:U8 = 1
-  if en { wrap r += d }
   q = r
+  if en { wrap r += d }
 }
 mod top(en:Bool, din:U8, wa:U4, wd:U8, we:Bool) -> (o_reg:U8@[0], o_mem:U8@[0], o_sub:U8@[0], o_mix:U8@[0]) {
   reg acc:U8 = 5
+  o_reg = acc
+  o_mix = acc ^ din
   if en { wrap acc += din }
   reg arr:[12]U8 = nil
   if we { arr[wa] = wd }
   const s = leaf(en=en, d=din)
-  o_reg = acc
   o_mem = arr[3]
   o_sub = s.q
-  o_mix = acc ^ din
 }
 test top.run {
   mut t = top

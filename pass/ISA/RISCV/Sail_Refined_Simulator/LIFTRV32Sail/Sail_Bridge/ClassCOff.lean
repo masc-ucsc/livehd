@@ -4,14 +4,14 @@
 
 With C off (`misa.C` = 0, so Zca is off), a fetched word whose low two bits are not 0b11 is a
 compressed parcel all the same: the fetch reads one 16-bit parcel (`fetchHalf`). Neither model executes
-it. `Arch_Model.run_hart_active` returns `Illegal_Instruction` with the parcel zero-extended as the
+it. `RV32_Arch_Model.run_hart_active` returns `Illegal_Instruction` with the parcel zero-extended as the
 instruction's bits; so does Sail's (its decoder gives `C_ILLEGAL`, `DecodeCmp.lean`, and it does not run
 it). Both then enter the trap with the parcel in `mtval` (`handle_exception`), and `tick_pc` moves the
 pc to the trap vector. `minstret` is not counted.
 
 This module proves that both models take that step alike:
 - `arch_fetchCOff`, `Rel.fetchCOff`: the fetch of the parcel, with C off and the pc a multiple of 4;
-- `arch_try_step_cOff`, `try_step_cOff`: `Arch_Model.try_step` and Sail's `try_step` on it, ending in
+- `arch_try_step_cOff`, `try_step_cOff`: `RV32_Arch_Model.try_step` and Sail's `try_step` on it, ending in
   `cOffResult a`;
 - **`StepCOff a`**, the step class (no pending interrupt, a compressed parcel fetched from RAM, C off,
   pc bit 1 clear), and `StepCOff.agree : StepAgree a`.
@@ -30,31 +30,31 @@ namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 set_option maxHeartbeats 4000000
 
 /-! ## The fetch of a compressed parcel with C off -/
 
-/-- `Arch_Model.fetch` on a compressed parcel from RAM, with C off and the pc a multiple of 4: the
+/-- `RV32_Arch_Model.fetch` on a compressed parcel from RAM, with C off and the pc a multiple of 4: the
 parcel. -/
 theorem arch_fetchCOff (hf : FetchOKC a) (h0 : a.pc[0] = false) (h1 : a.pc[1] = false) :
-    Arch_Model.fetch a = .F_RVC (fetchHalf a) := by
+    RV32_Arch_Model.fetch a = .F_RVC (fetchHalf a) := by
   have hz0 : (a.pc.zeroExtend 34).toNat = a.pc.toNat := by simp; omega
   have hp0 := phys_of_ram (a.pc.zeroExtend 34) 2 (by omega) (fun k hk => by rw [hz0]; exact hf.ram k (by omega))
-  have hc : (Arch_Model.access a.pc 0 != 0#1 || (Arch_Model.access a.pc 1 != 0#1 && !Arch_Model.currentlyEnabled a .Ext_Zca)) = false := by
-    simp [Arch_Model.access, h0, h1]
-  unfold Arch_Model.fetch
+  have hc : (RV32_Arch_Model.access a.pc 0 != 0#1 || (RV32_Arch_Model.access a.pc 1 != 0#1 && !RV32_Arch_Model.currentlyEnabled a .Ext_Zca)) = false := by
+    simp [RV32_Arch_Model.access, h0, h1]
+  unfold RV32_Arch_Model.fetch
   rw [hc]
-  simp only [arch_translateAddr, Arch_Model.mem_read, Arch_Model.checked_mem_read, hf.mmio_lo, hp0,
-    Arch_Model.phys_mem_read, Arch_Model.read_ram, hz0, Bool.false_eq_true, ite_false, ite_true]
+  simp only [arch_translateAddr, RV32_Arch_Model.mem_read, RV32_Arch_Model.checked_mem_read, hf.mmio_lo, hp0,
+    RV32_Arch_Model.phys_mem_read, RV32_Arch_Model.read_ram, hz0, Bool.false_eq_true, ite_false, ite_true]
   have hw := hf.word
   unfold fetchHalf at hw
   rw [hw]; rfl
 
 /-- **Sail's `fetch` on a compressed parcel from RAM**, with C off and the pc a multiple of 4: the
 parcel, state kept. -/
-theorem Rel.fetchCOff (h : Rel a s) (hf : FetchOKC a) (hz : Arch_Model.currentlyEnabled a .Ext_Zca = false)
+theorem Rel.fetchCOff (h : Rel a s) (hf : FetchOKC a) (hz : RV32_Arch_Model.currentlyEnabled a .Ext_Zca = false)
     (h1 : a.pc[1] = false) :
     LeanRV32IMC.Functions.fetch () s = EStateM.Result.ok (FetchResult.F_RVC (fetchHalf a)) s := by
   have h0 := h.inv.pc0
@@ -68,7 +68,7 @@ theorem Rel.fetchCOff (h : Rel a s) (hf : FetchOKC a) (hz : Arch_Model.currently
   have h0' : a.pc[0] = false := by simpa using h0
   have hw := hf.word
   unfold fetchHalf at hw
-  have hw' : isRVC (Arch_Model.readBytes a.mem 2 a.pc.toNat) = true := hw
+  have hw' : isRVC (RV32_Arch_Model.readBytes a.mem 2 a.pc.toNat) = true := hw
   sail_simp [LeanRV32IMC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hcz,
     h.translateAddr, hr0, hw', fetchHalf, h0', h1]
 
@@ -77,38 +77,38 @@ theorem Rel.fetchCOff (h : Rel a s) (hf : FetchOKC a) (hz : Arch_Model.currently
 /-- **A compressed parcel run with C off**: no pending interrupt, a compressed parcel fetched from RAM
 (`FetchOKC`: the two bytes at the pc in RAM and not a device's, the parcel's low two bits not 0b11), C
 off (Zca), and bit 1 of the pc clear (with C off, a pc with bit 1 set fails to fetch instead). -/
-structure StepCOff (a : Arch_Model.Machine) : Prop where
-  intr : Arch_Model.dispatchInterrupt a a.priv = none
+structure StepCOff (a : RV32_Arch_Model.Machine) : Prop where
+  intr : RV32_Arch_Model.dispatchInterrupt a a.priv = none
   fetch : FetchOKC a
-  zca : Arch_Model.currentlyEnabled a .Ext_Zca = false
+  zca : RV32_Arch_Model.currentlyEnabled a .Ext_Zca = false
   pc1 : a.pc[1] = false
 
 /-- The machine after a compressed parcel with C off: the trap entered from the machine after
 `minstret_increment` is set, with the parcel zero-extended as `mtval`, then `tick_pc`; `minstret` is not
 counted. -/
-def cOffResult (a : Arch_Model.Machine) : Arch_Model.Machine :=
-  Arch_Model.tick_pc (Arch_Model.handle_exception (withInc a) ((fetchHalf a).zeroExtend 32) .E_Illegal_Instr)
+def cOffResult (a : RV32_Arch_Model.Machine) : RV32_Arch_Model.Machine :=
+  RV32_Arch_Model.tick_pc (RV32_Arch_Model.handle_exception (withInc a) ((fetchHalf a).zeroExtend 32) .E_Illegal_Instr)
 
-/-- `Arch_Model`'s step on a compressed parcel with C off. -/
-theorem arch_try_step_cOff (hs : StepCOff a) (hinv : Inv a) : Arch_Model.try_step a = .stepped false (cOffResult a) := by
-  have hint : Arch_Model.dispatchInterrupt (withInc a) (withInc a).priv = none := hs.intr
-  have hf : Arch_Model.fetch (withInc a) = .F_RVC (fetchHalf a) :=
+/-- `RV32_Arch_Model`'s step on a compressed parcel with C off. -/
+theorem arch_try_step_cOff (hs : StepCOff a) (hinv : Inv a) : RV32_Arch_Model.try_step a = .stepped false (cOffResult a) := by
+  have hint : RV32_Arch_Model.dispatchInterrupt (withInc a) (withInc a).priv = none := hs.intr
+  have hf : RV32_Arch_Model.fetch (withInc a) = .F_RVC (fetchHalf a) :=
     arch_fetchCOff (hs.fetch.congr rfl rfl rfl) (by show a.pc[0] = false; simpa using hinv.pc0) hs.pc1
-  have hz : Arch_Model.currentlyEnabled (withInc a) .Ext_Zca = false := hs.zca
-  unfold cOffResult Arch_Model.try_step Arch_Model.run_hart_active
+  have hz : RV32_Arch_Model.currentlyEnabled (withInc a) .Ext_Zca = false := hs.zca
+  unfold cOffResult RV32_Arch_Model.try_step RV32_Arch_Model.run_hart_active
   simp only [withInc] at hint hf hz
   simp only [hint, hf, hz, Bool.false_eq_true, ite_false]
   rfl
 
 /-- Sail's `run_hart_active` on a compressed parcel with C off, after `minstret_increment` is set:
 `Illegal_Instruction` with the parcel zero-extended, state kept. -/
-theorem run_hart_active_cOff (h : Rel (withInc a) s) (hint : Arch_Model.dispatchInterrupt a a.priv = none)
-    (hf : FetchOKC a) (hz : Arch_Model.currentlyEnabled a .Ext_Zca = false) (h1 : a.pc[1] = false) (n : Nat) :
+theorem run_hart_active_cOff (h : Rel (withInc a) s) (hint : RV32_Arch_Model.dispatchInterrupt a a.priv = none)
+    (hf : FetchOKC a) (hz : RV32_Arch_Model.currentlyEnabled a .Ext_Zca = false) (h1 : a.pc[1] = false) (n : Nat) :
     run_hart_active n s =
       EStateM.Result.ok (Step.Step_Execute (ExecutionResult.Illegal_Instruction (), zero_extend (fetchHalf a))) s := by
   have hf' : FetchOKC (withInc a) := hf.congr rfl rfl rfl
-  have hz' : Arch_Model.currentlyEnabled (withInc a) .Ext_Zca = false := hz
-  have hint' : Arch_Model.dispatchInterrupt (withInc a) (withInc a).priv = none := hint
+  have hz' : RV32_Arch_Model.currentlyEnabled (withInc a) .Ext_Zca = false := hz
+  have hint' : RV32_Arch_Model.dispatchInterrupt (withInc a) (withInc a).priv = none := hint
   have hdec := ext_decode_compressed_eq h (fetchHalf a)
   rw [hz'] at hdec
   simp only [Bool.false_eq_true, ite_false] at hdec
@@ -124,15 +124,15 @@ theorem run_hart_active_cOff (h : Rel (withInc a) s) (hint : Arch_Model.dispatch
 
 /-- **The step lemma for a compressed parcel with C off.** Under `Rel`, Sail's `try_step` succeeds (not
 waiting): its `run_hart_active` returns `Illegal_Instruction`, its trap entry has the parcel zero-extended
-as `mtval`, as `Arch_Model`'s, and its state holds `cOffResult a`; the frame is kept. -/
+as `mtval`, as `RV32_Arch_Model`'s, and its state holds `cOffResult a`; the frame is kept. -/
 theorem try_step_cOff (h : Rel a s) (hs : StepCOff a) (n : Nat) :
     ∃ s', try_step n true s = EStateM.Result.ok false s' ∧ Rel (cOffResult a) s' ∧ Frame s s' := by
-  have h1 : Rel (withInc a) (s.setReg .minstret_increment (Arch_Model.should_inc_minstret a a.priv)) :=
+  have h1 : Rel (withInc a) (s.setReg .minstret_increment (RV32_Arch_Model.should_inc_minstret a a.priv)) :=
     h.setMinstretIncrement _
   have hrun := run_hart_active_cOff h1 hs.intr hs.fetch hs.zca hs.pc1 n
   obtain ⟨s3, hexc, h3, hf3⟩ := h1.handle_exception ((fetchHalf a).zeroExtend 32) .E_Illegal_Instr
   have hexc' : LeanRV32IMC.Functions.handle_exception ((fetchHalf a).zeroExtend 32)
-      (ExceptionType.E_Illegal_Instr ()) (s.setReg .minstret_increment (Arch_Model.should_inc_minstret a a.priv)) =
+      (ExceptionType.E_Illegal_Instr ()) (s.setReg .minstret_increment (RV32_Arch_Model.should_inc_minstret a a.priv)) =
       .ok () s3 := hexc
   have h4 := h3.tickPC (handle_exception_nextPC_even _ ((fetchHalf a).zeroExtend 32) .E_Illegal_Instr)
   unfold cOffResult
@@ -148,54 +148,54 @@ theorem try_step_cOff (h : Rel a s) (hs : StepCOff a) (n : Nat) :
 theorem stepNext_cOff (hs : StepCOff a) (hinv : Inv a) : stepNext a = cOffResult a := by
   simp only [stepNext, arch_try_step_cOff hs hinv]
 
-/-- **`Arch_Model` and Sail agree on a compressed parcel with C off** (`StepAgree`). -/
+/-- **`RV32_Arch_Model` and Sail agree on a compressed parcel with C off** (`StepAgree`). -/
 theorem StepCOff.agree (hs : StepCOff a) (hinv : Inv a) : StepAgree a where
   arch := by rw [stepNext_cOff hs hinv]; exact arch_try_step_cOff hs hinv
   sail := fun _ h n => by rw [stepNext_cOff hs hinv]; exact try_step_cOff h hs n
 
 /-- A compressed parcel with C off leaves HTIF alone: the trap entry and `tick_pc` do not write it. -/
 theorem cOffResult_htif : (cOffResult a).htif = a.htif := by
-  simp only [cOffResult, Arch_Model.tick_pc, Arch_Model.handle_exception, Arch_Model.exception_handler,
-    Arch_Model.trap_handler, Arch_Model.set_next_pc]
+  simp only [cOffResult, RV32_Arch_Model.tick_pc, RV32_Arch_Model.handle_exception, RV32_Arch_Model.exception_handler,
+    RV32_Arch_Model.trap_handler, RV32_Arch_Model.set_next_pc]
   split <;> rfl
 
 /-! ## The union with ClassSIC, and the run -/
 
 /-- **A ClassSIC step or a compressed parcel with C off.** -/
-def StepSICCOff (a : Arch_Model.Machine) : Prop := StepSIC a ∨ StepCOff a
+def StepSICCOff (a : RV32_Arch_Model.Machine) : Prop := StepSIC a ∨ StepCOff a
 
-/-- **`Arch_Model` and Sail agree on a `StepSICCOff` step.** -/
+/-- **`RV32_Arch_Model` and Sail agree on a `StepSICCOff` step.** -/
 theorem StepSICCOff.agree (hs : StepSICCOff a) (hinv : Inv a) : StepAgree a := by
   rcases hs with hs | hs
   · exact hs.agree hinv
   · exact hs.agree hinv
 
 /-- A `StepSICCOff` step after which HTIF still runs. -/
-def StepSICCOffR (a : Arch_Model.Machine) : Prop := StepSICCOff a ∧ (stepNext a).htif.done = false
+def StepSICCOffR (a : RV32_Arch_Model.Machine) : Prop := StepSICCOff a ∧ (stepNext a).htif.done = false
 
 /-- `StepSICCOff` steps that keep HTIF running have what the run theorems use (`StepRunAny`). -/
 theorem stepSICCOffR_run : StepRunAny StepSICCOffR where
   ok := fun hs hinv => hs.1.agree hinv
   done := fun hs _ _ => hs.2
 
-/-- `StepSICCOff` steps on `Arch_Model`'s run, HTIF running throughout. -/
-abbrev ClassSICCOffRun : Nat → Arch_Model.Machine × Nat → Prop := RunOf StepSICCOffR
+/-- `StepSICCOff` steps on `RV32_Arch_Model`'s run, HTIF running throughout. -/
+abbrev ClassSICCOffRun : Nat → RV32_Arch_Model.Machine × Nat → Prop := RunOf StepSICCOffR
 
 /-- A ClassSIC run is a `ClassSICCOffRun`. -/
-theorem ClassSICRun.toClassSICCOffRun {n : Nat} {p : Arch_Model.Machine × Nat} (hc : ClassSICRun n p) :
+theorem ClassSICRun.toClassSICCOffRun {n : Nat} {p : RV32_Arch_Model.Machine × Nat} (hc : ClassSICRun n p) :
     ClassSICCOffRun n p :=
   RunOf.mono (fun hs => ⟨Or.inl hs.1, hs.2⟩) hc
 
 /-- **`arch_eq_sail_on` for ClassSIC steps and compressed parcels with C off** (HTIF running): `n`
-iterations of Sail's loop and `n` driver steps of `Arch_Model` end in related states. -/
-theorem arch_eq_sail_on_classSICCOff : ∀ (n : Nat) (a : Arch_Model.Machine) (i k : Nat) (s : St),
+iterations of Sail's loop and `n` driver steps of `RV32_Arch_Model` end in related states. -/
+theorem arch_eq_sail_on_classSICCOff : ∀ (n : Nat) (a : RV32_Arch_Model.Machine) (i k : Nat) (s : St),
     Rel a s → a.htif.done = false → ClassSICCOffRun n (a, i) →
     ∃ a' i' s', archRunN n (a, i) = some (a', i') ∧
       loop.while_0 n (i, k) s = EStateM.Result.ok (i', k) s' ∧ Rel a' s' ∧ Frame s s' ∧ a'.htif.done = false :=
   arch_eq_sail_on_any stepSICCOffR_run
 
 /-- **Sail's `loop` on ClassSIC steps and compressed parcels with C off.** -/
-theorem sail_loop_on_classSICCOff (n : Nat) (hn : n ≤ 2 ^ 62) (a : Arch_Model.Machine) (s : St)
+theorem sail_loop_on_classSICCOff (n : Nat) (hn : n ≤ 2 ^ 62) (a : RV32_Arch_Model.Machine) (s : St)
     (h : Rel a s) (hd : a.htif.done = false) (hc : ClassSICCOffRun n (a, 0)) :
     ∃ a' i' s', archRunN n (a, 0) = some (a', i') ∧ Rel a' s' ∧ Frame s s' ∧
       loop () s = (loop.while_0 (2 ^ 62 - n) (i', 0) >>= fun _ => pure ()) s' :=

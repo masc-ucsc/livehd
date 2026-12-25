@@ -4,7 +4,7 @@
 
 The end-to-end theorem. It joins three results:
 - the loader (`Fast_Arch_Proof/Loader.lean`, `selectEngine_loaded`): every engine `lift_run` can select loads
-  the image into a state with its invariant, whose view is `archStart img tohost` (`Arch_Model.init` on
+  the image into a state with its invariant, whose view is `archStart img tohost` (`RV32_Arch_Model.init` on
   the image's memory);
 - the start (`OracleStart.lean`, `oracle_start_rel`): Sail's start sequence, run on the oracle's start
   state with the whole RAM filled, ends in a state related to `archStart img tohost` by `Rel`;
@@ -14,8 +14,8 @@ The end-to-end theorem. It joins three results:
 `engine_eq_sail_from_image` states it for any engine with the contract; `lift_eq_sail_from_image`
 for the engine `lift_run engine:<name>` selects. The assumptions left:
 - the image's entry is even (a fact about the image; every riscv-test's is);
-- each of `Arch_Model`'s first `n` driver steps from the start is a ClassI step (`ClassIRun`, a predicate
-  on `Arch_Model`'s run alone);
+- each of `RV32_Arch_Model`'s first `n` driver steps from the start is a ClassI step (`ClassIRun`, a predicate
+  on `RV32_Arch_Model`'s run alone);
 - Sail's start state is the oracle's with the whole RAM filled (`fill` = `ramKiB`; the default fill
   is 64 KiB, see `OracleStart.lean`);
 - for Sail's own `loop`: `n ≤ 2 ^ 62`, its fuel.
@@ -41,11 +41,11 @@ namespace LIFTRV32Sail.Sail_Bridge
 open PreSail LeanRV32IMC.Functions
 open LIFT
 
-variable {P : Arch_Model.Machine → Prop}
+variable {P : RV32_Arch_Model.Machine → Prop}
 
 /-- **From a program image, an engine with the contract equals Sail's model on any steps with
 `StepRunAny`** (each may retire or trap). Let `E` be an engine with the contract whose loaded state
-has its invariant. Load the image (entry even, HTIF at `tohost`). If each of `Arch_Model`'s first `n` driver
+has its invariant. Load the image (entry even, HTIF at `tohost`). If each of `RV32_Arch_Model`'s first `n` driver
 steps from `archStart img tohost` is a `P` step, then:
 - Sail's start sequence followed by `n` iterations of its generated loop, from the oracle's start
   state with the whole RAM filled, succeeds and ends in a state `s'` related by `Rel` to the view of
@@ -79,7 +79,7 @@ theorem engine_eq_sail_from_image_any (hP : StepRunAny P) {σ : Type} (E : LIFTR
 
 /-- **From a program image, an engine with the contract equals Sail's model on any steps with
 `StepRun`.** Let `E` be an engine with the contract whose loaded state has its invariant. Load the
-image (entry even, HTIF at `tohost`). If each of `Arch_Model`'s first `n` driver steps from
+image (entry even, HTIF at `tohost`). If each of `RV32_Arch_Model`'s first `n` driver steps from
 `archStart img tohost` is a `P` step, then:
 - Sail's start sequence followed by `n` iterations of its generated loop, from the oracle's start
   state with the whole RAM filled, succeeds and ends in a state `s'` related by `Rel` to the view of
@@ -103,7 +103,7 @@ theorem engine_eq_sail_from_image_run (hP : StepRun P) {σ : Type} (E : LIFTRV32
 
 /-- **From a program image, an engine with the contract equals Sail's model on any steps with
 `StepSound`.** Let `E` be an engine with the contract whose loaded state has its invariant. Load the
-image (entry even, HTIF at `tohost`). If each of `Arch_Model`'s first `n` driver steps from
+image (entry even, HTIF at `tohost`). If each of `RV32_Arch_Model`'s first `n` driver steps from
 `archStart img tohost` is a `P` step, then:
 - Sail's start sequence followed by `n` iterations of its generated loop, from the oracle's start
   state with the whole RAM filled, succeeds and ends in a state `s'` related by `Rel` to the view of
@@ -127,7 +127,7 @@ theorem engine_eq_sail_from_image_of (hP : StepSound P) {σ : Type} (E : LIFTRV3
 
 /-- **From a program image, an engine with the contract equals Sail's model on ClassI.** Let `E`
 be an engine with the contract whose loaded state has its invariant. Load the image (entry even,
-HTIF at `tohost`). If each of `Arch_Model`'s first `n` driver steps from `archStart img tohost` is a ClassI
+HTIF at `tohost`). If each of `RV32_Arch_Model`'s first `n` driver steps from `archStart img tohost` is a ClassI
 step, then:
 - Sail's start sequence followed by `n` iterations of its generated loop, from the oracle's start
   state with the whole RAM filled, succeeds and ends in a state `s'` related by `Rel` to the view of

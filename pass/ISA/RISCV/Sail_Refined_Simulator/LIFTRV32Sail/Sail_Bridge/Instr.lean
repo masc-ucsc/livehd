@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, the bridge: `Arch_Model`'s instructions and results as Sail's
+# LIFT route 1, the bridge: `RV32_Arch_Model`'s instructions and results as Sail's
 
-`Arch_Model`'s types (`Arch_Model/Types.lean`) are Sail's, restricted to this configuration, with Sail's
+`RV32_Arch_Model`'s types (`RV32_Arch_Model/Types.lean`) are Sail's, restricted to this configuration, with Sail's
 constructor names. The maps below are renamings: `Instr.toSail` wraps register indices in Sail's
 `regidx`, widens the load and store width to Sail's `Int`, and adds Sail's `Unit` arguments.
 
@@ -15,11 +15,11 @@ namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
 
-def uopToSail : Arch_Model.uop → uop
+def uopToSail : RV32_Arch_Model.uop → uop
   | .LUI => .LUI
   | .AUIPC => .AUIPC
 
-def bopToSail : Arch_Model.bop → bop
+def bopToSail : RV32_Arch_Model.bop → bop
   | .BEQ => .BEQ
   | .BNE => .BNE
   | .BLT => .BLT
@@ -27,7 +27,7 @@ def bopToSail : Arch_Model.bop → bop
   | .BLTU => .BLTU
   | .BGEU => .BGEU
 
-def iopToSail : Arch_Model.iop → iop
+def iopToSail : RV32_Arch_Model.iop → iop
   | .ADDI => .ADDI
   | .SLTI => .SLTI
   | .SLTIU => .SLTIU
@@ -35,12 +35,12 @@ def iopToSail : Arch_Model.iop → iop
   | .ORI => .ORI
   | .ANDI => .ANDI
 
-def sopToSail : Arch_Model.sop → sop
+def sopToSail : RV32_Arch_Model.sop → sop
   | .SLLI => .SLLI
   | .SRLI => .SRLI
   | .SRAI => .SRAI
 
-def ropToSail : Arch_Model.rop → rop
+def ropToSail : RV32_Arch_Model.rop → rop
   | .ADD => .ADD
   | .SUB => .SUB
   | .SLL => .SLL
@@ -52,16 +52,16 @@ def ropToSail : Arch_Model.rop → rop
   | .OR => .OR
   | .AND => .AND
 
-def csropToSail : Arch_Model.csrop → csrop
+def csropToSail : RV32_Arch_Model.csrop → csrop
   | .CSRRW => .CSRRW
   | .CSRRS => .CSRRS
   | .CSRRC => .CSRRC
 
-def mulopToSail (m : Arch_Model.mul_op) : mul_op :=
+def mulopToSail (m : RV32_Arch_Model.mul_op) : mul_op :=
   { high := m.high, signed_rs1 := m.signed_rs1, signed_rs2 := m.signed_rs2 }
 
-/-- `Arch_Model`'s instruction as Sail's. -/
-def Instr.toSail : Arch_Model.Instr → instruction
+/-- `RV32_Arch_Model`'s instruction as Sail's. -/
+def Instr.toSail : RV32_Arch_Model.Instr → instruction
   | .UTYPE imm rd op => .UTYPE (imm, .Regidx rd, uopToSail op)
   | .JAL imm rd => .JAL (imm, .Regidx rd)
   | .JALR imm rs1 rd => .JALR (imm, .Regidx rs1, .Regidx rd)
@@ -117,8 +117,8 @@ def Instr.toSail : Arch_Model.Instr → instruction
   | .C_ADD rsd rs2 => .C_ADD (.Regidx rsd, .Regidx rs2)
   | .C_UNSUPPORTED h => .C_ILLEGAL h
 
-/-- `Arch_Model`'s exception as Sail's. -/
-def excToSail : Arch_Model.ExceptionType → ExceptionType
+/-- `RV32_Arch_Model`'s exception as Sail's. -/
+def excToSail : RV32_Arch_Model.ExceptionType → ExceptionType
   | .E_Fetch_Addr_Align => .E_Fetch_Addr_Align ()
   | .E_Fetch_Access_Fault => .E_Fetch_Access_Fault ()
   | .E_Illegal_Instr => .E_Illegal_Instr ()
@@ -131,14 +131,14 @@ def excToSail : Arch_Model.ExceptionType → ExceptionType
   | .E_S_EnvCall => .E_S_EnvCall ()
   | .E_M_EnvCall => .E_M_EnvCall ()
 
-/-- `Arch_Model`'s control result as Sail's (`ext` is always `none` here). -/
-def ctlToSail : Arch_Model.ctl_result → ctl_result
+/-- `RV32_Arch_Model`'s control result as Sail's (`ext` is always `none` here). -/
+def ctlToSail : RV32_Arch_Model.ctl_result → ctl_result
   | .CTL_TRAP e => .CTL_TRAP { trap := excToSail e.trap, excinfo := e.excinfo, ext := none }
   | .CTL_SRET => .CTL_SRET ()
   | .CTL_MRET => .CTL_MRET ()
 
-/-- `Arch_Model`'s execution result as Sail's. -/
-def resToSail : Arch_Model.ExecutionResult → ExecutionResult
+/-- `RV32_Arch_Model`'s execution result as Sail's. -/
+def resToSail : RV32_Arch_Model.ExecutionResult → ExecutionResult
   | .Retire_Success => .Retire_Success ()
   | .Enter_Wait .WAIT_WFI => .Enter_Wait .WAIT_WFI
   | .Illegal_Instruction => .Illegal_Instruction ()
@@ -152,17 +152,17 @@ theorem wX_bits_eq (s : St) (b : BitVec 5) (v : BitVec 32) :
   simpa [wX_bits, Sail.BitVec.toNatInt] using this
 
 /-- What a bridge lemma for one instruction says: Sail's `execute` on the instruction's image
-returns `Arch_Model`'s result (as Sail's) and a state that holds `Arch_Model`'s new machine, and leaves the
+returns `RV32_Arch_Model`'s result (as Sail's) and a state that holds `RV32_Arch_Model`'s new machine, and leaves the
 frame alone. -/
-def ExecRel (a : Arch_Model.Machine) (s : St) (i : Arch_Model.Instr) : Prop :=
-  ∃ s', execute (Instr.toSail i) s = EStateM.Result.ok (resToSail (Arch_Model.execute a i).1) s' ∧
-    Rel (Arch_Model.execute a i).2 s' ∧ Frame s s'
+def ExecRel (a : RV32_Arch_Model.Machine) (s : St) (i : RV32_Arch_Model.Instr) : Prop :=
+  ∃ s', execute (Instr.toSail i) s = EStateM.Result.ok (resToSail (RV32_Arch_Model.execute a i).1) s' ∧
+    Rel (RV32_Arch_Model.execute a i).2 s' ∧ Frame s s'
 
-/-- `ExecRel` with `Arch_Model`'s hand-written bodies (`Arch_Model.execute_eq_hand`, milestone G5a): the form the
+/-- `ExecRel` with `RV32_Arch_Model`'s hand-written bodies (`RV32_Arch_Model.execute_eq_hand`, milestone G5a): the form the
 per-family lemmas of M2.4 (`ExecAlu.lean`, `ExecMem.lean`, `ExecCtl.lean`) are proved in. -/
-theorem execRel_hand {a : Arch_Model.Machine} {s : St} {i : Arch_Model.Instr} :
-    ExecRel a s i ↔ ∃ s', execute (Instr.toSail i) s = EStateM.Result.ok (resToSail (Arch_Model.execute_hand a i).1) s' ∧
-      Rel (Arch_Model.execute_hand a i).2 s' ∧ Frame s s' := by
-  simp only [ExecRel, Arch_Model.execute_eq_hand]
+theorem execRel_hand {a : RV32_Arch_Model.Machine} {s : St} {i : RV32_Arch_Model.Instr} :
+    ExecRel a s i ↔ ∃ s', execute (Instr.toSail i) s = EStateM.Result.ok (resToSail (RV32_Arch_Model.execute_hand a i).1) s' ∧
+      Rel (RV32_Arch_Model.execute_hand a i).2 s' ∧ Frame s s' := by
+  simp only [ExecRel, RV32_Arch_Model.execute_eq_hand]
 
 end LIFTRV32Sail.Sail_Bridge

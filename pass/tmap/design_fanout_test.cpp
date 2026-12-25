@@ -1223,6 +1223,74 @@ TEST(DesignFanout, AFlatColorSharesOneEntryAcrossItsReadsOfABusBit) {
   EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).buffers, 0u);
 }
 
+TEST(DesignFanout, ABitThatComesBackThroughAPortIsAnotherInput) {
+  // The module of a driver reads its bit in another color: beside the driver, and through two of its own ports that the
+  // parent connects to its output. One load on each needs no buffer. A second load on any of them needs one, there.
+  for (const int repeated : {-1, 0, 1, 2}) {
+    SCOPED_TRACE(repeated);
+    Design d;
+    auto io = d.library.create_io("region");
+    io->add_input("a", 1);
+    io->add_input("back", 2);
+    io->add_input("again", 3);
+    io->add_output("q", 4);
+    auto top_io = d.library.create_io("top");
+    top_io->add_input("a", 1);
+    std::vector<int> reads{0, 1, 2};
+    if (repeated >= 0) {
+      reads.push_back(repeated);
+    }
+    for (size_t i = 0; i < reads.size(); ++i) {
+      io->add_output(std::format("y{}", i), static_cast<hhds::Port_id>(i + 5));
+      top_io->add_output(std::format("y{}", i), static_cast<hhds::Port_id>(i + 2));
+    }
+    auto graph = io->create_graph();
+    gu::set_color(graph->get_input_node(), 2);
+    auto source = d.cell(*graph, "INVx1", "source");
+    gu::set_color(source, 1);
+    graph->get_input_pin("a").connect_sink(source.create_sink_pin("A"));
+    const auto bit = source.create_driver_pin("Y");
+    bit.connect_sink(graph->get_output_pin("q"));
+    const std::array inputs{bit, graph->get_input_pin("back"), graph->get_input_pin("again")};
+    std::vector<hhds::Pin_class> loads;
+    for (size_t i = 0; i < reads.size(); ++i) {
+      auto load = d.cell(*graph, "INVx1", std::format("load{}", i));
+      gu::set_color(load, 2);
+      loads.push_back(load.create_sink_pin("A"));
+      inputs[reads[i]].connect_sink(loads.back());
+      load.create_driver_pin("Y").connect_sink(graph->get_output_pin(std::format("y{}", i)));
+    }
+    auto top = top_io->create_graph();
+    auto region = gu::create_typed_node(*top, Ntype_op::Sub);
+    region.set_subnode(io);
+    region.attr(hhds::attrs::name).set("r");
+    top->get_input_pin("a").connect_sink(region.create_sink_pin("a"));
+    for (const auto* port : {"back", "again"}) {
+      region.create_driver_pin("q").connect_sink(region.create_sink_pin(port));
+    }
+    for (size_t i = 0; i < reads.size(); ++i) {
+      const auto name = std::format("y{}", i);
+      region.create_driver_pin(name).connect_sink(top->get_output_pin(name));
+    }
+    const tmap::Design_fanout_options policy{.timing = false, .color_edges = true};
+    const auto before = tmap::check_design_fanout(*top, d.inputs, d.cells, 8, policy);
+    EXPECT_EQ(before.error.contains("multiple loads"), repeated >= 0) << before.error;
+    EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 8, policy).buffers, repeated < 0 ? 0u : 1u);
+    const auto after = tmap::check_design_fanout(*top, d.inputs, d.cells, 8, policy);
+    EXPECT_TRUE(after.error.empty()) << after.error;
+    EXPECT_EQ(after.unresolved, 0u);
+    for (size_t i = 0; i < 3; ++i) {
+      const auto from = loads[i].get_driver_pin();
+      if (static_cast<int>(i) == repeated) {
+        EXPECT_EQ(from, loads.back().get_driver_pin());
+        EXPECT_NE(from, inputs[i]);
+      } else {
+        EXPECT_EQ(from, inputs[i]);
+      }
+    }
+  }
+}
+
 TEST(DesignFanout, RepeatedFlopBitCountsAllPhysicalReadersByColor) {
   // Four groups of 25 readers give one scalar flop 100 loads at cap 12. The eight-bit case
   // repeats Q through a bus to four consumers and checks a 3+1 color split.

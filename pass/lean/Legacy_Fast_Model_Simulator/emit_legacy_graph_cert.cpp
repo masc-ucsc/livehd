@@ -126,11 +126,13 @@ void emit_legacy_graph_cert(const DesignScan& d, const CertificateIR& c, const L
     for (const auto& m : c.memories) {
       const auto field = n.memories.at(m.origin);
       fields.push_back(field);
-      // The same rule as the fast model's `_next` (legacy_memory_next).
-      const auto img
-          = [&](uint32_t id) { return "memdec " + std::to_string(m.addr_w) + " " + std::to_string(m.data_w) + " (rho " + std::to_string(id) + ").asMem"; };
+      // The same rule as the fast model's `_next` (legacy_memory_next). The certificate's image as an
+      // `LMem` that reads it (`LMem.ofFn`): equal to the fast model's next image by `LMem.ofFn_read`.
+      const auto img = [&](uint32_t id) {
+        return "LMem.ofFn (memdec " + std::to_string(m.addr_w) + " " + std::to_string(m.data_w) + " (rho " + std::to_string(id) + ").asMem)";
+      };
       const auto next = legacy_memory_next(m, n, img, "s." + field);
-      os << "  let new_" << field << " : (BitVec " << m.addr_w << " -> BitVec " << m.data_w << ") := " << next << "\n";
+      os << "  let new_" << field << " : " << legacy_memory_type(m.addr_w, m.data_w) << " := " << next << "\n";
     }
     // A memory nothing reads has no certificate driver (the scan never reaches
     // its write cone) but still has a state field: it holds, unobservably.

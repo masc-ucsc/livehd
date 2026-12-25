@@ -54,7 +54,8 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
   auto phi_dep = [&](uint32_t d) -> std::string {
     if (topo_set.count(d)) {
       if (mem_mode && is_mem_val(d)) {
-        return "memenc (" + base_name + "_fv" + std::to_string(d) + " " + A + ")";
+        // a memory is an `LMem`; the certificate's image is what it reads
+        return "memenc (LMem.read (" + base_name + "_fv" + std::to_string(d) + " " + A + "))";
       }
       return "bvenc (" + base_name + "_fv" + std::to_string(d) + " " + A + ")";
     }
@@ -79,8 +80,9 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
     const std::string phi_ty = sequential ? ("(" + base_name + "_in → " + base_name + "_state → " + val_ty + ")") : ("(" + base_name + "_in → " + val_ty + ")");
     std::vector<std::pair<uint32_t, std::string>> phi_pairs;
     for (const auto id : topo_ids) {
-      const std::string enc = (mem_mode && is_mem_val(id)) ? "memenc (" : "bvenc (";
-      const std::string val = enc + base_name + "_fv" + std::to_string(id) + " " + A + ")";
+      const bool memv = mem_mode && is_mem_val(id);
+      const std::string val
+          = (memv ? "memenc (LMem.read (" : "bvenc (") + base_name + "_fv" + std::to_string(id) + " " + A + (memv ? "))" : ")");
       phi_pairs.emplace_back(id, phi_closure + val_wrap(val, is_mem_val(id) ? 3 : 0));
     }
     ofs << "def " << base_name << "_phiTree : BT " << phi_ty << " :=\n  " << bst_literal(phi_pairs) << "\n\n";
@@ -93,8 +95,8 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
     const std::string leaf = source_leaf.count(sid) ? source_leaf.at(sid) : "0#0";
     if (mem_mode) {
       if ((kind == SourceKind::MemImage || kind == SourceKind::RomConst)) {
-        ofs << "theorem " << base_name << "_src" << sid << " " << P << " : (" << base_name << "_sourceEnv " << A << " " << sid << ").asMem = memenc (" << leaf
-            << ") := by\n  rfl\n";
+        ofs << "theorem " << base_name << "_src" << sid << " " << P << " : (" << base_name << "_sourceEnv " << A << " " << sid
+            << ").asMem = memenc (LMem.read (" << leaf << ")) := by\n  rfl\n";
       } else {
         ofs << "theorem " << base_name << "_src" << sid << " " << P << " : (" << base_name << "_sourceEnv " << A << " " << sid << ").asBV = bvenc (" << leaf
             << ") := by\n";
@@ -112,10 +114,12 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
   }
   ofs << "\n";
 
-  ofs << "theorem " << base_name << "_bridge_nodup : " << G << ".topo.Nodup := by native_decide\n";
-  ofs << "theorem " << base_name << "_bridge_some : ∀ n ∈ " << G << ".topo, (" << G << ".nodes n).isSome := by native_decide\n";
+  // The graph facts are decided by the kernel (`decide +kernel`): no compiled code, so every bridge
+  // theorem rests on the standard axioms alone (the `#audit_axioms` lines at the end).
+  ofs << "theorem " << base_name << "_bridge_nodup : " << G << ".topo.Nodup := by decide +kernel\n";
+  ofs << "theorem " << base_name << "_bridge_some : ∀ n ∈ " << G << ".topo, (" << G << ".nodes n).isSome := by decide +kernel\n";
   ofs << "theorem " << base_name << "_bridge_depord : GraphRefine.DepOrdered " << G << " " << G << ".topo :=\n";
-  ofs << "  GraphRefine.depOrdered_of_bool " << G << " " << G << ".topo (by native_decide)\n\n";
+  ofs << "  GraphRefine.depOrdered_of_bool " << G << " " << G << ".topo (by decide +kernel)\n\n";
 
   for (const auto& info : c.nodes) {
     std::string deplist;
@@ -226,20 +230,22 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
       supported = false;
     }
     bool mem_result = false;
+    // A read reads `LMem.read m`, a function: OpBridge's lemmas as they are. A node that makes a
+    // memory makes an `LMem`: LegacyMemBridge's lemmas (Translation/LegacyMemBridge.lean).
     if (info.op.kind == Operation::MemRead) {
       bridge_call = "mem_read_bridge";
       supported = true;
     } else if (info.op.kind == Operation::MemWrite) {
-      bridge_call = "mem_write_bridge";
+      bridge_call = "lmem_write_bridge";
       supported = true;
       mem_result = true;
     } else if (info.op.kind == Operation::MemWriteBE) {
-      bridge_call = "mem_write_be_bridge _ _ _ _ _ (by decide)";
+      bridge_call = "lmem_write_be_bridge _ _ _ _ _ (by decide)";
       supported = true;
       mem_result = true;
     } else if (info.op.kind == Operation::MemLoad) {
       // `n ≤ 2^a`: a memory has no more entries than addresses.
-      bridge_call = "mem_load_bridge _ _ _ _ (by decide)";
+      bridge_call = "lmem_load_bridge _ _ _ _ (by decide)";
       supported = true;
       mem_result = true;
     } else if (info.op.kind == Operation::MemToBus) {
@@ -305,17 +311,17 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
           ofs << "  show CertVal.bv (bvenc (" << base_name << "_fv" << info.id << " " << A << ")) = CertVal.bv (cert_mem_read " << info.width << " "
               << op_arg(0) << " " << op_arg(1) << " " << op_arg(2) << ")\n";
         } else if (info.op.kind == Operation::MemWrite) {
-          ofs << "  show CertVal.mem (memenc (" << base_name << "_fv" << info.id << " " << A << ")) = CertVal.mem (cert_mem_write " << op_arg(0) << " "
+          ofs << "  show CertVal.mem (memenc (LMem.read (" << base_name << "_fv" << info.id << " " << A << "))) = CertVal.mem (cert_mem_write " << op_arg(0) << " "
               << op_arg(1) << " " << op_arg(2) << " " << op_arg(3) << ")\n";
         } else if (info.op.kind == Operation::MemLoad) {
-          ofs << "  show CertVal.mem (memenc (" << base_name << "_fv" << info.id << " " << A << ")) = CertVal.mem (cert_mem_load " << info.width << " "
+          ofs << "  show CertVal.mem (memenc (LMem.read (" << base_name << "_fv" << info.id << " " << A << "))) = CertVal.mem (cert_mem_load " << info.width << " "
               << info.op.parameter << " " << op_arg(0) << " " << op_arg(1) << " " << op_arg(2) << ")\n";
         } else if (info.op.kind == Operation::MemToBus) {
           ofs << "  show CertVal.bv (bvenc (" << base_name << "_fv" << info.id << " " << A << ")) = CertVal.bv (cert_mem_to_bus " << info.width << " "
               << info.op.parameter << " " << op_arg(0) << ")\n";
         } else if (mem_result) {
           const std::string byte_w = std::to_string(info.op.parameter);
-          ofs << "  show CertVal.mem (memenc (" << base_name << "_fv" << info.id << " " << A << ")) = CertVal.mem (cert_mem_write_be " << info.width << " "
+          ofs << "  show CertVal.mem (memenc (LMem.read (" << base_name << "_fv" << info.id << " " << A << "))) = CertVal.mem (cert_mem_write_be " << info.width << " "
               << op_arg(0) << " " << op_arg(1) << " " << op_arg(2) << " " << op_arg(3) << " " << byte_w << ")\n";
         } else {
           ofs << "  show " << ctor << " (" << enc << " (" << base_name << "_fv" << info.id << " " << A << ")) = " << ctor << " (eval_op (" << format_op(info.op)
@@ -366,7 +372,7 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
     ofs << "  " << term << "\n\n";
   }
 
-  ofs << "theorem " << base_name << "_phiTree_keys_sub : BT.keys " << base_name << "_phiTree ⊆ " << G << ".topo := by native_decide\n";
+  ofs << "theorem " << base_name << "_phiTree_keys_sub : BT.keys " << base_name << "_phiTree ⊆ " << G << ".topo := by decide +kernel\n";
   ofs << "theorem " << base_name << "_bridge_src " << P << " : ∀ n ∈ " << G << ".topo, ∀ d ∈ depopts_of " << G << " n, d ∉ " << G << ".topo → " << base_name
       << "_sourceEnv " << A << " d = " << base_name << "_phi " << A << " d := by\n";
   ofs << "  intro n _ d _ hd\n";
@@ -448,7 +454,7 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
         if (mem_mode) {
           const bool memv = is_mem_val(d);
           ofs << "  rw [hb " << d << " (by decide), show (" << base_name << "_phi " << A << " " << d << ")." << (memv ? "asMem" : "asBV") << " = "
-              << (memv ? "memenc (" : "bvenc (") << base_name << "_fv" << d << " " << A << ") from by rfl]\n";
+              << (memv ? "memenc (LMem.read (" : "bvenc (") << base_name << "_fv" << d << " " << A << (memv ? ")) from by rfl]\n" : ") from by rfl]\n");
           continue;
         }
         ofs << "  rw [hb " << d << " (by decide), show " << base_name << "_phi " << A << " " << d << " = bvenc (" << base_name << "_fv" << d << " " << A
@@ -461,7 +467,8 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
     {
       std::string next_closer = "bv_to_bitvec_bvenc_zext, bv_to_bitvec_bvenc, bv_zext_id, bv_nonzero_bvenc";
       if (mem_mode) {
-        next_closer += ", memdec_memenc";
+        // the certificate's next image, `LMem.ofFn (memdec (memenc m.read))`, is `m`
+        next_closer += ", memdec_memenc, LMem.ofFn_read";
       }
       ofs << "  simp only [" << next_closer << "]\n";
     }
@@ -473,11 +480,13 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
     ofs << "  rw [" << base_name << "_next_refines_fast " << EA << A << ", " << base_name << "_comb_refines_fast " << A << "]\n\n";
   }
 
-  ofs << "\n-- Axiom audit: sorryAx or a missing name is a failure.\n";
-  ofs << "#print axioms " << base_name << "_comb_refines_fast\n";
+  // The axiom gate (Projection/AxiomGate): elaboration fails on any axiom outside propext,
+  // Classical.choice and Quot.sound (a sorry, a native_decide, a declared axiom).
+  ofs << "\n-- Axiom gate: anything but the standard axioms fails the file.\n";
+  ofs << "#audit_axioms " << base_name << "_comb_refines_fast\n";
   if (sequential) {
-    ofs << "#print axioms " << base_name << "_next_refines_fast\n";
-    ofs << "#print axioms " << base_name << "_step_refines_fast\n";
+    ofs << "#audit_axioms " << base_name << "_next_refines_fast\n";
+    ofs << "#audit_axioms " << base_name << "_step_refines_fast\n";
   }
 }
 }  // namespace lean_export

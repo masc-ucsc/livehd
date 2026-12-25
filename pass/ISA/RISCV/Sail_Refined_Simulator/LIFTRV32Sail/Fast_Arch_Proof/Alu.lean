@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: R-type values
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: R-type values
 
 `execute_RTYPE`'s value (`rtypeVal`) on words equals `Fast_Engine`'s operation: add, sub, and, or, xor,
 the shifts (Sail's arithmetic shift is `sshiftRight`), and the signed and unsigned comparisons.
 -/
 import LIFTRV32Sail.Fast_Arch_Proof.DecSpec
 namespace LIFTRV32Sail.Fast_Arch_Proof
-open LIFTRV32Sail Fast_Engine LIFTRV Arch_Model
+open LIFTRV32Sail Fast_Engine LIFTRV RV32_Arch_Model
 
 /-- `execute_RTYPE`'s value. -/
 def rtypeVal (op : rop) (a b : BitVec 32) : BitVec 32 :=
@@ -25,7 +25,7 @@ def rtypeVal (op : rop) (a b : BitVec 32) : BitVec 32 :=
 
 theorem execute_RTYPE_eq (m : Machine) (rs2 rs1 rd : regidx) (op : rop) :
     execute m (.RTYPE rs2 rs1 rd op) = (RETIRE_SUCCESS, wX_bits m rd (rtypeVal op (rX_bits m rs1) (rX_bits m rs2))) := by
-  simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_RTYPE rtypeVal; cases op <;> rfl
+  simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_RTYPE rtypeVal; cases op <;> rfl
 
 theorem bool_bits (c : Bool) : (bool_to_bits c).zeroExtend 32 = (if c then (1 : UInt32) else 0).toBitVec := by
   cases c <;> rfl

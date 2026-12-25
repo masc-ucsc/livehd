@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# rv64_decode_test.sh OUT_DIR: the RV64 Arch_Model's decoder against Sail's (LIFT G5c).
+# rv64_decode_test.sh OUT_DIR: the RV64 RV64_Arch_Model's decoder against Sail's (LIFT G5c).
 #   1. Sail/intake/fetch_runtime.sh, then lake builds lift_decode64 (LIFTRV64Sail/Sail_Oracle/Decode.lean);
 #   2. `lift_decode64`: every opcode × funct3 × funct7 with four register choices and 200,000 random words, with
-#      misa.M and misa.A on and off (S on) and with S off, and every compressed parcel with C on: Arch_Model's decoder gives Sail's
+#      misa.M and misa.A on and off (S on) and with S off, and every compressed parcel with C on: RV64_Arch_Model's decoder gives Sail's
 #      instruction on each.
 # Prints `PASS rv64_decode_test: ...` (exit 0) or `FAIL rv64_decode_test: ...` (exit 1).
 set -uo pipefail

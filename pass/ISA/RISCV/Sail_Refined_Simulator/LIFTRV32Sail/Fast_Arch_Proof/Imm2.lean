@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: B, J and S immediates
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: B, J and S immediates
 
 `immB_eq`, `immJ_eq`, `immS_eq` and JALR's cleared bit 0 (`clear_bit0`). Each is proved one bit
 position at a time (`bits32`), with no SAT solver.
@@ -59,8 +59,8 @@ theorem immS_eq (w : UInt32) :
   bits32 i hi <;> bitsimp
 
 /-- JALR's target: bit 0 cleared. -/
-theorem clear_bit0 (v : UInt32) : Arch_Model.updateSubrange v.toBitVec 0 0 0#1 = (v &&& 0xFFFFFFFE).toBitVec := by
-  unfold Arch_Model.updateSubrange
+theorem clear_bit0 (v : UInt32) : RV32_Arch_Model.updateSubrange v.toBitVec 0 0 0#1 = (v &&& 0xFFFFFFFE).toBitVec := by
+  unfold RV32_Arch_Model.updateSubrange
   rw [UInt32.toBitVec_and]
   apply BitVec.eq_of_getLsbD_eq; intro i hi
   bits32 i hi <;> bitsimp

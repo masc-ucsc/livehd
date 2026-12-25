@@ -1,13 +1,14 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: bytes of a word
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: bytes of a word
 
-A word read from a page (`rd32`) is its four bytes of `viewMem`, highest first, as `Arch_Model`'s
+A word read from a page (`rd32`) is its four bytes of `viewMem`, highest first, as `RV32_Arch_Model`'s
 fetch and loads assemble them.
 -/
 import LIFTRV32Sail.Fast_Arch_Proof.Mem
+import LIFTRV32Sail.Fast_Engine.Step
 namespace LIFTRV32Sail.Fast_Arch_Proof
-open LIFTRV32Sail Fast_Engine Arch_Model
+open LIFTRV32Sail Fast_Engine RV32_Arch_Model
 
 theorem getLsbD8_ge (b : BitVec 8) (i : Nat) (h : 8 ≤ i) : b.getLsbD i = false := BitVec.getLsbD_of_ge b i h
 

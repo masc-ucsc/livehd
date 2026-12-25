@@ -22,7 +22,7 @@ The instances:
 - LIFT route 1's `EngineLockstep.run` (any two ISA engines, `IsaEngine.toEngineCore`), and through
   it `Fast_Engine/Lockstep.lean` (`fast` against `arch`): `lockstepLoop`;
 - the Sail oracle's `lift_lockstep` (`Sail_Oracle/Lockstep.lean`, Sail's model against
-  `Arch_Model`, each as a core engine): `lockstepLoop`;
+  `RV32_Arch_Model`, each as a core engine): `lockstepLoop`;
 - `cert_run lockstep:<route>` (`pass/lean/tools/sim/cert_run.lean`): its run steps the design itself
   (a closed loop with a host), so it uses `lockstepCompare` on the run's applied step and the
   lockstep engine's step (`Compiler.Engine.toEngineCore`) on the same tick.

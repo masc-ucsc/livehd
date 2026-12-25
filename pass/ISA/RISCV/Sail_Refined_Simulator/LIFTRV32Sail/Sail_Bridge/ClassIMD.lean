@@ -19,7 +19,7 @@ CLINT or of HTIF's window), and with them the program's end: the store to `tohos
 - **The program's end.** `ClassIMDEnd n p` (`RunEnd StepDR StepDE`): `n` steps of `StepDR`, then a
   `StepD` step that sets `done` (`StepDE`). The theorems to the end (`RunEnd.lean`) give, from a program
   image: Sail's own `loop ()` returns, `lift_run`'s engine stops with `.done` after the same steps, in
-  `Arch_Model`'s machine related to Sail's final state (before the driver's last clock tick, which Sail's loop
+  `RV32_Arch_Model`'s machine related to Sail's final state (before the driver's last clock tick, which Sail's loop
   does not make after the end), with Sail's exit code (`lift_eq_sail_to_end_from_image_classIMD`,
   `lift_exit_eq_sail_to_end_classIMD`).
 
@@ -40,17 +40,17 @@ open LIFT
 
 section Step
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 /-! ## The decoder never makes LWU -/
 
 /-- What `decode_loadOK` says of one decoded instruction: a load is not the RV64 LWU. -/
-def loadOK : Arch_Model.Instr → Prop
+def loadOK : RV32_Arch_Model.Instr → Prop
   | .LOAD _ _ _ u w => ¬ (u = true ∧ w = 4)
   | _ => True
 
-theorem decode_loadOK (a : Arch_Model.Machine) (w : BitVec 32) : loadOK (Arch_Model.ext_decode a w) := by
-  unfold Arch_Model.ext_decode
+theorem decode_loadOK (a : RV32_Arch_Model.Machine) (w : BitVec 32) : loadOK (RV32_Arch_Model.ext_decode a w) := by
+  unfold RV32_Arch_Model.ext_decode
   simp only []
   repeat' split
   all_goals simp only [loadOK]
@@ -58,32 +58,32 @@ theorem decode_loadOK (a : Arch_Model.Machine) (w : BitVec 32) : loadOK (Arch_Mo
 
 /-- **A decoded load is never LWU** (`LOAD _ _ _ true 4`, RV64 only), so every decoded load has an
 `ISem` row. -/
-theorem decode_not_LWU {w : BitVec 32} : ∀ imm rs1 rd, Arch_Model.ext_decode a w ≠ .LOAD imm rs1 rd true 4 := by
+theorem decode_not_LWU {w : BitVec 32} : ∀ imm rs1 rd, RV32_Arch_Model.ext_decode a w ≠ .LOAD imm rs1 rd true 4 := by
   intro imm rs1 rd he
   have := decode_loadOK a w
   rw [he] at this
   exact this ⟨rfl, rfl⟩
 
-/-! ## `Arch_Model` at a device -/
+/-! ## `RV32_Arch_Model` at a device -/
 
-theorem arch_vmem_read_dev {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hm : DevOK a (Arch_Model.rX_bits a rs + off) w) :
-    Arch_Model.vmem_read a rs off w .Read = .Ok (devRead a (Arch_Model.rX_bits a rs + off) w) := by
+theorem arch_vmem_read_dev {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hm : DevOK a (RV32_Arch_Model.rX_bits a rs + off) w) :
+    RV32_Arch_Model.vmem_read a rs off w .Read = .Ok (devRead a (RV32_Arch_Model.rX_bits a rs + off) w) := by
   obtain rfl := hm.width
-  have hr : Arch_Model.within_mmio_readable a ((Arch_Model.rX_bits a rs + off).zeroExtend 34) 4 = true := hm.mmio
-  simp only [Arch_Model.vmem_read, Arch_Model.ext_data_get_addr, Arch_Model.check_misaligned, Arch_Model.plat_enable_misaligned_access,
-    Arch_Model.is_aligned_vaddr, hm.aligned, arch_translateAddr, Arch_Model.mem_read, Arch_Model.checked_mem_read, hr, hm.read_ok]
+  have hr : RV32_Arch_Model.within_mmio_readable a ((RV32_Arch_Model.rX_bits a rs + off).zeroExtend 34) 4 = true := hm.mmio
+  simp only [RV32_Arch_Model.vmem_read, RV32_Arch_Model.ext_data_get_addr, RV32_Arch_Model.check_misaligned, RV32_Arch_Model.plat_enable_misaligned_access,
+    RV32_Arch_Model.is_aligned_vaddr, hm.aligned, arch_translateAddr, RV32_Arch_Model.mem_read, RV32_Arch_Model.checked_mem_read, hr, hm.read_ok]
   rfl
 
-theorem arch_vmem_write_dev {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hm : DevOK a (Arch_Model.rX_bits a rs + off) w)
+theorem arch_vmem_write_dev {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hm : DevOK a (RV32_Arch_Model.rX_bits a rs + off) w)
     (d : BitVec (8 * w)) :
-    Arch_Model.vmem_write a rs off w d .Write = (.Ok true, (Arch_Model.mmio_write a ((Arch_Model.rX_bits a rs + off).zeroExtend 34) w d).2) := by
+    RV32_Arch_Model.vmem_write a rs off w d .Write = (.Ok true, (RV32_Arch_Model.mmio_write a ((RV32_Arch_Model.rX_bits a rs + off).zeroExtend 34) w d).2) := by
   obtain rfl := hm.width
-  have hw : Arch_Model.within_mmio_writable a ((Arch_Model.rX_bits a rs + off).zeroExtend 34) 4 = true := hm.mmio_w
+  have hw : RV32_Arch_Model.within_mmio_writable a ((RV32_Arch_Model.rX_bits a rs + off).zeroExtend 34) 4 = true := hm.mmio_w
   have hv := hm.write_ok d
-  simp only [Arch_Model.vmem_write, Arch_Model.ext_data_get_addr, Arch_Model.check_misaligned, Arch_Model.plat_enable_misaligned_access,
-    Arch_Model.is_aligned_vaddr, hm.aligned, Arch_Model.vmem_write_addr, arch_translateAddr, Arch_Model.mem_write_value,
-    Arch_Model.checked_mem_write, hw]
-  rcases e : Arch_Model.mmio_write a ((Arch_Model.rX_bits a rs + off).zeroExtend 34) 4 d with ⟨r, m⟩
+  simp only [RV32_Arch_Model.vmem_write, RV32_Arch_Model.ext_data_get_addr, RV32_Arch_Model.check_misaligned, RV32_Arch_Model.plat_enable_misaligned_access,
+    RV32_Arch_Model.is_aligned_vaddr, hm.aligned, RV32_Arch_Model.vmem_write_addr, arch_translateAddr, RV32_Arch_Model.mem_write_value,
+    RV32_Arch_Model.checked_mem_write, hw]
+  rcases e : RV32_Arch_Model.mmio_write a ((RV32_Arch_Model.rX_bits a rs + off).zeroExtend 34) 4 d with ⟨r, m⟩
   rw [e] at hv
   simp only at hv
   subst hv
@@ -91,21 +91,21 @@ theorem arch_vmem_write_dev {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hm : De
 
 /-- A device write changes only device registers: `nextPC` is untouched. -/
 theorem mmio_write_nextPC (p : BitVec 34) (w : Nat) (d : BitVec (8 * w)) :
-    (Arch_Model.mmio_write a p w d).2.nextPC = a.nextPC := by
-  simp only [Arch_Model.mmio_write, Arch_Model.clint_store, Arch_Model.htif_store, Arch_Model.clint_dispatch, Arch_Model.Machine.setCsr]
+    (RV32_Arch_Model.mmio_write a p w d).2.nextPC = a.nextPC := by
+  simp only [RV32_Arch_Model.mmio_write, RV32_Arch_Model.clint_store, RV32_Arch_Model.htif_store, RV32_Arch_Model.clint_dispatch, RV32_Arch_Model.Machine.setCsr]
   repeat' split
   all_goals rfl
 
 /-- A load or store that succeeds on a device leaves `nextPC` alone (pc + 4 for the step). -/
-theorem exec_dev_nextPC (i : Arch_Model.Instr) (hs : DevSide a i) : (Arch_Model.execute a i).2.nextPC = a.nextPC := by
+theorem exec_dev_nextPC (i : RV32_Arch_Model.Instr) (hs : DevSide a i) : (RV32_Arch_Model.execute a i).2.nextPC = a.nextPC := by
   cases i with
   | LOAD imm rs1 rd u w =>
     simp only [DevSide] at hs
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, arch_vmem_read_dev hs]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_LOAD, arch_vmem_read_dev hs]
     rfl
   | STORE imm rs2 rs1 w =>
     simp only [DevSide] at hs
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, arch_vmem_write_dev hs]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_STORE, arch_vmem_write_dev hs]
     exact mmio_write_nextPC _ _ _
   | _ => exact absurd hs (by simp [DevSide])
 
@@ -113,12 +113,12 @@ theorem exec_dev_nextPC (i : Arch_Model.Instr) (hs : DevSide a i) : (Arch_Model.
 
 /-- The memory side condition, widened: a load or store is `MemOK` (RAM) or `DevOK` (a device
 register); nothing for the other instructions. -/
-def MemSideD (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
-  | .LOAD imm rs1 _ _ w => MemOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ DevOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
-  | .STORE imm _ rs1 w => MemOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ DevOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+def MemSideD (a : RV32_Arch_Model.Machine) : RV32_Arch_Model.Instr → Prop
+  | .LOAD imm rs1 _ _ w => MemOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ DevOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+  | .STORE imm _ rs1 w => MemOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ DevOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
   | _ => True
 
-theorem MemSide.toMemSideD {i : Arch_Model.Instr} (hm : MemSide a i) : MemSideD a i := by
+theorem MemSide.toMemSideD {i : RV32_Arch_Model.Instr} (hm : MemSide a i) : MemSideD a i := by
   revert hm; unfold MemSide MemSideD; cases i <;> simp only [] <;> intro hm <;> first | trivial | exact Or.inl hm
 
 /-- The widened side condition of the instruction at the pc, on the machine it executes on. -/
@@ -139,21 +139,21 @@ theorem side_of_memD (hm : MemSideD a (instrAt a)) (hinv : Inv a) : ExecSideD (p
 
 /-- **The execute lemma for ClassI, M and the device accesses**: `exec_classIM` on G2's side condition,
 `exec_dev` on a load or store that succeeds on a device. -/
-theorem exec_classIMD (h : Rel a s) (i : Arch_Model.Instr) (hi : classIM i = true) (hs : ExecSideD a i)
+theorem exec_classIMD (h : Rel a s) (i : RV32_Arch_Model.Instr) (hi : classIM i = true) (hs : ExecSideD a i)
     (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) : ExecRel a s i := by
   rcases hs with hs | hs
   · exact exec_classIM h i hi hs
   · exact exec_dev h i hs hu
 
-/-- **A ClassI, M or device step of `Arch_Model`**: no pending interrupt, a 32-bit instruction fetched from
+/-- **A ClassI, M or device step of `RV32_Arch_Model`**: no pending interrupt, a 32-bit instruction fetched from
 RAM (`FetchOK`), a ClassI or M instruction, its memory access in RAM or at a device register
 (`MemSideD`), and no trap (the instruction retires). -/
-structure StepD (a : Arch_Model.Machine) : Prop where
-  intr : Arch_Model.dispatchInterrupt a a.priv = none
+structure StepD (a : RV32_Arch_Model.Machine) : Prop where
+  intr : RV32_Arch_Model.dispatchInterrupt a a.priv = none
   fetch : FetchOK a
   classIM : classIM (instrAt a) = true
   mem : MemSideD a (instrAt a)
-  retire : (Arch_Model.execute (preExec a) (instrAt a)).1 = .Retire_Success
+  retire : (RV32_Arch_Model.execute (preExec a) (instrAt a)).1 = .Retire_Success
 
 /-- A ClassI-and-M step is a ClassI, M and device step. -/
 theorem StepIM.toStepD (hs : StepIM a) : StepD a where
@@ -167,7 +167,7 @@ theorem StepD.side (hs : StepD a) (hinv : Inv a) : ExecSideD (preExec a) (instrA
 
 /-- `nextPC` is even when the instruction retires. -/
 theorem StepD.nextPC_even (hs : StepD a) (hinv : Inv a) :
-    (Arch_Model.execute (preExec a) (instrAt a)).2.nextPC[0] = false := by
+    (RV32_Arch_Model.execute (preExec a) (instrAt a)).2.nextPC[0] = false := by
   have h4 : (preExec a).nextPC[0] = false := by
     show (a.pc + 4#32)[0] = false
     exact add_bit0 _ _ (by simpa using hinv.pc0) (by decide)
@@ -183,13 +183,13 @@ theorem StepD.toStepOK (hs : StepD a) (hinv : Inv a) : StepOK a where
   exec := fun _ h => exec_classIMD h (instrAt a) hs.classIM (hs.side hinv) decode_not_LWU
   nextPC := hs.nextPC_even hinv
 
-/-- `Arch_Model`'s step on a ClassI, M or device step. -/
+/-- `RV32_Arch_Model`'s step on a ClassI, M or device step. -/
 theorem arch_try_step_classIMD (hs : StepD a) (hinv : Inv a) :
-    Arch_Model.try_step a = .stepped false (stepResult a) :=
+    RV32_Arch_Model.try_step a = .stepped false (stepResult a) :=
   arch_try_step_of (hs.toStepOK hinv) hinv
 
 /-- **The step lemma for ClassI, M and the device accesses.** Under `Rel`, on such a step, Sail's
-`try_step` succeeds (not waiting), its state holds `Arch_Model`'s next machine (for a device store, the
+`try_step` succeeds (not waiting), its state holds `RV32_Arch_Model`'s next machine (for a device store, the
 device's registers written: `mip`, `mtimecmp`, `mtime`, or HTIF's, `done` and `exit_code` included),
 and the frame is kept. -/
 theorem try_step_eq_classIMD (h : Rel a s) (hs : StepD a) (n : Nat) :
@@ -197,40 +197,40 @@ theorem try_step_eq_classIMD (h : Rel a s) (hs : StepD a) (n : Nat) :
   try_step_of h (hs.toStepOK h.inv) n
 
 /-- A ClassI, M or device step after which HTIF still runs (it may write `tohost` or the CLINT). -/
-def StepDR (a : Arch_Model.Machine) : Prop := StepD a ∧ (stepResult a).htif.done = false
+def StepDR (a : RV32_Arch_Model.Machine) : Prop := StepD a ∧ (stepResult a).htif.done = false
 
 /-- A ClassI, M or device step that ends the program: HTIF has signalled the end after it. -/
-def StepDE (a : Arch_Model.Machine) : Prop := StepD a ∧ (stepResult a).htif.done = true
+def StepDE (a : RV32_Arch_Model.Machine) : Prop := StepD a ∧ (stepResult a).htif.done = true
 
 /-- Steps that keep HTIF running have what the run theorems use (`StepRun`). -/
 theorem stepDR_run : StepRun StepDR where
   ok := fun hs hinv => hs.1.toStepOK hinv
   done := fun hs _ => hs.2
 
-theorem stepDE_ok : ∀ {a : Arch_Model.Machine}, StepDE a → Inv a → StepOK a := fun hs hinv => hs.1.toStepOK hinv
+theorem stepDE_ok : ∀ {a : RV32_Arch_Model.Machine}, StepDE a → Inv a → StepOK a := fun hs hinv => hs.1.toStepOK hinv
 
 end Step
 
 /-! ## The run -/
 
-/-- ClassI, M and device steps on `Arch_Model`'s run, HTIF running throughout: each of its first `n` driver
-steps from `p` is a `StepD` step after which `done` is still false. A predicate on `Arch_Model` alone. -/
-abbrev ClassIMDRun : Nat → Arch_Model.Machine × Nat → Prop := RunOf StepDR
+/-- ClassI, M and device steps on `RV32_Arch_Model`'s run, HTIF running throughout: each of its first `n` driver
+steps from `p` is a `StepD` step after which `done` is still false. A predicate on `RV32_Arch_Model` alone. -/
+abbrev ClassIMDRun : Nat → RV32_Arch_Model.Machine × Nat → Prop := RunOf StepDR
 
-/-- `Arch_Model`'s run to the program's end: `n` ClassI, M or device steps with HTIF running, then one that
-sets HTIF's `done` (the store to `tohost`). A predicate on `Arch_Model` alone. -/
-abbrev ClassIMDEnd : Nat → Arch_Model.Machine × Nat → Prop := RunEnd StepDR StepDE
+/-- `RV32_Arch_Model`'s run to the program's end: `n` ClassI, M or device steps with HTIF running, then one that
+sets HTIF's `done` (the store to `tohost`). A predicate on `RV32_Arch_Model` alone. -/
+abbrev ClassIMDEnd : Nat → RV32_Arch_Model.Machine × Nat → Prop := RunEnd StepDR StepDE
 
 /-- A ClassI-and-M run from a state related to Sail's, with HTIF running, is a ClassI, M and device run
 (its steps never write HTIF). -/
-theorem ClassIMRun.toClassIMDRun : ∀ (n : Nat) (a : Arch_Model.Machine) (i : Nat) (s : St),
+theorem ClassIMRun.toClassIMDRun : ∀ (n : Nat) (a : RV32_Arch_Model.Machine) (i : Nat) (s : St),
     Rel a s → a.htif.done = false → ClassIMRun n (a, i) → ClassIMDRun n (a, i)
   | 0, _, _, _, _, _, _ => trivial
   | n + 1, a, i, s, h, hd, ⟨hs, hrest⟩ => by
     obtain ⟨s1, -, h1, -⟩ := loopBody_of stepIM_sound h hs hd i 0
     have hdrv := arch_driverStep_of stepIM_sound hs h.inv i
     have hd1 : (stepResult a).htif.done = false := by rw [stepResult_htif_classIM hs]; exact hd
-    have hdp : (if i + 1 = 2 then (Arch_Model.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).1.htif.done =
+    have hdp : (if i + 1 = 2 then (RV32_Arch_Model.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).1.htif.done =
         false := by
       split <;> simp only [tick_clock_htif, hd1]
     refine ⟨⟨hs.toStepD, hd1⟩, fun p hp => ?_⟩
@@ -238,12 +238,12 @@ theorem ClassIMRun.toClassIMDRun : ∀ (n : Nat) (a : Arch_Model.Machine) (i : N
     cases hp
     exact ClassIMRun.toClassIMDRun n _ _ s1 h1 hdp (hrest _ hdrv)
 
-/-- **`arch_eq_sail_on` ClassI, M and the device accesses.** If each of `Arch_Model`'s first `n` driver steps
+/-- **`arch_eq_sail_on` ClassI, M and the device accesses.** If each of `RV32_Arch_Model`'s first `n` driver steps
 from `(a, i)` is such a step with HTIF still running after it, `Rel a s` holds and HTIF has not
-signalled the end, then `n` iterations of Sail's loop from `s` and `n` driver steps of `Arch_Model` end in
+signalled the end, then `n` iterations of Sail's loop from `s` and `n` driver steps of `RV32_Arch_Model` end in
 related states, with the same tick count, Sail's step number unchanged, the frame kept, and HTIF still
 running. -/
-theorem arch_eq_sail_on_classIMD : ∀ (n : Nat) (a : Arch_Model.Machine) (i k : Nat) (s : St),
+theorem arch_eq_sail_on_classIMD : ∀ (n : Nat) (a : RV32_Arch_Model.Machine) (i k : Nat) (s : St),
     Rel a s → a.htif.done = false → ClassIMDRun n (a, i) →
     ∃ a' i' s', archRunN n (a, i) = some (a', i') ∧
       loop.while_0 n (i, k) s = EStateM.Result.ok (i', k) s' ∧ Rel a' s' ∧ Frame s s' ∧ a'.htif.done = false :=
@@ -277,22 +277,22 @@ theorem lift_eq_sail_from_image_classIMD {name : String} {b : AnyEngine RefState
 
 /-! ## To the program's end -/
 
-/-- **To the program's end, on ClassI, M and device steps.** If `Arch_Model`'s run from `(a, i)` is `n` such
+/-- **To the program's end, on ClassI, M and device steps.** If `RV32_Arch_Model`'s run from `(a, i)` is `n` such
 steps with HTIF running, then one that sets `done`, and `Rel a s` holds with HTIF running: Sail's state
-`s'` is related to `Arch_Model`'s machine after the last `try_step` (with `done`), `Arch_Model`'s `n + 1` driver
+`s'` is related to `RV32_Arch_Model`'s machine after the last `try_step` (with `done`), `RV32_Arch_Model`'s `n + 1` driver
 steps end in that machine after the driver's last step, and Sail's generated loop, given any fuel
 beyond `n + 1`, ends in `s'`. -/
-theorem arch_eq_sail_to_end_classIMD (n : Nat) (a : Arch_Model.Machine) (i k : Nat) (s : St) (h : Rel a s)
+theorem arch_eq_sail_to_end_classIMD (n : Nat) (a : RV32_Arch_Model.Machine) (i k : Nat) (s : St) (h : Rel a s)
     (hd : a.htif.done = false) (hc : ClassIMDEnd n (a, i)) :
     ∃ a' i' s', archRunN n (a, i) = some (a', i') ∧ Rel (stepResult a') s' ∧ (stepResult a').htif.done = true ∧
       Frame s s' ∧
       archRunN (n + 1) (a, i) =
-        some (if i' + 1 = 2 then (Arch_Model.tick_clock (stepResult a'), 0) else (stepResult a', i' + 1)) ∧
+        some (if i' + 1 = 2 then (RV32_Arch_Model.tick_clock (stepResult a'), 0) else (stepResult a', i' + 1)) ∧
       ∀ r, loop.while_0 (n + 1 + r) (i, k) s = .ok (i', k) s' :=
   arch_eq_sail_to_end_run stepDR_run stepDE_ok n a i k s h hd hc
 
 /-- **Sail's own `loop` returns at the program's end** (ClassI, M and device steps). -/
-theorem sail_loop_to_end_classIMD (n : Nat) (hn : n + 1 ≤ 2 ^ 62) (a : Arch_Model.Machine) (s : St) (h : Rel a s)
+theorem sail_loop_to_end_classIMD (n : Nat) (hn : n + 1 ≤ 2 ^ 62) (a : RV32_Arch_Model.Machine) (s : St) (h : Rel a s)
     (hd : a.htif.done = false) (hc : ClassIMDEnd n (a, 0)) :
     ∃ a' i' s', archRunN n (a, 0) = some (a', i') ∧ Rel (stepResult a') s' ∧ (stepResult a').htif.done = true ∧
       Frame s s' ∧ loop () s = .ok () s' :=
@@ -305,7 +305,7 @@ theorem engine_eq_sail_to_end_classIMD {σ : Type} (E : LIFTRV32Sail.Engine σ) 
     (h : Rel (E.view m).1 s) (hd : (E.view m).1.htif.done = false) (hc : ClassIMDEnd n (E.view m)) :
     ∃ a' i' s', Rel a' s' ∧ a'.htif.done = true ∧ Frame s s' ∧
       (∀ r, loop.while_0 (n + 1 + r) ((E.view m).2, k) s = .ok (i', k) s') ∧
-      ∀ r, E.view (E.run m (n + 2 + r)).1 = (if i' + 1 = 2 then (Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
+      ∀ r, E.view (E.run m (n + 2 + r)).1 = (if i' + 1 = 2 then (RV32_Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
         (E.run m (n + 2 + r)).2 = (.done, r + 1) :=
   engine_eq_sail_to_end_run stepDR_run stepDE_ok E hE n m hm k s h hd hc
 
@@ -322,13 +322,13 @@ theorem engine_eq_sail_to_end_from_image_classIMD {σ : Type} (E : LIFTRV32Sail.
         (LIFTRV32Sail.Sail_Oracle.startSeq img.entry tohost >>= fun _ => loop ()) (LIFTRV32Sail.Sail_Oracle.startState img ramKiB) =
           .ok () s') ∧
       ∀ r, E.view (E.run (E.load img tohost) (n + 2 + r)).1 =
-          (if i' + 1 = 2 then (Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
+          (if i' + 1 = 2 then (RV32_Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
         (E.run (E.load img tohost) (n + 2 + r)).2 = (.done, r + 1) :=
   engine_eq_sail_to_end_from_image_run stepDR_run stepDE_ok E hE hl img tohost heven n hc
 
 /-- **End to end, from a program image to the program's real end** (ClassI, M and device steps). If
-`Arch_Model`'s run from the loaded image is `n` ClassI, M or device steps with HTIF running and then one that
-sets HTIF's `done`, there are `Arch_Model`'s machine `a'` after that last step (`done`), its tick count `i'`
+`RV32_Arch_Model`'s run from the loaded image is `n` ClassI, M or device steps with HTIF running and then one that
+sets HTIF's `done`, there are `RV32_Arch_Model`'s machine `a'` after that last step (`done`), its tick count `i'`
 and Sail's state `s'` with `Rel a' s'` such that:
 - Sail's start sequence and its generated loop, from the oracle's start state with the whole RAM
   filled, end in `s'` for any fuel beyond `n + 1`, and Sail's own `loop ()` returns in `s'` (when
@@ -348,7 +348,7 @@ theorem lift_eq_sail_to_end_from_image_classIMD {name : String} {b : AnyEngine R
         (LIFTRV32Sail.Sail_Oracle.startSeq img.entry tohost >>= fun _ => loop ()) (LIFTRV32Sail.Sail_Oracle.startState img ramKiB) =
           .ok () s') ∧
       ∀ r, b.engine.view (b.engine.run (b.engine.load img tohost) (n + 2 + r)).1 =
-          (if i' + 1 = 2 then (Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
+          (if i' + 1 = 2 then (RV32_Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
         (b.engine.run (b.engine.load img tohost) (n + 2 + r)).2 = (.done, r + 1) :=
   lift_eq_sail_to_end_from_image_run stepDR_run stepDE_ok hsel img tohost heven n hc
 

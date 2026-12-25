@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# lift_lockstep: `Arch_Model` against Sail, step by step
+# lift_lockstep: `RV32_Arch_Model` against Sail, step by step
 
     lift_lockstep <elf> [max:N] [fill:KiB]
     lift_lockstep selftest
@@ -9,16 +9,16 @@
     lift_lockstep decode [count:N] [seed:S]
     lift_lockstep image <bin>... [base:A] [plat:RB,RS,OB,OS,CB,CS] [reset:PC] [misa:V] [max:N] [fill:KiB] [stop:trap]
 
-`Arch_Model` (`LIFTRV32Sail/Arch_Model`) is LIFT's plain model of Sail RISC-V's RV32IMC configuration. This
+`RV32_Arch_Model` (`LIFTRV32Sail/RV32_Arch_Model`) is LIFT's plain model of Sail RISC-V's RV32IMC configuration. This
 driver runs it and Sail's own Lean model (`LeanRV32IMC`) side by side on the same program.
 
 Start: both start as `lift_oracle` does (`Sail_Oracle/Main.lean`): every Sail register at its default,
 then `sail_model_init`, `set_pc_reset_address <entry>`, `enable_htif <tohost>`, `init_model`,
-`init_boot_requirements`; `Arch_Model.init` is the same state. Memory: the first `fill` KiB of RAM
-(default 64) are zero, then the program's segments; `Arch_Model`'s memory is the same bytes (0
+`init_boot_requirements`; `RV32_Arch_Model.init` is the same state. Memory: the first `fill` KiB of RAM
+(default 64) are zero, then the program's segments; `RV32_Arch_Model`'s memory is the same bytes (0
 elsewhere).
 
-Steps: the oracle's loop. Each step is Sail's `try_step` and `Arch_Model.try_step`; every
+Steps: the oracle's loop. Each step is Sail's `try_step` and `RV32_Arch_Model.try_step`; every
 `plat_insns_per_tick` = 2 steps that did not wait, both get `tick_clock`. It stops when HTIF says
 done (Sail's `htif_done`), at `max` steps (default 10^6), or at the first difference. The loop is
 LiveHD's one lockstep harness (`Sim.lockstepLoop`, `formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean`)
@@ -30,12 +30,12 @@ it would be a difference of the stops).
 
 Compared after every step (and after the start):
 - pc and nextPC, x1..x31, the privilege;
-- every CSR `Arch_Model` models: mstatus (64 bits), misa, mie, mip, mtvec, mscratch, mepc, mcause,
+- every CSR `RV32_Arch_Model` models: mstatus (64 bits), misa, mie, mip, mtvec, mscratch, mepc, mcause,
   mtval, mcountinhibit, mcycle, minstret, mtime, mtimecmp, tselect, and minstret_increment;
 - the HTIF state: tohost_base, tohost, done, exit_code, cmd_write, payload_writes;
-- the platform's memory map: Sail's six `plat_*` registers against `Arch_Model`'s `Machine.plat`;
+- the platform's memory map: Sail's six `plat_*` registers against `RV32_Arch_Model`'s `Machine.plat`;
 - the memory bytes the step's store wrote (the store's address and width, from the instruction);
-- on Sail's side, the registers `Arch_Model` takes as constants (`Arch_Model/Machine.lean`): medeleg, mideleg,
+- on Sail's side, the registers `RV32_Arch_Model` takes as constants (`RV32_Arch_Model/Machine.lean`): medeleg, mideleg,
   mcounteren, scounteren, menvcfg, senvcfg, mseccfg, satp, mcyclecfg, minstretcfg, elp, the
   machine information CSRs, and `hart_state` (active).
 At the end, every byte of the fill, of the segments and of every store is compared.
@@ -43,7 +43,7 @@ At the end, every byte of the fill, of the segments and of every store is compar
 Output, one line per program, in the format of every lockstep of route 1 (`EngineLockstep.lean`,
 whose line functions it uses; `pass/ISA/formats/isa_engine.md`), with the labels `sail` and `arch`:
 - `<name> SAME steps=… verdict=PASS|FAIL(<code>)|RUNNING minstret=…`: no difference;
-- `<name> UNSUPPORTED step=… pc=… half=…`: a step `Arch_Model` does not model (a compressed instruction
+- `<name> UNSUPPORTED step=… pc=… half=…`: a step `RV32_Arch_Model` does not model (a compressed instruction
   before milestone M4's C slice; none since, and an ELF run that stops so fails); every step before it
   was the same;
 - `<name> DIFF step=… pc=… insn=…`, then one line per differing field: `  <field> sail=… arch=…`;
@@ -51,13 +51,13 @@ whose line functions it uses; `pass/ISA/formats/isa_engine.md`), with the labels
 Exit 0 when no program has DIFF or ERROR (and, for `selftest`, every verdict is the expected one).
 
 `selftest` runs the directed programs of `Programs.lean`. `control` checks the harness itself:
-five perturbations of `Arch_Model`'s state (a register, a CSR, the privilege, HTIF, an untouched memory
+five perturbations of `RV32_Arch_Model`'s state (a register, a CSR, the privilege, HTIF, an untouched memory
 byte) must each be reported as a difference in that field. `random` runs `count` random programs
 (default 100) of `body` instructions (default 1000), seeds `seed`, `seed+1`, … (default 1), each
-for at most `steps` steps (default 2000). `decode` compares `Arch_Model.ext_decode` with Sail's decoder on
+for at most `steps` steps (default 2000). `decode` compares `RV32_Arch_Model.ext_decode` with Sail's decoder on
 every opcode × funct3 × funct7 (three register choices) and on `count` random words (default
 200000), with `misa.M` on and off, and on the compressed half-word 0. `image` runs raw program
-images on a platform given on the command line (`startSeqOn`, `Arch_Model.initOn`; section "A raw
+images on a platform given on the command line (`startSeqOn`, `RV32_Arch_Model.initOn`; section "A raw
 image on a platform given on the command line" below).
 -/
 import LeanRV32IMC
@@ -66,7 +66,7 @@ import LIFTRV32Sail.Sail_Oracle.Regs
 import LIFTRV32Sail.Sail_Oracle.Start
 import LIFTRV32Sail.Sail_Oracle.Programs
 import LIFTRV32Sail.Fast_Arch_Proof.Loader
-import LIFTRV32Sail.Arch_Model.Step
+import LIFTRV32Sail.RV32_Arch_Model.Step
 import LIFTRV32Sail.EngineLockstep
 import LeanSemanticPrimitives.Sim.Engine_Lockstep
 
@@ -134,11 +134,11 @@ def optNat : Option (BitVec 34) → Nat
   | none => 2 ^ 40
   | some b => b.toNat
 
-/-- A compared field: its name, its value in Sail's state and in `Arch_Model`'s. -/
+/-- A compared field: its name, its value in Sail's state and in `RV32_Arch_Model`'s. -/
 structure Field where
   name : String
   sail : St → Nat
-  arch : Arch_Model.Machine → Nat
+  arch : RV32_Arch_Model.Machine → Nat
 
 def fields : Array Field := Id.run do
   let mut fs : Array Field := #[
@@ -172,7 +172,7 @@ def fields : Array Field := Id.run do
     ⟨"htif_exit_code", fun s => get s .htif_exit_code (·.toNat), fun m => m.htif.exit_code.toNat⟩,
     ⟨"htif_cmd_write", fun s => get s .htif_cmd_write (·.toNat), fun m => m.htif.cmd_write.toNat⟩,
     ⟨"htif_payload_writes", fun s => get s .htif_payload_writes (·.toNat), fun m => m.htif.payload_writes.toNat⟩,
-    -- the platform's memory map: Sail's registers, `Arch_Model`'s `Machine.plat`
+    -- the platform's memory map: Sail's registers, `RV32_Arch_Model`'s `Machine.plat`
     ⟨"plat_ram_base", fun s => get s .plat_ram_base (·.toNat), fun m => m.plat.ram_base.toNat⟩,
     ⟨"plat_ram_size", fun s => get s .plat_ram_size (·.toNat), fun m => m.plat.ram_size.toNat⟩,
     ⟨"plat_rom_base", fun s => get s .plat_rom_base (·.toNat), fun m => m.plat.rom_base.toNat⟩,
@@ -181,7 +181,7 @@ def fields : Array Field := Id.run do
     ⟨"plat_clint_size", fun s => get s .plat_clint_size (·.toNat), fun m => m.plat.clint_size.toNat⟩]
   return fs
 
-/-- Sail registers `Arch_Model` takes as constants, with their values (`Arch_Model/Machine.lean`). -/
+/-- Sail registers `RV32_Arch_Model` takes as constants, with their values (`RV32_Arch_Model/Machine.lean`). -/
 def constants : Array (String × (St → Nat) × Nat) := #[
   ("medeleg", fun s => get s .medeleg (·.toNat), 0),
   ("mideleg", fun s => get s .mideleg (·.toNat), 0),
@@ -204,7 +204,7 @@ def constants : Array (String × (St → Nat) × Nat) := #[
 def hex (n : Nat) : String := "0x" ++ String.ofList (Nat.toDigits 16 n)
 
 /-- The fields that differ, as report lines. -/
-def diffs (s : St) (m : Arch_Model.Machine) : Array String := Id.run do
+def diffs (s : St) (m : RV32_Arch_Model.Machine) : Array String := Id.run do
   let mut out := #[]
   for f in fields do
     let a := f.sail s
@@ -217,18 +217,18 @@ def diffs (s : St) (m : Arch_Model.Machine) : Array String := Id.run do
 
 def sailByte (s : St) (a : Nat) : Nat := ((s.mem.get? a).map (·.toNat)).getD 0
 
-/-- The address and width of the store the next step would make, from `Arch_Model`'s view of the
+/-- The address and width of the store the next step would make, from `RV32_Arch_Model`'s view of the
 instruction (none if it is not a store). -/
-def storeFootprint (m : Arch_Model.Machine) : Option (Nat × Nat) :=
-  match Arch_Model.fetch m with
+def storeFootprint (m : RV32_Arch_Model.Machine) : Option (Nat × Nat) :=
+  match RV32_Arch_Model.fetch m with
   | .F_Base w =>
-    match Arch_Model.ext_decode m w with
-    | .STORE imm _ rs1 width => some ((Arch_Model.rX_bits m rs1 + imm.signExtend 32).toNat, width)
+    match RV32_Arch_Model.ext_decode m w with
+    | .STORE imm _ rs1 width => some ((RV32_Arch_Model.rX_bits m rs1 + imm.signExtend 32).toNat, width)
     | _ => none
   | _ => none
 
-/-- The instruction at `Arch_Model`'s pc, for reports (as every lockstep of route 1 prints it). -/
-def insnText (m : Arch_Model.Machine) : String := EngineLockstep.insnText m
+/-- The instruction at `RV32_Arch_Model`'s pc, for reports (as every lockstep of route 1 prints it). -/
+def insnText (m : RV32_Arch_Model.Machine) : String := EngineLockstep.insnText m
 
 /-- The start memory: `fill` KiB of zero RAM, then the segments (`lift_oracle`'s `initMem`). -/
 def initMem (img : HDLProof.Run.Image) (fillKiB : Nat) : Std.ExtHashMap Nat (BitVec 8) := Id.run do
@@ -241,7 +241,7 @@ def initMem (img : HDLProof.Run.Image) (fillKiB : Nat) : Std.ExtHashMap Nat (Bit
       m := m.insert (seg.addr + i) (BitVec.ofNat 8 v.toNat)
   return m
 
-/-- The same bytes as a hash map, for `Arch_Model`'s start memory (a separate object, so Sail's map is
+/-- The same bytes as a hash map, for `RV32_Arch_Model`'s start memory (a separate object, so Sail's map is
 never shared). Built in `IO` by the callers and passed to `run` as a value: built inside `run`, the
 compiler may move its construction into the memory function, which then rebuilds the map at
 every read. -/
@@ -255,7 +255,7 @@ every read. -/
       m := m.insert (seg.addr + i) (BitVec.ofNat 8 v.toNat)
   return m
 
-/-- `Arch_Model`'s start memory: the map's bytes, 0 elsewhere. -/
+/-- `RV32_Arch_Model`'s start memory: the map's bytes, 0 elsewhere. -/
 @[noinline] def memOfMap (h : Std.HashMap Nat (BitVec 8)) : LIFT.Mem := fun a => (h.get? a).getD 0
 
 /-- How a lockstep run ended. -/
@@ -299,23 +299,23 @@ def sailLockstepEngine : Sim.Engine_Core (St × Nat) Unit Bool SailStop St (St �
   save? := none
   restore? := none
 
-/-- Why `Arch_Model` did not step: HTIF said done, or a step it does not model (the half-word). -/
+/-- Why `RV32_Arch_Model` did not step: HTIF said done, or a step it does not model (the half-word). -/
 inductive ArchStop where
   | done
   | unsupported (half : Nat)
 
-/-- One step of `Arch_Model` in the oracle's loop: `try_step`; the output is whether it waited. It stops
+/-- One step of `RV32_Arch_Model` in the oracle's loop: `try_step`; the output is whether it waited. It stops
 when HTIF says done, or at a step it does not model. -/
-def archLockstepStep (m : Arch_Model.Machine) : Except (ArchStop × Arch_Model.Machine) (Bool × Arch_Model.Machine) :=
+def archLockstepStep (m : RV32_Arch_Model.Machine) : Except (ArchStop × RV32_Arch_Model.Machine) (Bool × RV32_Arch_Model.Machine) :=
   if m.htif.done then .error (.done, m)
   else
-    match Arch_Model.try_step m with
+    match RV32_Arch_Model.try_step m with
     | .unsupported h => .error (.unsupported h.toNat, m)
     | .stepped aw m' => .ok (aw, m')
 
-/-- `Arch_Model` as a core engine for the harness: one `try_step` (`archLockstepStep`). -/
-def archLockstepEngine : Sim.Engine_Core Arch_Model.Machine Unit Bool ArchStop Arch_Model.Machine
-    Arch_Model.Machine where
+/-- `RV32_Arch_Model` as a core engine for the harness: one `try_step` (`archLockstepStep`). -/
+def archLockstepEngine : Sim.Engine_Core RV32_Arch_Model.Machine Unit Bool ArchStop RV32_Arch_Model.Machine
+    RV32_Arch_Model.Machine where
   name := "arch"
   load m := m
   step _ m := archLockstepStep m
@@ -326,7 +326,7 @@ def archLockstepEngine : Sim.Engine_Core Arch_Model.Machine Unit Bool ArchStop A
   restore? := none
 
 /-- What the harness keeps from one step to the next: the next step's pc, instruction and store
-(from `Arch_Model`'s state before it), the steps that did not wait since the last clock tick, and the
+(from `RV32_Arch_Model`'s state before it), the steps that did not wait since the last clock tick, and the
 addresses the stores wrote. -/
 structure Carry where
   pc      : Nat
@@ -335,12 +335,12 @@ structure Carry where
   insnCnt : Nat
   touched : Array Nat
 
-def carryOf (m : Arch_Model.Machine) (insnCnt : Nat) (touched : Array Nat) : Carry :=
+def carryOf (m : RV32_Arch_Model.Machine) (insnCnt : Nat) (touched : Array Nat) : Carry :=
   { pc := m.pc.toNat, insn := insnText m, fp := storeFootprint m, insnCnt, touched }
 
 /-- The end of a run with no difference: every byte of the start image and of every store, then the
 `SAME` line. -/
-def finish (name : String) (img : HDLProof.Run.Image) (fillKiB : Nat) (p : St × Nat) (m : Arch_Model.Machine)
+def finish (name : String) (img : HDLProof.Run.Image) (fillKiB : Nat) (p : St × Nat) (m : RV32_Arch_Model.Machine)
     (touched : Array Nat) : Outcome := Id.run do
   let st := p.1
   let mut d := #[]
@@ -371,33 +371,33 @@ def archStopText {σ : Type} : Except (ArchStop × σ) (Bool × σ) → String
 
 /-- The harness's checker (`Sim.Lockstep_Checker`). After a step of both: the waiting flags compared,
 then the clock (every `plat_insns_per_tick` steps that did not wait, both models tick), the control's
-perturbation of `Arch_Model` after step `k`, the registers of `Arch_Model` read into an array every 64
+perturbation of `RV32_Arch_Model` after step `k`, the registers of `RV32_Arch_Model` read into an array every 64
 steps (a function built by `writeX` grows by one closure per write), and the comparison: every field,
-and the bytes of the step's store. Stops: Sail's failure is `ERROR`; `Arch_Model`'s step it does not
+and the bytes of the step's store. Stops: Sail's failure is `ERROR`; `RV32_Arch_Model`'s step it does not
 model is `UNSUPPORTED`; both at HTIF's done is the run's end (`finish`). -/
 def lockstepChecker (name : String) (img : HDLProof.Run.Image) (fillKiB : Nat)
-    (perturb : Option (Nat × (Arch_Model.Machine → Arch_Model.Machine))) :
-    Sim.Lockstep_Checker Bool SailStop (St × Nat) Bool ArchStop Arch_Model.Machine Carry Outcome where
+    (perturb : Option (Nat × (RV32_Arch_Model.Machine → RV32_Arch_Model.Machine))) :
+    Sim.Lockstep_Checker Bool SailStop (St × Nat) Bool ArchStop RV32_Arch_Model.Machine Carry Outcome where
   stepped i c waiting p _ aw m :=
     if aw != waiting then
       .error { status := "DIFF", line := EngineLockstep.diffLine name (i + 1) c.pc c.insn,
                details := #[s!"  waiting sail={waiting} arch={aw}"] }
     else
       let insnCnt := if !waiting then c.insnCnt + 1 else c.insnCnt
-      let ticked : Except Outcome ((St × Nat) × Arch_Model.Machine × Nat) :=
-        if insnCnt == Arch_Model.plat_insns_per_tick then
+      let ticked : Except Outcome ((St × Nat) × RV32_Arch_Model.Machine × Nat) :=
+        if insnCnt == RV32_Arch_Model.plat_insns_per_tick then
           match runM (tick_clock ()) p.1 with
           | (.error e, _) => .error { status := "ERROR", line := s!"{name} ERROR step={i + 1} tick_clock: Sail: {e}" }
-          | (.ok _, s2) => .ok ((s2, p.2), Arch_Model.tick_clock m, 0)
+          | (.ok _, s2) => .ok ((s2, p.2), RV32_Arch_Model.tick_clock m, 0)
         else .ok (p, m, insnCnt)
       match ticked with
       | .error o => .error o
       | .ok (p, m, insnCnt) =>
-        -- `control` only: change Arch_Model's state after step k, before the comparison
+        -- `control` only: change RV32_Arch_Model's state after step k, before the comparison
         let m := match perturb with
           | some (k, f) => if i + 1 == k then f m else m
           | none => m
-        -- keep Arch_Model's register function short: the same 32 values, read once
+        -- keep RV32_Arch_Model's register function short: the same 32 values, read once
         let m := if (i + 1) % 64 == 0 then
             let xs := m.x
             let arr : Array (BitVec 32) := Array.ofFn (n := 32) fun j => xs j
@@ -433,7 +433,7 @@ def lockstepChecker (name : String) (img : HDLProof.Run.Image) (fillKiB : Nat)
 `archMem` are its start memory (`initMem`, `initMemArch`). -/
 def run (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKiB maxSteps : Nat)
     (sailMem : Std.ExtHashMap Nat (BitVec 8)) (archMem : Std.HashMap Nat (BitVec 8))
-    (perturb : Option (Nat × (Arch_Model.Machine → Arch_Model.Machine)) := none) : Outcome := Id.run do
+    (perturb : Option (Nat × (RV32_Arch_Model.Machine → RV32_Arch_Model.Machine)) := none) : Outcome := Id.run do
   let s0 : St := { regs := LIFTRV32Sail.Sail_Oracle.initRegs, choiceState := (), mem := sailMem,
                    tags := (), cycleCount := 0, sailOutput := #[] }
   let init : SailM Unit := do
@@ -445,7 +445,7 @@ def run (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKi
   let st ← match runM init s0 with
     | (.ok (), s) => pure s
     | (.error e, _) => return { status := "ERROR", line := s!"{name} ERROR init: {e}" }
-  let m := Arch_Model.init (BitVec.ofNat 32 img.entry) (tohost.map (BitVec.ofNat 64 ·)) (memOfMap archMem)
+  let m := RV32_Arch_Model.init (BitVec.ofNat 32 img.entry) (tohost.map (BitVec.ofNat 64 ·)) (memOfMap archMem)
   let d0 := diffs st m
   if !d0.isEmpty then
     return { status := "DIFF", line := s!"{name} DIFF step=0 (after the start)", details := d0 }
@@ -454,7 +454,7 @@ def run (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKi
 
 /-- `run`, with the start memory built first. -/
 def runIO (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKiB maxSteps : Nat)
-    (perturb : Option (Nat × (Arch_Model.Machine → Arch_Model.Machine)) := none) : IO Outcome := do
+    (perturb : Option (Nat × (RV32_Arch_Model.Machine → RV32_Arch_Model.Machine)) := none) : IO Outcome := do
   let sm ← pure (initMem img fillKiB)
   let am ← pure (initMemArch img fillKiB)
   pure (run name img tohost fillKiB maxSteps sm am perturb)
@@ -481,12 +481,12 @@ def selftest : IO UInt32 := do
   IO.println s!"FAIL lift_lockstep_selftest: {bad} of {n} programs"
   return 1
 
-/-- The harness's own control: each perturbation of `Arch_Model`'s state must be reported as a
+/-- The harness's own control: each perturbation of `RV32_Arch_Model`'s state must be reported as a
 difference in the named field (on `traps`, after step 40: a register, a CSR, the privilege, the HTIF
 state, a memory byte no instruction touches, which only the final comparison sees). -/
 def control : IO UInt32 := do
   let img := HDLProof.Run.imageOfBin LIFTRV32Sail.Programs.traps 0x80000000
-  let cases : List (String × String × (Arch_Model.Machine → Arch_Model.Machine)) := [
+  let cases : List (String × String × (RV32_Arch_Model.Machine → RV32_Arch_Model.Machine)) := [
     ("x12", "  x12 ", fun m => { m with toState := m.toState.writeX 12 (m.toState.readX 12 + 1#32) }),
     ("mstatus", "  mstatus ", fun m => m.setCsr { m.csr with mstatus := m.csr.mstatus ^^^ 0x80#64 }),
     ("cur_privilege", "  cur_privilege ", fun m => { m with priv := .user }),
@@ -532,8 +532,8 @@ def random (count steps seed body : Nat) : IO UInt32 := do
 
 /-! ## The decoder sweep -/
 
-/-- Sail's `instruction` as `Arch_Model.Instr` (the constructors `Arch_Model` decodes; none otherwise). -/
-def ofSail : instruction → Option Arch_Model.Instr
+/-- Sail's `instruction` as `RV32_Arch_Model.Instr` (the constructors `RV32_Arch_Model` decodes; none otherwise). -/
+def ofSail : instruction → Option RV32_Arch_Model.Instr
   | .ILLEGAL w => some (.ILLEGAL w)
   | .C_ILLEGAL h => some (.C_ILLEGAL h)
   | .UTYPE (imm, .Regidx rd, op) => some (.UTYPE imm rd (match op with | .LUI => .LUI | .AUIPC => .AUIPC))
@@ -581,7 +581,7 @@ def decode (count seed : Nat) : IO UInt32 := do
   let mut st ← match runM init s0 with
     | (.ok (), s) => pure s
     | (.error e, _) => IO.println s!"FAIL lift_lockstep_decode: init: {e}"; return 1
-  let m0 := Arch_Model.init 0x80000000#32 none (fun _ => 0)
+  let m0 := RV32_Arch_Model.init 0x80000000#32 none (fun _ => 0)
   -- the words: every opcode × funct3 × funct7 with three register choices, then random words
   let mut words : Array Nat := #[]
   for op in [0:128] do
@@ -596,7 +596,7 @@ def decode (count seed : Nat) : IO UInt32 := do
   let mut bad := 0
   let mut n := 0
   for mOn in [true, false] do
-    let misaVal : BitVec 32 := if mOn then m0.csr.misa else Arch_Model.updateSubrange m0.csr.misa 12 12 0#1
+    let misaVal : BitVec 32 := if mOn then m0.csr.misa else RV32_Arch_Model.updateSubrange m0.csr.misa 12 12 0#1
     let (r0, s1) := runM (Sail.writeReg Register.misa misaVal) st
     st := s1
     if let .error e := r0 then IO.println s!"FAIL lift_lockstep_decode: {e}"; return 1
@@ -606,7 +606,7 @@ def decode (count seed : Nat) : IO UInt32 := do
       let bv := BitVec.ofNat 32 w
       let (rs, s2) := runM (ext_decode bv) st
       st := s2
-      let a := Arch_Model.ext_decode m bv
+      let a := RV32_Arch_Model.ext_decode m bv
       match rs with
       | .error e =>
         bad := bad + 1
@@ -620,8 +620,8 @@ def decode (count seed : Nat) : IO UInt32 := do
   st := s3
   match rc with
   | .ok i =>
-    if ofSail i != some (Arch_Model.ext_decode_compressed 0#16) then
-      bad := bad + 1; IO.println s!"  compressed 0x0000: sail={repr i} arch={repr (Arch_Model.ext_decode_compressed 0#16)}"
+    if ofSail i != some (RV32_Arch_Model.ext_decode_compressed 0#16) then
+      bad := bad + 1; IO.println s!"  compressed 0x0000: sail={repr i} arch={repr (RV32_Arch_Model.ext_decode_compressed 0#16)}"
   | .error e => bad := bad + 1; IO.println s!"  compressed 0x0000: Sail error {e}"
   if bad == 0 then
     IO.println s!"PASS lift_lockstep_decode: {n + 1} decodes the same ({words.size} words with misa.M on and off, seed {seed}; the compressed 0)"
@@ -635,14 +635,14 @@ def decode (count seed : Nat) : IO UInt32 := do
 [stop:trap]`: each file is a raw program image loaded at `base` (default 0x80000000). Two models run it
 side by side on the platform `plat`, Sail's six memory-map registers (RAM base and size, ROM base and
 size, CLINT base and size; default the configuration's, `Platform.lift`), a `Platform` value
-(`Arch_Model/Machine.lean`):
+(`RV32_Arch_Model/Machine.lean`):
 - Sail's model from `startSeqOn plat reset misa` (`Sail_Oracle/Start.lean`: the platform registers set
   after `sail_model_init`, the reset pc `reset` (default `base`), `misa` written (default 0x40001104,
   the reset value), no HTIF, no `init_boot_requirements`), the first `fill` KiB of RAM from `base`
   zero, then the image;
-- `Arch_Model` from `initOn plat misa reset none mem`, `mem` the image's bytes (0 elsewhere).
+- `RV32_Arch_Model` from `initOn plat misa reset none mem`, `mem` the image's bytes (0 elsewhere).
 
-After the start and after every step, Sail's state is compared with `Arch_Model`'s (`diffs`, and the
+After the start and after every step, Sail's state is compared with `RV32_Arch_Model`'s (`diffs`, and the
 bytes of the step's store). A run ends at the first difference, at `max` steps (default 10^6) or,
 with `stop:trap`, after the first step that does not retire (`stepTraps`: a trap, an interrupt).
 Numbers are decimal or `0x` hexadecimal. A test of the bridge on a platform other than the
@@ -665,7 +665,7 @@ def parseNum (t : String) : Option Nat :=
 /-- The platform of six numbers (RAM base, RAM size, ROM base, ROM size, CLINT base, CLINT size), each
 below 2^34, with the two facts every `Platform` has (RAM ends at or below 2^32; the ROM ends at or below
 2^32 or starts at or above it). -/
-def platOf (v : List Nat) : Except String Arch_Model.Platform :=
+def platOf (v : List Nat) : Except String RV32_Arch_Model.Platform :=
   match v with
   | [rb, rs, ob, os, cb, cs] =>
     if [rb, rs, ob, os, cb, cs].any (· ≥ 2 ^ 34) then .error "plat: a value is not below 2^34"
@@ -683,22 +683,22 @@ def platOf (v : List Nat) : Except String Arch_Model.Platform :=
       else .error "plat: RAM ends above 2^32"
   | _ => .error "plat: takes six numbers"
 
-/-- `Arch_Model`'s step from `m` does not retire: `run_hart_active` gives anything but a retirement (an
+/-- `RV32_Arch_Model`'s step from `m` does not retire: `run_hart_active` gives anything but a retirement (an
 exception, an illegal instruction, a fetch fault, an interrupt). -/
-def stepTraps (m : Arch_Model.Machine) : Bool :=
-  match (Arch_Model.run_hart_active { m with minstret_increment := Arch_Model.should_inc_minstret m m.priv }).1 with
+def stepTraps (m : RV32_Arch_Model.Machine) : Bool :=
+  match (RV32_Arch_Model.run_hart_active { m with minstret_increment := RV32_Arch_Model.should_inc_minstret m m.priv }).1 with
   | .Step_Execute .Retire_Success _ => false
   | _ => true
 
 /-- One raw image on the platform `pl`: `(status, steps, line)`; status `SAME`, `DIFF` or `ERROR`. -/
-def imageOne (name : String) (bytes : ByteArray) (base : Nat) (pl : Arch_Model.Platform) (reset misa : Nat)
+def imageOne (name : String) (bytes : ByteArray) (base : Nat) (pl : RV32_Arch_Model.Platform) (reset misa : Nat)
     (fillKiB maxSteps : Nat) (stopTrap : Bool) : String × Nat × String := Id.run do
   let img : HDLProof.Run.Image := { segments := #[{ addr := base, bytes := bytes, memsz := bytes.size }], entry := base }
   let mut st ← match runM (LIFTRV32Sail.Sail_Oracle.startSeqOn pl (BitVec.ofNat 64 reset) (BitVec.ofNat 32 misa))
       (LIFTRV32Sail.Sail_Oracle.startStateAt base img fillKiB) with
     | (.ok (), s) => pure s
     | (.error e, _) => return ("ERROR", 0, s!"{name} ERROR start: {e}")
-  let mut a := Arch_Model.initOn pl (BitVec.ofNat 32 misa) (BitVec.ofNat 32 reset) none (Fast_Arch_Proof.imageMem img)
+  let mut a := RV32_Arch_Model.initOn pl (BitVec.ofNat 32 misa) (BitVec.ofNat 32 reset) none (Fast_Arch_Proof.imageMem img)
   let d0 := diffs st a
   if !d0.isEmpty then
     return ("DIFF", 0, s!"{name} DIFF step=0 (after the start)\n" ++ "\n".intercalate d0.toList)
@@ -712,9 +712,9 @@ def imageOne (name : String) (bytes : ByteArray) (base : Nat) (pl : Arch_Model.P
     | (.ok w, s1) =>
       if w then return ("DIFF", k, s!"{name} DIFF step={k + 1}: Sail waits")
       st := s1
-    -- Arch_Model: its driver step (the same tick)
-    match Arch_Model.driverStep a cnt with
-    | none => return ("ERROR", k, s!"{name} ERROR step={k + 1}: Arch_Model stopped")
+    -- RV32_Arch_Model: its driver step (the same tick)
+    match RV32_Arch_Model.driverStep a cnt with
+    | none => return ("ERROR", k, s!"{name} ERROR step={k + 1}: RV32_Arch_Model stopped")
     | some (a', cnt') =>
       if cnt' == 0 then
         match runM (tick_clock ()) st with
@@ -735,7 +735,7 @@ def imageOne (name : String) (bytes : ByteArray) (base : Nat) (pl : Arch_Model.P
   return ("SAME", maxSteps, s!"{name} SAME steps={maxSteps} (max)")
 
 /-- `lift_lockstep image <bin>...`. -/
-def image (paths : List String) (base : Nat) (pl : Arch_Model.Platform) (reset misa fillKiB maxSteps : Nat)
+def image (paths : List String) (base : Nat) (pl : RV32_Arch_Model.Platform) (reset misa fillKiB maxSteps : Nat)
     (stopTrap : Bool) : IO UInt32 := do
   let mut bad := 0
   let mut same := 0
@@ -750,9 +750,9 @@ def image (paths : List String) (base : Nat) (pl : Arch_Model.Platform) (reset m
   return (if bad == 0 && !paths.isEmpty then 0 else 1)
 
 /-- The options of `image`: `(base, platform, reset, misa, fill, max, stop:trap)`. -/
-def imageOpts (os : List String) : Except String (Nat × Arch_Model.Platform × Nat × Nat × Nat × Nat × Bool) := do
+def imageOpts (os : List String) : Except String (Nat × RV32_Arch_Model.Platform × Nat × Nat × Nat × Nat × Bool) := do
   let mut base := 0x80000000
-  let mut pl := Arch_Model.Platform.lift
+  let mut pl := RV32_Arch_Model.Platform.lift
   let mut reset : Option Nat := none
   let mut misa := 0x40001104
   let mut fill := 64

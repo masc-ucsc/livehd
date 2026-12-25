@@ -1,14 +1,14 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: the invariant and the slow path
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: the invariant and the slow path
 
 - `Inv`: the invariant of `Fast_Engine`'s state (register entry 0 zero, the pages in shape, the HTIF
   window's bounds those of `tohost`).
-- `RSpec`: what a step's result must satisfy: the next state keeps `Inv` and is `Arch_Model`'s driver step
-  on the view; or the state is unchanged and `Arch_Model` stops.
+- `RSpec`: what a step's result must satisfy: the next state keeps `Inv` and is `RV32_Arch_Model`'s driver step
+  on the view; or the state is unchanged and `RV32_Arch_Model` stops.
 - `view_ofArch`: `view` undoes `ofArch`, for a state whose `nextPC` is its pc, whose tick count is 0 or
   1, and whose memory the pages hold.
-- `slowF_spec`: the slow path (`Arch_Model`'s own step on the view, then back) satisfies `RSpec`, once for
+- `slowF_spec`: the slow path (`RV32_Arch_Model`'s own step on the view, then back) satisfies `RSpec`, once for
   every case.
 -/
 import LIFTRV32Sail.Fast_Arch_Proof.Frame
@@ -25,17 +25,17 @@ structure Inv (m : M) : Prop where
   hb : (m.k.hlo, m.k.hhi) = hBounds m.k.htif.tohost_base
 
 /-- What a step's result says about the state it came from: the next state satisfies the
-invariant and is `Arch_Model`'s driver step on the view; or the state is unchanged and `Arch_Model` stops. -/
+invariant and is `RV32_Arch_Model`'s driver step on the view; or the state is unchanged and `RV32_Arch_Model` stops. -/
 def RSpec (m : M) : R → Prop
   | .next pc x pages minstret mcycle mtime mip minc cnt k =>
     let m' : M := ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩
-    Inv m' ∧ Arch_Model.driverStep (view m).1 (view m).2 = some (view m')
+    Inv m' ∧ RV32_Arch_Model.driverStep (view m).1 (view m).2 = some (view m')
   | .nextS pc x pages minstret mcycle mtime mip minc cnt k =>
     let m' : M := ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩
-    Inv m' ∧ Arch_Model.driverStep (view m).1 (view m).2 = some (view m')
+    Inv m' ∧ RV32_Arch_Model.driverStep (view m).1 (view m).2 = some (view m')
   | .stop pc x pages minstret mcycle mtime mip minc cnt k =>
     (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ : M) = m ∧
-      Arch_Model.driverStep (view m).1 (view m).2 = none
+      RV32_Arch_Model.driverStep (view m).1 (view m).2 = none
 
 /-! ## The copy-back -/
 
@@ -90,12 +90,12 @@ theorem xOfArch_zero (f : Fin 32 → BitVec 32) : (xOfArch f).toArray[0]? = some
   simp [xOfArch]
 
 
-/-! ## The way back from `Arch_Model` -/
+/-! ## The way back from `RV32_Arch_Model` -/
 
 /-- `view` undoes `ofArch`, for a state whose `nextPC` is its pc, whose tick count is 0 or 1, whose
 memory the pages hold, and whose platform is route 1's (`Platform.lift`, the one `view` gives). -/
-theorem view_ofArch (pages : Pages) (a : Arch_Model.Machine) (n : Nat) (hpc : a.nextPC = a.pc) (hn : n ≤ 1)
-    (hmem : viewMem pages = a.mem) (hplat : a.plat = Arch_Model.Platform.lift) : view (ofArch pages a n) = (a, n) := by
+theorem view_ofArch (pages : Pages) (a : RV32_Arch_Model.Machine) (n : Nat) (hpc : a.nextPC = a.pc) (hn : n ≤ 1)
+    (hmem : viewMem pages = a.mem) (hplat : a.plat = RV32_Arch_Model.Platform.lift) : view (ofArch pages a n) = (a, n) := by
   obtain ⟨⟨pc, x, csr, priv⟩, nextPC, minc, htif, mem, plat⟩ := a
   simp only at hpc hmem hplat
   subst hpc hmem hplat
@@ -104,9 +104,9 @@ theorem view_ofArch (pages : Pages) (a : Arch_Model.Machine) (n : Nat) (hpc : a.
   refine ⟨rfl, ?_⟩
   rcases (by omega : n = 0 ∨ n = 1) with rfl | rfl <;> rfl
 
-theorem kOfArch_hb (a : Arch_Model.Machine) : ((kOfArch a).hlo, (kOfArch a).hhi) = hBounds (kOfArch a).htif.tohost_base := rfl
+theorem kOfArch_hb (a : RV32_Arch_Model.Machine) : ((kOfArch a).hlo, (kOfArch a).hhi) = hBounds (kOfArch a).htif.tohost_base := rfl
 
-/-- The slow path: `Arch_Model`'s own step on the view, and back. -/
+/-- The slow path: `RV32_Arch_Model`'s own step on the view, and back. -/
 theorem slowF_spec (m : M) (h : Inv m) :
     RSpec m (slowF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
   obtain ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ := m
@@ -142,7 +142,7 @@ theorem slowF_spec (m : M) (h : Inv m) :
           rw [hframe y this, hvm]
       refine ⟨⟨xOfArch_zero _, hpok, rfl⟩, ?_⟩
       show _ = some (view (ofArch _ a' n'))
-      have hplat : a'.plat = Arch_Model.Platform.lift := by
+      have hplat : a'.plat = RV32_Arch_Model.Platform.lift := by
         rw [driverStep_plat _ _ _ _ hds, ← hv]; rfl
       rw [view_ofArch _ _ _ hpc (hcnt hn) hmem hplat, hv]
       exact hds

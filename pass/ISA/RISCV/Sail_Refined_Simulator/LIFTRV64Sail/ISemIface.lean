@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c): `Arch_Model`'s machine as an `ISem` state
+# LIFT route 1 on RV64 (G5c): `RV64_Arch_Model`'s machine as an `ISem` state
 
-As route 1's RV32 `ISemIface.lean`, this module gives the RV64 `Arch_Model`'s machine `ISem`'s interface
+As route 1's RV32 `ISemIface.lean`, this module gives the RV64 `RV64_Arch_Model`'s machine `ISem`'s interface
 (`pass/ISA/Shared/LIFT/ISem.lean`), so that an instruction's term runs on it (`archRun`):
 - the pc is `PC`, the fall-through pc Sail's `nextPC`, a pc update `set_next_pc`;
 - registers are `rX_bits` and `wX_bits`;
@@ -31,11 +31,11 @@ As route 1's RV32 `ISemIface.lean`, this module gives the RV64 `Arch_Model`'s ma
 `toResult` turns an outcome into Sail's `ExecutionResult`, as in RV32.
 -/
 import LIFT.ISemTable
-import LIFTRV64Sail.Arch_Model.Trap
+import LIFTRV64Sail.RV64_Arch_Model.Trap
 
 namespace LIFTRV64Sail.ISem
 
-open LIFT.ISem LIFTRV64Sail.Arch_Model LIFTRV
+open LIFT.ISem LIFTRV64Sail.RV64_Arch_Model LIFTRV
 
 /-- RV64's widths for `ISem`: 64-bit registers, pc and addresses, 5-bit register numbers, 12-bit CSR numbers. -/
 abbrev isemSig64 : LIFT.ISem.Sig := { xlen := 64, rw := 5, cw := 12 }
@@ -71,14 +71,14 @@ def sfenceAsid (v : BitVec 64) : Option (BitVec 16) := if v.getLsbD 62 then some
 def sfenceAddr (v : BitVec 64) : Option (BitVec 64) :=
   if v.getLsbD 61 then some (((v.extractLsb 44 0) ++ 0#12).zeroExtend 64) else none
 
-/-- `Arch_Model`'s CSR read, with the reservation at its two numbers (the other effect numbers read 0). -/
+/-- `RV64_Arch_Model`'s CSR read, with the reservation at its two numbers (the other effect numbers read 0). -/
 def archRdCsr (m : Machine) (c : BitVec 12) : BitVec 64 :=
   if c == resValidCsr then (if m.res_valid then 1#64 else 0#64)
   else if c == resAddrCsr then m.res_addr
   else if c == xlatRCsr || c == xlatRWCsr || c == resChkCsr || c == sretCsr || c == sfenceCsr then 0#64
   else read_CSR m c
 
-/-- `Arch_Model`'s CSR write, with the effects at their numbers. -/
+/-- `RV64_Arch_Model`'s CSR write, with the effects at their numbers. -/
 def archWrCsr (m : Machine) (c : BitVec 12) (v : BitVec 64) : Machine :=
   if c == resValidCsr then { m with res_valid := v != 0#64 }
   else if c == resAddrCsr then
@@ -111,7 +111,7 @@ def archWrMem (m : Machine) (n : Nat) (a : BitVec 64) (v : BitVec (8 * n)) : Opt
       | (.Ok _, m'') => (none, m'')
       | (.Err e, m'') => (some e, m'')
 
-/-- The RV64 `Arch_Model`'s machine, seen through `ISem`'s interface. -/
+/-- The RV64 `RV64_Arch_Model`'s machine, seen through `ISem`'s interface. -/
 def archIface : Iface isemSig64 ExceptionType Machine where
   pc m := m.pc
   npc m := m.nextPC
@@ -139,7 +139,7 @@ def toResult : Outcome ExceptionType 64 → ExecutionResult
   | .wait => .Enter_Wait .WAIT_WFI
   | .trapAt e pc => .Trap (trapPriv e) (.CTL_TRAP { trap := e, excinfo := none }) pc
 
-/-- An `ISem` term run on `Arch_Model`'s machine, in the form of `Arch_Model.execute`'s result. -/
+/-- An `ISem` term run on `RV64_Arch_Model`'s machine, in the form of `RV64_Arch_Model.execute`'s result. -/
 def archRun {Γ : List Ty} (t : Stmt isemSig64 ExceptionType Γ) (env : Env Γ) (m : Machine) :
     ExecutionResult × Machine :=
   let r := t.run archIface env m

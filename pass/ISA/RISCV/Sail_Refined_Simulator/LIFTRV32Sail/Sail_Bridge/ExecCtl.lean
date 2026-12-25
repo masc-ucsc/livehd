@@ -18,30 +18,30 @@ namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 /-- Sail's `jump_to` under `Rel`, on an even target: a misaligned-fetch trap when bit 1 is set
 and C is off, else `nextPC` takes the target. -/
 theorem Rel.jump_to (h : Rel a s) (t : BitVec 32) (ht : t[0] = false) :
     LeanRV32IMC.Functions.jump_to t s =
-      if (Arch_Model.access t 1 == 1#1 && !Arch_Model.currentlyEnabled a .Ext_Zca) = true then
+      if (RV32_Arch_Model.access t 1 == 1#1 && !RV32_Arch_Model.currentlyEnabled a .Ext_Zca) = true then
         EStateM.Result.ok (ExecutionResult.Memory_Exception (.Virtaddr t, .E_Fetch_Addr_Align ())) s
       else EStateM.Result.ok (ExecutionResult.Retire_Success ()) (s.setReg .nextPC t) := by
   have hz := h.cE_Zca
-  cases hc : Arch_Model.currentlyEnabled a .Ext_Zca <;> rw [hc] at hz <;> cases hb : t[1] <;>
+  cases hc : RV32_Arch_Model.currentlyEnabled a .Ext_Zca <;> rw [hc] at hz <;> cases hb : t[1] <;>
   sail_simp [hb, hz, LeanRV32IMC.Functions.jump_to, ext_control_check_pc, set_next_pc, ht]
 
-/-- `Arch_Model`'s `jump_to`, in the same form. -/
+/-- `RV32_Arch_Model`'s `jump_to`, in the same form. -/
 theorem arch_jump_to (t : BitVec 32) :
-    Arch_Model.jump_to a t =
-      if (Arch_Model.access t 1 == 1#1 && !Arch_Model.currentlyEnabled a .Ext_Zca) = true then
-        (Arch_Model.ExecutionResult.Memory_Exception t .E_Fetch_Addr_Align, a)
-      else (.Retire_Success, Arch_Model.set_next_pc a t) := rfl
+    RV32_Arch_Model.jump_to a t =
+      if (RV32_Arch_Model.access t 1 == 1#1 && !RV32_Arch_Model.currentlyEnabled a .Ext_Zca) = true then
+        (RV32_Arch_Model.ExecutionResult.Memory_Exception t .E_Fetch_Addr_Align, a)
+      else (.Retire_Success, RV32_Arch_Model.set_next_pc a t) := rfl
 
 /-- The jump lemmas' common end: the trap leaves the state; success writes `nextPC` and then the
 link register. -/
 theorem jump_link_rel (h : Rel a s) (t : BitVec 32) (rd : BitVec 5) (link : BitVec 32) :
-    Rel (Arch_Model.wX_bits (Arch_Model.set_next_pc a t) rd link) (setX (s.setReg .nextPC t) rd.toNat link) ∧
+    Rel (RV32_Arch_Model.wX_bits (RV32_Arch_Model.set_next_pc a t) rd link) (setX (s.setReg .nextPC t) rd.toNat link) ∧
       Frame s (setX (s.setReg .nextPC t) rd.toNat link) :=
   ⟨(h.setNextPC t).wX rd link, (Frame.setModeled s .nextPC t (Or.inl rfl)).trans (Frame.wX _ rd link)⟩
 
@@ -49,7 +49,7 @@ theorem exec_JAL (h : Rel a s) (imm : BitVec 21) (rd : BitVec 5)
     (ht : (a.pc + imm.signExtend 32)[0] = false) : ExecRel a s (.JAL imm rd) := by
   have hj := h.jump_to _ ht
   rw [execRel_hand]
-  simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JAL, arch_jump_to] at hj ⊢
+  simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_JAL, arch_jump_to] at hj ⊢
   split at hj
   · next hc =>
     simp only [hc, ite_true]
@@ -63,18 +63,18 @@ theorem exec_JAL (h : Rel a s) (imm : BitVec 21) (rd : BitVec 5)
     sail_simp [Instr.toSail, execute, execute_JAL, get_next_pc, h.readReg .nextPC _ rfl,
       h.readReg .PC _ rfl, sign_extend, Sail.BitVec.signExtend, hj, wX_bits_eq, resToSail]
 
-/-- Sail's `update t 0 0` is `Arch_Model`'s `updateSubrange t 0 0 0`. -/
-theorem update0_eq (t : BitVec 32) : Sail.BitVec.update t 0 0#1 = Arch_Model.updateSubrange t 0 0 0#1 := by
-  simp [Sail.BitVec.update, Sail.BitVec.updateSubrange', Arch_Model.updateSubrange, BitVec.and_comm]
+/-- Sail's `update t 0 0` is `RV32_Arch_Model`'s `updateSubrange t 0 0 0`. -/
+theorem update0_eq (t : BitVec 32) : Sail.BitVec.update t 0 0#1 = RV32_Arch_Model.updateSubrange t 0 0 0#1 := by
+  simp [Sail.BitVec.update, Sail.BitVec.updateSubrange', RV32_Arch_Model.updateSubrange, BitVec.and_comm]
 
 /-- Clearing bit 0 clears bit 0. -/
-theorem update0_bit0 (t : BitVec 32) : (Arch_Model.updateSubrange t 0 0 0#1)[0] = false := by
-  simp [Arch_Model.updateSubrange]
+theorem update0_bit0 (t : BitVec 32) : (RV32_Arch_Model.updateSubrange t 0 0 0#1)[0] = false := by
+  simp [RV32_Arch_Model.updateSubrange]
 
 theorem exec_JALR (h : Rel a s) (imm : BitVec 12) (rs1 rd : BitVec 5) : ExecRel a s (.JALR imm rs1 rd) := by
-  have hj := h.jump_to _ (update0_bit0 (Arch_Model.rX_bits a rs1 + imm.signExtend 32))
+  have hj := h.jump_to _ (update0_bit0 (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32))
   rw [execRel_hand]
-  simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JALR, arch_jump_to] at hj ⊢
+  simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_JALR, arch_jump_to] at hj ⊢
   split at hj
   · next hc =>
     simp only [hc, ite_true]
@@ -84,18 +84,18 @@ theorem exec_JALR (h : Rel a s) (imm : BitVec 12) (rs1 rd : BitVec 5) : ExecRel 
       excToSail]
   · next hc =>
     simp only [hc]
-    obtain ⟨hr, hf⟩ := jump_link_rel h (Arch_Model.updateSubrange (Arch_Model.rX_bits a rs1 + imm.signExtend 32) 0 0 0#1) rd
+    obtain ⟨hr, hf⟩ := jump_link_rel h (RV32_Arch_Model.updateSubrange (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) 0 0 0#1) rd
       a.nextPC
     refine ⟨_, ?_, hr, hf⟩
     sail_simp [Instr.toSail, execute, execute_JALR, update_elp_state, h.cE_Zicfilp, get_next_pc,
       h.readReg .nextPC _ rfl, h.rX_bits, sign_extend, Sail.BitVec.signExtend, update0_eq, hj, wX_bits_eq,
       resToSail]
 
-theorem exec_BTYPE (h : Rel a s) (imm : BitVec 13) (rs2 rs1 : BitVec 5) (op : Arch_Model.bop)
+theorem exec_BTYPE (h : Rel a s) (imm : BitVec 13) (rs2 rs1 : BitVec 5) (op : RV32_Arch_Model.bop)
     (ht : (a.pc + imm.signExtend 32)[0] = false) : ExecRel a s (.BTYPE imm rs2 rs1 op) := by
   have hj := h.jump_to _ ht
   rw [execRel_hand]
-  simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_BTYPE, arch_jump_to] at hj ⊢
+  simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_BTYPE, arch_jump_to] at hj ⊢
   split at hj
   · next hc =>
     cases op <;>
@@ -136,7 +136,7 @@ theorem Rel.is_fiom_active (h : Rel a s) : LeanRV32IMC.Functions.is_fiom_active 
 theorem exec_FENCE (h : Rel a s) (pred succ : BitVec 4) : ExecRel a s (.FENCE pred succ) := by
   rw [execRel_hand]
   refine ⟨s, ?_, h, Frame.refl s⟩
-  sail_simp [Instr.toSail, execute, execute_FENCE, h.is_fiom_active, effective_fence_set, Arch_Model.execute_eq_hand, Arch_Model.execute_hand,
-    Arch_Model.execute_FENCE, resToSail, Sail.ConcurrencyInterfaceV1.sail_barrier, PreSail.ConcurrencyInterfaceV1.sail_barrier]
+  sail_simp [Instr.toSail, execute, execute_FENCE, h.is_fiom_active, effective_fence_set, RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand,
+    RV32_Arch_Model.execute_FENCE, resToSail, Sail.ConcurrencyInterfaceV1.sail_barrier, PreSail.ConcurrencyInterfaceV1.sail_barrier]
 
 end LIFTRV32Sail.Sail_Bridge

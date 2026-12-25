@@ -2,7 +2,7 @@
 /-
 # LIFT route 1, the bridge through `ISem`, widened to the loads and stores that trap (milestone M4: traps)
 
-G2 (`ISemSail.lean`, `ISemSailTerms.lean`) and the device accesses (`ISemSailDev.lean`) proved `Arch_Model` =
+G2 (`ISemSail.lean`, `ISemSailTerms.lean`) and the device accesses (`ISemSailDev.lean`) proved `RV32_Arch_Model` =
 Sail on the `execute` of every `ISem` kind for the loads and stores that succeed (`MemOK`, `DevOK`).
 This module widens the same route to the ones that trap (`Fault.lean`): misaligned (`MisOK`) and
 faulting (`FaultOK`), in G2's three parts:
@@ -10,7 +10,7 @@ faulting (`FaultOK`), in G2's three parts:
 1. **The simulation with a wider memory predicate** (`accOKT`: `accOK`, or `FaultOK`). `sailSimT` is
    `sailSimAcc` with the memory fields proved on the faults too: both interfaces give the same access
    fault (`Rel.sail_rdMem_fault`, `arch_rdMem_fault`), and after a faulting write Sail's state is still
-   related to `Arch_Model`'s unchanged machine (`Rel.sail_wrMem_fault`, `arch_wrMem_fault`). A misaligned
+   related to `RV32_Arch_Model`'s unchanged machine (`Rel.sail_wrMem_fault`, `arch_wrMem_fault`). A misaligned
    access never reaches the memory: the terms trap first (`ite (misaligned) trap …`), so the simulation
    needs nothing for it. Then `sail_sim_t`, `sail_sim_run_t` (G2's `Stmt.run_sim`, once).
 2. **The per-kind theorems for the accesses that trap** (`sail_semOf_sound_mis`, `sail_semOf_sound_fault`):
@@ -36,13 +36,13 @@ open PreSail LeanRV32IMC.Functions
 open LIFT.ISem
 open LIFTRV32Sail.ISem (archIface toResult archRun semOf execute_eq_isem)
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 /-! ## 1. The simulation, with the faults -/
 
 /-- **The wider memory predicate**: an access that succeeds (`accOK`: `MemOK` or `DevOK`) or one that
 faults (`FaultOK`). -/
-def accOKT (a : Arch_Model.Machine) (n : Nat) (x : BitVec 32) : Prop := accOK a n x ∨ FaultOK a x n
+def accOKT (a : RV32_Arch_Model.Machine) (n : Nat) (x : BitVec 32) : Prop := accOK a n x ∨ FaultOK a x n
 
 theorem Rel.sail_rdMem_fault (h : Rel a s) {n : Nat} {x : BitVec 32} (hm : FaultOK a x n) :
     sailIface.rdMem s n x = .error .E_Load_Access_Fault := by
@@ -59,12 +59,12 @@ theorem Rel.sail_wrMem_fault (h : Rel a s) {n : Nat} {x : BitVec 32} (hm : Fault
 
 theorem arch_rdMem_fault {n : Nat} {x : BitVec 32} (hm : FaultOK a x n) :
     archIface.rdMem a n x = .error .E_Load_Access_Fault := by
-  have hr : Arch_Model.mem_read a .Read (x.setWidth 34) n = .Err .E_Load_Access_Fault := hm.read_err
+  have hr : RV32_Arch_Model.mem_read a .Read (x.setWidth 34) n = .Err .E_Load_Access_Fault := hm.read_err
   simp only [archIface, hr]
 
 theorem arch_wrMem_fault {n : Nat} {x : BitVec 32} (hm : FaultOK a x n) (v : BitVec (8 * n)) :
     archIface.wrMem a n x v = (some .E_SAMO_Access_Fault, a) := by
-  have hw : Arch_Model.mem_write_value a (x.setWidth 34) n v = (.Err .E_SAMO_Access_Fault, a) := hm.write_err v
+  have hw : RV32_Arch_Model.mem_write_value a (x.setWidth 34) n v = (.Err .E_SAMO_Access_Fault, a) := hm.write_err v
   simp only [archIface, hw]
 
 /-- **`Rel` with the frame is a simulation for the predicate with the faults**: the device slice's
@@ -95,16 +95,16 @@ theorem sailSimT (s₀ : St) :
   xret h := (sailSimAcc s₀).xret h
 
 /-- **The simulation theorem with the faults**: `sail_sim` for a term whose loads and stores are `MemOK`,
-`DevOK` or `FaultOK` where `Arch_Model`'s run reaches them. -/
-theorem sail_sim_t (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig Arch_Model.ExceptionType Γ) (env : Env Γ)
+`DevOK` or `FaultOK` where `RV32_Arch_Model`'s run reaches them. -/
+theorem sail_sim_t (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig RV32_Arch_Model.ExceptionType Γ) (env : Env Γ)
     (hc : t.csrsIn csrRd csrWr = true) (hok : t.AccessOK archIface accOKT a env a) :
     (t.run sailIface env s).1 = (t.run archIface env a).1 ∧
       Rel (t.run archIface env a).2 (t.run sailIface env s).2 ∧ Frame s (t.run sailIface env s).2 := by
   obtain ⟨h1, h2, h3⟩ := Stmt.run_sim (sailSimT s) t env ⟨h, Frame.refl s⟩ hc hok
   exact ⟨h1, h2, h3⟩
 
-/-- The same in the form of `Arch_Model.execute`'s and Sail's results (`sail_sim_run` with the faults). -/
-theorem sail_sim_run_t (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig Arch_Model.ExceptionType Γ) (env : Env Γ)
+/-- The same in the form of `RV32_Arch_Model.execute`'s and Sail's results (`sail_sim_run` with the faults). -/
+theorem sail_sim_run_t (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig RV32_Arch_Model.ExceptionType Γ) (env : Env Γ)
     (hc : t.csrsIn csrRd csrWr = true) (hok : t.AccessOK archIface accOKT a env a) :
     sailRun t env s = .ok (resToSail (archRun t env a).1) (t.run sailIface env s).2 ∧
       Rel (archRun t env a).2 (t.run sailIface env s).2 ∧ Frame s (t.run sailIface env s).2 := by
@@ -116,22 +116,22 @@ theorem sail_sim_run_t (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig Arc
 
 /-- The side condition of a misaligned load or store: its access is `MisOK`. No other instruction has
 one (`False`). -/
-def MisSide (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
-  | .LOAD imm rs1 _ _ w => MisOK (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
-  | .STORE imm _ rs1 w => MisOK (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+def MisSide (a : RV32_Arch_Model.Machine) : RV32_Arch_Model.Instr → Prop
+  | .LOAD imm rs1 _ _ w => MisOK (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+  | .STORE imm _ rs1 w => MisOK (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
   | _ => False
 
 /-- The side condition of a faulting load or store: its access is `FaultOK`. No other instruction has
 one (`False`). -/
-def FaultSide (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
-  | .LOAD imm rs1 _ _ w => FaultOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
-  | .STORE imm _ rs1 w => FaultOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+def FaultSide (a : RV32_Arch_Model.Machine) : RV32_Arch_Model.Instr → Prop
+  | .LOAD imm rs1 _ _ w => FaultOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+  | .STORE imm _ rs1 w => FaultOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
   | _ => False
 
 /-- **The side condition, widened to the traps**: the device slice's (`ExecSideD`: an even jump or branch
 target, a `MemOK` or `DevOK` load or store), or a misaligned (`MisSide`) or faulting (`FaultSide`) load or
 store. -/
-def ExecSideT (a : Arch_Model.Machine) (i : Arch_Model.Instr) : Prop := ExecSideD a i ∨ MisSide a i ∨ FaultSide a i
+def ExecSideT (a : RV32_Arch_Model.Machine) (i : RV32_Arch_Model.Instr) : Prop := ExecSideD a i ∨ MisSide a i ∨ FaultSide a i
 
 /-- The bridge tactic's configuration for the misaligned accesses: G2's (`sailBridge`) with the
 misaligned side condition and lemmas (`Rel.vmem_read_mis`, `Rel.vmem_write_mis`: the trap before any
@@ -158,7 +158,7 @@ def sailBridgeFault : LIFT.ISemReify.BridgeConfig :=
 G2's `sail_semOf_sound`): for every row of `semOf`, under `Rel` and `MisSide`, Sail's `execute` on the
 instruction is `sailRun` of its term. Only the 2- and 4-byte loads and stores (LH, LHU, LW, SH, SW) can
 be misaligned; the other rows are vacuous. -/
-theorem sail_semOf_sound_mis {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arch_Model.ExceptionType} (hx : semOf i = some x)
+theorem sail_semOf_sound_mis {i : RV32_Arch_Model.Instr} {x : Inst LIFTRV.isemSig RV32_Arch_Model.ExceptionType} (hx : semOf i = some x)
     (h : Rel a s) (hs : MisSide a i) :
     LeanRV32IMC.Functions.execute (Instr.toSail i) s = sailRun x.t x.env s := by
   unfold semOf at hx
@@ -172,7 +172,7 @@ theorem sail_semOf_sound_mis {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arc
 /-- **Sail's `execute` on a faulting load or store is each term run on Sail's state** (generated): for
 every row of `semOf`, under `Rel` and `FaultSide`, Sail's `execute` on the instruction is `sailRun` of its
 term (the 8 load and store rows; the others are vacuous). -/
-theorem sail_semOf_sound_fault {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arch_Model.ExceptionType} (hx : semOf i = some x)
+theorem sail_semOf_sound_fault {i : RV32_Arch_Model.Instr} {x : Inst LIFTRV.isemSig RV32_Arch_Model.ExceptionType} (hx : semOf i = some x)
     (h : Rel a s) (hs : FaultSide a i) :
     LeanRV32IMC.Functions.execute (Instr.toSail i) s = sailRun x.t x.env s := by
   unfold semOf at hx
@@ -182,9 +182,9 @@ theorem sail_semOf_sound_fault {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig A
     | (cases hx; simp only [FaultSide] at hs; done)
     | (cases hx; isem_bridge sailBridgeFault)
 
-/-- Every load and store a term of the table reaches on `Arch_Model`'s run is `accOKT`, given the side condition
+/-- Every load and store a term of the table reaches on `RV32_Arch_Model`'s run is `accOKT`, given the side condition
 widened to the traps (a misaligned access is never reached: the term traps first). -/
-theorem semOf_accessOK_t {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arch_Model.ExceptionType} (hx : semOf i = some x)
+theorem semOf_accessOK_t {i : RV32_Arch_Model.Instr} {x : Inst LIFTRV.isemSig RV32_Arch_Model.ExceptionType} (hx : semOf i = some x)
     (hs : ExecSideT a i) : x.t.AccessOK archIface accOKT a x.env a := by
   unfold semOf at hx
   split at hx
@@ -199,11 +199,11 @@ theorem semOf_accessOK_t {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arch_Mo
 
 /-! ## 3. The composition -/
 
-/-- **`Arch_Model` equals Sail on every instruction of the `ISem` table, traps included**: `exec_isemD` with
+/-- **`RV32_Arch_Model` equals Sail on every instruction of the `ISem` table, traps included**: `exec_isemD` with
 the side condition widened to the misaligned and faulting loads and stores (`ExecSideT`). Composed from G1
 (`execute_eq_isem`), the simulation with the faults (`sail_sim_run_t`) and the per-kind theorems
 (`sail_semOf_sound`, `sail_semOf_sound_dev`, `sail_semOf_sound_mis`, `sail_semOf_sound_fault`). -/
-theorem exec_isemT (h : Rel a s) {i : Arch_Model.Instr} (hi : (semOf i).isSome = true) (hs : ExecSideT a i) :
+theorem exec_isemT (h : Rel a s) {i : RV32_Arch_Model.Instr} (hi : (semOf i).isSome = true) (hs : ExecSideT a i) :
     ExecRel a s i := by
   obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hi
   obtain ⟨h1, h2, h3⟩ := sail_sim_run_t h x.t x.env (semOf_csrs hx) (semOf_accessOK_t hx hs)
@@ -220,7 +220,7 @@ theorem exec_isemT (h : Rel a s) {i : Arch_Model.Instr} (hi : (semOf i).isSome =
 
 /-- A load or store of width 1, 2 or 4 is in the `ISem` table, but the RV64 load `LOAD _ _ _ true 4`
 (LWU), which the decoder never makes. -/
-theorem loadStore_semOf {i : Arch_Model.Instr}
+theorem loadStore_semOf {i : RV32_Arch_Model.Instr}
     (hw : ∀ imm rs1 rd u w, i = .LOAD imm rs1 rd u w → w = 1 ∨ w = 2 ∨ w = 4)
     (hw' : ∀ imm rs2 rs1 w, i = .STORE imm rs2 rs1 w → w = 1 ∨ w = 2 ∨ w = 4)
     (hls : (∃ imm rs1 rd u w, i = .LOAD imm rs1 rd u w) ∨ (∃ imm rs2 rs1 w, i = .STORE imm rs2 rs1 w))
@@ -231,7 +231,7 @@ theorem loadStore_semOf {i : Arch_Model.Instr}
   · rcases hw' imm rs2 rs1 w rfl with rfl | rfl | rfl <;> rfl
 
 /-- A load or store with `MisSide` is in the `ISem` table (not LWU). -/
-theorem misSide_semOf {i : Arch_Model.Instr} (hs : MisSide a i) (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) :
+theorem misSide_semOf {i : RV32_Arch_Model.Instr} (hs : MisSide a i) (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) :
     (semOf i).isSome = true := by
   cases i with
   | LOAD imm rs1 rd u w =>
@@ -243,7 +243,7 @@ theorem misSide_semOf {i : Arch_Model.Instr} (hs : MisSide a i) (hu : ∀ imm rs
   | _ => exact absurd hs (by simp [MisSide])
 
 /-- A load or store with `FaultSide` is in the `ISem` table (not LWU). -/
-theorem faultSide_semOf {i : Arch_Model.Instr} (hs : FaultSide a i) (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) :
+theorem faultSide_semOf {i : RV32_Arch_Model.Instr} (hs : FaultSide a i) (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) :
     (semOf i).isSome = true := by
   cases i with
   | LOAD imm rs1 rd u w =>
@@ -254,17 +254,17 @@ theorem faultSide_semOf {i : Arch_Model.Instr} (hs : FaultSide a i) (hu : ∀ im
       (Or.inr ⟨_, _, _, _, rfl⟩) hu
   | _ => exact absurd hs (by simp [FaultSide])
 
-/-- **`Arch_Model` equals Sail on a misaligned load or store** (LH, LHU, LW, SH, SW at an address that is not a
+/-- **`RV32_Arch_Model` equals Sail on a misaligned load or store** (LH, LHU, LW, SH, SW at an address that is not a
 multiple of the width, in M2.4's form `ExecRel`): both trap with `E_Load_Addr_Align` or
 `E_SAMO_Addr_Align` at the address, before any access; nothing changes. -/
-theorem exec_mis (h : Rel a s) (i : Arch_Model.Instr) (hs : MisSide a i) (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) :
+theorem exec_mis (h : Rel a s) (i : RV32_Arch_Model.Instr) (hs : MisSide a i) (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) :
     ExecRel a s i :=
   exec_isemT h (misSide_semOf hs hu) (Or.inr (Or.inl hs))
 
-/-- **`Arch_Model` equals Sail on a faulting load or store** (aligned, at a device that refuses the access or
+/-- **`RV32_Arch_Model` equals Sail on a faulting load or store** (aligned, at a device that refuses the access or
 where there is no device and no memory, in M2.4's form `ExecRel`): both give an access fault at the
-address; `Arch_Model`'s machine is unchanged and Sail's state stays related to it, frame kept. -/
-theorem exec_fault (h : Rel a s) (i : Arch_Model.Instr) (hs : FaultSide a i)
+address; `RV32_Arch_Model`'s machine is unchanged and Sail's state stays related to it, frame kept. -/
+theorem exec_fault (h : Rel a s) (i : RV32_Arch_Model.Instr) (hs : FaultSide a i)
     (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) : ExecRel a s i :=
   exec_isemT h (faultSide_semOf hs hu) (Or.inr (Or.inr hs))
 
@@ -275,22 +275,22 @@ shows that with the trap configurations it does not prove everything: Sail's mis
 term and SW against SH's (LH's term loads where the address is a multiple of 2 but not of 4), and Sail's
 faulting LW against LB's term and SW against SB's, leave a case open. -/
 
-#isem_bridge_refuses sailBridgeMis ∀ (a : Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs1 rd : BitVec 5), Rel a s →
+#isem_bridge_refuses sailBridgeMis ∀ (a : RV32_Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs1 rd : BitVec 5), Rel a s →
   MisSide a (.LOAD imm rs1 rd false 4) →
   LeanRV32IMC.Functions.execute (Instr.toSail (.LOAD imm rs1 rd false 4)) s =
     sailRun LIFTRV32Sail.ISem.sem_LH (.cons imm (.cons rs1 (.cons rd .nil))) s
 
-#isem_bridge_refuses sailBridgeMis ∀ (a : Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs2 rs1 : BitVec 5), Rel a s →
+#isem_bridge_refuses sailBridgeMis ∀ (a : RV32_Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs2 rs1 : BitVec 5), Rel a s →
   MisSide a (.STORE imm rs2 rs1 4) →
   LeanRV32IMC.Functions.execute (Instr.toSail (.STORE imm rs2 rs1 4)) s =
     sailRun LIFTRV32Sail.ISem.sem_SH (.cons imm (.cons rs2 (.cons rs1 .nil))) s
 
-#isem_bridge_refuses sailBridgeFault ∀ (a : Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs1 rd : BitVec 5), Rel a s →
+#isem_bridge_refuses sailBridgeFault ∀ (a : RV32_Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs1 rd : BitVec 5), Rel a s →
   FaultSide a (.LOAD imm rs1 rd false 4) →
   LeanRV32IMC.Functions.execute (Instr.toSail (.LOAD imm rs1 rd false 4)) s =
     sailRun LIFTRV32Sail.ISem.sem_LB (.cons imm (.cons rs1 (.cons rd .nil))) s
 
-#isem_bridge_refuses sailBridgeFault ∀ (a : Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs2 rs1 : BitVec 5), Rel a s →
+#isem_bridge_refuses sailBridgeFault ∀ (a : RV32_Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs2 rs1 : BitVec 5), Rel a s →
   FaultSide a (.STORE imm rs2 rs1 4) →
   LeanRV32IMC.Functions.execute (Instr.toSail (.STORE imm rs2 rs1 4)) s =
     sailRun LIFTRV32Sail.ISem.sem_SB (.cons imm (.cons rs2 (.cons rs1 .nil))) s

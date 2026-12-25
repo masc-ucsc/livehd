@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, milestone G5a: `Arch_Model`'s instruction terms are the reading of Sail's own `execute`
+# LIFT route 1, milestone G5a: `RV32_Arch_Model`'s instruction terms are the reading of Sail's own `execute`
 
 The tables below are the instruction kinds of route 1: the 62 of G1's table (RV32I, M, the CSR and system
 instructions) and the 28 compressed ones. For each, `isem_read_table` (`pass/ISA/Shared/LIFT/ISemRead.lean`)
@@ -10,14 +10,14 @@ reads Sail's `execute` on the kind's instruction into an `ISem` term, with the c
   the seven terms with a variable bound by `rdcsr` or `xret` (MRET and the CSR instructions) up to that variable's
   sort, which the module's source spells through the constructor's signature (`.bv S.xlen`, definitionally the
   reading's `.bv 32`). The build fails and prints the term the reading gives when the module's is not the reading. `pass/ISA/Generator/gen_isem_terms.py` writes that
-  module from these tables (they are its rows), and `Arch_Model.execute` runs its terms (`Arch_Model/Exec.lean`);
+  module from these tables (they are its rows), and `RV32_Arch_Model.execute` runs its terms (`RV32_Arch_Model/Exec.lean`);
 - proves Sail's `execute` equal to the term run on Sail's state (`sail_read.<NAME>`), under `Rel` and the
   reading's side condition `ReadSide`, by the bridge's proof (`isem_read_bridge sailReadProof`, kernel-checked).
   MRET and the six CSR instructions are read here and proved in `ISemSailSys.lean` (MRET's proof is given Sail's
   trap return under `Rel`, an existential the generic proof does not open; the CSR proofs case on the access check
   and the source register; as G2's did: `sail_sem_MRET`, `sail_sem_CSRRW` …).
 
-Of the 62, 56 terms are the terms G1 read from `Arch_Model`'s hand-written bodies, node for node; the six CSR terms
+Of the 62, 56 terms are the terms G1 read from `RV32_Arch_Model`'s hand-written bodies, node for node; the six CSR terms
 read the CSR where Sail does (only when the instruction reads it), where G1's read it always.
 
 Built by lake only: it imports the Sail model.
@@ -40,7 +40,7 @@ def sailReadProof : LIFT.ISemReify.BridgeConfig :=
     simp := sailBridgeSys.simp ++ sailRead.readSimp.filter (fun n => ![``wX_bits_i, ``setReg_nextPC_i,
       ``sail_get_Mstatus_TW_eq].contains n)
     hypLemmas := sailRead.hypLemmas ++ sailBridgeSys.hypLemmas
-    hypUnfold := sailRead.hypUnfold ++ #[``Arch_Model.creg2reg_idx, ``Arch_Model.zreg, ``Arch_Model.ra, ``Arch_Model.sp,
+    hypUnfold := sailRead.hypUnfold ++ #[``RV32_Arch_Model.creg2reg_idx, ``RV32_Arch_Model.zreg, ``RV32_Arch_Model.ra, ``RV32_Arch_Model.sp,
       ``BitVec.zeroExtend]
     memRead := ``LIFT.ISem.Iface.rdMem
     memReadArgs := (4, 6, 5)
@@ -50,7 +50,7 @@ def sailReadProof : LIFT.ISemReify.BridgeConfig :=
 /-! ## RV32I and M -/
 
 isem_read_table sailRead LIFTRV32Sail.ISem prove sailReadProof sail_read :
-    fun (i : Arch_Model.Instr) (a : Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
+    fun (i : RV32_Arch_Model.Instr) (a : RV32_Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
     LeanRV32IMC.Functions.execute (Instr.toSail i) s where
   | LUI (imm : BitVec 20) (rd : BitVec 5) => .UTYPE imm rd .LUI
   | AUIPC (imm : BitVec 20) (rd : BitVec 5) => .UTYPE imm rd .AUIPC
@@ -102,7 +102,7 @@ isem_read_table sailRead LIFTRV32Sail.ISem prove sailReadProof sail_read :
 /-! ## The CSR instructions (proved in `ISemSailSys.lean`) -/
 
 isem_read_table sailRead LIFTRV32Sail.ISem :
-    fun (i : Arch_Model.Instr) (a : Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
+    fun (i : RV32_Arch_Model.Instr) (a : RV32_Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
     LeanRV32IMC.Functions.execute (Instr.toSail i) s where
   | CSRRW (csr : BitVec 12) (rs1 : BitVec 5) (rd : BitVec 5) => .CSRReg csr rs1 rd .CSRRW
   | CSRRS (csr : BitVec 12) (rs1 : BitVec 5) (rd : BitVec 5) => .CSRReg csr rs1 rd .CSRRS
@@ -114,7 +114,7 @@ isem_read_table sailRead LIFTRV32Sail.ISem :
 /-! ## ECALL and EBREAK -/
 
 isem_read_table sailRead LIFTRV32Sail.ISem prove sailReadProof sail_read :
-    fun (i : Arch_Model.Instr) (a : Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
+    fun (i : RV32_Arch_Model.Instr) (a : RV32_Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
     LeanRV32IMC.Functions.execute (Instr.toSail i) s where
   | ECALL => .ECALL
   | EBREAK => .EBREAK
@@ -122,14 +122,14 @@ isem_read_table sailRead LIFTRV32Sail.ISem prove sailReadProof sail_read :
 /-! ## MRET (proved in `ISemSailSys.lean`) -/
 
 isem_read_table sailRead LIFTRV32Sail.ISem :
-    fun (i : Arch_Model.Instr) (a : Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
+    fun (i : RV32_Arch_Model.Instr) (a : RV32_Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
     LeanRV32IMC.Functions.execute (Instr.toSail i) s where
   | MRET => .MRET
 
 /-! ## The other system instructions -/
 
 isem_read_table sailRead LIFTRV32Sail.ISem prove sailReadProof sail_read :
-    fun (i : Arch_Model.Instr) (a : Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
+    fun (i : RV32_Arch_Model.Instr) (a : RV32_Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
     LeanRV32IMC.Functions.execute (Instr.toSail i) s where
   | SRET => .SRET
   | WFI => .WFI
@@ -143,7 +143,7 @@ isem_read_table sailRead LIFTRV32Sail.ISem prove sailReadProof sail_read :
 /-! ## The compressed instructions -/
 
 isem_read_table sailRead LIFTRV32Sail.ISem prove sailReadProof sail_read :
-    fun (i : Arch_Model.Instr) (a : Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
+    fun (i : RV32_Arch_Model.Instr) (a : RV32_Arch_Model.Machine) (s : St) (_ : Rel a s) (_ : ReadSide a i) =>
     LeanRV32IMC.Functions.execute (Instr.toSail i) s where
   | C_ILLEGAL (h : BitVec 16) => .C_ILLEGAL h
   | C_NOP (imm : BitVec 6) => .C_NOP imm
@@ -176,14 +176,14 @@ isem_read_table sailRead LIFTRV32Sail.ISem prove sailReadProof sail_read :
 
 /-! ## The readings, by the dispatches -/
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 /-- **Sail's `execute` is each generated term run on Sail's state** (milestone G5a): for every instruction of
 `semOf`'s table, under `Rel` and the reading's side condition `ReadSide` (an even jump target; a load or store in
 RAM, at a device register, misaligned or faulting), Sail's `execute` on its image is `sailRun` of its term. The
 rows are the reading's theorems (`sail_read.<NAME>`) and, for MRET and the six CSR instructions, `ISemSailSys.lean`'s. One
 statement for the accesses G2 proved in four (`sail_semOf_sound`, `_dev`, `_mis`, `_fault`). -/
-theorem sail_semOf_read {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arch_Model.ExceptionType}
+theorem sail_semOf_read {i : RV32_Arch_Model.Instr} {x : Inst LIFTRV.isemSig RV32_Arch_Model.ExceptionType}
     (hx : LIFTRV32Sail.ISem.semOf i = some x) (h : Rel a s) (hs : ReadSide a i) :
     LeanRV32IMC.Functions.execute (Instr.toSail i) s = sailRun x.t x.env s := by
   unfold LIFTRV32Sail.ISem.semOf at hx
@@ -251,7 +251,7 @@ theorem sail_semOf_read {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arch_Mod
 /-- **Sail's `execute` on a compressed instruction is its own generated term** (`semOfC`, read off Sail's
 `execute_C_*`) run on Sail's state, under `Rel` and the reading's side condition (its base instruction's): the
 reading's theorems `sail_read.C_<NAME>`, by the dispatch. -/
-theorem sail_semOfC_read {c : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arch_Model.ExceptionType}
+theorem sail_semOfC_read {c : RV32_Arch_Model.Instr} {x : Inst LIFTRV.isemSig RV32_Arch_Model.ExceptionType}
     (hx : LIFTRV32Sail.ISem.semOfC c = some x) (h : Rel a s) (hs : ReadSide a c) :
     LeanRV32IMC.Functions.execute (Instr.toSail c) s = sailRun x.t x.env s := by
   unfold LIFTRV32Sail.ISem.semOfC at hx

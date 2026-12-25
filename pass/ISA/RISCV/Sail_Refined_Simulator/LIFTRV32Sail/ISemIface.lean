@@ -1,14 +1,14 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1: `Arch_Model`'s machine as an `ISem` state
+# LIFT route 1: `RV32_Arch_Model`'s machine as an `ISem` state
 
 `ISem` (`pass/ISA/Shared/LIFT/ISem.lean`) runs a term on any state given by an interface. This
-module gives `Arch_Model`'s machine that interface, so that an `ISem` term can be compared with `Arch_Model`'s
+module gives `RV32_Arch_Model`'s machine that interface, so that an `ISem` term can be compared with `RV32_Arch_Model`'s
 own `execute`:
 - the pc is `PC`, the fall-through pc is Sail's `nextPC`, a pc update is `set_next_pc`;
 - registers are `rX_bits` and `wX_bits` (`x0` reads 0 and ignores writes there);
 - a memory read is a data read (`mem_read`, `Read`) at the address zero-extended to 34 bits, and a
-  write is `mem_write_value`. Both go through `Arch_Model`'s memory map: RAM, ROM, the CLINT, HTIF, or an
+  write is `mem_write_value`. Both go through `RV32_Arch_Model`'s memory map: RAM, ROM, the CLINT, HTIF, or an
   access fault. Translation is always Bare in this configuration (`translateAddr_eq`);
 - CSRs are `read_CSR` and `write_CSR`;
 - the privilege is `privLevel_to_bits` (User 0, Supervisor 1, Machine 3), the CSR access check is
@@ -19,24 +19,24 @@ own `execute`:
   a wait `Enter_Wait WAIT_WFI`, a trap with no value (ECALL) Sail's `Trap` from the privilege its cause
   names (`trapPriv`).
 
-It also holds the lemmas about `Arch_Model`'s own helpers that the reifier rewrites with: each says
+It also holds the lemmas about `RV32_Arch_Model`'s own helpers that the reifier rewrites with: each says
 that a helper is one of `ISem`'s operators. The lemmas about Sail's operator spellings that do not
 depend on RISC-V are in `LIFT/ISemOps.lean`. Since milestone G5a the instruction terms are read off
 Sail's own `execute_*` (`Sail_Bridge/ISemSailRead.lean`, with these lemmas and Sail's spellings) into the
 generated module `ISemTerms.lean`; `archReify` (below) is the configuration of G1's proof that the
-hand-written bodies of M2.1 (`Arch_Model/Exec_Hand.lean`, the cross-check) are those terms
-(`Arch_Model/Exec.lean`), and its simp set is the base of the reading's.
+hand-written bodies of M2.1 (`RV32_Arch_Model/Exec_Hand.lean`, the cross-check) are those terms
+(`RV32_Arch_Model/Exec.lean`), and its simp set is the base of the reading's.
 -/
 import LIFT.ISemOps
 import LIFT.ISemReify
 import LIFTRV.ISem
-import LIFTRV32Sail.Arch_Model.Exec_Hand
+import LIFTRV32Sail.RV32_Arch_Model.Exec_Hand
 
 namespace LIFTRV32Sail.ISem
 
-open LIFT.ISem LIFTRV32Sail.Arch_Model LIFTRV
+open LIFT.ISem LIFTRV32Sail.RV32_Arch_Model LIFTRV
 
-/-- `Arch_Model`'s machine, seen through `ISem`'s interface. -/
+/-- `RV32_Arch_Model`'s machine, seen through `ISem`'s interface. -/
 def archIface : Iface isemSig ExceptionType Machine where
   pc m := m.pc
   npc m := m.nextPC
@@ -73,13 +73,13 @@ def toResult : Outcome ExceptionType 32 → ExecutionResult
   | .wait => .Enter_Wait .WAIT_WFI
   | .trapAt e pc => .Trap (trapPriv e) (.CTL_TRAP { trap := e, excinfo := none }) pc
 
-/-- An `ISem` term run on `Arch_Model`'s machine, in the form of `Arch_Model.execute`'s result. -/
+/-- An `ISem` term run on `RV32_Arch_Model`'s machine, in the form of `RV32_Arch_Model.execute`'s result. -/
 def archRun {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ) (env : Env Γ) (m : Machine) :
     ExecutionResult × Machine :=
   let r := t.run archIface env m
   (toResult r.1, r.2)
 
-/-! ## `Arch_Model`'s helpers as `ISem` operators -/
+/-! ## `RV32_Arch_Model`'s helpers as `ISem` operators -/
 
 /-- Translation is Bare in this configuration: the physical address is the virtual one,
 zero-extended. -/
@@ -188,12 +188,12 @@ theorem get_Mstatus_TW_eq (m : Machine) :
   subst this
   simp [_get_Mstatus_TW, read_CSR]
 
-/-! ## The reifier's configuration for `Arch_Model` -/
+/-! ## The reifier's configuration for `RV32_Arch_Model` -/
 
-/-- What `isem_reify` needs to know about `Arch_Model`'s hand-written bodies (`LIFT/ISemReify.lean`): its
+/-- What `isem_reify` needs to know about `RV32_Arch_Model`'s hand-written bodies (`LIFT/ISemReify.lean`): its
 widths, causes, interface and run function; the helpers to unfold and the lemmas to rewrite with; and the
 names of its register and pc writes and of its memory calls. Since milestone G5a it is the configuration of
-the cross-check (`isem_prove archReify`, `Arch_Model/Exec.lean`), and its simp set is the base of the reading
+the cross-check (`isem_prove archReify`, `RV32_Arch_Model/Exec.lean`), and its simp set is the base of the reading
 of Sail's `execute` (`Sail_Bridge/ISemSailReify.lean`, `ISemSailReadCfg.lean`). -/
 def archReify : LIFT.ISemReify.Config where
   sig := ``LIFTRV.isemSig
@@ -202,7 +202,7 @@ def archReify : LIFT.ISemReify.Config where
   iface := ``archIface
   run := ``archRun
   simp := #[
-    -- `Arch_Model`'s hand-written instructions and the helpers they call
+    -- `RV32_Arch_Model`'s hand-written instructions and the helpers they call
     ``execute_hand, ``execute_UTYPE, ``execute_JAL, ``execute_JALR, ``execute_BTYPE, ``execute_ITYPE,
     ``execute_SHIFTIOP, ``execute_RTYPE, ``execute_LOAD, ``execute_STORE, ``execute_FENCE, ``execute_MUL,
     ``execute_DIV, ``execute_REM, ``RETIRE_SUCCESS, ``jump_to, ``currentlyEnabled, ``hartSupports,
@@ -214,7 +214,7 @@ def archReify : LIFT.ISemReify.Config where
     ``_get_Misa_C, ``extend_value, ``shift_bits_right_arith, ``to_bits_truncate, ``vmem_read, ``vmem_write,
     ``vmem_write_addr, ``ext_data_get_addr, ``check_misaligned, ``is_aligned_vaddr,
     ``plat_enable_misaligned_access, ``updateSubrange, ``BitVec.zeroExtend, ``BitVec.extractLsb, ``bne,
-    -- `Arch_Model`'s helpers as `ISem` operators (this module)
+    -- `RV32_Arch_Model`'s helpers as `ISem` operators (this module)
     ``translateAddr_eq, ``access_eq, ``bool_to_bits_eq, ``shift_right_arith_eq, ``sail_divu, ``sail_remu,
     ``sail_rem, ``sail_div32,
     -- Sail's spellings as `ISem` operators (`LIFT/ISemOps.lean`)

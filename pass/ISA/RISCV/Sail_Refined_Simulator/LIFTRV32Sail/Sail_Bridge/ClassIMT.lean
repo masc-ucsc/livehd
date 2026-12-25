@@ -12,9 +12,9 @@ of the class writes `misa`).
   `MemOK`, `DevOK`, `MisOK` or `FaultOK` (`MemSideT`). It may retire or trap: a ClassI or M instruction's
   `execute` returns `Retire_Success` or a `Memory_Exception` (`exec_result_classIM`). Its execute lemma is
   `exec_classIMT` (`exec_classIMD`, `exec_mis`, `exec_fault`); on a retiring step it is `StepOK`, on a
-  trapping one `StepTrap` (`Trap.lean`: Sail's `handle_exception` is `Arch_Model`'s), and either way `Arch_Model` and
+  trapping one `StepTrap` (`Trap.lean`: Sail's `handle_exception` is `RV32_Arch_Model`'s), and either way `RV32_Arch_Model` and
   Sail agree on it (`StepT.agree`, `StepAgree`). The step lemma `try_step_eq_classIMT`: the machine after
-  the step is `stepNext a`, `Arch_Model.try_step`'s.
+  the step is `stepNext a`, `RV32_Arch_Model.try_step`'s.
 - **The run** `ClassIMTRun` (`RunOf StepTR`): each driver step a `StepT` step after which HTIF has not
   signalled the end. The run, engine and end-to-end theorems (`arch_eq_sail_on_classIMT`, ...,
   `lift_eq_sail_from_image_classIMT`) are instances of the generic forms for steps of any result
@@ -43,15 +43,15 @@ open LIFT
 
 section Step
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 /-! ## A ClassI or M instruction retires or traps -/
 
-/-- `Arch_Model`'s load fails only with a `Memory_Exception`. -/
-theorem arch_vmem_read_err {rs : BitVec 5} {off : BitVec 32} {w : Nat} {acc : Arch_Model.AccessType}
-    {r : Arch_Model.ExecutionResult} (he : Arch_Model.vmem_read a rs off w acc = .Err r) :
+/-- `RV32_Arch_Model`'s load fails only with a `Memory_Exception`. -/
+theorem arch_vmem_read_err {rs : BitVec 5} {off : BitVec 32} {w : Nat} {acc : RV32_Arch_Model.AccessType}
+    {r : RV32_Arch_Model.ExecutionResult} (he : RV32_Arch_Model.vmem_read a rs off w acc = .Err r) :
     ∃ v e, r = .Memory_Exception v e := by
-  unfold Arch_Model.vmem_read at he
+  unfold RV32_Arch_Model.vmem_read at he
   dsimp only at he
   split at he
   · cases he; exact ⟨_, _, rfl⟩
@@ -61,11 +61,11 @@ theorem arch_vmem_read_err {rs : BitVec 5} {off : BitVec 32} {w : Nat} {acc : Ar
       · cases he; exact ⟨_, _, rfl⟩
       · cases he
 
-/-- `Arch_Model`'s store fails only with a `Memory_Exception`. -/
+/-- `RV32_Arch_Model`'s store fails only with a `Memory_Exception`. -/
 theorem arch_vmem_write_err {rs : BitVec 5} {off : BitVec 32} {w : Nat} {d : BitVec (8 * w)}
-    {acc : Arch_Model.AccessType} {r : Arch_Model.ExecutionResult} {m : Arch_Model.Machine}
-    (he : Arch_Model.vmem_write a rs off w d acc = (.Err r, m)) : ∃ v e, r = .Memory_Exception v e := by
-  unfold Arch_Model.vmem_write Arch_Model.vmem_write_addr at he
+    {acc : RV32_Arch_Model.AccessType} {r : RV32_Arch_Model.ExecutionResult} {m : RV32_Arch_Model.Machine}
+    (he : RV32_Arch_Model.vmem_write a rs off w d acc = (.Err r, m)) : ∃ v e, r = .Memory_Exception v e := by
+  unfold RV32_Arch_Model.vmem_write RV32_Arch_Model.vmem_write_addr at he
   dsimp only at he
   split at he
   · cases he; exact ⟨_, _, rfl⟩
@@ -75,48 +75,48 @@ theorem arch_vmem_write_err {rs : BitVec 5} {off : BitVec 32} {w : Nat} {d : Bit
       · cases he; exact ⟨_, _, rfl⟩
       · cases he
 
-/-- `Arch_Model`'s `jump_to` retires or traps with a `Memory_Exception`. -/
+/-- `RV32_Arch_Model`'s `jump_to` retires or traps with a `Memory_Exception`. -/
 theorem arch_jump_to_result (t : BitVec 32) :
-    (Arch_Model.jump_to a t).1 = .Retire_Success ∨ ∃ v e, (Arch_Model.jump_to a t).1 = .Memory_Exception v e := by
+    (RV32_Arch_Model.jump_to a t).1 = .Retire_Success ∨ ∃ v e, (RV32_Arch_Model.jump_to a t).1 = .Memory_Exception v e := by
   rw [arch_jump_to]
   split
   · exact Or.inr ⟨_, _, rfl⟩
   · exact Or.inl rfl
 
-/-- **A ClassI or M instruction retires or traps with a `Memory_Exception`**: `Arch_Model.execute` on it returns
+/-- **A ClassI or M instruction retires or traps with a `Memory_Exception`**: `RV32_Arch_Model.execute` on it returns
 nothing else (no `Trap`, `Illegal_Instruction` or `Enter_Wait`). -/
-theorem exec_result_classIM (i : Arch_Model.Instr) (hi : classIM i = true) :
-    (Arch_Model.execute a i).1 = .Retire_Success ∨ ∃ v e, (Arch_Model.execute a i).1 = .Memory_Exception v e := by
-  simp only [Arch_Model.execute_eq_hand]
+theorem exec_result_classIM (i : RV32_Arch_Model.Instr) (hi : classIM i = true) :
+    (RV32_Arch_Model.execute a i).1 = .Retire_Success ∨ ∃ v e, (RV32_Arch_Model.execute a i).1 = .Memory_Exception v e := by
+  simp only [RV32_Arch_Model.execute_eq_hand]
   cases i with
   | UTYPE imm rd op => exact Or.inl rfl
   | JAL imm rd =>
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JAL]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_JAL]
     rcases arch_jump_to_result (a := a) (a.pc + imm.signExtend 32) with hj | hj <;>
-      rcases hJ : Arch_Model.jump_to a (a.pc + imm.signExtend 32) with ⟨r, m⟩ <;> rw [hJ] at hj <;> simp only at hj
+      rcases hJ : RV32_Arch_Model.jump_to a (a.pc + imm.signExtend 32) with ⟨r, m⟩ <;> rw [hJ] at hj <;> simp only at hj
     · subst hj; exact Or.inl rfl
     · obtain ⟨v, e, rfl⟩ := hj; exact Or.inr ⟨v, e, rfl⟩
   | JALR imm rs1 rd =>
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JALR]
-    rcases arch_jump_to_result (a := a) (Arch_Model.updateSubrange (Arch_Model.rX_bits a rs1 + imm.signExtend 32) 0 0 0#1)
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_JALR]
+    rcases arch_jump_to_result (a := a) (RV32_Arch_Model.updateSubrange (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) 0 0 0#1)
       with hj | hj <;>
-      rcases hJ : Arch_Model.jump_to a (Arch_Model.updateSubrange (Arch_Model.rX_bits a rs1 + imm.signExtend 32) 0 0 0#1) with ⟨r, m⟩ <;>
+      rcases hJ : RV32_Arch_Model.jump_to a (RV32_Arch_Model.updateSubrange (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) 0 0 0#1) with ⟨r, m⟩ <;>
       rw [hJ] at hj <;> simp only at hj
     · subst hj; exact Or.inl rfl
     · obtain ⟨v, e, rfl⟩ := hj; exact Or.inr ⟨v, e, rfl⟩
   | BTYPE imm rs2 rs1 op =>
-    cases op <;> simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_BTYPE] <;> split <;>
+    cases op <;> simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_BTYPE] <;> split <;>
       first | exact arch_jump_to_result _ | exact Or.inl rfl
   | ITYPE imm rs1 rd op => exact Or.inl rfl
   | SHIFTIOP sh rs1 rd op => exact Or.inl rfl
   | RTYPE rs2 rs1 rd op => exact Or.inl rfl
   | LOAD imm rs1 rd u w =>
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_LOAD]
     split
     · exact Or.inl rfl
     · next r he => exact Or.inr (arch_vmem_read_err he)
   | STORE imm rs2 rs1 w =>
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_STORE]
     split
     · exact Or.inl rfl
     · next r m he => exact Or.inr (arch_vmem_write_err he)
@@ -127,29 +127,29 @@ theorem exec_result_classIM (i : Arch_Model.Instr) (hi : classIM i = true) :
   | _ => simp [classIM, classI, mKind] at hi
 
 /-- A misaligned load or store traps. -/
-theorem exec_mis_trap (i : Arch_Model.Instr) (hs : MisSide a i) : ∃ v e, (Arch_Model.execute a i).1 = .Memory_Exception v e := by
+theorem exec_mis_trap (i : RV32_Arch_Model.Instr) (hs : MisSide a i) : ∃ v e, (RV32_Arch_Model.execute a i).1 = .Memory_Exception v e := by
   cases i with
   | LOAD imm rs1 rd u w =>
     simp only [MisSide] at hs
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, arch_vmem_read_mis hs]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_LOAD, arch_vmem_read_mis hs]
     exact ⟨_, _, rfl⟩
   | STORE imm rs2 rs1 w =>
     simp only [MisSide] at hs
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, arch_vmem_write_mis hs]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_STORE, arch_vmem_write_mis hs]
     exact ⟨_, _, rfl⟩
   | _ => exact absurd hs (by simp [MisSide])
 
 /-- A faulting load or store traps. -/
-theorem exec_fault_trap (i : Arch_Model.Instr) (hs : FaultSide a i) :
-    ∃ v e, (Arch_Model.execute a i).1 = .Memory_Exception v e := by
+theorem exec_fault_trap (i : RV32_Arch_Model.Instr) (hs : FaultSide a i) :
+    ∃ v e, (RV32_Arch_Model.execute a i).1 = .Memory_Exception v e := by
   cases i with
   | LOAD imm rs1 rd u w =>
     simp only [FaultSide] at hs
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, arch_vmem_read_fault hs]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_LOAD, arch_vmem_read_fault hs]
     exact ⟨_, _, rfl⟩
   | STORE imm rs2 rs1 w =>
     simp only [FaultSide] at hs
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, arch_vmem_write_fault hs]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_STORE, arch_vmem_write_fault hs]
     exact ⟨_, _, rfl⟩
   | _ => exact absurd hs (by simp [FaultSide])
 
@@ -157,16 +157,16 @@ theorem exec_fault_trap (i : Arch_Model.Instr) (hs : FaultSide a i) :
 
 /-- The memory side condition, widened to the traps: a load or store is `MemOK` (RAM), `DevOK` (a device
 register), misaligned (`MisOK`) or faulting (`FaultOK`); nothing for the other instructions. -/
-def MemSideT (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
+def MemSideT (a : RV32_Arch_Model.Machine) : RV32_Arch_Model.Instr → Prop
   | .LOAD imm rs1 _ _ w =>
-    MemOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ DevOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨
-      MisOK (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ FaultOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+    MemOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ DevOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨
+      MisOK (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ FaultOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
   | .STORE imm _ rs1 w =>
-    MemOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ DevOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨
-      MisOK (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ FaultOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+    MemOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ DevOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨
+      MisOK (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w ∨ FaultOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
   | _ => True
 
-theorem MemSideD.toMemSideT {i : Arch_Model.Instr} (hm : MemSideD a i) : MemSideT a i := by
+theorem MemSideD.toMemSideT {i : RV32_Arch_Model.Instr} (hm : MemSideD a i) : MemSideT a i := by
   revert hm; unfold MemSideD MemSideT; cases i <;> simp only [] <;> intro hm <;>
     first | trivial | (rcases hm with hm | hm; exact Or.inl hm; exact Or.inr (Or.inl hm))
 
@@ -192,18 +192,18 @@ theorem side_of_memT (hm : MemSideT a (instrAt a)) (hinv : Inv a) : ExecSideT (p
 
 /-- **The execute lemma for ClassI, M, the device accesses and the accesses that trap**: `exec_classIMD`,
 `exec_mis`, `exec_fault`. -/
-theorem exec_classIMT (h : Rel a s) (i : Arch_Model.Instr) (hi : classIM i = true) (hs : ExecSideT a i)
+theorem exec_classIMT (h : Rel a s) (i : RV32_Arch_Model.Instr) (hi : classIM i = true) (hs : ExecSideT a i)
     (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) : ExecRel a s i := by
   rcases hs with hs | hs | hs
   · exact exec_classIMD h i hi hs hu
   · exact exec_mis h i hs hu
   · exact exec_fault h i hs hu
 
-/-- **A ClassI, M, device or trap step of `Arch_Model`**: no pending interrupt, a 32-bit instruction fetched
+/-- **A ClassI, M, device or trap step of `RV32_Arch_Model`**: no pending interrupt, a 32-bit instruction fetched
 from RAM (`FetchOK`), a ClassI or M instruction, its load or store in RAM, at a device register,
 misaligned or faulting (`MemSideT`). It may retire or trap (`exec_result_classIM`). -/
-structure StepT (a : Arch_Model.Machine) : Prop where
-  intr : Arch_Model.dispatchInterrupt a a.priv = none
+structure StepT (a : RV32_Arch_Model.Machine) : Prop where
+  intr : RV32_Arch_Model.dispatchInterrupt a a.priv = none
   fetch : FetchOK a
   classIM : classIM (instrAt a) = true
   mem : MemSideT a (instrAt a)
@@ -223,8 +223,8 @@ theorem StepT.exec (hs : StepT a) (hinv : Inv a) : ∀ s, Rel (preExec a) s → 
 
 /-- `nextPC` is even when the instruction retires (a misaligned or faulting access never does). -/
 theorem StepT.nextPC_even (hs : StepT a) (hinv : Inv a)
-    (hr : (Arch_Model.execute (preExec a) (instrAt a)).1 = .Retire_Success) :
-    (Arch_Model.execute (preExec a) (instrAt a)).2.nextPC[0] = false := by
+    (hr : (RV32_Arch_Model.execute (preExec a) (instrAt a)).1 = .Retire_Success) :
+    (RV32_Arch_Model.execute (preExec a) (instrAt a)).2.nextPC[0] = false := by
   have h4 : (preExec a).nextPC[0] = false := by
     show (a.pc + 4#32)[0] = false
     exact add_bit0 _ _ (by simpa using hinv.pc0) (by decide)
@@ -234,19 +234,19 @@ theorem StepT.nextPC_even (hs : StepT a) (hinv : Inv a)
   · obtain ⟨v, e, he⟩ := exec_mis_trap _ hx; rw [he] at hr; cases hr
   · obtain ⟨v, e, he⟩ := exec_fault_trap _ hx; rw [he] at hr; cases hr
 
-/-- **`Arch_Model` and Sail agree on a step of the class**: a retiring one is `StepOK` (`try_step_of`), a
-trapping one `StepTrap` (`try_step_trap`: Sail's trap entry is `Arch_Model`'s). -/
+/-- **`RV32_Arch_Model` and Sail agree on a step of the class**: a retiring one is `StepOK` (`try_step_of`), a
+trapping one `StepTrap` (`try_step_trap`: Sail's trap entry is `RV32_Arch_Model`'s). -/
 theorem StepT.agree (hs : StepT a) (hinv : Inv a) : StepAgree a := by
   rcases exec_result_classIM (a := preExec a) (instrAt a) hs.classIM with hr | hr
   · exact StepOK.agree ⟨hs.intr, hs.fetch, hr, hs.exec hinv, hs.nextPC_even hinv hr⟩ hinv
   · exact StepTrap.agree ⟨hs.intr, hs.fetch, hr, hs.exec hinv⟩ hinv
 
-/-- `Arch_Model`'s step on a step of the class (retire or trap). -/
-theorem arch_try_step_classIMT (hs : StepT a) (hinv : Inv a) : Arch_Model.try_step a = .stepped false (stepNext a) :=
+/-- `RV32_Arch_Model`'s step on a step of the class (retire or trap). -/
+theorem arch_try_step_classIMT (hs : StepT a) (hinv : Inv a) : RV32_Arch_Model.try_step a = .stepped false (stepNext a) :=
   (hs.agree hinv).arch
 
 /-- **The step lemma for ClassI, M, the device accesses and the accesses that trap.** Under `Rel`, on such
-a step, Sail's `try_step` succeeds (not waiting), its state holds `Arch_Model`'s next machine (`stepNext a`: for a
+a step, Sail's `try_step` succeeds (not waiting), its state holds `RV32_Arch_Model`'s next machine (`stepNext a`: for a
 trap, `mcause`, `mepc`, `mtval`, `mstatus`, Machine mode and the pc at the trap vector), and the frame is
 kept. -/
 theorem try_step_eq_classIMT (h : Rel a s) (hs : StepT a) (n : Nat) :
@@ -255,15 +255,15 @@ theorem try_step_eq_classIMT (h : Rel a s) (hs : StepT a) (n : Nat) :
 
 /-- On a step of the class whose instruction traps, the machine after the step is `trapResult`: the trap
 entered (`handle_exception`), the pc at the trap vector, `minstret` not counted. -/
-theorem stepNext_trap_classIMT (hs : StepT a) (hinv : Inv a) {v : BitVec 32} {e : Arch_Model.ExceptionType}
-    (hr : (Arch_Model.execute (preExec a) (instrAt a)).1 = .Memory_Exception v e) : stepNext a = trapResult a :=
+theorem stepNext_trap_classIMT (hs : StepT a) (hinv : Inv a) {v : BitVec 32} {e : RV32_Arch_Model.ExceptionType}
+    (hr : (RV32_Arch_Model.execute (preExec a) (instrAt a)).1 = .Memory_Exception v e) : stepNext a = trapResult a :=
   stepNext_trap ⟨hs.intr, hs.fetch, ⟨v, e, hr⟩, hs.exec hinv⟩ hinv
 
 /-- A step of the class after which HTIF still runs. -/
-def StepTR (a : Arch_Model.Machine) : Prop := StepT a ∧ (stepNext a).htif.done = false
+def StepTR (a : RV32_Arch_Model.Machine) : Prop := StepT a ∧ (stepNext a).htif.done = false
 
 /-- A step of the class that ends the program: HTIF has signalled the end after it. -/
-def StepTE (a : Arch_Model.Machine) : Prop := StepT a ∧ (stepNext a).htif.done = true
+def StepTE (a : RV32_Arch_Model.Machine) : Prop := StepT a ∧ (stepNext a).htif.done = true
 
 /-- Steps of the class that keep HTIF running have what the run theorems use (`StepRunAny`). -/
 theorem stepTR_run : StepRunAny StepTR where
@@ -279,23 +279,23 @@ end Step
 
 /-! ## The run -/
 
-/-- ClassI, M, device and trap steps on `Arch_Model`'s run, HTIF running throughout: each of its first `n`
-driver steps from `p` is a `StepT` step after which `done` is still false. A predicate on `Arch_Model` alone. -/
-abbrev ClassIMTRun : Nat → Arch_Model.Machine × Nat → Prop := RunOf StepTR
+/-- ClassI, M, device and trap steps on `RV32_Arch_Model`'s run, HTIF running throughout: each of its first `n`
+driver steps from `p` is a `StepT` step after which `done` is still false. A predicate on `RV32_Arch_Model` alone. -/
+abbrev ClassIMTRun : Nat → RV32_Arch_Model.Machine × Nat → Prop := RunOf StepTR
 
-/-- `Arch_Model`'s run to the program's end: `n` steps of the class with HTIF running, then one that sets HTIF's
-`done`. A predicate on `Arch_Model` alone. -/
-abbrev ClassIMTEnd : Nat → Arch_Model.Machine × Nat → Prop := RunEndAny StepTR StepTE
+/-- `RV32_Arch_Model`'s run to the program's end: `n` steps of the class with HTIF running, then one that sets HTIF's
+`done`. A predicate on `RV32_Arch_Model` alone. -/
+abbrev ClassIMTEnd : Nat → RV32_Arch_Model.Machine × Nat → Prop := RunEndAny StepTR StepTE
 
 /-- A ClassI, M and device run from a state related to Sail's, with HTIF running, is a run of the class
 with traps. -/
-theorem ClassIMDRun.toClassIMTRun : ∀ (n : Nat) (a : Arch_Model.Machine) (i : Nat) (s : St),
+theorem ClassIMDRun.toClassIMTRun : ∀ (n : Nat) (a : RV32_Arch_Model.Machine) (i : Nat) (s : St),
     Rel a s → a.htif.done = false → ClassIMDRun n (a, i) → ClassIMTRun n (a, i)
   | 0, _, _, _, _, _, _ => trivial
   | n + 1, a, i, s, h, hd, ⟨hs, hrest⟩ => by
     obtain ⟨s1, -, h1, -⟩ := loopBody_run stepDR_run h hs hd i 0
     have hdrv := arch_driverStep_run stepDR_run hs h.inv i
-    have hdp : (if i + 1 = 2 then (Arch_Model.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).1.htif.done =
+    have hdp : (if i + 1 = 2 then (RV32_Arch_Model.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).1.htif.done =
         false := by
       split <;> simp only [tick_clock_htif, hs.2]
     refine ⟨⟨hs.1.toStepT, by rw [stepNext_of (hs.1.toStepOK h.inv) h.inv]; exact hs.2⟩, fun p hp => ?_⟩
@@ -305,7 +305,7 @@ theorem ClassIMDRun.toClassIMTRun : ∀ (n : Nat) (a : Arch_Model.Machine) (i : 
 
 /-- A ClassI, M and device run to the program's end, from a state related to Sail's with HTIF running, is
 one of the class with traps. -/
-theorem ClassIMDEnd.toClassIMTEnd (n : Nat) (a : Arch_Model.Machine) (i : Nat) (s : St) (h : Rel a s)
+theorem ClassIMDEnd.toClassIMTEnd (n : Nat) (a : RV32_Arch_Model.Machine) (i : Nat) (s : St) (h : Rel a s)
     (hd : a.htif.done = false) (hc : ClassIMDEnd n (a, i)) : ClassIMTEnd n (a, i) := by
   refine ⟨ClassIMDRun.toClassIMTRun n a i s h hd hc.1, fun q hq => ?_⟩
   obtain ⟨a1, i1, s1, hrun, -, h1, -, -⟩ := arch_eq_sail_on_run stepDR_run n a i 0 s h hd hc.1
@@ -314,19 +314,19 @@ theorem ClassIMDEnd.toClassIMTEnd (n : Nat) (a : Arch_Model.Machine) (i : Nat) (
   obtain ⟨⟨hD, -⟩, hE⟩ := hc.2 _ hrun
   exact ⟨hD.toStepT, by rw [stepNext_of (hD.toStepOK h1.inv) h1.inv]; exact hE⟩
 
-/-- **`arch_eq_sail_on` ClassI, M, the device accesses and the accesses that trap.** If each of `Arch_Model`'s
+/-- **`arch_eq_sail_on` ClassI, M, the device accesses and the accesses that trap.** If each of `RV32_Arch_Model`'s
 first `n` driver steps from `(a, i)` is such a step (retiring or trapping) with HTIF still running after
 it, `Rel a s` holds and HTIF has not signalled the end, then `n` iterations of Sail's loop from `s` and `n`
-driver steps of `Arch_Model` end in related states, with the same tick count, Sail's step number unchanged, the
+driver steps of `RV32_Arch_Model` end in related states, with the same tick count, Sail's step number unchanged, the
 frame kept, and HTIF still running. -/
-theorem arch_eq_sail_on_classIMT : ∀ (n : Nat) (a : Arch_Model.Machine) (i k : Nat) (s : St),
+theorem arch_eq_sail_on_classIMT : ∀ (n : Nat) (a : RV32_Arch_Model.Machine) (i k : Nat) (s : St),
     Rel a s → a.htif.done = false → ClassIMTRun n (a, i) →
     ∃ a' i' s', archRunN n (a, i) = some (a', i') ∧
       loop.while_0 n (i, k) s = EStateM.Result.ok (i', k) s' ∧ Rel a' s' ∧ Frame s s' ∧ a'.htif.done = false :=
   arch_eq_sail_on_any stepTR_run
 
 /-- **Sail's `loop` on ClassI, M, device and trap steps.** -/
-theorem sail_loop_on_classIMT (n : Nat) (hn : n ≤ 2 ^ 62) (a : Arch_Model.Machine) (s : St)
+theorem sail_loop_on_classIMT (n : Nat) (hn : n ≤ 2 ^ 62) (a : RV32_Arch_Model.Machine) (s : St)
     (h : Rel a s) (hd : a.htif.done = false) (hc : ClassIMTRun n (a, 0)) :
     ∃ a' i' s', archRunN n (a, 0) = some (a', i') ∧ Rel a' s' ∧ Frame s s' ∧
       loop () s = (loop.while_0 (2 ^ 62 - n) (i', 0) >>= fun _ => pure ()) s' :=
@@ -360,22 +360,22 @@ theorem lift_eq_sail_from_image_classIMT {name : String} {b : AnyEngine RefState
 
 /-! ## To the program's end -/
 
-/-- **To the program's end, on ClassI, M, device and trap steps.** If `Arch_Model`'s run from `(a, i)` is `n`
+/-- **To the program's end, on ClassI, M, device and trap steps.** If `RV32_Arch_Model`'s run from `(a, i)` is `n`
 such steps with HTIF running, then one that sets `done`, and `Rel a s` holds with HTIF running: Sail's
-state `s'` is related to `Arch_Model`'s machine after the last step (with `done`), `Arch_Model`'s `n + 1` driver steps
+state `s'` is related to `RV32_Arch_Model`'s machine after the last step (with `done`), `RV32_Arch_Model`'s `n + 1` driver steps
 end in that machine after the driver's last step, and Sail's generated loop, given any fuel beyond
 `n + 1`, ends in `s'`. -/
-theorem arch_eq_sail_to_end_classIMT (n : Nat) (a : Arch_Model.Machine) (i k : Nat) (s : St) (h : Rel a s)
+theorem arch_eq_sail_to_end_classIMT (n : Nat) (a : RV32_Arch_Model.Machine) (i k : Nat) (s : St) (h : Rel a s)
     (hd : a.htif.done = false) (hc : ClassIMTEnd n (a, i)) :
     ∃ a' i' s', archRunN n (a, i) = some (a', i') ∧ Rel (stepNext a') s' ∧ (stepNext a').htif.done = true ∧
       Frame s s' ∧
       archRunN (n + 1) (a, i) =
-        some (if i' + 1 = 2 then (Arch_Model.tick_clock (stepNext a'), 0) else (stepNext a', i' + 1)) ∧
+        some (if i' + 1 = 2 then (RV32_Arch_Model.tick_clock (stepNext a'), 0) else (stepNext a', i' + 1)) ∧
       ∀ r, loop.while_0 (n + 1 + r) (i, k) s = .ok (i', k) s' :=
   arch_eq_sail_to_end_any stepTR_run stepTE_end n a i k s h hd hc
 
 /-- **Sail's own `loop` returns at the program's end** (ClassI, M, device and trap steps). -/
-theorem sail_loop_to_end_classIMT (n : Nat) (hn : n + 1 ≤ 2 ^ 62) (a : Arch_Model.Machine) (s : St) (h : Rel a s)
+theorem sail_loop_to_end_classIMT (n : Nat) (hn : n + 1 ≤ 2 ^ 62) (a : RV32_Arch_Model.Machine) (s : St) (h : Rel a s)
     (hd : a.htif.done = false) (hc : ClassIMTEnd n (a, 0)) :
     ∃ a' i' s', archRunN n (a, 0) = some (a', i') ∧ Rel (stepNext a') s' ∧ (stepNext a').htif.done = true ∧
       Frame s s' ∧ loop () s = .ok () s' :=
@@ -388,7 +388,7 @@ theorem engine_eq_sail_to_end_classIMT {σ : Type} (E : LIFTRV32Sail.Engine σ) 
     (h : Rel (E.view m).1 s) (hd : (E.view m).1.htif.done = false) (hc : ClassIMTEnd n (E.view m)) :
     ∃ a' i' s', Rel a' s' ∧ a'.htif.done = true ∧ Frame s s' ∧
       (∀ r, loop.while_0 (n + 1 + r) ((E.view m).2, k) s = .ok (i', k) s') ∧
-      ∀ r, E.view (E.run m (n + 2 + r)).1 = (if i' + 1 = 2 then (Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
+      ∀ r, E.view (E.run m (n + 2 + r)).1 = (if i' + 1 = 2 then (RV32_Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
         (E.run m (n + 2 + r)).2 = (.done, r + 1) :=
   engine_eq_sail_to_end_any stepTR_run stepTE_end E hE n m hm k s h hd hc
 
@@ -405,14 +405,14 @@ theorem engine_eq_sail_to_end_from_image_classIMT {σ : Type} (E : LIFTRV32Sail.
         (LIFTRV32Sail.Sail_Oracle.startSeq img.entry tohost >>= fun _ => loop ()) (LIFTRV32Sail.Sail_Oracle.startState img ramKiB) =
           .ok () s') ∧
       ∀ r, E.view (E.run (E.load img tohost) (n + 2 + r)).1 =
-          (if i' + 1 = 2 then (Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
+          (if i' + 1 = 2 then (RV32_Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
         (E.run (E.load img tohost) (n + 2 + r)).2 = (.done, r + 1) :=
   engine_eq_sail_to_end_from_image_any stepTR_run stepTE_end E hE hl img tohost heven n hc
 
 /-- **End to end, from a program image to the program's real end, steps that trap included.** If
-`Arch_Model`'s run from the loaded image is `n` ClassI, M, device or trap steps with HTIF running (each retires,
+`RV32_Arch_Model`'s run from the loaded image is `n` ClassI, M, device or trap steps with HTIF running (each retires,
 or traps on a misaligned or faulting load or store and enters the trap handler as Sail does), and then
-one that sets HTIF's `done`, there are `Arch_Model`'s machine `a'` after that last step (`done`), its tick count
+one that sets HTIF's `done`, there are `RV32_Arch_Model`'s machine `a'` after that last step (`done`), its tick count
 `i'` and Sail's state `s'` with `Rel a' s'` such that:
 - Sail's start sequence and its generated loop, from the oracle's start state with the whole RAM
   filled, end in `s'` for any fuel beyond `n + 1`, and Sail's own `loop ()` returns in `s'` (when
@@ -432,7 +432,7 @@ theorem lift_eq_sail_to_end_from_image_classIMT {name : String} {b : AnyEngine R
         (LIFTRV32Sail.Sail_Oracle.startSeq img.entry tohost >>= fun _ => loop ()) (LIFTRV32Sail.Sail_Oracle.startState img ramKiB) =
           .ok () s') ∧
       ∀ r, b.engine.view (b.engine.run (b.engine.load img tohost) (n + 2 + r)).1 =
-          (if i' + 1 = 2 then (Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
+          (if i' + 1 = 2 then (RV32_Arch_Model.tick_clock a', 0) else (a', i' + 1)) ∧
         (b.engine.run (b.engine.load img tohost) (n + 2 + r)).2 = (.done, r + 1) :=
   lift_eq_sail_to_end_from_image_any stepTR_run stepTE_end hsel img tohost heven n hc
 

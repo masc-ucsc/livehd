@@ -1521,3 +1521,59 @@ TEST(DesignSizer, SharedEntryBypassChecksEveryDriver) {
     EXPECT_EQ(tmap::check_design_fanout(*graph, d.inputs, d.cells, 2, {.color_edges = true, .direct_data = true}).over, 0u);
   }
 }
+
+TEST(DesignSizer, ABypassIsPricedWithTheWireItLeaves) {
+  // A buffer and its four loads, next to their driver in a large region or in a small region of their own. The wires in the small one are short.
+  // Without the buffer each load there has a longer wire to the driver than the buffer had, and that costs more than the buffer.
+  for (const bool remote : {false, true}) {
+    SCOPED_TRACE(remote ? "remote" : "local");
+    Design d(100, true, tmap::test::timed_cell("LARGE", 1000, 1, {"A", "B"}, {10, 10}, 4, "A|B"));
+    d.inputs.io_load_ff = 1;
+    d.inputs.wire.color = true;
+    d.inputs.wire.cap_ff_um = .01;
+    d.inputs.wire.res_ohm_um = 40000;
+    d.inputs.wire.reference_area_um2 = d.inputs.wire.reference_liberty_area = 1;
+    const auto top = d.library.create_io("top");
+    top->add_input("a", 1);
+    top->add_output("z", 2);
+    const auto graph = top->create_graph();
+    const auto large = d.cell(*graph, "LARGE", "large"), source = d.cell(*graph, "INVx1", "source");
+    graph->get_input_pin("a").connect_sink(large.create_sink_pin("A"));
+    graph->get_input_pin("a").connect_sink(large.create_sink_pin("B"));
+    large.create_driver_pin("Y").connect_sink(graph->get_output_pin("z"));
+    graph->get_input_pin("a").connect_sink(source.create_sink_pin("A"));
+    const auto loads = [&](hhds::Graph& g, const hhds::Pin_class& from) {
+      const auto entry = d.cell(g, "BUFx1", "entry");
+      from.connect_sink(entry.create_sink_pin("A"));
+      for (int i = 0; i < 4; ++i) {
+        const auto load = d.cell(g, "INVx1", std::format("load{}", i));
+        entry.create_driver_pin("Y").connect_sink(load.create_sink_pin("A"));
+        load.create_driver_pin("Y").connect_sink(g.get_output_pin(std::format("y{}", i)));
+      }
+      const auto id = entry.get_definition_index();
+      return std::array{std::pair{id.gid, id.value}};
+    };
+    const auto reader = d.library.create_io("reader");
+    reader->add_input("a", 1);
+    for (int i = 0; i < 4; ++i) {
+      top->add_output(std::format("y{}", i), i + 3);
+      reader->add_output(std::format("y{}", i), i + 2);
+    }
+    const auto inner = reader->create_graph();
+    const auto stages = remote ? loads(*inner, inner->get_input_pin("a")) : loads(*graph, source.create_driver_pin("Y"));
+    if (remote) {
+      auto inst = gu::create_typed_node(*graph, Ntype_op::Sub);
+      inst.set_subnode(reader);
+      inst.attr(hhds::attrs::name).set("reader");
+      source.create_driver_pin("Y").connect_sink(inst.create_sink_pin(1));
+      for (int i = 0; i < 4; ++i) {
+        inst.create_driver_pin(i + 2).connect_sink(graph->get_output_pin(std::format("y{}", i)));
+      }
+    }
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                                         {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = 4, .cross_boundary = true, .realized_cells = stages});
+    EXPECT_TRUE(sized.lost.empty()) << sized.lost;
+    EXPECT_EQ(sized.dissolved, remote ? 0U : 1U);
+    EXPECT_EQ(has(remote ? *inner : *graph, "entry"), remote);
+  }
+}

@@ -1,14 +1,14 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: a step on the fast path
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: a step on the fast path
 
-`fast_retire`: a step on the fast path, from what its instruction does on `Arch_Model`: the fetch reads
+`fast_retire`: a step on the fast path, from what its instruction does on `RV32_Arch_Model`: the fetch reads
 the word, it decodes to the instruction, and the instruction retires leaving `afterExec`.
 `reg_result`: the same for an instruction that writes a register and goes on to pc + 4.
 -/
 import LIFTRV32Sail.Fast_Arch_Proof.Alu
 namespace LIFTRV32Sail.Fast_Arch_Proof
-open LIFTRV32Sail Fast_Engine LIFTRV Arch_Model
+open LIFTRV32Sail Fast_Engine LIFTRV RV32_Arch_Model
 
 theorem pc4_toBitVec (p : UInt32) : (p + 4).toBitVec = p.toBitVec + 4#32 := by
   rw [UInt32.toBitVec_add]; rfl
@@ -18,7 +18,7 @@ abbrev preExec (m : M) : Machine :=
   set_next_pc { (view m).1 with minstret_increment := should_inc_minstret (view m).1 (view m).1.priv }
     ((view m).1.pc + 4#32)
 
-/-- A step on the fast path, from what its instruction does on `Arch_Model`: the fetch reads `w`, which
+/-- A step on the fast path, from what its instruction does on `RV32_Arch_Model`: the fetch reads `w`, which
 decodes to `i`, and `i` retires leaving `afterExec … pc' x' pages'`. -/
 theorem fast_retire (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
     (hlow : rd32 m.pages m.pc &&& 3 = 3) (i : Instr)

@@ -1,17 +1,17 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: Arch_Model's step, framed
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: RV32_Arch_Model's step, framed
 
-What `Arch_Model`'s driver step does not change, proved once for every step:
+What `RV32_Arch_Model`'s driver step does not change, proved once for every step:
 - memory changes only at the bytes of the instruction's store (`footprint`), and only below 2^32;
 - after a step, `nextPC` equals `pc`;
 - the driver's tick count stays 0 or 1.
 
-The slow path (`Slow.lean`) needs these to convert `Arch_Model`'s state back to `Fast_Engine`'s.
+The slow path (`Slow.lean`) needs these to convert `RV32_Arch_Model`'s state back to `Fast_Engine`'s.
 -/
 import LIFTRV32Sail.Fast_Engine.Step
 namespace LIFTRV32Sail.Fast_Arch_Proof
-open LIFTRV32Sail Arch_Model LIFTRV
+open LIFTRV32Sail RV32_Arch_Model LIFTRV
 
 @[simp] theorem setCsr_mem (m : Machine) (c : Csr) : (m.setCsr c).mem = m.mem := rfl
 @[simp] theorem wX_bits_mem (m : Machine) (r v) : (wX_bits m r v).mem = m.mem := rfl
@@ -127,43 +127,43 @@ theorem execute_mem_base (m : Machine) (i : Instr) (x : Nat) (hc : isC i = false
   cases i with
   | STORE imm rs2 rs1 width =>
     have h := h imm rs2 rs1 width rfl
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_STORE
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_STORE
     dsimp only
     have := vmem_write_mem m rs1 (imm.signExtend 32) width
       (((rX_bits m rs2).extractLsb (width * 8 - 1) 0).setWidth (8 * width)) .Write x h
     split <;> rename_i heq <;> rw [heq] at this <;> exact this
   | JAL imm rd =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JAL; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_JAL; dsimp only
     have := jump_to_mem m (m.pc + imm.signExtend 32)
     rcases hj : jump_to m (m.pc + imm.signExtend 32) with ⟨r, m'⟩
     rw [hj] at this
     cases r <;> simp_all
   | JALR imm rs1 rd =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JALR; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_JALR; dsimp only
     have := jump_to_mem m (updateSubrange (rX_bits m rs1 + imm.signExtend 32) 0 0 0#1)
     rcases hj : jump_to m (updateSubrange (rX_bits m rs1 + imm.signExtend 32) 0 0 0#1) with ⟨r, m'⟩
     rw [hj] at this
     cases r <;> simp_all
   | BTYPE imm rs2 rs1 op =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_BTYPE; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_BTYPE; dsimp only
     split <;> split
     all_goals first | rfl | exact congrFun (jump_to_mem _ _) x
   | LOAD imm rs1 rd u w =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_LOAD; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_LOAD; dsimp only
     split <;> rfl
   | MRET =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_MRET; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_MRET; dsimp only
     split
     · rfl
     · simp only [set_next_pc_mem]; rw [exception_handler_mem]
   | SRET =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_SRET; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_SRET; dsimp only
     repeat' split
     all_goals first | rfl | exact congrFun (exception_handler_mem _ _ _ _) x
-  | WFI => simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_WFI; dsimp only; split <;> (try split) <;> rfl
-  | CSRReg csr rs1 rd op => simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRReg; rw [doCSR_mem]
-  | CSRImm csr imm rd op => simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRImm; rw [doCSR_mem]
-  | _ => first | (cases hc; done) | (simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; rfl)
+  | WFI => simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_WFI; dsimp only; split <;> (try split) <;> rfl
+  | CSRReg csr rs1 rd op => simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRReg; rw [doCSR_mem]
+  | CSRImm csr imm rd op => simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRImm; rw [doCSR_mem]
+  | _ => first | (cases hc; done) | (simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; rfl)
 
 theorem execute_mem (m : Machine) (i : Instr) (x : Nat) (h : NotStored m i x) :
     (execute m i).2.mem x = m.mem x := by
@@ -374,42 +374,42 @@ theorem vmem_write_plat (m : Machine) (rs : regidx) (off : BitVec 32) (width : N
 theorem execute_plat_base (m : Machine) (i : Instr) (hc : isC i = false) : (execute m i).2.plat = m.plat := by
   cases i with
   | STORE imm rs2 rs1 width =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_STORE; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_STORE; dsimp only
     have := vmem_write_plat m rs1 (imm.signExtend 32) width
       (((rX_bits m rs2).extractLsb (width * 8 - 1) 0).setWidth (8 * width)) .Write
     split <;> rename_i heq <;> rw [heq] at this <;> exact this
   | JAL imm rd =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JAL; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_JAL; dsimp only
     have := jump_to_plat m (m.pc + imm.signExtend 32)
     rcases hj : jump_to m (m.pc + imm.signExtend 32) with ⟨r, m'⟩
     rw [hj] at this
     cases r <;> simp_all
   | JALR imm rs1 rd =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JALR; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_JALR; dsimp only
     have := jump_to_plat m (updateSubrange (rX_bits m rs1 + imm.signExtend 32) 0 0 0#1)
     rcases hj : jump_to m (updateSubrange (rX_bits m rs1 + imm.signExtend 32) 0 0 0#1) with ⟨r, m'⟩
     rw [hj] at this
     cases r <;> simp_all
   | BTYPE imm rs2 rs1 op =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_BTYPE; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_BTYPE; dsimp only
     split <;> split
     all_goals first | rfl | exact jump_to_plat _ _
   | LOAD imm rs1 rd u w =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_LOAD; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_LOAD; dsimp only
     split <;> rfl
   | MRET =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_MRET; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_MRET; dsimp only
     split
     · rfl
     · simp only [set_next_pc_plat]; rw [exception_handler_plat]
   | SRET =>
-    simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_SRET; dsimp only
+    simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_SRET; dsimp only
     repeat' split
     all_goals first | rfl | exact exception_handler_plat _ _ _ _
-  | WFI => simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_WFI; dsimp only; split <;> (try split) <;> rfl
-  | CSRReg csr rs1 rd op => simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRReg; rw [doCSR_plat]
-  | CSRImm csr imm rd op => simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRImm; rw [doCSR_plat]
-  | _ => first | (cases hc; done) | (simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; rfl)
+  | WFI => simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_WFI; dsimp only; split <;> (try split) <;> rfl
+  | CSRReg csr rs1 rd op => simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRReg; rw [doCSR_plat]
+  | CSRImm csr imm rd op => simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRImm; rw [doCSR_plat]
+  | _ => first | (cases hc; done) | (simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; rfl)
 
 /-- **No instruction changes the platform.** -/
 theorem execute_plat (m : Machine) (i : Instr) : (execute m i).2.plat = m.plat := by
@@ -482,10 +482,10 @@ theorem driverStep_plat (a a' : Machine) (n n' : Nat) (h : driverStep a n = some
     · rw [tick_clock_plat, this]
     · exact this
 
-/-! ## `Arch_Model` never stops (milestone M4: C)
+/-! ## `RV32_Arch_Model` never stops (milestone M4: C)
 
 Before M4's C slice, a compressed instruction other than the all-zero one decoded to `C_UNSUPPORTED`
-and `Arch_Model`'s step stopped there (`TryStep.unsupported`, `driverStep = none`). No parcel decodes to it
+and `RV32_Arch_Model`'s step stopped there (`TryStep.unsupported`, `driverStep = none`). No parcel decodes to it
 any more, so every step steps. -/
 
 /-- `run_hart_active` never gives `Step_Unsupported_C`. -/
@@ -505,7 +505,7 @@ theorem run_hart_active_ne_unsupported (a : Machine) (h : BitVec 16) :
       · simp
     · simp
 
-/-- **`Arch_Model`'s step never stops**: `try_step` always steps (every compressed instruction is modelled). -/
+/-- **`RV32_Arch_Model`'s step never stops**: `try_step` always steps (every compressed instruction is modelled). -/
 theorem try_step_ne_unsupported (a : Machine) (h : BitVec 16) : try_step a ≠ .unsupported h := by
   have hne := run_hart_active_ne_unsupported { a with minstret_increment := should_inc_minstret a a.priv }
   unfold try_step
@@ -518,7 +518,7 @@ theorem try_step_ne_unsupported (a : Machine) (h : BitVec 16) : try_step a ≠ .
   | Step_Execute r ib => cases r <;> simp
   | _ => simp
 
-/-- **`Arch_Model`'s driver step never stops** (`none` was a compressed instruction `Arch_Model` did not model). -/
+/-- **`RV32_Arch_Model`'s driver step never stops** (`none` was a compressed instruction `RV32_Arch_Model` did not model). -/
 theorem driverStep_isSome (a : Machine) (n : Nat) : (driverStep a n).isSome = true := by
   unfold driverStep
   split

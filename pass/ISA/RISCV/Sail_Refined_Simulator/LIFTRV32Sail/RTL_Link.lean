@@ -2,11 +2,11 @@
 /-
 # Route 1 and an RTL design: `lift_run`'s engines (milestone M3a)
 
-`LIFT.fast_rtl_streams` at route 1's reference, `archRef` (`Arch_Model`'s driver loop), for every engine
+`LIFT.fast_rtl_streams` at route 1's reference, `archRef` (`RV32_Arch_Model`'s driver loop), for every engine
 `lift_run engine:<name>` selects (`selectEngine`: `arch` and the six knob engines). The model's
-side (`hP`, `hEP`) is stated about `Arch_Model`'s run from the image (`archStart`) only; the selector's contract and
+side (`hP`, `hEP`) is stated about `RV32_Arch_Model`'s run from the image (`archStart`) only; the selector's contract and
 the loaded state's invariant (`selectEngine_loaded`) carry it to the selected engine. The spec, the
-map of `Arch_Model`'s runs into it and the design stay quantified: an instance (a bus-level spec of a
+map of `RV32_Arch_Model`'s runs into it and the design stay quantified: an instance (a bus-level spec of a
 core, or the commit-level spec through RVFI, `LIFT/Commit.lean`) supplies `hP` once per spec and `hD`
 per design, in the repository that verifies the design.
 -/
@@ -18,7 +18,7 @@ namespace LIFTRV32Sail
 open LIFT HDLProof HDLProof.Sym HDLProof.Check Compiler Projection Projection.MemProjection
 
 /-- **`lift_run`'s streams equal an RTL design's**: for every engine the selector returns, loaded
-from any image, `LIFT.fast_rtl_streams` with the model's side proved about `Arch_Model`'s run. -/
+from any image, `LIFT.fast_rtl_streams` with the model's side proved about `RV32_Arch_Model`'s run. -/
 theorem lift_rtl_streams {name : String} {b : AnyEngine RefState} (hsel : selectEngine name = .ok b)
     (img : HDLProof.Run.Image) (tohost : Option Nat)
     {DS : DesignCert} {spF : RefMapSpec} {sfF wfF : Nat} (hF : SpecFactsChecked sfF wfF DS spF)

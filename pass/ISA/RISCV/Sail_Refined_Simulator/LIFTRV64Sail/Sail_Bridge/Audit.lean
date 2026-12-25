@@ -9,7 +9,7 @@ six CSR kinds and MRET with Sail's CSR file and trap return, `Sys.lean`), the eq
 (`Prim.lean`), Sail's spellings (`ReadCfg.lean`), the monad's rewriting (`Iface.lean`), the decoders
 (`Decode*.lean`), and `SailPrim` proved from `Rel` with the pieces under it (`Rel.lean`, `Mem.lean`, `Csr.lean`,
 `Tlb.lean`, `PrimRel.lean`), trap entry and the clock (`Trap.lean`, `Clock.lean`), the simulation with HTIF
-(`Sim.lean`, `Device.lean`), `Arch_Model` = Sail per instruction (`Exec.lean`, `ExecPc.lean`), the decoders' kinds
+(`Sim.lean`, `Device.lean`), `RV64_Arch_Model` = Sail per instruction (`Exec.lean`, `ExecPc.lean`), the decoders' kinds
 (`DecDefs.lean`, `DecodeCov.lean`), per step (`Step.lean`, `StepRun.lean`) and to the program's end (`RunEnd.lean`,
 `Fold.lean`), Sv39 translation (`Xlat.lean`, `XlatIdem.lean`), and the start (`Reset.lean`, `OracleStart.lean`).
 -/
@@ -38,6 +38,7 @@ import LIFTRV64Sail.Sail_Bridge.XlatIdem
 import LIFTRV64Sail.Sail_Bridge.Reset
 import LIFTRV64Sail.Sail_Bridge.OracleStart
 import LIFTRV64Sail.Sail_Bridge.EndToEnd
+import LIFTRV64Sail.Sail_Bridge.EngineSail
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -356,7 +357,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Dec.decC_2
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Dec.decC_3
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Dec.decC_off
--- the relation between Arch_Model's machine and Sail's state (Rel.lean)
+-- the relation between RV64_Arch_Model's machine and Sail's state (Rel.lean)
 #audit_axioms LIFTRV64Sail.Sail_Bridge.setReg_get_same
 #audit_axioms LIFTRV64Sail.Sail_Bridge.setReg_get_ne
 #audit_axioms LIFTRV64Sail.Sail_Bridge.St.setReg_setReg
@@ -643,7 +644,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_dispatch
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_dispatch_rel
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.tick_clock
--- the simulation between Arch_Model's interface and Sail's, HTIF included (Sim.lean)
+-- the simulation between RV64_Arch_Model's interface and Sail's, HTIF included (Sim.lean)
 #audit_axioms LIFT.ISem.Expr.eval_simG
 #audit_axioms LIFT.ISem.Stmt.exec_simG
 #audit_axioms LIFT.ISem.Stmt.run_simG
@@ -703,7 +704,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mem_write_value_htif
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_mem_read_htif
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_mem_write_htif
--- Arch_Model = Sail per instruction, every kind (Exec.lean)
+-- RV64_Arch_Model = Sail per instruction, every kind (Exec.lean)
 #audit_axioms LIFTRV64Sail.Sail_Bridge.htif_read_err
 #audit_axioms LIFTRV64Sail.Sail_Bridge.htif_write_res
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.memNT
@@ -1095,7 +1096,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.driverStep_fst
 #audit_axioms LIFTRV64Sail.Sail_Bridge.driverStep_mem
 #audit_axioms LIFTRV64Sail.Sail_Bridge.fold_step
--- the start: Sail's start sequence ends related to Arch_Model.init (Reset.lean)
+-- the start: Sail's start sequence ends related to RV64_Arch_Model.init (Reset.lean)
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Start.readReg_isSome
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_writeReg
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Start.writeReg_apply
@@ -1188,3 +1189,13 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_rel_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64_run
+-- every engine with the contract runs as Sail to the program's end; the instances for `fast`, `generated` and `arch`
+-- (EngineSail.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.engine_eq_sail_to_end_from_image64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.fast_eq_sail_to_end_from_image64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.generated_eq_sail_to_end_from_image64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_eq_sail_to_end_from_image64
+-- every engine the knobs compose runs as Sail to the program's end (EngineSail.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.knob_eq_sail_to_end_from_image64
+-- whatever engine `lift_run64 engine:<name>` selects runs as Sail to the program's end (EngineSail.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.selectEngine_eq_sail_to_end_from_image64

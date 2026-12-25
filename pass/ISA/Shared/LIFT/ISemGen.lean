@@ -33,8 +33,9 @@ the compiler's own functions (`compileRunK`, `compileK`, `compileE`, the `WK` op
 option helpers),
 `F` and the helpers named after `unfolding` (the target's own dispatchers and the ISA's `Sig`), and the
 projections of plain structures; it reduces `if`s whose condition is closed (the widths, which are
-literals in a closed term) and `match`es on closed values, and folds closed `UInt32` values to
-literals. Everything else, the machine operations and the target's reads and writes, stays as calls.
+literals in a closed term) and `match`es on closed values, folds closed `UInt32` and `UInt64` values to
+literals, and specializes inside a projection whose structure is not a constructor (a 64-bit word's
+`toBitVec`, which `whnf` leaves as a projection). Everything else, the machine operations and the target's reads and writes, stays as calls.
 It refuses a term whose code is `none` (a constructor the compiler does not compile) and a result that
 still contains the compiler's functions.
 -/
@@ -50,16 +51,17 @@ def compilerNames : List Name :=
   [``compileRunK, ``compileK, ``compileRun, ``compileS, ``compileE, ``sextVar?, ``shlVar?, ``formOf, ``FForm.val,
    ``WK.shr, ``WK.sextS, ``WK.concatS, ``opt2, ``opt3, ``Option.map, ``REnv.get, ``WK.of, ``WK.low2,
    ``WK.low1, ``WK.full2, ``WK.cmp, ``WK.shift, ``WK.zext, ``WK.sext, ``WK.extract, ``WK.concat,
-   ``WK.ofBool, ``WK.bit, ``WK.T, ``Rep, ``Word, ``LIFT.ISem.Sig]
+   ``WK.ofBool, ``WK.bit, ``WK.T, ``Rep, ``Word, ``LIFT.ISem.Sig, ``Expr.litBits?]
 
 /-- The compiler's functions that must not be left in a specialized function. -/
 def residueNames : List Name :=
   [``compileRunK, ``compileK, ``compileRun, ``compileS, ``compileE, ``sextVar?, ``shlVar?, ``formOf, ``FForm.val,
    ``WK.shr, ``WK.sextS, ``WK.concatS, ``opt2, ``opt3, ``REnv.get, ``WK.of, ``WK.low2, ``WK.low1,
-   ``WK.full2, ``WK.cmp, ``WK.shift, ``WK.zext, ``WK.sext, ``WK.extract, ``WK.concat, ``WK.ofBool, ``WK.bit]
+   ``WK.full2, ``WK.cmp, ``WK.shift, ``WK.zext, ``WK.sext, ``WK.extract, ``WK.concat, ``WK.ofBool, ``WK.bit,
+   ``Expr.litBits?]
 
-/-- A closed `UInt32` value as a literal (the kernel checks the `rfl` proof, so the evaluation is not
-trusted). -/
+/-- A closed `UInt32` or `UInt64` value as a literal (the kernel checks the `rfl` proof, so the evaluation
+is not trusted). -/
 def foldConst (e : Lean.Expr) : MetaM (Option Lean.Expr) := do
   if e.hasFVar || e.hasMVar || e.isAppOf ``OfNat.ofNat then return none
   let ty ← whnfR (← inferType e)
@@ -67,6 +69,10 @@ def foldConst (e : Lean.Expr) : MetaM (Option Lean.Expr) := do
     let v ← unsafe evalExpr UInt32 (Lean.mkConst ``UInt32) e
     return some (mkApp3 (Lean.mkConst ``OfNat.ofNat [0]) (Lean.mkConst ``UInt32) (mkRawNatLit v.toNat)
       (mkApp (Lean.mkConst ``UInt32.instOfNat) (mkRawNatLit v.toNat)))
+  if ty.isConstOf ``UInt64 then
+    let v ← unsafe evalExpr UInt64 (Lean.mkConst ``UInt64) e
+    return some (mkApp3 (Lean.mkConst ``OfNat.ofNat [0]) (Lean.mkConst ``UInt64) (mkRawNatLit v.toNat)
+      (mkApp (Lean.mkConst ``UInt64.instOfNat) (mkRawNatLit v.toNat)))
   return none
 
 /-- Partial evaluation with the unfolding restricted to `allowed` (see the module header). -/
@@ -110,6 +116,14 @@ partial def peval (allowed : Name → Bool) (e : Lean.Expr) : MetaM Lean.Expr :=
       if let some c ← foldConst e' then return c
       return e'
     else peval allowed e''
+  -- a projection whose structure is not a constructor (`p.toBitVec` of a 64-bit word, which `whnf` gives as a
+  -- projection): the structure is specialized as any argument is
+  | .proj s i b =>
+    let b' ← peval allowed b
+    if b' == b then return e
+    let e' := Lean.Expr.proj s i b'
+    let e'' ← withCanUnfoldPred pred (whnf e')
+    if e'' == e' then return e' else peval allowed e''
   | _ => return e
 
 /-- The sorts of a context `[t₀, …]`. -/

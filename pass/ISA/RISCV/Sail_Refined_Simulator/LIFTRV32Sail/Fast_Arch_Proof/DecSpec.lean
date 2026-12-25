@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: the decoder's path facts
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: the decoder's path facts
 
 `decode_spec`: the `DI` that `fastDecode` gives satisfies `DSpec`, the opcode and funct fields of
 its path and its operands as fields of the word. `fastDecode` is restated as one small function per

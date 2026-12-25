@@ -2,7 +2,7 @@
 /-
 # LIFT route 1, the bridge: Sail's state and its two primitive effects
 
-The bridge (milestone M2.4) proves that `Arch_Model` (`LIFTRV32Sail/Arch_Model`) and Sail's own Lean model
+The bridge (milestone M2.4) proves that `RV32_Arch_Model` (`LIFTRV32Sail/RV32_Arch_Model`) and Sail's own Lean model
 (`LeanRV32IMC`) compute the same thing on the base integer instructions. This module holds what
 every other bridge module uses:
 - `St`, Sail's state: a dependent hash map of registers, a hash map of bytes, and four fields
@@ -15,7 +15,7 @@ every other bridge module uses:
 Built by lake only: it imports the Sail model.
 -/
 import LeanRV32IMC
-import LIFTRV32Sail.Arch_Model.Step
+import LIFTRV32Sail.RV32_Arch_Model.Step
 
 namespace LIFTRV32Sail.Sail_Bridge
 

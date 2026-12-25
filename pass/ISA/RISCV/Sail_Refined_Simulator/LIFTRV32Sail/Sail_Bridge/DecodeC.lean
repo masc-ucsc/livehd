@@ -2,7 +2,7 @@
 /-
 # LIFT route 1, the bridge: the decoder, opcodes MISC-MEM and SYSTEM
 
-`DecOK a s w` (Sail's decoder on `w` returns the image of `Arch_Model`'s decoder, state unchanged) for
+`DecOK a s w` (Sail's decoder on `w` returns the image of `RV32_Arch_Model`'s decoder, state unchanged) for
 every word whose opcode is MISC-MEM (0x0F) or SYSTEM (0x73). Each theorem splits on the fields its opcode's patterns
 compare, until every comparison of both decoders is decided, and evaluates both by `dec_leaf`
 (`DecodeBase.lean`).
@@ -17,7 +17,7 @@ namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 set_option hygiene false in
 /-- One case, with every hypothesis in scope and the `Rel` facts the decoder reads. -/

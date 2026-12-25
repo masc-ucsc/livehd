@@ -6,6 +6,7 @@
 
 #include "lean_format.hpp"
 namespace lean_export {
+std::string legacy_memory_type(uint32_t addr_w, uint32_t data_w) { return "(LMem " + std::to_string(addr_w) + " " + std::to_string(data_w) + ")"; }
 std::string LegacyNames::flop_field(const FlopDriver& f) const { return f.read_port ? read_registers.at({f.origin, *f.read_port}) : flops.at(f.origin); }
 std::string LegacyNames::parameters() const { return "(i : " + base + "_in)" + (sequential ? " (s : " + base + "_state)" : ""); }
 std::string LegacyNames::arguments() const { return sequential ? "i s" : "i"; }
@@ -97,7 +98,8 @@ void emit_legacy_schema(const DesignScan& d, const LegacyNames& n, std::ostream&
   }
   for (const auto& [id, m] : d.memories) {
     if (!m.is_rom) {
-      os << "  " << n.memories.at(id) << " : (BitVec " << m.addr_width << " -> BitVec " << m.bits << ")\n";
+      // a memory is an `LMem`, a value (Translation/LegacyMem.lean)
+      os << "  " << n.memories.at(id) << " : " << legacy_memory_type(m.addr_width, m.bits) << "\n";
     }
     if (m.sync) {
       for (auto p : m.read_ports) {
@@ -140,8 +142,8 @@ void emit_legacy_schema(const DesignScan& d, const LegacyNames& n, std::ostream&
     for (size_t k = 0; k < m.init_contents.size(); ++k) {
       table += (k == 0 ? "" : ", ") + std::string("BitVec.ofNat ") + std::to_string(m.bits) + " " + m.init_contents[k];
     }
-    fields += std::string(fields.empty() ? "" : ",\n    ") + n.memories.at(id) + " := fun a => (#[" + table + "] : Array (BitVec " + std::to_string(m.bits)
-              + ")).getD a.toNat 0";
+    fields += std::string(fields.empty() ? "" : ",\n    ") + n.memories.at(id) + " := LMem.ofFn fun a => (#[" + table + "] : Array (BitVec "
+              + std::to_string(m.bits) + ")).getD a.toNat 0";
   }
   os << (fields.empty() ? std::string("  default") : "  { (default : " + n.base + "_state) with\n    " + fields + " }") << "\n\n";
 }

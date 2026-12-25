@@ -8,26 +8,26 @@ Runs a RISC-V ELF on one of route 1's engines (`LIFTRV32Sail/Engine.lean`,
 `pass/ISA/formats/isa_engine.md`), chosen by `engine:<spelling>`. Since G4 the engines are composed of two
 knobs (`LIFTRV32Sail/Engine_Knobs.lean`), spelled as words joined by `+` and applied in order to the defaults
 (a later word overrides an earlier one of the same knob):
-- the instruction code: `fast` (the default: `Fast_Engine`'s hand-written arms, proved to step as `Arch_Model`
+- the instruction code: `fast` (the default: `Fast_Engine`'s hand-written arms, proved to step as `RV32_Arch_Model`
   by M2.3) or `generated` (milestone G3: the functions generated from the `ISem` terms, proved through the
   compiler's theorem);
 - the dispatch: `step` (the default: fetch and decode every step), `cache` (milestone M5b: a decode cache,
   HTIF's `done` tested only after slow steps) or `block` (milestone M5c: basic blocks over the decode
   cache, the guards, the interrupt test, the fuel test and the counters once per run of blocks).
 The engines are `fast` (`Fast_Engine`, the simulator), `generated`, `fast+cache`, `generated+cache`, `fast+block`,
-`generated+block`, and `arch` (`Arch_Model` itself, the reference, slow). Each cache and block engine is proved
+`generated+block`, and `arch` (`RV32_Arch_Model` itself, the reference, slow). Each cache and block engine is proved
 once for every instruction code with the contract (`Cache_Dispatch/Sound.lean`, `Block_Dispatch/Sound.lean`,
 `Instruction_Code/Contract.lean`); `engine:cache` and `engine:block` (the old engines' words) are knob spellings
 of `fast+cache` and `fast+block`. The old aliases `cached` and `gen` were removed once the census used the
 canonical names: they are unknown engines (exit 2).
-`Arch_Model` mirrors Sail RISC-V's RV32IMC configuration (`Sail/intake/configs/rv32imc_lift.json`). Every
-engine the selector returns runs `Arch_Model`'s driver loop (`EngineSound.lean`, `selectEngine_run`).
+`RV32_Arch_Model` mirrors Sail RISC-V's RV32IMC configuration (`Sail/intake/configs/rv32imc_lift.json`). Every
+engine the selector returns runs `RV32_Arch_Model`'s driver loop (`EngineSound.lean`, `selectEngine_run`).
 
 The start is `lift_oracle`'s: the ELF's segments in memory (every other byte reads 0), the pc at
 its entry, HTIF at its `tohost` symbol when it has one, then Sail's reset and
 `init_boot_requirements` (x10 = 0, x11 = 4096). The loop is the oracle's driver loop: one step at a
 time (Sail's `try_step`), the clock (`tick_clock`) every second step. It stops when HTIF reports
-the end or after `max` steps (default 10^10); `UNSUPPORTED`, a step `Arch_Model` does not model, was a
+the end or after `max` steps (default 10^10); `UNSUPPORTED`, a step `RV32_Arch_Model` does not model, was a
 compressed instruction before milestone M4's C slice, and no engine stops so since
 (`selectEngine_ne_unsupported`).
 
@@ -42,7 +42,7 @@ PASS, 1 otherwise, 2 on a usage or load error (an unknown engine included).
 Options:
 - `stats` adds the engine's counters, ` <name>=<n>` each, then the first one's share of the steps,
   ` <name>_pct=<p>`. `fast`: ` fast=<n> slow=<n> fast_pct=<p>`, the steps taken on the fast path and
-  on the slow path (`Arch_Model`'s own step). `arch`: ` arch=<n> arch_pct=<p>`. `generated`:
+  on the slow path (`RV32_Arch_Model`'s own step). `arch`: ` arch=<n> arch_pct=<p>`. `generated`:
   ` generated=<n> slow=<n> generated_pct=<p>`. The cache and block engines name their first counter as
   themselves: `fast+cache`: ` fast+cache=<n> slow=<n> fast+cache_pct=<p>`, `fast+block`:
   ` fast+block=<n> slow=<n> fast+block_pct=<p>` (the steps on the fast path, in blocks or by the cache's

@@ -81,7 +81,23 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.ISem.mulhss32_eq
 #audit_axioms LIFT.ISem.mulhsu32_eq
 #audit_axioms LIFT.ISem.mulhuu32_eq
+-- the 64-bit machine forms (`W64`): the sign extension of a 32-bit word, the signed compare, the shifts, the
+-- sign extension by two shifts, and the high products from the four products of the 32-bit halves
+#audit_axioms LIFT.ISem.W64.sx_eq
+#audit_axioms LIFT.ISem.W64.slt_eq
+#audit_axioms LIFT.ISem.W64.ashr_eq
+#audit_axioms LIFT.ISem.W64.shl_eq
+#audit_axioms LIFT.ISem.W64.shr_eq
+#audit_axioms LIFT.ISem.W64.sext_eq
+#audit_axioms LIFT.ISem.W64.mulhuu_toNat
+#audit_axioms LIFT.ISem.W64.mulhuu_eq
+#audit_axioms LIFT.ISem.W64.mulhsu_eq
+#audit_axioms LIFT.ISem.W64.mulhss_eq
+#audit_axioms LIFT.ISem.setWidth_signExtend_of_le
+#audit_axioms LIFT.ISem.signExtend_signExtend_of_le
 #audit_axioms LIFT.ISem.compileE_sound
+-- a CSR write at a literal number compiles when the target makes it (`FIface.wrCsr`): the literal is the number
+#audit_axioms LIFT.ISem.Expr.litBits?_eval
 #audit_axioms LIFT.ISem.compileS_sound
 #audit_axioms LIFT.ISem.compileRun_sound
 -- the code in continuation style (each branch ends in a continuation, no outcome or state built where

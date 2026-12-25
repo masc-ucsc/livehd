@@ -53,7 +53,7 @@ routes is tested, not proved (`sim_compare_test`, `lhd_ckpt_import_test`, `dcert
 | `Output` | `Array BV`, by output ordinal, before the edge | `Unit` | none as a result: the output ports' words, settled on the new state, after the edge | none |
 | `Halt` | `String`: why the engine refused (a runtime check) | `Stop`: `done`, `unsupported` | none: a DUT step does not stop; an undefined access (a division by zero, an index past an array) sets the instance's flag words | `undefined` reports those flags and the run goes on; `stop` (trace object only) ends a replay before the next step; a test ends by returning its failed-assert count (`assert_fail` reports each) |
 | `stepStats`, counters | no counters | `runStats s 1`: the steps on each path | none | `period` counts the DUT steps taken; `sim.eval_counts` (`eval_word`) counts kernel evaluations |
-| `View`, `view` | `RuntimeState`: flops and memories by ordinal, named by `<top>_io.json` | `Ref`: the reference machine (RISC-V route 1: `Arch_Model`'s machine and the driver's tick count) | the state words themselves, named by `<stem>.dut.json`'s fields ([dut.md](dut.md#where-a-value-lies)); a standalone object publishes its first `public_words` (`Native_instance::state`), the rest private, addressed by offsets inside the object | none |
+| `View`, `view` | `RuntimeState`: flops and memories by ordinal, named by `<top>_io.json` | `Ref`: the reference machine (RISC-V route 1: `RV32_Arch_Model`'s or `RV64_Arch_Model`'s machine and the driver's tick count) | the state words themselves, named by `<stem>.dut.json`'s fields ([dut.md](dut.md#where-a-value-lies)); a standalone object publishes its first `public_words` (`Native_instance::state`), the rest private, addressed by offsets inside the object | none |
 | `logLine` | none (the `STEP` lines are the drivers', from the outputs) | `commitLine`: Spike's `--log-commits` line | none | `print` (a test's prints), `trace` (before and after stepping every DUT instance, for a replay's VCD) |
 | `save?`, `restore?` | none: a checkpoint is `Ckpt.save` of `view` (`lhdcert-ckpt v1`, [ckpt.md](../../pass/lean/tools/formats/ckpt.md)), restored through `load` or `reload` | the engine's own bytes (none yet: `lift-ckpt v1` is planned for M6) | none in the image: `state.bin` is every state word | `checkpoint` is called once `ckpt_left` runs out and writes `state.bin`, `frame.bin`, `meta.json` ([ckpt.md](ckpt.md)); `resume`, `resume_stmt` restart from one |
 
@@ -84,7 +84,7 @@ One Lean harness runs two engines side by side and reports the first step where 
 (`Sim.lockstepLoop`, `Sim.lockstepCompare`:
 [`formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean`](../../formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean)).
 Its instances: LIFT route 1's `EngineLockstep` (any two ISA engines; `Fast_Engine/Lockstep` is
-`fast` against `arch`), the Sail oracle's `lift_lockstep` (Sail's model against `Arch_Model`), and
+`fast` against `arch`), the Sail oracle's `lift_lockstep` (Sail's model against `RV32_Arch_Model`), and
 `cert_run lockstep:<route>`. `Sim.Engine_Core.step_agree` proves what it checks: two engines with
 the contract and exact stops take the same step from states that view the same.
 

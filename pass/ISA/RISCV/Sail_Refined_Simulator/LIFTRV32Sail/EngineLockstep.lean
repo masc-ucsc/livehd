@@ -3,7 +3,7 @@
 # Any two RISC-V engines, step by step
 
 The lockstep harness of route 1, written once over the engine interface (`Engine.lean`): it runs
-two engines `E₁` and `E₂` side by side on one program and compares their views (`Arch_Model`'s state
+two engines `E₁` and `E₂` side by side on one program and compares their views (`RV32_Arch_Model`'s state
 and the driver's tick count) after every step. It is an instance of LiveHD's one lockstep harness
 (`Sim.lockstepLoop`, `formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean`) on the two engines
 as core engines (`IsaEngine.toEngineCore`): this file gives its checker (`lockstepChecker`: what is
@@ -134,16 +134,16 @@ def memLine (addr : Nat) (l₁ : String) (u : Nat) (l₂ : String) (v : Nat) : S
   s!"  mem[{hexW addr 8}] {l₁}={hexW u 2} {l₂}={hexW v 2}"
 
 /-- A fetch's result, for reports: the word, the half-word (16-bit), or the fault. -/
-def fetchText : Arch_Model.FetchResult → String
+def fetchText : RV32_Arch_Model.FetchResult → String
   | .F_Base w => hexW w.toNat 8
   | .F_RVC h => s!"{hexW h.toNat 4} (16-bit)"
   | .F_Error _ x => s!"(fetch fault at {hexW x.toNat 8})"
 
 /-- The instruction at `a`'s pc, for reports. -/
-def insnText (a : Arch_Model.Machine) : String := fetchText (Arch_Model.fetch a)
+def insnText (a : RV32_Arch_Model.Machine) : String := fetchText (RV32_Arch_Model.fetch a)
 
 /-- `PASS` or `FAIL(<code>)` once HTIF reported the end, else `RUNNING`. -/
-def verdictOf (a : Arch_Model.Machine) : String :=
+def verdictOf (a : RV32_Arch_Model.Machine) : String :=
   if a.htif.done then (if a.htif.exit_code == 0 then "PASS" else s!"FAIL({a.htif.exit_code.toNat})")
   else "RUNNING"
 
@@ -174,10 +174,10 @@ def Outcome.count (o : Outcome) (c : String) : Nat := ((o.counters.find? (·.1 =
 and the addresses its store can write. -/
 structure Pre where
   pc    : Nat
-  fetch : Arch_Model.FetchResult
+  fetch : RV32_Arch_Model.FetchResult
   fp    : List Nat
 
-def preOf (a : Arch_Model.Machine) : Pre := { pc := a.pc.toNat, fetch := Arch_Model.fetch a, fp := footprint a }
+def preOf (a : RV32_Arch_Model.Machine) : Pre := { pc := a.pc.toNat, fetch := RV32_Arch_Model.fetch a, fp := footprint a }
 
 /-- `  <E₁> stepped, <E₂> stopped (unsupported)` and the like: two engines that stopped differently. -/
 def stopText : Stop → String

@@ -9,7 +9,7 @@ own operations (`sailIface`). This module does the same for the RV64IMAC model (
 - memory: a read is Sail's `translateAddr` for a data read (its result; the state is not kept) and `mem_read` at
   the physical address; a write is `translateAddr` for a data write (its state kept: the TLB fill) and
   `mem_write_value` at the physical address (a write of 0 bytes: the translation only);
-- CSRs: Sail's `read_CSR` and the state after `write_CSR`; at the effect numbers of `Arch_Model`'s interface
+- CSRs: Sail's `read_CSR` and the state after `write_CSR`; at the effect numbers of `RV64_Arch_Model`'s interface
   (`ISemIface.lean`): the reservation of LR/SC (0x8C0 the valid bit as 1 or 0, 0x8C1 the address; a write of the
   address stores its translation), Sail's registers `lift_reservation_valid` and `lift_reservation`; the TLB fill of
   a read's or an AMO's translation (0x8C2, 0x8C3: the state of `translateAddr`); the reservation check of SC
@@ -21,7 +21,7 @@ own operations (`sailIface`). This module does the same for the RV64IMAC model (
 
 A read that fails in Sail (a register missing from its map) gives a default here: the interface is pure.
 
-It also holds the renamings between `Arch_Model`'s types and Sail's (`Instr.toSail`, `excToSail`, `resToSail`) and
+It also holds the renamings between `RV64_Arch_Model`'s types and Sail's (`Instr.toSail`, `excToSail`, `resToSail`) and
 Sail's monad by rewriting (`sail_bind_apply`), as RV32's `Sail_Bridge/{State,Instr,ISemSailReify}.lean` do.
 
 Built by lake only: it imports the Sail model.
@@ -68,31 +68,31 @@ theorem assert_true (m : String) : (PreSail.assert true m : SailM Unit) = pure (
 
 /-! ## The renamings -/
 
-def uopToSail : Arch_Model.uop → uop
+def uopToSail : RV64_Arch_Model.uop → uop
   | .LUI => .LUI | .AUIPC => .AUIPC
-def bopToSail : Arch_Model.bop → bop
+def bopToSail : RV64_Arch_Model.bop → bop
   | .BEQ => .BEQ | .BNE => .BNE | .BLT => .BLT | .BGE => .BGE | .BLTU => .BLTU | .BGEU => .BGEU
-def iopToSail : Arch_Model.iop → iop
+def iopToSail : RV64_Arch_Model.iop → iop
   | .ADDI => .ADDI | .SLTI => .SLTI | .SLTIU => .SLTIU | .XORI => .XORI | .ORI => .ORI | .ANDI => .ANDI
-def sopToSail : Arch_Model.sop → sop
+def sopToSail : RV64_Arch_Model.sop → sop
   | .SLLI => .SLLI | .SRLI => .SRLI | .SRAI => .SRAI
-def ropToSail : Arch_Model.rop → rop
+def ropToSail : RV64_Arch_Model.rop → rop
   | .ADD => .ADD | .SUB => .SUB | .SLL => .SLL | .SLT => .SLT | .SLTU => .SLTU | .XOR => .XOR | .SRL => .SRL
   | .SRA => .SRA | .OR => .OR | .AND => .AND
-def ropwToSail : Arch_Model.ropw → ropw
+def ropwToSail : RV64_Arch_Model.ropw → ropw
   | .ADDW => .ADDW | .SUBW => .SUBW | .SLLW => .SLLW | .SRLW => .SRLW | .SRAW => .SRAW
-def sopwToSail : Arch_Model.sopw → sopw
+def sopwToSail : RV64_Arch_Model.sopw → sopw
   | .SLLIW => .SLLIW | .SRLIW => .SRLIW | .SRAIW => .SRAIW
-def csropToSail : Arch_Model.csrop → csrop
+def csropToSail : RV64_Arch_Model.csrop → csrop
   | .CSRRW => .CSRRW | .CSRRS => .CSRRS | .CSRRC => .CSRRC
-def amoopToSail : Arch_Model.amoop → amoop
+def amoopToSail : RV64_Arch_Model.amoop → amoop
   | .AMOSWAP => .AMOSWAP | .AMOADD => .AMOADD | .AMOXOR => .AMOXOR | .AMOAND => .AMOAND | .AMOOR => .AMOOR
   | .AMOMIN => .AMOMIN | .AMOMAX => .AMOMAX | .AMOMINU => .AMOMINU | .AMOMAXU => .AMOMAXU | .AMOCAS => .AMOCAS
-def mulopToSail (m : Arch_Model.mul_op) : mul_op :=
+def mulopToSail (m : RV64_Arch_Model.mul_op) : mul_op :=
   { high := m.high, signed_rs1 := m.signed_rs1, signed_rs2 := m.signed_rs2 }
 
-/-- `Arch_Model`'s instruction as Sail's. -/
-def Instr.toSail : Arch_Model.Instr → instruction
+/-- `RV64_Arch_Model`'s instruction as Sail's. -/
+def Instr.toSail : RV64_Arch_Model.Instr → instruction
   | .UTYPE imm rd op => .UTYPE (imm, .Regidx rd, uopToSail op)
   | .JAL imm rd => .JAL (imm, .Regidx rd)
   | .JALR imm rs1 rd => .JALR (imm, .Regidx rs1, .Regidx rd)
@@ -168,7 +168,7 @@ def privToSail : LIFTRV.Priv → Privilege
   | .supervisor => .Supervisor
   | .machine => .Machine
 
-def excToSail : Arch_Model.ExceptionType → ExceptionType
+def excToSail : RV64_Arch_Model.ExceptionType → ExceptionType
   | .E_Fetch_Addr_Align => .E_Fetch_Addr_Align ()
   | .E_Fetch_Access_Fault => .E_Fetch_Access_Fault ()
   | .E_Illegal_Instr => .E_Illegal_Instr ()
@@ -184,9 +184,9 @@ def excToSail : Arch_Model.ExceptionType → ExceptionType
   | .E_Load_Page_Fault => .E_Load_Page_Fault ()
   | .E_SAMO_Page_Fault => .E_SAMO_Page_Fault ()
 
-/-- Sail's exception as `Arch_Model`'s; the causes `Arch_Model` has no constructor for never arise in this
+/-- Sail's exception as `RV64_Arch_Model`'s; the causes `RV64_Arch_Model` has no constructor for never arise in this
 configuration (they map to an access fault). -/
-def excOfSail : ExceptionType → Arch_Model.ExceptionType
+def excOfSail : ExceptionType → RV64_Arch_Model.ExceptionType
   | .E_Fetch_Addr_Align () => .E_Fetch_Addr_Align
   | .E_Fetch_Access_Fault () => .E_Fetch_Access_Fault
   | .E_Illegal_Instr () => .E_Illegal_Instr
@@ -203,12 +203,12 @@ def excOfSail : ExceptionType → Arch_Model.ExceptionType
   | .E_SAMO_Page_Fault () => .E_SAMO_Page_Fault
   | _ => .E_Load_Access_Fault
 
-def ctlToSail : Arch_Model.ctl_result → ctl_result
+def ctlToSail : RV64_Arch_Model.ctl_result → ctl_result
   | .CTL_TRAP e => .CTL_TRAP { trap := excToSail e.trap, excinfo := e.excinfo, ext := none }
   | .CTL_SRET => .CTL_SRET ()
   | .CTL_MRET => .CTL_MRET ()
 
-def resToSail : Arch_Model.ExecutionResult → ExecutionResult
+def resToSail : RV64_Arch_Model.ExecutionResult → ExecutionResult
   | .Retire_Success => .Retire_Success ()
   | .Enter_Wait .WAIT_WFI => .Enter_Wait .WAIT_WFI
   | .Illegal_Instruction => .Illegal_Instruction ()
@@ -283,7 +283,7 @@ def sailWrCsr (s : St) (c : BitVec 12) (v : BitVec 64) : St :=
   else stateOf (write_CSR c v) s
 
 /-- A data read of `n` bytes at the virtual address `a`: Sail's translation (its state dropped), then `mem_read`. -/
-def sailRdMem (s : St) (n : Nat) (a : BitVec 64) : Except Arch_Model.ExceptionType (BitVec (8 * n)) :=
+def sailRdMem (s : St) (n : Nat) (a : BitVec 64) : Except RV64_Arch_Model.ExceptionType (BitVec (8 * n)) :=
   match sailXlat s a (AccessType.Read Data) with
   | .Err e => .error (excOfSail e)
   | .Ok pa => match mem_read (AccessType.Read Data) (.Physaddr pa) n false false false s with
@@ -293,7 +293,7 @@ def sailRdMem (s : St) (n : Nat) (a : BitVec 64) : Except Arch_Model.ExceptionTy
 
 /-- A data write of `n` bytes at the virtual address `a`: Sail's translation (its state kept), then
 `mem_write_value`; 0 bytes: the translation only. -/
-def sailWrMem (s : St) (n : Nat) (a : BitVec 64) (v : BitVec (8 * n)) : Option Arch_Model.ExceptionType × St :=
+def sailWrMem (s : St) (n : Nat) (a : BitVec 64) (v : BitVec (8 * n)) : Option RV64_Arch_Model.ExceptionType × St :=
   match translateAddr (.Virtaddr a) (AccessType.Write Data) s with
   | .ok (.Err (e, _)) s' => (some (excOfSail e), s')
   | .ok (.Ok (pa, _)) s' =>
@@ -309,7 +309,7 @@ def sailCheck (s : St) (c : BitVec 12) (p : LIFTRV.Priv) (w : Bool) : Bool :=
   readOr (LeanRV64IMAC.Functions.check_CSR c (privToSail p) w) false s
 
 /-- Sail's RV64 state, seen through `ISem`'s interface. -/
-def sailIface64 : Iface isemSig64 Arch_Model.ExceptionType St where
+def sailIface64 : Iface isemSig64 RV64_Arch_Model.ExceptionType St where
   pc := sailPc
   npc := sailNpc
   setPc s v := s.setReg .nextPC v
@@ -319,7 +319,7 @@ def sailIface64 : Iface isemSig64 Arch_Model.ExceptionType St where
   wrMem := sailWrMem
   rdCsr := sailRdCsr
   wrCsr := sailWrCsr
-  priv s := (Arch_Model.privLevel_to_bits (sailPriv s)).setWidth 64
+  priv s := (RV64_Arch_Model.privLevel_to_bits (sailPriv s)).setWidth 64
   csrOK s c w := sailCheck s c (sailPriv s) w
   xret s := match ((PreSail.readReg Register.cur_privilege : SailM Privilege) >>= fun p =>
       (PreSail.readReg Register.PC : SailM (BitVec 64)) >>= fun pc =>
@@ -328,10 +328,10 @@ def sailIface64 : Iface isemSig64 Arch_Model.ExceptionType St where
     | .error _ s' => (0#64, s')
 
 /-- An outcome as Sail's result. -/
-def sailRes (o : Outcome Arch_Model.ExceptionType 64) : ExecutionResult := resToSail (toResult o)
+def sailRes (o : Outcome RV64_Arch_Model.ExceptionType 64) : ExecutionResult := resToSail (toResult o)
 
 /-- An `ISem` term run on Sail's state, as a Sail action's result. -/
-def sailRun64 {Γ : List Ty} (t : Stmt isemSig64 Arch_Model.ExceptionType Γ) (env : Env Γ) (s : St) :
+def sailRun64 {Γ : List Ty} (t : Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ) (env : Env Γ) (s : St) :
     EStateM.Result (Sail.Error exception) St ExecutionResult :=
   let r := t.run sailIface64 env s
   .ok (sailRes r.1) r.2

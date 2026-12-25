@@ -23,6 +23,9 @@ struct LegacyNames {
   std::string edge_argument() const;
 };
 LegacyNames legacy_names(const DesignScan&, std::string_view top);
+// The type of a memory in the legacy model: `(LMem <addr_w> <data_w>)`, a value, not a function
+// (formal/lean/LeanSemanticPrimitives/Translation/LegacyMem.lean).
+std::string legacy_memory_type(uint32_t addr_w, uint32_t data_w);
 void emit_legacy_schema(const DesignScan&, const LegacyNames&, std::ostream&);
 void emit_legacy_field_mapping(const DesignScan&, const LegacyNames&, std::ostream&);
 }  // namespace lean_export

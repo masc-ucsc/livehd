@@ -5,10 +5,10 @@
 Route 1's RV32 `LIFTRV32Sail/Sail_Bridge/Device.lean` at RV64, for HTIF's window (a program ends with stores to
 `tohost`; riscv-tests write its low and high words with two 4-byte stores). For a 4-byte access in HTIF's window
 outside the CLINT (`HtifOK`):
-- **reads** (`Rel.htif_load`, `Rel.mem_read_htif`): Sail's `mem_read` gives `Arch_Model.mmio_read`'s result (the low
+- **reads** (`Rel.htif_load`, `Rel.mem_read_htif`): Sail's `mem_read` gives `RV64_Arch_Model.mmio_read`'s result (the low
   or high word of `tohost`, or the load access fault) and leaves the state alone;
-- **writes** (`Rel.htif_store`, `Rel.mem_write_value_htif`): Sail's `mem_write_value` gives `Arch_Model.mmio_write`'s
-  result, in a state related to `Arch_Model`'s machine after it: the low and high halves of `tohost`, and the command
+- **writes** (`Rel.htif_store`, `Rel.mem_write_value_htif`): Sail's `mem_write_value` gives `RV64_Arch_Model.mmio_write`'s
+  result, in a state related to `RV64_Arch_Model`'s machine after it: the low and high halves of `tohost`, and the command
   a complete write runs (device 0 with payload bit 0: `done` and `exit_code`; device 1, the console: `reset_htif`;
   any other: nothing). HTIF's five registers are the only ones written (`Rel.setHtif`).
 
@@ -39,15 +39,15 @@ macro_rules
       MonadLiftT.monadLift, ExceptT.lift, ↓csr_ite_apply, ↓dev_ite_run, get_config_print_platform, get_config_rvfi,
       Bool.false_eq_true, ite_false, ite_true, ↓reduceIte, $args,*])
 
-/-- `Arch_Model`'s result of a memory access as Sail's (its exception through `excToSail`). -/
-def resultToSail {α : Type} : Arch_Model.Result α Arch_Model.ExceptionType → Sail.Result α ExceptionType
+/-- `RV64_Arch_Model`'s result of a memory access as Sail's (its exception through `excToSail`). -/
+def resultToSail {α : Type} : RV64_Arch_Model.Result α RV64_Arch_Model.ExceptionType → Sail.Result α ExceptionType
   | .Ok v => .Ok v
   | .Err e => .Err (excToSail e)
 
-theorem excOfSail_excToSail (e : Arch_Model.ExceptionType) : excOfSail (excToSail e) = e := by
+theorem excOfSail_excToSail (e : RV64_Arch_Model.ExceptionType) : excOfSail (excToSail e) = e := by
   cases e <;> rfl
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV64_Arch_Model.Machine} {s : St}
 
 set_option maxHeartbeats 4000000
 
@@ -61,72 +61,72 @@ theorem readReg_apply64 (r : Register) (s : St) :
       | some v => .ok v s
       | none => .error Sail.Error.Unreachable s := readReg_eq r s
 
-/-- Sail's `htif_load` of a 4-byte data read is `Arch_Model`'s, for every address, once HTIF is enabled. -/
+/-- Sail's `htif_load` of a 4-byte data read is `RV64_Arch_Model`'s, for every address, once HTIF is enabled. -/
 theorem Rel.htif_load (h : Rel a s) (p base : BitVec 64) (hb : a.htif.tohost_base = some base) :
     LeanRV64IMAC.Functions.htif_load (AccessType.Read Data) (.Physaddr p) 4 s =
-      .ok (resultToSail (Arch_Model.htif_load a .Read p 4)) s := by
+      .ok (resultToSail (RV64_Arch_Model.htif_load a .Read p 4)) s := by
   have hbr := h.readReg .htif_tohost_base _ rfl
   simp only [expect, hb] at hbr
   dev_rw [LeanRV64IMAC.Functions.htif_load, hbr, h.readReg .htif_tohost _ rfl]
   simp only [addInt_four64]
-  unfold Arch_Model.htif_load
+  unfold RV64_Arch_Model.htif_load
   simp only [hb, Option.getD_some, zero_extend, Sail.BitVec.zeroExtend, Sail.BitVec.extractLsb]
   repeat' (first | rfl | (split <;> rename_i hc <;> try simp only [hc, ↓reduceIte, resultToSail]))
 
 /-- In HTIF's window, HTIF is enabled. -/
-theorem htif_base_of {p : BitVec 64} {w : Nat} (hw : Arch_Model.within_htif_writable a p w = true) :
+theorem htif_base_of {p : BitVec 64} {w : Nat} (hw : RV64_Arch_Model.within_htif_writable a p w = true) :
     ∃ base, a.htif.tohost_base = some base := by
-  unfold Arch_Model.within_htif_writable at hw
+  unfold RV64_Arch_Model.within_htif_writable at hw
   cases hb : a.htif.tohost_base with
   | none => rw [hb] at hw; simp at hw
   | some base => exact ⟨base, rfl⟩
 
 /-- An access the bridge covers in HTIF's window: 4 bytes, outside the CLINT. -/
-structure HtifOK (a : Arch_Model.Machine) (x : BitVec 64) (n : Nat) : Prop where
+structure HtifOK (a : RV64_Arch_Model.Machine) (x : BitVec 64) (n : Nat) : Prop where
   w4 : n = 4
-  clint : Arch_Model.within_clint x 4 = false
-  htif : Arch_Model.within_htif_writable a x 4 = true
+  clint : RV64_Arch_Model.within_clint x 4 = false
+  htif : RV64_Arch_Model.within_htif_writable a x 4 = true
 
-theorem HtifOK.mmio_r {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) : Arch_Model.within_mmio_readable a x 4 = true := by
-  simp [Arch_Model.within_mmio_readable, Arch_Model.within_htif_readable, hh.htif]
+theorem HtifOK.mmio_r {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) : RV64_Arch_Model.within_mmio_readable a x 4 = true := by
+  simp [RV64_Arch_Model.within_mmio_readable, RV64_Arch_Model.within_htif_readable, hh.htif]
 
-theorem HtifOK.mmio_w {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) : Arch_Model.within_mmio_writable a x 4 = true := by
-  simp [Arch_Model.within_mmio_writable, hh.htif]
+theorem HtifOK.mmio_w {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) : RV64_Arch_Model.within_mmio_writable a x 4 = true := by
+  simp [RV64_Arch_Model.within_mmio_writable, hh.htif]
 
-/-- Sail's `mmio_read` of a 4-byte data read in HTIF's window is `Arch_Model`'s. -/
+/-- Sail's `mmio_read` of a 4-byte data read in HTIF's window is `RV64_Arch_Model`'s. -/
 theorem Rel.mmio_read_htif (h : Rel a s) {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) :
     LeanRV64IMAC.Functions.mmio_read (AccessType.Read Data) (.Physaddr x) 4 s =
-      .ok (resultToSail (Arch_Model.mmio_read a .Read x 4)) s := by
-  have hr : Arch_Model.within_htif_readable a x 4 = true := hh.htif
+      .ok (resultToSail (RV64_Arch_Model.mmio_read a .Read x 4)) s := by
+  have hr : RV64_Arch_Model.within_htif_readable a x 4 = true := hh.htif
   obtain ⟨base, hb⟩ := htif_base_of (a := a) hh.htif
-  unfold Arch_Model.mmio_read
+  unfold RV64_Arch_Model.mmio_read
   simp only [hh.clint, hr, Bool.false_eq_true, ite_false, ite_true]
   dev_rw [LeanRV64IMAC.Functions.mmio_read, h.within_clint, hh.clint, h.within_htif_readable, hr,
     h.htif_load x base hb]
 
-/-- **A 4-byte data read in HTIF's window**: Sail's `mem_read` gives `Arch_Model.mmio_read`'s result and leaves the
+/-- **A 4-byte data read in HTIF's window**: Sail's `mem_read` gives `RV64_Arch_Model.mmio_read`'s result and leaves the
 state alone. -/
 theorem Rel.mem_read_htif (h : Rel a s) {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) :
     LeanRV64IMAC.Functions.mem_read (AccessType.Read Data) (.Physaddr x) 4 false false false s =
-      .ok (resultToSail (Arch_Model.mmio_read a .Read x 4)) s := by
+      .ok (resultToSail (RV64_Arch_Model.mmio_read a .Read x 4)) s := by
   dev_rw [LeanRV64IMAC.Functions.mem_read, h.readReg .mstatus _ rfl, h.readReg .cur_privilege _ rfl,
     h.effectivePrivilege, mem_read_priv, mem_read_priv_meta, checked_mem_read, phys_access_check,
     LeanRV64IMAC.Functions.sys_pmp_count, h.within_mmio_readable, hh.mmio_r, h.mmio_read_htif hh, Bool.false_or,
     Bool.false_and, beq_self_eq_true, Int.reduceBEq, decide_true]
-  cases Arch_Model.mmio_read a .Read x 4 <;> rfl
+  cases RV64_Arch_Model.mmio_read a .Read x 4 <;> rfl
 
 /-! ## Writes -/
 
 /-- `expect` after an HTIF update differs only at the five HTIF registers a store writes (`tohost_base` is kept). -/
-theorem expect_setHtif (a : Arch_Model.Machine) (h' : Arch_Model.Htif) (hb : h'.tohost_base = a.htif.tohost_base)
+theorem expect_setHtif (a : RV64_Arch_Model.Machine) (h' : RV64_Arch_Model.Htif) (hb : h'.tohost_base = a.htif.tohost_base)
     (r : Register) (h1 : r ≠ .htif_tohost) (h2 : r ≠ .htif_done) (h3 : r ≠ .htif_exit_code)
     (h4 : r ≠ .htif_cmd_write) (h5 : r ≠ .htif_payload_writes) : expect { a with htif := h' } r = expect a r := by
   cases r <;> first | rfl | contradiction | (simp only [expect, hb])
 
 /-- **An HTIF update keeps `Rel`.** If `s'` differs from `s` only in the five HTIF registers a store writes, which
-hold the new record `h'` (its `tohost_base` unchanged), and not in memory, then `s'` holds `Arch_Model`'s machine
+hold the new record `h'` (its `tohost_base` unchanged), and not in memory, then `s'` holds `RV64_Arch_Model`'s machine
 with HTIF `h'`. -/
-theorem Rel.setHtif (h : Rel a s) (h' : Arch_Model.Htif) (s' : St) (hb : h'.tohost_base = a.htif.tohost_base)
+theorem Rel.setHtif (h : Rel a s) (h' : RV64_Arch_Model.Htif) (s' : St) (hb : h'.tohost_base = a.htif.tohost_base)
     (hm : s'.mem = s.mem)
     (hfr : ∀ r, r ≠ .htif_tohost → r ≠ .htif_done → r ≠ .htif_exit_code → r ≠ .htif_cmd_write →
       r ≠ .htif_payload_writes → s'.regs.get? r = s.regs.get? r)
@@ -167,11 +167,11 @@ theorem toNatInt_gt2 {n : Nat} (x : BitVec n) : (decide (Sail.BitVec.toNatInt x 
 theorem one_beq_one : ((1#1 : BitVec 1) == 1#1) = true := by decide
 theorem one_ne_zero8 : ((1#8 : BitVec 8) = 0#8) = False := by decide
 
-/-- Sail's `htif_store` of 4 bytes is `Arch_Model`'s, for every address, once HTIF is enabled: the result, and a state
-related to `Arch_Model`'s machine. -/
+/-- Sail's `htif_store` of 4 bytes is `RV64_Arch_Model`'s, for every address, once HTIF is enabled: the result, and a state
+related to `RV64_Arch_Model`'s machine. -/
 theorem Rel.htif_store (h : Rel a s) (p base : BitVec 64) (hb : a.htif.tohost_base = some base) (d : BitVec (8 * 4)) :
-    ∃ s', LeanRV64IMAC.Functions.htif_store (.Physaddr p) 4 d s = .ok (resultToSail (Arch_Model.htif_store a p 4 d).1) s' ∧
-      Rel (Arch_Model.htif_store a p 4 d).2 s' := by
+    ∃ s', LeanRV64IMAC.Functions.htif_store (.Physaddr p) 4 d s = .ok (resultToSail (RV64_Arch_Model.htif_store a p 4 d).1) s' ∧
+      Rel (RV64_Arch_Model.htif_store a p 4 d).2 s' := by
   have g0 := h.o .htif_tohost_base _ rfl
   have g1 := h.o .htif_tohost _ rfl
   have g2 := h.o .htif_done _ rfl
@@ -190,8 +190,8 @@ theorem Rel.htif_store (h : Rel a s) (p base : BitVec 64) (hb : a.htif.tohost_ba
     Mk_htif_cmd, zero_extend, Sail.BitVec.zeroExtend, Sail.BitVec.extractLsb, Sail.BitVec.access, Sail.shiftr,
     updateSubrange_eq, Nat.reduceSub, Nat.reduceAdd, beq_iff_eq, toNatInt_gt0, toNatInt_gt2] at *)
   all_goals subst_vars
-  all_goals (simp only [Arch_Model.htif_store, hb, Option.getD_some, beq_four_eight, beq_four_four, Bool.false_and,
-    Bool.true_and, Bool.false_eq_true, beq_iff_eq, resultToSail, ↓reduceIte, Arch_Model.access, Arch_Model.reset_htif,
+  all_goals (simp only [RV64_Arch_Model.htif_store, hb, Option.getD_some, beq_four_eight, beq_four_four, Bool.false_and,
+    Bool.true_and, Bool.false_eq_true, beq_iff_eq, resultToSail, ↓reduceIte, RV64_Arch_Model.access, RV64_Arch_Model.reset_htif,
     one_ne_zero8, BitVec.reduceEq, *])
   all_goals (repeat' (split <;> first | contradiction | (simp only [↓reduceIte, *] at *) | skip))
   all_goals first
@@ -202,23 +202,23 @@ theorem Rel.htif_store (h : Rel a s) (p base : BitVec 64) (hb : a.htif.tohost_ba
        all_goals (simp only [setReg_get_same, setReg_get_ne, ne_eq, reduceCtorEq, not_false_eq_true, g1, g2, g3,
          g4, g5] <;> rfl))
 
-/-- Sail's `mmio_write` of 4 bytes in HTIF's window is `Arch_Model`'s. -/
+/-- Sail's `mmio_write` of 4 bytes in HTIF's window is `RV64_Arch_Model`'s. -/
 theorem Rel.mmio_write_htif (h : Rel a s) {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) (d : BitVec (8 * 4)) :
-    ∃ s', LeanRV64IMAC.Functions.mmio_write (.Physaddr x) 4 d s = .ok (resultToSail (Arch_Model.mmio_write a x 4 d).1) s' ∧
-      Rel (Arch_Model.mmio_write a x 4 d).2 s' := by
+    ∃ s', LeanRV64IMAC.Functions.mmio_write (.Physaddr x) 4 d s = .ok (resultToSail (RV64_Arch_Model.mmio_write a x 4 d).1) s' ∧
+      Rel (RV64_Arch_Model.mmio_write a x 4 d).2 s' := by
   obtain ⟨base, hb⟩ := htif_base_of (a := a) hh.htif
   obtain ⟨s', e, hr⟩ := h.htif_store x base hb d
-  unfold Arch_Model.mmio_write
+  unfold RV64_Arch_Model.mmio_write
   simp only [hh.clint, hh.htif, Bool.false_eq_true, ite_false, ite_true]
   refine ⟨s', ?_, hr⟩
   dev_rw [LeanRV64IMAC.Functions.mmio_write, h.within_clint, hh.clint, h.within_htif_writable, hh.htif, e]
 
-/-- **A 4-byte data write in HTIF's window**: Sail's `mem_write_value` gives `Arch_Model.mmio_write`'s result and a
-state related to `Arch_Model.mmio_write`'s machine (no memory byte changes). -/
+/-- **A 4-byte data write in HTIF's window**: Sail's `mem_write_value` gives `RV64_Arch_Model.mmio_write`'s result and a
+state related to `RV64_Arch_Model.mmio_write`'s machine (no memory byte changes). -/
 theorem Rel.mem_write_value_htif (h : Rel a s) {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) (d : BitVec (8 * 4)) :
     ∃ s', LeanRV64IMAC.Functions.mem_write_value (.Physaddr x) 4 d false false false s =
-        .ok (resultToSail (Arch_Model.mmio_write a x 4 d).1) s' ∧
-      Rel (Arch_Model.mmio_write a x 4 d).2 s' := by
+        .ok (resultToSail (RV64_Arch_Model.mmio_write a x 4 d).1) s' ∧
+      Rel (RV64_Arch_Model.mmio_write a x 4 d).2 s' := by
   obtain ⟨s', e, hr⟩ := h.mmio_write_htif hh d
   refine ⟨s', ?_, hr⟩
   dev_rw [LeanRV64IMAC.Functions.mem_write_value, mem_write_value_meta, h.readReg .mstatus _ rfl,
@@ -226,14 +226,14 @@ theorem Rel.mem_write_value_htif (h : Rel a s) {x : BitVec 64} {n : Nat} (hh : H
     phys_access_check, LeanRV64IMAC.Functions.sys_pmp_count, h.within_mmio_writable, hh.mmio_w, e, Bool.false_or,
     Bool.false_and, beq_self_eq_true, Int.reduceBEq, decide_true]
 
-/-- `Arch_Model`'s read of a 4-byte access in HTIF's window: the device's. -/
+/-- `RV64_Arch_Model`'s read of a 4-byte access in HTIF's window: the device's. -/
 theorem arch_mem_read_htif {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) :
-    Arch_Model.mem_read a .Read x 4 = Arch_Model.mmio_read a .Read x 4 := by
-  simp only [Arch_Model.mem_read, Arch_Model.checked_mem_read, hh.mmio_r, ite_true]
+    RV64_Arch_Model.mem_read a .Read x 4 = RV64_Arch_Model.mmio_read a .Read x 4 := by
+  simp only [RV64_Arch_Model.mem_read, RV64_Arch_Model.checked_mem_read, hh.mmio_r, ite_true]
 
-/-- `Arch_Model`'s write of a 4-byte access in HTIF's window: the device's. -/
+/-- `RV64_Arch_Model`'s write of a 4-byte access in HTIF's window: the device's. -/
 theorem arch_mem_write_htif {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) (d : BitVec (8 * 4)) :
-    Arch_Model.mem_write_value a x 4 d = Arch_Model.mmio_write a x 4 d := by
-  simp only [Arch_Model.mem_write_value, Arch_Model.checked_mem_write, hh.mmio_w, ite_true]
+    RV64_Arch_Model.mem_write_value a x 4 d = RV64_Arch_Model.mmio_write a x 4 d := by
+  simp only [RV64_Arch_Model.mem_write_value, RV64_Arch_Model.checked_mem_write, hh.mmio_w, ite_true]
 
 end LIFTRV64Sail.Sail_Bridge

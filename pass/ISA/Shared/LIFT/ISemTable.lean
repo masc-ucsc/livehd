@@ -107,7 +107,7 @@ namespace LIFT.ISemReify
 
 /-- `isem_prove_terms cfg` proves `model s instr = run t env s` as `isem_prove cfg [t]` does, unfolding every
 term (constant of type `Stmt …`) of the goal: G1's proof procedure, on a term given by another source (the
-cross-check of a generated module's term against a hand-written model, RISC-V's `Arch_Model/Exec.lean`). -/
+cross-check of a generated module's term against a hand-written model, RISC-V's `RV32_Arch_Model/Exec.lean`). -/
 syntax (name := isemProveTerms) "isem_prove_terms " ident : tactic
 
 @[tactic isemProveTerms] def evalIsemProveTerms : Tactic.Tactic := fun stx => do
@@ -126,7 +126,7 @@ namespace LIFT.ISemReify
 /-- `isem_row_eqs d sound`: for each row of the dispatch `d` (each theorem `sem_NAME.disp` of the current
 namespace about `d`), the row's equation `sem_NAME.eq : ∀ x₁ … s, f s instr = run sem_NAME env s`, proved by
 `sound : d i = some x → ∀ s, f s i = run x.t x.env s` applied to `sem_NAME.disp`. These are the theorems the
-reifier adds per row (`isem_reify`), for a model defined by its terms (RISC-V's `Arch_Model.execute`, milestone
+reifier adds per row (`isem_reify`), for a model defined by its terms (RISC-V's `RV32_Arch_Model.execute`, milestone
 G5a, whose `sound` holds by definition). -/
 syntax (name := isemRowEqs) "isem_row_eqs " ident ident : command
 

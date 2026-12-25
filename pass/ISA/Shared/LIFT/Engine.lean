@@ -5,8 +5,8 @@
 An ISA has several simulators: a reference model written for proofs, a fast interpreter, later a
 decode cache, basic blocks, generated code. Each is an engine, `IsaEngine Ref σ`:
 - `σ` is the engine's own state (a fast interpreter keeps machine words and pages);
-- `Ref` is the ISA's reference state, the one the proofs speak about (RISC-V route 1: `Arch_Model`'s
-  machine and the driver's tick count).
+- `Ref` is the ISA's reference state, the one the proofs speak about (RISC-V route 1: `RV32_Arch_Model`'s
+  or `RV64_Arch_Model`'s machine and the driver's tick count).
 
 A driver (`lift_run`), a lockstep harness and the proofs use only these fields:
 - `name`: the word that selects the engine (`engine:<name>`);

@@ -150,8 +150,11 @@ def main():
                 results.append(previous)
                 print('REUSE', top, previous['verdict'], flush=True)
                 continue
-            # Explicitly require every expected theorem AND its emitted audit.
-            missing = [s for s in wanted if f'#print axioms {top}_{s}' not in source]
+            # Explicitly require every expected theorem AND its emitted audit: `#print axioms` (the
+            # certificate's theorems) or `#audit_axioms` (the bridge's, which fail the file on any
+            # non-standard axiom); both print the same "depends on axioms" line.
+            missing = [s for s in wanted
+                       if f'#print axioms {top}_{s}' not in source and f'#audit_axioms {top}_{s}' not in source]
             if missing:
                 result.update(verdict='MISSING_SOURCE_AUDIT', missing_audits=missing)
             else:

@@ -1,21 +1,21 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: the loader
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: the loader
 
 `Fast_Engine.pagesOf` (`Fast_Engine/Log.lean`) writes a program image into `Fast_Engine`'s pages, one byte at a time
 (`writeBytesFrom`, `wr8`). This module proves, for every image:
 - `pagesOf_ok`: the pages are well formed (`PagesOK`): every page is empty or 4,096 bytes long;
 - `viewMem_pagesOf`: their view is `imageMem img`, the image's memory.
 
-`imageMem img` is the memory a program image describes, as `Arch_Model` sees it. At an address `k`
+`imageMem img` is the memory a program image describes, as `RV32_Arch_Model` sees it. At an address `k`
 below 2^32 it is the byte of the last segment that covers `k` (`imageByte?`), or 0 where no
 segment covers `k`. A segment covers `[addr, addr + memsz)`; its bytes past the file's bytes are 0
 (BSS). At and above 2^32 it is 0, as in every view of `Fast_Engine`'s pages.
 
 So the start theorems need no assumption on the pages:
 - `Fast_Engine.load_inv`: `Fast_Engine`'s loaded state has `Fast_Engine`'s invariant;
-- `Fast_Engine.view_load`: its view is `Arch_Model.init` on `imageMem img`;
-- `Fast_Engine.run_load`: `Fast_Engine.run` from the loaded state is `Arch_Model`'s driver loop from there
+- `Fast_Engine.view_load`: its view is `RV32_Arch_Model.init` on `imageMem img`;
+- `Fast_Engine.run_load`: `Fast_Engine.run` from the loaded state is `RV32_Arch_Model`'s driver loop from there
   (M2.3's `run_init` with `PagesOK` discharged).
 
 Kernel-only, gated in `LIFTRV32Sail/Audit.lean`.
@@ -47,7 +47,7 @@ image's order; `none` when no segment covers `k`. -/
 def imageByte? (img : HDLProof.Run.Image) (k : Nat) : Option UInt8 :=
   img.segments.foldl (segStep k) none
 
-/-- The memory of a program image, as `Arch_Model` sees it: below 2^32, the image's byte, or 0 where
+/-- The memory of a program image, as `RV32_Arch_Model` sees it: below 2^32, the image's byte, or 0 where
 no segment covers the address; 0 at and above 2^32. -/
 def imageMem (img : HDLProof.Run.Image) : LIFT.Mem :=
   fun k => if k < 2 ^ 32 then ((imageByte? img k).getD 0).toBitVec else 0
@@ -68,7 +68,7 @@ theorem foldl_segStep (k : Nat) : ∀ (l : List HDLProof.Run.Segment) (acc : Opt
 
 /-! ## The memory written byte by byte -/
 
-/-- `Arch_Model`'s memory after writing `f i` at `a + i` for each offset `i` of `l` in turn; offsets at
+/-- `RV32_Arch_Model`'s memory after writing `f i` at `a + i` for each offset `i` of `l` in turn; offsets at
 or above 2^32 are dropped (what `writeBytesFrom` does on the pages). -/
 def memWrites (a : Nat) (f : Nat → UInt8) (l : List Nat) (m : LIFT.Mem) : LIFT.Mem :=
   l.foldl (fun m i => if a + i < 2 ^ 32 then m.write (a + i) (f i).toBitVec else m) m
@@ -115,7 +115,7 @@ theorem memWrites_range (a : Nat) (f : Nat → UInt8) (m : LIFT.Mem) (k : Nat) :
       · rw [ite_t hc, ite_t (by omega)]
       · rw [ite_f hc, ite_f (by omega)]
 
-/-- The segments of an image written one after the other, on `Arch_Model`'s memory. -/
+/-- The segments of an image written one after the other, on `RV32_Arch_Model`'s memory. -/
 def segsWrite (l : List HDLProof.Run.Segment) (m : LIFT.Mem) : LIFT.Mem :=
   l.foldl (fun m seg => memWrites seg.addr (segByte seg) (List.range seg.memsz) m) m
 
@@ -231,19 +231,19 @@ open LIFTRV32Sail LIFTRV Fast_Arch_Proof
 theorem load_inv (img : HDLProof.Run.Image) (tohost : Option Nat) : Fast_Arch_Proof.Inv (load img tohost) :=
   init_inv _ _ _ (pagesOf_ok img)
 
-/-- `Fast_Engine`'s loaded state is `Arch_Model.init` on the image's memory. -/
+/-- `Fast_Engine`'s loaded state is `RV32_Arch_Model.init` on the image's memory. -/
 theorem view_load (img : HDLProof.Run.Image) (tohost : Option Nat) :
     view (load img tohost) =
-      (Arch_Model.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) (imageMem img), 0) := by
+      (RV32_Arch_Model.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) (imageMem img), 0) := by
   unfold load
   rw [view_init, viewMem_pagesOf]
 
-/-- **`Fast_Engine.run` from a loaded image is `Arch_Model`'s driver loop from `Arch_Model.init` on the image's
+/-- **`Fast_Engine.run` from a loaded image is `RV32_Arch_Model`'s driver loop from `RV32_Arch_Model.init` on the image's
 memory**: M2.3's `run_init`, with no assumption on the pages. -/
 theorem run_load (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
     (view (run (load img tohost) n).1, (run (load img tohost) n).2) =
       archRunN n
-        (Arch_Model.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) (imageMem img), 0) := by
+        (RV32_Arch_Model.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) (imageMem img), 0) := by
   unfold load
   rw [run_init _ _ _ (pagesOf_ok img), viewMem_pagesOf]
 

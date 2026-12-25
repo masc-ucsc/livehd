@@ -13,9 +13,9 @@ A core's own profile (its extensions, a trap that halts the hart, its reset pc) 
 defined where the core is verified, in a design repository, with its own reference and engine
 (`LIFT.IsaEngine`).
 
-Route 1's engines (`Engine.lean`) and `Arch_Model` implement one configuration, Sail's RV32IMC
+Route 1's engines (`Engine.lean`) and `RV32_Arch_Model` implement one configuration, Sail's RV32IMC
 (`rv32imc` here; `Sail/intake/configs/rv32imc_lift.json`), fixed in their code; no engine runs `rv32i`.
-`Arch_Model` also takes the platform's memory map (`Machine.plat`; the configuration's by default, or
+`RV32_Arch_Model` also takes the platform's memory map (`Machine.plat`; the configuration's by default, or
 any `Platform` value).
 -/
 

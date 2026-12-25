@@ -31,21 +31,21 @@ open LIFT.ISem LIFTRV32Sail.Fast_Engine LIFTRV32Sail.Generated_Engine
 /-- The continuation of an arm that falls through (pc + 4): on `retire`, `nextWrite` with the pending
 register write, else `next`; on anything else, the slow path. -/
 @[inline] def retNext {β : Type} (next : Unit → β) (nextWrite : Reg → UInt32 → β) (slow : Unit → β) :
-    Outcome Arch_Model.ExceptionType 32 → CS → β
+    Outcome RV32_Arch_Model.ExceptionType 32 → CS → β
   | .retire, s' => bif s'.w then nextWrite s'.rd s'.v else next ()
   | _, _ => slow ()
 
 /-- The continuation of a branch or a jump: on `retire`, `jumpWrite` or `jump` at the function's next
 pc; on anything else, the slow path. -/
 @[inline] def retJump {β : Type} (jump : UInt32 → β) (jumpWrite : UInt32 → Reg → UInt32 → β) (slow : Unit → β) :
-    Outcome Arch_Model.ExceptionType 32 → CS → β
+    Outcome RV32_Arch_Model.ExceptionType 32 → CS → β
   | .retire, s' => bif s'.w then jumpWrite s'.npc s'.rd s'.v else jump s'.npc
   | _, _ => slow ()
 
 /-- The continuation of a store at `ea`: on `retire`, `store` with the function's pages; on anything
 else, the slow path. -/
 @[inline] def retStore {β : Type} (ea : UInt32) (store : Pages → UInt32 → β) (slow : Unit → β) :
-    Outcome Arch_Model.ExceptionType 32 → CS → β
+    Outcome RV32_Arch_Model.ExceptionType 32 → CS → β
   | .retire, s' => store s'.pages ea
   | _, _ => slow ()
 

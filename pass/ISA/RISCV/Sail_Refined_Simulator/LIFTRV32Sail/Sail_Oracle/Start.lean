@@ -12,17 +12,17 @@ start theorem (`Sail_Bridge/Reset.lean`) names:
   `set_pc_reset_address entry`, `enable_htif tohost` (when the program has a `tohost`),
   `init_model` and `init_boot_requirements`.
 
-The start on another platform (a `Platform` value given by the caller, `Arch_Model/Machine.lean`):
+The start on another platform (a `Platform` value given by the caller, `RV32_Arch_Model/Machine.lean`):
 - `initMemAt base img fillKiB` and `startStateAt base img fillKiB`: the same with the fill from
   `base` (`initMem` and `startState` fill from 0x80000000), for a platform whose RAM starts there;
 - `startSeqOn p resetPc misa`: `sail_model_init`, then `p`'s memory map, the reset pc, `init_model`,
-  and `misa` written. No HTIF and no `init_boot_requirements`. `Arch_Model.initOn p misa` is the
+  and `misa` written. No HTIF and no `init_boot_requirements`. `RV32_Arch_Model.initOn p misa` is the
   machine it is meant to start (every register 0).
 -/
 import LeanRV32IMC
 import HDLProof.Run.Image
 import LIFTRV32Sail.Sail_Oracle.Regs
-import LIFTRV32Sail.Arch_Model.Machine
+import LIFTRV32Sail.RV32_Arch_Model.Machine
 
 open PreSail Sail LeanRV32IMC.Functions
 
@@ -78,8 +78,8 @@ hart that resets at `resetPc` and whose `misa` is `misa` after the reset:
   M and C cleared (0x40000100) this is the state of a hart whose software cleared them right after
   reset; with 0x40001104 it writes the value the reset left.
 No HTIF: a program ends some other way (a trap, a step count). No `init_boot_requirements`: x10
-and x11 stay 0, as in `Arch_Model.initOn`. -/
-def startSeqOn (p : Arch_Model.Platform) (resetPc : BitVec 64) (misa : BitVec 32) : SailM Unit := do
+and x11 stay 0, as in `RV32_Arch_Model.initOn`. -/
+def startSeqOn (p : RV32_Arch_Model.Platform) (resetPc : BitVec 64) (misa : BitVec 32) : SailM Unit := do
   sail_model_init ()
   Sail.writeReg Register.plat_ram_base p.ram_base
   Sail.writeReg Register.plat_ram_size p.ram_size

@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: the decoder, opcodes without funct7 splits
 
-`DecOK m s w` (Sail's decoder on `w` returns the image of `Arch_Model`'s decoder, state unchanged) for every word
+`DecOK m s w` (Sail's decoder on `w` returns the image of `RV64_Arch_Model`'s decoder, state unchanged) for every word
 whose opcode is LUI, AUIPC, JAL, JALR, BRANCH, LOAD, STORE, or one this configuration does not decode. Each theorem
 splits on the fields its opcode's patterns compare, until every comparison of both decoders is decided, and evaluates
 both by `dec64_leaf` (`DecodeBase.lean`).
@@ -19,7 +19,7 @@ namespace LIFTRV64Sail.Sail_Bridge.Dec
 
 open PreSail LeanRV64IMAC.Functions
 
-variable {m : Arch_Model.Machine} {s : St}
+variable {m : RV64_Arch_Model.Machine} {s : St}
 
 set_option hygiene false in
 /-- One case, with every hypothesis in scope and the `DecRegs` facts the decoder reads. -/

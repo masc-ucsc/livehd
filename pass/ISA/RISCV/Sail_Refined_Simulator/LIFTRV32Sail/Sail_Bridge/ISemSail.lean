@@ -20,14 +20,14 @@ and returns Sail's own result type, so that Sail's `execute` can be compared wit
 (`ISemSailTerms.lean`).
 
 **The simulation (once, for every term).** Under `Rel` (with the frame), every operation of
-`sailIface` agrees with `Arch_Model`'s interface `archIface` (`LIFTRV32Sail/ISemIface.lean`): reads give
-`Arch_Model`'s values and writes keep `Rel` (`sailSim`, from the M2.4 lemmas `Rel.readReg`, `Rel.rX_bits`,
+`sailIface` agrees with `RV32_Arch_Model`'s interface `archIface` (`LIFTRV32Sail/ISemIface.lean`): reads give
+`RV32_Arch_Model`'s values and writes keep `Rel` (`sailSim`, from the M2.4 lemmas `Rel.readReg`, `Rel.rX_bits`,
 `Rel.wX`, `Rel.setNextPC`, `Rel.mem_read`, `Rel.mem_write_value`, `Rel.writeBytes`). The
 ISA-independent theorem `Stmt.run_sim` (`LIFT/ISemSim.lean`), by induction on `Stmt`, then gives
-`sail_sim`: a term run on `Arch_Model`'s machine and on Sail's state ends with the same outcome and in
+`sail_sim`: a term run on `RV32_Arch_Model`'s machine and on Sail's state ends with the same outcome and in
 related states, for every term that reads only `misa` and `mstatus` at a literal number, writes none at a
-literal number, and whose loads and stores are `MemOK` (aligned, RAM, not a device) where `Arch_Model`'s run reaches
-them. CSR reads and writes at a computed number (milestone M4) agree where `Arch_Model`'s access check passes
+literal number, and whose loads and stores are `MemOK` (aligned, RAM, not a device) where `RV32_Arch_Model`'s run reaches
+them. CSR reads and writes at a computed number (milestone M4) agree where `RV32_Arch_Model`'s access check passes
 (`Sail_Bridge/Csr.lean`: `Rel.checkCsr` for every number, `Rel.readCsr`, `Rel.writeCsr` with the legalizations),
 the privilege and the check agree everywhere, and so does MRET's return (`Rel.exception_handler_mret`).
 
@@ -56,10 +56,10 @@ theorem readOr_of_ok {α : Type} {x : SailM α} {d : α} {s s' : St} {v : α} (h
     readOr x d s = v := by
   simp only [readOr, h]
 
-/-- Sail's exception as `Arch_Model`'s (`excToSail` backwards). The causes `Arch_Model` has no constructor for
+/-- Sail's exception as `RV32_Arch_Model`'s (`excToSail` backwards). The causes `RV32_Arch_Model` has no constructor for
 (page faults, the reserved ones, `E_Software_Check`, `E_Extension`) never arise in this
 configuration; they map to an access fault. -/
-def excOfSail : ExceptionType → Arch_Model.ExceptionType
+def excOfSail : ExceptionType → RV32_Arch_Model.ExceptionType
   | .E_Fetch_Addr_Align () => .E_Fetch_Addr_Align
   | .E_Fetch_Access_Fault () => .E_Fetch_Access_Fault
   | .E_Illegal_Instr () => .E_Illegal_Instr
@@ -74,7 +74,7 @@ def excOfSail : ExceptionType → Arch_Model.ExceptionType
   | _ => .E_Load_Access_Fault
 
 /-- Sail's state, seen through `ISem`'s interface, from Sail's own operations. -/
-def sailIface : Iface LIFTRV.isemSig Arch_Model.ExceptionType St where
+def sailIface : Iface LIFTRV.isemSig RV32_Arch_Model.ExceptionType St where
   pc s := readOr (PreSail.readReg Register.PC : SailM (BitVec 32)) 0#32 s
   npc s := readOr (PreSail.readReg Register.nextPC : SailM (BitVec 32)) 0#32 s
   setPc s v := s.setReg .nextPC v
@@ -104,20 +104,20 @@ def sailIface : Iface LIFTRV.isemSig Arch_Model.ExceptionType St where
 
 /-- An `ISem` term run on Sail's state, as a Sail action's result: the outcome as Sail's
 `ExecutionResult` (retiring, or `Memory_Exception` with the value and the cause) and the state. -/
-def sailRun {Γ : List Ty} (t : Stmt LIFTRV.isemSig Arch_Model.ExceptionType Γ) (env : Env Γ) (s : St) :
+def sailRun {Γ : List Ty} (t : Stmt LIFTRV.isemSig RV32_Arch_Model.ExceptionType Γ) (env : Env Γ) (s : St) :
     EStateM.Result (Sail.Error exception) St ExecutionResult :=
   let r := t.run sailIface env s
   .ok (resToSail (toResult r.1)) r.2
 
 /-! ## The operations under `Rel` -/
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 theorem Rel.sail_pc (h : Rel a s) : sailIface.pc s = a.pc := readOr_of_ok (h.readReg .PC a.pc rfl)
 
 theorem Rel.sail_npc (h : Rel a s) : sailIface.npc s = a.nextPC := readOr_of_ok (h.readReg .nextPC a.nextPC rfl)
 
-theorem Rel.sail_rdReg (h : Rel a s) (r : BitVec 5) : sailIface.rdReg s r = Arch_Model.rX_bits a r :=
+theorem Rel.sail_rdReg (h : Rel a s) (r : BitVec 5) : sailIface.rdReg s r = RV32_Arch_Model.rX_bits a r :=
   readOr_of_ok (h.rX_bits r)
 
 /-- Sail's `read_CSR` on `misa` (0x301) is the register `misa`. -/
@@ -134,25 +134,25 @@ theorem Rel.sail_rdCsr_mstatus (h : Rel a s) : sailIface.rdCsr s 768#12 = a.csr.
 
 /-! ### The system part (milestone M4) -/
 
-/-- The privilege, under `Rel`: `Arch_Model`'s, as a number. -/
+/-- The privilege, under `Rel`: `RV32_Arch_Model`'s, as a number. -/
 theorem Rel.sail_priv (h : Rel a s) : sailIface.priv s = archIface.priv a := by
   show (LeanRV32IMC.Functions.privLevel_to_bits (readOr (PreSail.readReg Register.cur_privilege : SailM Privilege)
-    .Machine s)).setWidth 32 = (Arch_Model.privLevel_to_bits a.priv).setWidth 32
+    .Machine s)).setWidth 32 = (RV32_Arch_Model.privLevel_to_bits a.priv).setWidth 32
   rw [readOr_of_ok (h.readReg .cur_privilege _ rfl), privLevel_to_bits_privToSail]
 
-/-- The CSR access check, under `Rel`: `Arch_Model`'s, for every CSR number and write flag (`Rel.checkCsr`). -/
+/-- The CSR access check, under `Rel`: `RV32_Arch_Model`'s, for every CSR number and write flag (`Rel.checkCsr`). -/
 theorem Rel.sail_csrOK (h : Rel a s) (c : BitVec 12) (w : Bool) : sailIface.csrOK s c w = archIface.csrOK a c w := by
   show readOr (do LeanRV32IMC.Functions.check_CSR c (← PreSail.readReg Register.cur_privilege) w) false s =
-    Arch_Model.check_CSR a c a.priv w
+    RV32_Arch_Model.check_CSR a c a.priv w
   refine readOr_of_ok (s' := s) ?_
   csr_rw [h.readReg .cur_privilege _ rfl, h.checkCsr]
 
-/-- A CSR read where `Arch_Model`'s check passes, under `Rel`: `Arch_Model`'s value (`Rel.readCsr`). -/
+/-- A CSR read where `RV32_Arch_Model`'s check passes, under `Rel`: `RV32_Arch_Model`'s value (`Rel.readCsr`). -/
 theorem Rel.sail_rdCsr_chk (h : Rel a s) {c : BitVec 12} {w : Bool} (hc : archIface.csrOK a c w = true) :
     sailIface.rdCsr s c = archIface.rdCsr a c :=
   readOr_of_ok (h.readCsr (check_CSR_mem hc))
 
-/-- A CSR write where `Arch_Model`'s write check passes, under `Rel`: Sail's state after it is related to `Arch_Model`'s
+/-- A CSR write where `RV32_Arch_Model`'s write check passes, under `Rel`: Sail's state after it is related to `RV32_Arch_Model`'s
 machine after it, frame kept (`Rel.writeCsr`). -/
 theorem Rel.sail_wrCsr_chk (h : Rel a s) {c : BitVec 12} (hc : archIface.csrOK a c true = true) (v : BitVec 32) :
     Rel (archIface.wrCsr a c v) (sailIface.wrCsr s c v) ∧ Frame s (sailIface.wrCsr s c v) := by
@@ -165,16 +165,16 @@ theorem Rel.sail_wrCsr_chk (h : Rel a s) {c : BitVec 12} (hc : archIface.csrOK a
 pc argument, as `Rel.exception_handler_mret` gives it). -/
 theorem Rel.sail_xret_of (h : Rel a s) {s' : St}
     (e : ∀ (p : Privilege) (pc : BitVec 32), LeanRV32IMC.Functions.exception_handler p (ctl_result.CTL_MRET ()) pc s =
-      .ok (Arch_Model.exception_handler a a.priv .CTL_MRET a.pc).1 s') :
-    sailIface.xret s = ((Arch_Model.exception_handler a a.priv .CTL_MRET a.pc).1, s') := by
+      .ok (RV32_Arch_Model.exception_handler a a.priv .CTL_MRET a.pc).1 s') :
+    sailIface.xret s = ((RV32_Arch_Model.exception_handler a a.priv .CTL_MRET a.pc).1, s') := by
   simp only [sailIface]
   rw [show ((PreSail.readReg Register.cur_privilege : SailM Privilege) >>= fun p =>
       (PreSail.readReg Register.PC : SailM (BitVec 32)) >>= fun pc =>
       LeanRV32IMC.Functions.exception_handler p (ctl_result.CTL_MRET ()) pc) s =
-      .ok (Arch_Model.exception_handler a a.priv .CTL_MRET a.pc).1 s' by
+      .ok (RV32_Arch_Model.exception_handler a a.priv .CTL_MRET a.pc).1 s' by
     csr_rw [h.readReg .cur_privilege _ rfl, h.readReg .PC _ rfl, e (privToSail a.priv) a.pc]]
 
-/-- MRET's return, under `Rel`: the same pc, and Sail's state after it related to `Arch_Model`'s machine after it,
+/-- MRET's return, under `Rel`: the same pc, and Sail's state after it related to `RV32_Arch_Model`'s machine after it,
 frame kept (`Rel.exception_handler_mret`). -/
 theorem Rel.sail_xret (h : Rel a s) :
     (sailIface.xret s).1 = (archIface.xret a).1 ∧ Rel (archIface.xret a).2 (sailIface.xret s).2 ∧
@@ -192,7 +192,7 @@ theorem setWidth34_toNat (x : BitVec 32) : (x.setWidth 34).toNat = x.toNat := by
   exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le x.isLt (by decide))
 
 theorem Rel.sail_rdMem (h : Rel a s) {n : Nat} {x : BitVec 32} (hm : MemOK a x n) :
-    sailIface.rdMem s n x = .ok (Arch_Model.readBytes a.mem n x.toNat) := by
+    sailIface.rdMem s n x = .ok (RV32_Arch_Model.readBytes a.mem n x.toNat) := by
   have hr := h.mem_read (AccessType.Read Data) (x.setWidth 34) n hm.mmio_r hm.phys
     (by rw [setWidth34_toNat]; exact hm.ram)
   rw [setWidth34_toNat] at hr
@@ -204,27 +204,27 @@ theorem Rel.sail_wrMem (h : Rel a s) {n : Nat} {x : BitVec 32} (hm : MemOK a x n
   rw [setWidth34_toNat] at hr
   simp only [sailIface, hr]
 
-/-! ## `Arch_Model`'s memory operations on an accepted access -/
+/-! ## `RV32_Arch_Model`'s memory operations on an accepted access -/
 
 theorem arch_rdMem {n : Nat} {x : BitVec 32} (hm : MemOK a x n) :
-    archIface.rdMem a n x = .ok (Arch_Model.readBytes a.mem n x.toNat) := by
-  have hr : Arch_Model.within_mmio_readable a (x.setWidth 34) n = false := hm.mmio_r
-  have hp : Arch_Model.within_phys_mem a.plat (x.setWidth 34) n = true := hm.phys
-  simp only [archIface, Arch_Model.mem_read, Arch_Model.checked_mem_read, hr, hp, Arch_Model.phys_mem_read, Arch_Model.read_ram,
+    archIface.rdMem a n x = .ok (RV32_Arch_Model.readBytes a.mem n x.toNat) := by
+  have hr : RV32_Arch_Model.within_mmio_readable a (x.setWidth 34) n = false := hm.mmio_r
+  have hp : RV32_Arch_Model.within_phys_mem a.plat (x.setWidth 34) n = true := hm.phys
+  simp only [archIface, RV32_Arch_Model.mem_read, RV32_Arch_Model.checked_mem_read, hr, hp, RV32_Arch_Model.phys_mem_read, RV32_Arch_Model.read_ram,
     setWidth34_toNat, Bool.false_eq_true, ite_false, ite_true]
 
 theorem arch_wrMem {n : Nat} {x : BitVec 32} (hm : MemOK a x n) (v : BitVec (8 * n)) :
-    archIface.wrMem a n x v = (none, { a with mem := Arch_Model.writeBytes a.mem x.toNat n v }) := by
-  have hw : Arch_Model.within_mmio_writable a (x.setWidth 34) n = false := hm.mmio_w
-  have hp : Arch_Model.within_phys_mem a.plat (x.setWidth 34) n = true := hm.phys
-  simp only [archIface, Arch_Model.mem_write_value, Arch_Model.checked_mem_write, hw, hp, Arch_Model.write_ram,
+    archIface.wrMem a n x v = (none, { a with mem := RV32_Arch_Model.writeBytes a.mem x.toNat n v }) := by
+  have hw : RV32_Arch_Model.within_mmio_writable a (x.setWidth 34) n = false := hm.mmio_w
+  have hp : RV32_Arch_Model.within_phys_mem a.plat (x.setWidth 34) n = true := hm.phys
+  simp only [archIface, RV32_Arch_Model.mem_write_value, RV32_Arch_Model.checked_mem_write, hw, hp, RV32_Arch_Model.write_ram,
     setWidth34_toNat, Bool.false_eq_true, ite_false, ite_true]
 
 /-! ## The simulation -/
 
 /-- The accesses the simulation covers: `MemOK` (a width of 1, 2 or 4 bytes, aligned, in RAM, not
 the CLINT or HTIF). -/
-def memOK (a : Arch_Model.Machine) (n : Nat) (x : BitVec 32) : Prop := MemOK a x n
+def memOK (a : RV32_Arch_Model.Machine) (n : Nat) (x : BitVec 32) : Prop := MemOK a x n
 
 /-- The CSRs the simulation reads at a literal number: `misa` (what the jumps read for C) and `mstatus`
 (WFI's TW bit, milestone M4). The reads at a computed number are checked by `AccessOK` instead. -/
@@ -234,7 +234,7 @@ def csrRd (c : BitVec 12) : Bool := c == 769#12 || c == 768#12
 checked by `AccessOK`). -/
 def csrWr (_ : BitVec 12) : Bool := false
 
-/-- `Rel` with the frame from `s₀` is a simulation between `Arch_Model`'s interface and Sail's. -/
+/-- `Rel` with the frame from `s₀` is a simulation between `RV32_Arch_Model`'s interface and Sail's. -/
 theorem sailSim (s₀ : St) :
     Sim archIface sailIface (fun a s => Rel a s ∧ Frame s₀ s) memOK csrRd csrWr where
   pc h := h.1.sail_pc
@@ -260,19 +260,19 @@ theorem sailSim (s₀ : St) :
 
 /-- **The simulation theorem, for RISC-V** (milestone G2, once for every term). From `Rel a s`, a
 term that reads only `misa` and `mstatus` at a literal CSR number and writes none at a literal number
-(`csrsIn`), and whose every load and store on `Arch_Model`'s run is `MemOK` (and every CSR read and write at a
-computed number passes `Arch_Model`'s check: `AccessOK`), run on `Arch_Model`'s machine and on Sail's state, ends with
+(`csrsIn`), and whose every load and store on `RV32_Arch_Model`'s run is `MemOK` (and every CSR read and write at a
+computed number passes `RV32_Arch_Model`'s check: `AccessOK`), run on `RV32_Arch_Model`'s machine and on Sail's state, ends with
 the same outcome, in states related by `Rel`, with Sail's frame unchanged. -/
-theorem sail_sim (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig Arch_Model.ExceptionType Γ) (env : Env Γ)
+theorem sail_sim (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig RV32_Arch_Model.ExceptionType Γ) (env : Env Γ)
     (hc : t.csrsIn csrRd csrWr = true) (hok : t.AccessOK archIface memOK a env a) :
     (t.run sailIface env s).1 = (t.run archIface env a).1 ∧
       Rel (t.run archIface env a).2 (t.run sailIface env s).2 ∧ Frame s (t.run sailIface env s).2 := by
   obtain ⟨h1, h2, h3⟩ := Stmt.run_sim (sailSim s) t env ⟨h, Frame.refl s⟩ hc hok
   exact ⟨h1, h2, h3⟩
 
-/-- The same in the form of `Arch_Model.execute`'s and Sail's results: `archRun` (G1's right side) and
+/-- The same in the form of `RV32_Arch_Model.execute`'s and Sail's results: `archRun` (G1's right side) and
 `sailRun` give the same outcome (as Sail's result) and related states. -/
-theorem sail_sim_run (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig Arch_Model.ExceptionType Γ) (env : Env Γ)
+theorem sail_sim_run (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig RV32_Arch_Model.ExceptionType Γ) (env : Env Γ)
     (hc : t.csrsIn csrRd csrWr = true) (hok : t.AccessOK archIface memOK a env a) :
     sailRun t env s = .ok (resToSail (archRun t env a).1) (t.run sailIface env s).2 ∧
       Rel (archRun t env a).2 (t.run sailIface env s).2 ∧ Frame s (t.run sailIface env s).2 := by

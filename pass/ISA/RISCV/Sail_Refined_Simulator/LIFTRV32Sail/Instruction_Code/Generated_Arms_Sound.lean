@@ -107,7 +107,7 @@ theorem stepOf_generated (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcyc
 
 section Arms
 
-variable {β : Type} {fm : List FForm} {Γ : List Ty} {t : Stmt LIFTRV.isemSig Arch_Model.ExceptionType Γ}
+variable {β : Type} {fm : List FForm} {Γ : List Ty} {t : Stmt LIFTRV.isemSig RV32_Arch_Model.ExceptionType Γ}
   {env : REnv Γ} {c : M} {s : CS} {next : Unit → β} {nextWrite : Reg → UInt32 → β} {jump : UInt32 → β}
   {jumpWrite : UInt32 → Reg → UInt32 → β} {store : Pages → UInt32 → β} {slow miss : Unit → β}
 

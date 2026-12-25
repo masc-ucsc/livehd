@@ -115,7 +115,7 @@ same fault) where `ok` accepts the access. Then, by induction on `Stmt` and `Exp
   gives the same outcome on both and related final states.
 
 An instance proves one lemma per operation, never one per instruction. RISC-V route 1's is
-`Arch_Model`'s machine and Sail's state under `Rel` (`LIFTRV32Sail.Sail_Bridge.sailSim`).
+`RV32_Arch_Model`'s machine and Sail's state under `Rel` (`LIFTRV32Sail.Sail_Bridge.sailSim`).
 
 **The bridge tactic** (`LIFT/ISemBridge.lean`). `isem_bridge cfg` is the reifier's proof procedure
 for a second model: on `model s instr = run t env s`, with hypotheses in context, it simplifies both
@@ -125,16 +125,24 @@ definitions to unfold in the hypotheses and the lemmas to apply to them (a primi
 and state under the relation), whose instances become rewrite rules. The term is not read again: the
 bridge only proves, and the kernel checks each proof. `#isem_bridge_refuses cfg goal` is its
 control: it fails the build if the tactic proves a wrong pairing. RISC-V route 1 uses it for Sail's
-`execute` against `Arch_Model`'s 46 terms (`LIFTRV32Sail/Sail_Bridge/ISemSailTerms.lean`).
+`execute` against `RV32_Arch_Model`'s 46 terms (`LIFTRV32Sail/Sail_Bridge/ISemSailTerms.lean`).
 
 ## The compiler to machine-word code (milestone G3)
 
 `LIFT/ISemCompile.lean`. A value of width `w` is a `Word w`: a `UInt32` up to 32 bits, a `UInt64` up to
 64, a `BitVec` above; a word stands for its low `w` bits (`WK.abs`). Each operator is one function, the
-machine operation where it is exact and the `BitVec` one otherwise, with one lemma (`WK.*_abs`). A
+machine operation where it is exact and the `BitVec` one otherwise, with one lemma (`WK.*_abs`). The
+mixed-width operators have machine forms within a kind and between `UInt32` and `UInt64` (sign and zero
+extension, extraction, a bit test, a shift by a 5-bit amount at 32 bits and by a 6-bit one at 64), and the
+64-bit signed compare, arithmetic shift and high products have their own (`W64`; the high products from the
+four products of the 32-bit halves), each proved by its lemma (`W64.*_eq`): a term over 64-bit registers
+with fields of up to 32 bits compiles to `UInt32` and `UInt64` operations only. A
 target is an `FIface S C χ τ`: a context `χ` (the state before the instruction) and a state `τ`, read
-and changed in machine words, its memory accesses allowed to decline. `compileS t` is the code of a
-term (`none` for a constructor not compiled); `compileRun_sound`: under the target's interface lemmas
+and changed in machine words, its memory accesses allowed to decline. A target may also make a CSR
+write that a term names by a literal number (`FIface.wrCsr`, none by default): an ISA keeps effects
+`ISem` has no statement for at CSR numbers no instruction reaches (RV64: a translation's TLB fill before
+a read), and a target that can make such an effect in machine words names it there; the write may
+decline too. `compileS t` is the code of a term (`none` for a constructor not compiled); `compileRun_sound`: under the target's interface lemmas
 (`FIface.Sound F I V Ok`), when the code returns an outcome and a state, the term run on the view `V`
 gives the same outcome and the view of that state. `compileK t` is the same code in continuation
 style: each branch ends in a continuation, `k o s'` for the outcome and the state after or `kf ()`
@@ -149,7 +157,8 @@ through their forms (`env.absF fm`).
 `LIFT/ISemGen.lean`: `isem_gen F forms P unfolding <helpers> for <terms>` specializes the compiler on each
 closed term (partial evaluation with the unfolding restricted to the compiler, `F` and the helpers)
 and emits `gen_NAME` in continuation style with `gen_NAME.eq : gen_NAME … k kf = compileRunK F ρ
-fm sem_NAME … k kf` (`fm`: the policy `P` on the term's fields' sorts), proved by `rfl`.
+fm sem_NAME … k kf` (`fm`: the policy `P` on the term's fields' sorts), proved by `rfl`. Closed `UInt32`
+and `UInt64` values become literals (the kernel checks them through the `rfl` proof).
 
 ## Next
 

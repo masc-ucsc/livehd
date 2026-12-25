@@ -19,7 +19,7 @@ Not every operation needs to agree everywhere:
   interface's own access check passes; `Stmt.AccessOK` says that every one a run reaches passes it. The
   privilege, the access check and the trap return agree everywhere (`Sim.priv`, `Sim.csrOK`, `Sim.xret`).
 
-Generator milestone G2 (`pass/ISA/Generator/README.md`): RISC-V's `Arch_Model` and Sail's state are its first
+Generator milestone G2 (`pass/ISA/Generator/README.md`): RISC-V's `RV32_Arch_Model` and Sail's state are its first
 instance (`LIFTRV32Sail/Sail_Bridge/ISemSail.lean`).
 -/
 import LIFT.ISem

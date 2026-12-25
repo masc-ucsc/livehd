@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: the decoder, opcodes OP-IMM, OP-IMM-32, OP and OP-32
 
-`DecOK m s w` (Sail's decoder on `w` returns the image of `Arch_Model`'s decoder, state unchanged) for every word
+`DecOK m s w` (Sail's decoder on `w` returns the image of `RV64_Arch_Model`'s decoder, state unchanged) for every word
 whose opcode is OP-IMM (0x13), OP-IMM-32 (0x1B), OP (0x33) or OP-32 (0x3B). Each theorem splits on funct3, then on
 the values of funct7 (or of bits 31..26, for the 6-bit shift amounts) the patterns compare, and on `misa.M` where
 the M patterns ask, until every comparison of both decoders is decided, and evaluates both by `dec64_leaf`
@@ -20,7 +20,7 @@ namespace LIFTRV64Sail.Sail_Bridge.Dec
 
 open PreSail LeanRV64IMAC.Functions
 
-variable {m : Arch_Model.Machine} {s : St}
+variable {m : RV64_Arch_Model.Machine} {s : St}
 
 set_option hygiene false in
 /-- One case, with every hypothesis in scope and the `DecRegs` facts the decoder reads. -/
@@ -47,7 +47,7 @@ macro "f7casesB" : tactic => `(tactic| (
   rcases f7_cases (w.extractLsb 31 25) with h7 | h7 | h7 | ⟨h7a, h7b, h7c⟩ <;>
   first
     | (dlxB; done)
-    | (rcases bv1_cases (Arch_Model._get_Misa_M m.csr.misa) with hM | hM <;> dlxB)))
+    | (rcases bv1_cases (RV64_Arch_Model._get_Misa_M m.csr.misa) with hM | hM <;> dlxB)))
 
 /-- ADDI, SLTI, SLTIU, XORI, ORI, ANDI; SLLI, SRLI, SRAI (6-bit shift amounts) when bits 31..26 allow, else
 illegal. -/

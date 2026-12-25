@@ -6,7 +6,7 @@ ClassI is the base integer class of milestone M2: LUI, AUIPC, JAL, JALR, the six
 loads and stores (bytes, halves, words), the immediate and register operations with the shifts,
 and FENCE. `exec_classI` collects the instruction lemmas (`ExecAlu`, `ExecCtl`, `ExecMem`) into
 one statement: under `Rel` and the instruction's side condition (`ExecSide`), Sail's `execute`
-on `Instr.toSail i` returns `Arch_Model`'s result and a state that holds `Arch_Model`'s new machine.
+on `Instr.toSail i` returns `RV32_Arch_Model`'s result and a state that holds `RV32_Arch_Model`'s new machine.
 
 The side conditions:
 - JAL and the branches: the target is even. Sail's `jump_to` asserts it; a decoded offset is even
@@ -23,24 +23,24 @@ namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 /-- ClassI: the base integer instructions the bridge proves. -/
-def classI : Arch_Model.Instr → Bool
+def classI : RV32_Arch_Model.Instr → Bool
   | .UTYPE .. | .JAL .. | .JALR .. | .BTYPE .. | .ITYPE .. | .SHIFTIOP .. | .RTYPE .. | .LOAD .. | .STORE ..
   | .FENCE .. => true
   | _ => false
 
 /-- The side condition of one ClassI instruction on the machine it executes on. -/
-def ExecSide (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
+def ExecSide (a : RV32_Arch_Model.Machine) : RV32_Arch_Model.Instr → Prop
   | .JAL imm _ => (a.pc + imm.signExtend 32)[0] = false
   | .BTYPE imm _ _ _ => (a.pc + imm.signExtend 32)[0] = false
-  | .LOAD imm rs1 _ _ w => MemOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
-  | .STORE imm _ rs1 w => MemOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+  | .LOAD imm rs1 _ _ w => MemOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+  | .STORE imm _ rs1 w => MemOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
   | _ => True
 
 /-- **The execute lemma for ClassI.** -/
-theorem exec_classI (h : Rel a s) (i : Arch_Model.Instr) (hi : classI i = true) (hs : ExecSide a i) : ExecRel a s i := by
+theorem exec_classI (h : Rel a s) (i : RV32_Arch_Model.Instr) (hi : classI i = true) (hs : ExecSide a i) : ExecRel a s i := by
   cases i with
   | UTYPE imm rd op => exact exec_UTYPE h imm rd op
   | JAL imm rd => exact exec_JAL h imm rd hs
@@ -68,34 +68,34 @@ theorem add_bit0 (x y : BitVec 32) (hx : x[0] = false) (hy : y[0] = false) : (x 
   rw [this]; simp [Nat.testBit, BitVec.toNat_add]; omega
 
 /-- A ClassI instruction that retires leaves `nextPC` even when it was even. -/
-theorem exec_nextPC_even (i : Arch_Model.Instr) (hi : classI i = true) (hs : ExecSide a i)
-    (hn : a.nextPC[0] = false) : (Arch_Model.execute a i).2.nextPC[0] = false := by
+theorem exec_nextPC_even (i : RV32_Arch_Model.Instr) (hi : classI i = true) (hs : ExecSide a i)
+    (hn : a.nextPC[0] = false) : (RV32_Arch_Model.execute a i).2.nextPC[0] = false := by
   cases i with
-  | UTYPE imm rd op => cases op <;> simpa [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_UTYPE, Arch_Model.wX_bits] using hn
+  | UTYPE imm rd op => cases op <;> simpa [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_UTYPE, RV32_Arch_Model.wX_bits] using hn
   | JAL imm rd =>
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JAL, arch_jump_to]
-    split <;> simp_all [Arch_Model.wX_bits, Arch_Model.set_next_pc, ExecSide]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_JAL, arch_jump_to]
+    split <;> simp_all [RV32_Arch_Model.wX_bits, RV32_Arch_Model.set_next_pc, ExecSide]
   | JALR imm rs1 rd =>
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JALR, arch_jump_to]
-    split <;> simp_all [Arch_Model.wX_bits, Arch_Model.set_next_pc, update0_bit0]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_JALR, arch_jump_to]
+    split <;> simp_all [RV32_Arch_Model.wX_bits, RV32_Arch_Model.set_next_pc, update0_bit0]
   | BTYPE imm rs2 rs1 op =>
     simp only [ExecSide] at hs
-    cases op <;> simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_BTYPE, arch_jump_to] <;> split <;> (try split) <;>
-      simp_all [Arch_Model.set_next_pc]
-  | ITYPE imm rs1 rd op => cases op <;> simpa [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_ITYPE, Arch_Model.wX_bits] using hn
-  | SHIFTIOP sh rs1 rd op => cases op <;> simpa [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_SHIFTIOP, Arch_Model.wX_bits] using hn
-  | RTYPE rs2 rs1 rd op => cases op <;> simpa [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_RTYPE, Arch_Model.wX_bits] using hn
+    cases op <;> simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_BTYPE, arch_jump_to] <;> split <;> (try split) <;>
+      simp_all [RV32_Arch_Model.set_next_pc]
+  | ITYPE imm rs1 rd op => cases op <;> simpa [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_ITYPE, RV32_Arch_Model.wX_bits] using hn
+  | SHIFTIOP sh rs1 rd op => cases op <;> simpa [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_SHIFTIOP, RV32_Arch_Model.wX_bits] using hn
+  | RTYPE rs2 rs1 rd op => cases op <;> simpa [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_RTYPE, RV32_Arch_Model.wX_bits] using hn
   | LOAD imm rs1 rd u w =>
     simp only [ExecSide] at hs
     have := arch_vmem_read (a := a) rs1 (imm.signExtend 32) _ rfl w hs.aligned hs.mmio_r hs.phys
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, this]
-    simpa [Arch_Model.wX_bits] using hn
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_LOAD, this]
+    simpa [RV32_Arch_Model.wX_bits] using hn
   | STORE imm rs2 rs1 w =>
     simp only [ExecSide] at hs
     have := fun d => arch_vmem_write (a := a) rs1 (imm.signExtend 32) _ rfl w d hs.aligned hs.mmio_w hs.phys
-    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, this]
+    simp only [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_STORE, this]
     exact hn
-  | FENCE pred succ => simpa [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_FENCE] using hn
+  | FENCE pred succ => simpa [RV32_Arch_Model.execute_eq_hand, RV32_Arch_Model.execute_hand, RV32_Arch_Model.execute_FENCE] using hn
   | _ => simp [classI] at hi
 
 end LIFTRV32Sail.Sail_Bridge

@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: I and U immediates
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: I and U immediates
 
 `immI_eq` (the I-format immediate is the sign extension of bits 31..20), `immU_eq`, and the bit
 facts of the immediate shifts (bits 31..26 and bit 25 from funct7).
@@ -61,8 +61,8 @@ theorem hi6_of_f7 (w : UInt32) : (w.toBitVec.extractLsb 31 26).toNat = (f7Of w).
 
 /-- Bit 25 of a word (bit 5 of the immediate shift amount), from its funct7 field. -/
 theorem bit25_of_f7 (w : UInt32) :
-    Arch_Model.access (w.toBitVec.extractLsb 25 20 : BitVec (25 - 20 + 1)) 5 = BitVec.ofBool ((f7Of w).toNat % 2 = 1) := by
-  unfold Arch_Model.access
+    RV32_Arch_Model.access (w.toBitVec.extractLsb 25 20 : BitVec (25 - 20 + 1)) 5 = BitVec.ofBool ((f7Of w).toNat % 2 = 1) := by
+  unfold RV32_Arch_Model.access
   have : (w.toBitVec.extractLsb 25 20 : BitVec (25 - 20 + 1))[5]! = w.toBitVec.getLsbD 25 := by
     simp
   rw [this]

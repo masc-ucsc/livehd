@@ -60,9 +60,9 @@ def profileMisa : UInt32 := rv32imc.misa
 
 theorem profileMisa_eq : profileMisa = 0x40001104 := by decide
 
-/-- `Arch_Model`'s start (Sail's reset) leaves `misa` at the profile's value. -/
+/-- `RV32_Arch_Model`'s start (Sail's reset) leaves `misa` at the profile's value. -/
 theorem init_misa (entry : BitVec 32) (tohost : Option (BitVec 64)) (mem : LIFT.Mem) :
-    (Arch_Model.init entry tohost mem).csr.misa = profileMisa.toBitVec := by
+    (RV32_Arch_Model.init entry tohost mem).csr.misa = profileMisa.toBitVec := by
   rw [profileMisa_eq]; rfl
 
 /-! ## `fast`: the step dispatch over the hand-written arms -/

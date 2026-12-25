@@ -2,20 +2,20 @@
 /-
 # LIFT route 1, the bridge: memory
 
-Sail keeps memory in lean-sail's byte map (`St.mem`); `Arch_Model` in a total function (`LIFT.Mem`).
-`Rel.mem` says every RAM byte is in Sail's map with `Arch_Model`'s value. This module proves:
-- bytes: lean-sail's `readBytes` reads `Arch_Model`'s `readBytes` when the bytes are present
-  (`readBytes_eq`); lean-sail's `writeBytes` and `Arch_Model`'s `writeBytes` write the same bytes
+Sail keeps memory in lean-sail's byte map (`St.mem`); `RV32_Arch_Model` in a total function (`LIFT.Mem`).
+`Rel.mem` says every RAM byte is in Sail's map with `RV32_Arch_Model`'s value. This module proves:
+- bytes: lean-sail's `readBytes` reads `RV32_Arch_Model`'s `readBytes` when the bytes are present
+  (`readBytes_eq`); lean-sail's `writeBytes` and `RV32_Arch_Model`'s `writeBytes` write the same bytes
   (`writeBytes_eq`, `sailWrite_get`, `arch_writeBytes`);
-- the memory map: Sail's `within_*` tests on `Int` are `Arch_Model`'s on `Nat` (`Rel.within_phys_mem`,
+- the memory map: Sail's `within_*` tests on `Int` are `RV32_Arch_Model`'s on `Nat` (`Rel.within_phys_mem`,
   `Rel.within_clint`, `Rel.within_htif_readable`, `Rel.within_mmio_readable`, ...);
 - the accesses: `mem_read`, `mem_write_value`, `vmem_read` and `vmem_write` on an aligned access
-  to RAM outside the HTIF window, against `Arch_Model`'s (`Mem` part 2 below).
+  to RAM outside the HTIF window, against `RV32_Arch_Model`'s (`Mem` part 2 below).
 
 A note on `decide`: a test such as `decide (x ≤ y) = true` must become the proposition `x ≤ y`
 before `simp` rewrites `x` or `y`, because `simp` does not rewrite the decision procedure's
 arguments. The proofs below use `↓decide_eq_true_eq` (applied before the arguments) and unfold
-`Arch_Model`'s tests with `unfold`, not `simp`, for that reason.
+`RV32_Arch_Model`'s tests with `unfold`, not `simp`, for that reason.
 -/
 import LIFTRV32Sail.Sail_Bridge.Norm
 
@@ -35,18 +35,18 @@ theorem readByte_eq {s : St} {k : Nat} {b : BitVec 8} (h : s.mem.get? k = some b
 theorem eqRec_bitvec {w w' : Nat} (h : w = w') (x : BitVec w) : (h ▸ x : BitVec w') = x.cast h := by
   subst h; rfl
 
-/-- lean-sail's `readBytes` reads `Arch_Model`'s bytes when they are all present. -/
+/-- lean-sail's `readBytes` reads `RV32_Arch_Model`'s bytes when they are all present. -/
 theorem readBytes_eq (s : St) (mem : LIFT.Mem) :
     ∀ (n addr : Nat), (∀ k, k < n → s.mem.get? (addr + k) = some (mem (addr + k))) →
-      (PreSail.readBytes n addr : SailM _) s = EStateM.Result.ok (Arch_Model.readBytes mem n addr, none) s
+      (PreSail.readBytes n addr : SailM _) s = EStateM.Result.ok (RV32_Arch_Model.readBytes mem n addr, none) s
   | 0, addr, _ => by
-    simp [PreSail.readBytes, pure, EStateM.pure, Arch_Model.readBytes]
+    simp [PreSail.readBytes, pure, EStateM.pure, RV32_Arch_Model.readBytes]
     exact BitVec.eq_nil _
   | 1, addr, hb => by
     have h0 := hb 0 (by omega)
     simp only [Nat.add_zero] at h0
     simp only [PreSail.readBytes, bind, EStateM.bind, readByte_eq h0, pure, EStateM.pure]
-    simp [Arch_Model.readBytes]
+    simp [RV32_Arch_Model.readBytes]
     apply BitVec.eq_of_toNat_eq
     simp [BitVec.toNat_append]
   | n + 2, addr, hb => by
@@ -55,7 +55,7 @@ theorem readBytes_eq (s : St) (mem : LIFT.Mem) :
     have ih := readBytes_eq s mem (n + 1) (addr + 1) (fun k hk => by
       have := hb (k + 1) (by omega); rwa [show addr + (k + 1) = addr + 1 + k by omega] at this)
     simp only [PreSail.readBytes, bind, EStateM.bind, readByte_eq h0, ih, pure, EStateM.pure]
-    simp [Arch_Model.readBytes]
+    simp [RV32_Arch_Model.readBytes]
 
 theorem extractLsb'_extractLsb' {w : Nat} (x : BitVec w) (a b c d : Nat) (h : c + d ≤ b) :
     (x.extractLsb' a b).extractLsb' c d = x.extractLsb' (a + c) d := by
@@ -107,10 +107,10 @@ theorem sailWrite_get : ∀ (n : Nat) (s : St) (addr : Nat) (g : Nat → BitVec 
       · simp [h2]; omega
 
 theorem arch_writeBytes : ∀ (n : Nat) (mem : LIFT.Mem) (addr : Nat) (v : BitVec (8 * n)) (k : Nat),
-    Arch_Model.writeBytes mem addr n v k = if addr ≤ k ∧ k < addr + n then v.extractLsb' (8 * (k - addr)) 8 else mem k
-  | 0, mem, addr, v, k => by simp [Arch_Model.writeBytes]; omega
+    RV32_Arch_Model.writeBytes mem addr n v k = if addr ≤ k ∧ k < addr + n then v.extractLsb' (8 * (k - addr)) 8 else mem k
+  | 0, mem, addr, v, k => by simp [RV32_Arch_Model.writeBytes]; omega
   | n + 1, mem, addr, v, k => by
-    rw [Arch_Model.writeBytes, arch_writeBytes n]
+    rw [RV32_Arch_Model.writeBytes, arch_writeBytes n]
     by_cases h1 : addr + 1 ≤ k ∧ k < addr + 1 + n
     · rw [ite_pos' h1, ite_pos' (by omega), extractLsb'_extractLsb' _ _ _ _ _ (by omega)]
       congr 1; omega
@@ -122,32 +122,32 @@ theorem arch_writeBytes : ∀ (n : Nat) (mem : LIFT.Mem) (addr : Nat) (v : BitVe
 
 /-! ## The memory map -/
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 set_option maxHeartbeats 4000000 in
 theorem Rel.within_phys_mem (h : Rel a s) (p : BitVec 34) (w : Nat) :
-    LeanRV32IMC.Functions.within_phys_mem (.Physaddr p) (w : Int) s = EStateM.Result.ok (Arch_Model.within_phys_mem a.plat p w) s := by
+    LeanRV32IMC.Functions.within_phys_mem (.Physaddr p) (w : Int) s = EStateM.Result.ok (RV32_Arch_Model.within_phys_mem a.plat p w) s := by
   sail_simp [↓Bool.and_eq_true, ↓Bool.or_eq_true, ↓decide_eq_true_eq, LeanRV32IMC.Functions.within_phys_mem, h.readReg .plat_ram_base _ rfl, h.readReg .plat_ram_size _ rfl,
     h.readReg .plat_rom_base _ rfl, h.readReg .plat_rom_size _ rfl, Sail.BitVec.toNatInt, get_config_print_platform]
-  split <;> (try split) <;> simp only [EStateM.pure, EStateM.Result.ok.injEq, and_true] <;> rw [eq_comm, Bool.eq_iff_iff] <;> unfold Arch_Model.within_phys_mem <;>
+  split <;> (try split) <;> simp only [EStateM.pure, EStateM.Result.ok.injEq, and_true] <;> rw [eq_comm, Bool.eq_iff_iff] <;> unfold RV32_Arch_Model.within_phys_mem <;>
     simp [↓Bool.and_eq_true, ↓Bool.or_eq_true, ↓decide_eq_true_eq] <;> omega
 
 set_option maxHeartbeats 4000000 in
 theorem Rel.within_clint (h : Rel a s) (p : BitVec 34) (w : Nat) :
-    LeanRV32IMC.Functions.within_clint (.Physaddr p) w s = EStateM.Result.ok (Arch_Model.within_clint a.plat p w) s := by
+    LeanRV32IMC.Functions.within_clint (.Physaddr p) w s = EStateM.Result.ok (RV32_Arch_Model.within_clint a.plat p w) s := by
   dsimp only [LeanRV32IMC.Functions.within_clint, Sail.BitVec.toNatInt]
   sail_simp [LeanRV32IMC.Functions.within_clint, h.readReg .plat_clint_base _ rfl, h.readReg .plat_clint_size _ rfl,
-    Sail.BitVec.toNatInt, Arch_Model.within_clint]
+    Sail.BitVec.toNatInt, RV32_Arch_Model.within_clint]
   rw [Bool.eq_iff_iff]; simp; omega
 
 set_option maxHeartbeats 4000000 in
 theorem Rel.within_htif_readable (h : Rel a s) (p : BitVec 34) (w : Nat) :
-    LeanRV32IMC.Functions.within_htif_readable (.Physaddr p) w s = EStateM.Result.ok (Arch_Model.within_htif_readable a p w) s := by
+    LeanRV32IMC.Functions.within_htif_readable (.Physaddr p) w s = EStateM.Result.ok (RV32_Arch_Model.within_htif_readable a p w) s := by
   have hb := h.readReg .htif_tohost_base _ rfl
   cases hbase : a.htif.tohost_base <;> simp only [expect, hbase] at hb <;>
   sail_simp [LeanRV32IMC.Functions.within_htif_readable, LeanRV32IMC.Functions.within_htif_writable, hb,
-    Arch_Model.within_htif_readable, Arch_Model.within_htif_writable, hbase, zopz0zI_u_eq, zopz0zKzJ_u_eq, Sail.BitVec.addInt,
-    htif_tohost_size, Arch_Model.htif_tohost_size]
+    RV32_Arch_Model.within_htif_readable, RV32_Arch_Model.within_htif_writable, hbase, zopz0zI_u_eq, zopz0zKzJ_u_eq, Sail.BitVec.addInt,
+    htif_tohost_size, RV32_Arch_Model.htif_tohost_size]
 
 /-! ## The accesses -/
 
@@ -155,27 +155,27 @@ set_option maxHeartbeats 4000000
 
 theorem Rel.within_mmio_readable (h : Rel a s) (p : BitVec 34) (w : Nat) :
     LeanRV32IMC.Functions.within_mmio_readable (.Physaddr p) w s =
-      EStateM.Result.ok (Arch_Model.within_mmio_readable a p w) s := by
+      EStateM.Result.ok (RV32_Arch_Model.within_mmio_readable a p w) s := by
   sail_simp [LeanRV32IMC.Functions.within_mmio_readable, get_config_rvfi, h.within_clint, h.within_htif_readable,
-    Arch_Model.within_mmio_readable]
+    RV32_Arch_Model.within_mmio_readable]
 
 theorem Rel.within_htif_writable (h : Rel a s) (p : BitVec 34) (w : Nat) :
-    LeanRV32IMC.Functions.within_htif_writable (.Physaddr p) w s = EStateM.Result.ok (Arch_Model.within_htif_writable a p w) s := by
+    LeanRV32IMC.Functions.within_htif_writable (.Physaddr p) w s = EStateM.Result.ok (RV32_Arch_Model.within_htif_writable a p w) s := by
   have := h.within_htif_readable p w
-  simpa [LeanRV32IMC.Functions.within_htif_readable, Arch_Model.within_htif_readable] using this
+  simpa [LeanRV32IMC.Functions.within_htif_readable, RV32_Arch_Model.within_htif_readable] using this
 
 theorem Rel.within_mmio_writable (h : Rel a s) (p : BitVec 34) (w : Nat) :
     LeanRV32IMC.Functions.within_mmio_writable (.Physaddr p) w s =
-      EStateM.Result.ok (Arch_Model.within_mmio_writable a p w) s := by
+      EStateM.Result.ok (RV32_Arch_Model.within_mmio_writable a p w) s := by
   sail_simp [LeanRV32IMC.Functions.within_mmio_writable, get_config_rvfi, h.within_clint, h.within_htif_writable,
-    Arch_Model.within_mmio_writable]
+    RV32_Arch_Model.within_mmio_writable]
 
 /-- Data accesses use the current privilege: `mstatus.MPRV` is 0 (`Inv.mprv`). -/
 theorem Rel.effectivePrivilege (h : Rel a s) (t : AccessType Unit) :
     LeanRV32IMC.Functions.effectivePrivilege t a.csr.mstatus (privToSail a.priv) s =
       EStateM.Result.ok (privToSail a.priv) s := by
   have hm := h.inv.mprv
-  simp only [Arch_Model._get_Mstatus_MPRV] at hm
+  simp only [RV32_Arch_Model._get_Mstatus_MPRV] at hm
   sail_simp [LeanRV32IMC.Functions.effectivePrivilege, _get_Mstatus_MPRV, Sail.BitVec.extractLsb, hm]
 
 theorem satp_beq_bare : (SATPMode.Bare == SATPMode.Bare) = true := rfl
@@ -194,12 +194,12 @@ theorem Rel.translateAddr (h : Rel a s) (v : BitVec 32) (t : AccessType Unit) :
     _get_Satp32_Mode, Mk_Satp32, Sail.BitVec.extractLsb, bits_of_virtaddr, init_ext_ptw, zero_extend,
     Sail.BitVec.zeroExtend, MonadExceptOf.throw, throwThe, ExceptT.instMonad]
 
-/-- A read of `w` bytes from RAM (outside the CLINT and the HTIF window) returns `Arch_Model`'s bytes. -/
+/-- A read of `w` bytes from RAM (outside the CLINT and the HTIF window) returns `RV32_Arch_Model`'s bytes. -/
 theorem Rel.mem_read (h : Rel a s) (t : AccessType Unit) (p : BitVec 34) (w : Nat)
-    (hm : Arch_Model.within_mmio_readable a p w = false) (hp : Arch_Model.within_phys_mem a.plat p w = true)
+    (hm : RV32_Arch_Model.within_mmio_readable a p w = false) (hp : RV32_Arch_Model.within_phys_mem a.plat p w = true)
     (hb : ∀ k, k < w → inRAM a.plat (p.toNat + k)) :
     LeanRV32IMC.Functions.mem_read t (.Physaddr p) w false false false s =
-      EStateM.Result.ok (Sail.Result.Ok (Arch_Model.readBytes a.mem w p.toNat)) s := by
+      EStateM.Result.ok (Sail.Result.Ok (RV32_Arch_Model.readBytes a.mem w p.toNat)) s := by
   have hr := readBytes_eq s a.mem w p.toNat (fun k hk => h.mem _ (hb k hk))
   have hw := h.within_phys_mem p w
   rw [hp] at hw
@@ -210,9 +210,9 @@ theorem Rel.mem_read (h : Rel a s) (t : AccessType Unit) (p : BitVec 34) (w : Na
     PreSail.ConcurrencyInterfaceV1.sail_mem_read, hr, MemoryOpResult_drop_meta, default_meta, mem_read_callback,
     mem_exception_callback]
 
-/-- A write of `w` bytes to RAM (outside the CLINT and the HTIF window) writes `Arch_Model`'s bytes. -/
+/-- A write of `w` bytes to RAM (outside the CLINT and the HTIF window) writes `RV32_Arch_Model`'s bytes. -/
 theorem Rel.mem_write_value (h : Rel a s) (p : BitVec 34) (w : Nat) (v : BitVec (8 * w))
-    (hm : Arch_Model.within_mmio_writable a p w = false) (hp : Arch_Model.within_phys_mem a.plat p w = true) :
+    (hm : RV32_Arch_Model.within_mmio_writable a p w = false) (hp : RV32_Arch_Model.within_phys_mem a.plat p w = true) :
     LeanRV32IMC.Functions.mem_write_value (.Physaddr p) w v false false false s =
       EStateM.Result.ok (Sail.Result.Ok true) (sailWrite s p.toNat w (fun i => v.extractLsb' (8 * i) 8)) := by
   have hw := h.within_phys_mem p w
@@ -229,9 +229,9 @@ theorem sailWrite_regs : ∀ (n : Nat) (s : St) (addr : Nat) (g : Nat → BitVec
   | 0, s, addr, g => rfl
   | n + 1, s, addr, g => by rw [sailWrite, sailWrite_regs n]; rfl
 
-/-- After a write of RAM bytes, `Rel` holds with `Arch_Model`'s `writeBytes`. -/
+/-- After a write of RAM bytes, `Rel` holds with `RV32_Arch_Model`'s `writeBytes`. -/
 theorem Rel.writeBytes (h : Rel a s) (addr w : Nat) (v : BitVec (8 * w)) :
-    Rel { a with mem := Arch_Model.writeBytes a.mem addr w v } (sailWrite s addr w (fun i => v.extractLsb' (8 * i) 8)) where
+    Rel { a with mem := RV32_Arch_Model.writeBytes a.mem addr w v } (sailWrite s addr w (fun i => v.extractLsb' (8 * i) 8)) where
   x i hi := by
     have := h.x i hi
     simp only [xget, sailWrite_regs] at this ⊢
@@ -240,7 +240,7 @@ theorem Rel.writeBytes (h : Rel a s) (addr w : Nat) (v : BitVec (8 * w)) :
     rw [sailWrite_regs]
     exact h.o r v' (by rw [← he]; cases r <;> rfl)
   mem k hk := by
-    show _ = some (Arch_Model.writeBytes a.mem addr w v k)
+    show _ = some (RV32_Arch_Model.writeBytes a.mem addr w v k)
     rw [sailWrite_get, arch_writeBytes]
     split
     · rfl
@@ -258,23 +258,23 @@ theorem Frame.writeBytes (h : Rel a s) (addr w : Nat) (g : Nat → BitVec 8) (hb
   rw [show addr + (k - addr) = k by omega] at this
   exact (h.inRAMs_iff k).2 this
 
-theorem phys_of_ram {pl : Arch_Model.Platform} (p : BitVec 34) (w : Nat) (hw : 0 < w)
-    (hb : ∀ k, k < w → inRAM pl (p.toNat + k)) : Arch_Model.within_phys_mem pl p w = true := by
+theorem phys_of_ram {pl : RV32_Arch_Model.Platform} (p : BitVec 34) (w : Nat) (hw : 0 < w)
+    (hb : ∀ k, k < w → inRAM pl (p.toNat + k)) : RV32_Arch_Model.within_phys_mem pl p w = true := by
   have h0 := hb 0 hw
   have h1 := hb (w - 1) (by omega)
   simp only [inRAM] at h0 h1
-  unfold Arch_Model.within_phys_mem
+  unfold RV32_Arch_Model.within_phys_mem
   simp [↓Bool.and_eq_true, ↓Bool.or_eq_true, ↓decide_eq_true_eq]
   omega
 
 theorem tmod_nat (m n : Nat) : Int.tmod (m : Int) (n : Int) = ((m % n : Nat) : Int) := rfl
 
-theorem Rel.vmem_read (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32) (hv : Arch_Model.rX_bits a rs + off = v)
+theorem Rel.vmem_read (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32) (hv : RV32_Arch_Model.rX_bits a rs + off = v)
     (w : Nat) (hw : w = 1 ∨ w = 2 ∨ w = 4) (hal : v.toNat % w = 0)
-    (hm : Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = false)
+    (hm : RV32_Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = false)
     (hb : ∀ k, k < w → inRAM a.plat (v.toNat + k)) :
     LeanRV32IMC.Functions.vmem_read (regidx.Regidx rs) off w (AccessType.Read Data) false false false s =
-      EStateM.Result.ok (Sail.Result.Ok (Arch_Model.readBytes a.mem w v.toNat)) s := by
+      EStateM.Result.ok (Sail.Result.Ok (RV32_Arch_Model.readBytes a.mem w v.toNat)) s := by
   have hp : (v.zeroExtend 34).toNat = v.toNat := by simp; omega
   have hal' : Int.tmod (v.toNat : Int) (w : Int) = 0 := by rw [← Int.ofNat_tmod]; simp [hal]
   have hr := h.mem_read (AccessType.Read Data) (v.zeroExtend 34) w hm
@@ -287,9 +287,9 @@ theorem Rel.vmem_read (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32) (hv : Ar
     sys_misaligned_order_decreasing, Sail.BitVec.addInt, zeros, Sail.BitVec.updateSubrange,
     Sail.BitVec.updateSubrange', Sail.SailME.throw, PreSail.PreSailME.throw]
 
-theorem Rel.vmem_write (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32) (hv : Arch_Model.rX_bits a rs + off = v)
+theorem Rel.vmem_write (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32) (hv : RV32_Arch_Model.rX_bits a rs + off = v)
     (w : Nat) (hw : w = 1 ∨ w = 2 ∨ w = 4) (hal : v.toNat % w = 0)
-    (hm : Arch_Model.within_mmio_writable a (v.zeroExtend 34) w = false)
+    (hm : RV32_Arch_Model.within_mmio_writable a (v.zeroExtend 34) w = false)
     (hb : ∀ k, k < w → inRAM a.plat (v.toNat + k)) (data : BitVec (8 * w)) :
     LeanRV32IMC.Functions.vmem_write (regidx.Regidx rs) off w data (AccessType.Write Data) false false false s =
       EStateM.Result.ok (Sail.Result.Ok true) (sailWrite s v.toNat w (fun i => data.extractLsb' (8 * i) 8)) := by

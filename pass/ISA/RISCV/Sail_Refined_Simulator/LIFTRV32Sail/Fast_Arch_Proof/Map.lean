@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: the memory map and the fetch
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: the memory map and the fetch
 
 Sail's memory map on the accesses the fast path makes: in RAM (from 0x80000000), outside the CLINT,
 and outside the HTIF window (`hOK`), a read is a plain RAM read and a write a plain RAM write.
@@ -10,7 +10,7 @@ compressed, reads `rd32`.
 import LIFTRV32Sail.Fast_Arch_Proof.Guards
 import LIFTRV32Sail.Fast_Arch_Proof.Bytes
 namespace LIFTRV32Sail.Fast_Arch_Proof
-open LIFTRV32Sail Fast_Engine LIFTRV Arch_Model
+open LIFTRV32Sail Fast_Engine LIFTRV RV32_Arch_Model
 
 theorem zext34_toNat (a : UInt32) : (a.toBitVec.zeroExtend 34).toNat = a.toNat := by
   simp [BitVec.toNat_setWidth]; have := a.toNat_lt; omega

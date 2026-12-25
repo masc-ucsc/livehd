@@ -2,14 +2,14 @@
 /-
 # LIFT route 1, the bridge through `ISem`, widened to the devices (milestone M4: device accesses)
 
-G2 (`ISemSail.lean`, `ISemSailTerms.lean`) proved `Arch_Model` = Sail on the `execute` of every `ISem`
+G2 (`ISemSail.lean`, `ISemSailTerms.lean`) proved `RV32_Arch_Model` = Sail on the `execute` of every `ISem`
 kind for loads and stores that are `MemOK` (aligned, RAM). This module widens the same route to the
 loads and stores that succeed on a device (`DevOK`, `Device.lean`: LW and SW at a CLINT or HTIF
 register), in G2's three parts:
 
 1. **The simulation with a wider memory predicate** (`accOK`: `MemOK` or `DevOK`). `sailSimAcc` is
    G2's `sailSim` with the memory fields proved on the device paths too, from `Rel`: a device read
-   gives `Arch_Model`'s value (`Rel.sail_rdMem_dev`), a device write keeps `Rel` (`Rel.sail_wrMem_dev`, from
+   gives `RV32_Arch_Model`'s value (`Rel.sail_rdMem_dev`), a device write keeps `Rel` (`Rel.sail_wrMem_dev`, from
    `Rel.mem_write_value_mmio`). Then `sail_sim_acc`, `sail_sim_run_acc` (G2's `Stmt.run_sim`, once).
 2. **The per-kind theorem for the loads and stores at a device** (`sail_semOf_sound_dev`): for every
    row of `semOf`, under `Rel` and `DevSide` (the access is `DevOK`), Sail's `execute` is `sailRun` of
@@ -33,18 +33,18 @@ open PreSail LeanRV32IMC.Functions
 open LIFT.ISem
 open LIFTRV32Sail.ISem (archIface toResult archRun semOf execute_eq_isem)
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 /-! ## 1. The simulation, with the devices -/
 
 /-- **The wider memory predicate**: an access `MemOK` accepts (aligned, RAM) or one that succeeds on
 a device (`DevOK`). -/
-def accOK (a : Arch_Model.Machine) (n : Nat) (x : BitVec 32) : Prop := MemOK a x n ∨ DevOK a x n
+def accOK (a : RV32_Arch_Model.Machine) (n : Nat) (x : BitVec 32) : Prop := MemOK a x n ∨ DevOK a x n
 
 theorem Rel.sail_rdMem_dev (h : Rel a s) {n : Nat} {x : BitVec 32} (hm : DevOK a x n) :
     sailIface.rdMem s n x = .ok (devRead a x n) := by
   obtain rfl := hm.width
-  have hv : Arch_Model.mmio_read a .Read (x.setWidth 34) 4 = .Ok (devRead a x 4) := hm.read_ok
+  have hv : RV32_Arch_Model.mmio_read a .Read (x.setWidth 34) 4 = .Ok (devRead a x 4) := hm.read_ok
   have hr := h.mem_read_mmio (x.setWidth 34) hm.mmio
   rw [hv] at hr
   simp only [sailIface, hr, resultToSail]
@@ -58,17 +58,17 @@ theorem Rel.sail_wrMem_dev (h : Rel a s) {n : Nat} {x : BitVec 32} (hm : DevOK a
 theorem arch_rdMem_dev {n : Nat} {x : BitVec 32} (hm : DevOK a x n) :
     archIface.rdMem a n x = .ok (devRead a x n) := by
   obtain rfl := hm.width
-  have hr : Arch_Model.within_mmio_readable a (x.setWidth 34) 4 = true := hm.mmio
-  have hv : Arch_Model.mmio_read a .Read (x.setWidth 34) 4 = .Ok (devRead a x 4) := hm.read_ok
-  simp only [archIface, Arch_Model.mem_read, Arch_Model.checked_mem_read, hr, ↓reduceIte, hv]
+  have hr : RV32_Arch_Model.within_mmio_readable a (x.setWidth 34) 4 = true := hm.mmio
+  have hv : RV32_Arch_Model.mmio_read a .Read (x.setWidth 34) 4 = .Ok (devRead a x 4) := hm.read_ok
+  simp only [archIface, RV32_Arch_Model.mem_read, RV32_Arch_Model.checked_mem_read, hr, ↓reduceIte, hv]
 
 theorem arch_wrMem_dev {n : Nat} {x : BitVec 32} (hm : DevOK a x n) (v : BitVec (8 * n)) :
-    archIface.wrMem a n x v = (none, (Arch_Model.mmio_write a (x.zeroExtend 34) n v).2) := by
+    archIface.wrMem a n x v = (none, (RV32_Arch_Model.mmio_write a (x.zeroExtend 34) n v).2) := by
   obtain rfl := hm.width
-  have hw : Arch_Model.within_mmio_writable a (x.setWidth 34) 4 = true := hm.mmio_w
-  have hv : (Arch_Model.mmio_write a (x.setWidth 34) 4 v).1 = .Ok true := hm.write_ok v
-  simp only [archIface, Arch_Model.mem_write_value, Arch_Model.checked_mem_write, hw, ↓reduceIte]
-  rcases e : Arch_Model.mmio_write a (x.setWidth 34) 4 v with ⟨r, m⟩
+  have hw : RV32_Arch_Model.within_mmio_writable a (x.setWidth 34) 4 = true := hm.mmio_w
+  have hv : (RV32_Arch_Model.mmio_write a (x.setWidth 34) 4 v).1 = .Ok true := hm.write_ok v
+  simp only [archIface, RV32_Arch_Model.mem_write_value, RV32_Arch_Model.checked_mem_write, hw, ↓reduceIte]
+  rcases e : RV32_Arch_Model.mmio_write a (x.setWidth 34) 4 v with ⟨r, m⟩
   rw [e] at hv
   simp only at hv
   subst hv
@@ -102,16 +102,16 @@ theorem sailSimAcc (s₀ : St) :
   xret h := (sailSim s₀).xret h
 
 /-- **The simulation theorem with the devices**: `sail_sim` for a term whose loads and stores are
-`MemOK` or `DevOK` where `Arch_Model`'s run reaches them. -/
-theorem sail_sim_acc (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig Arch_Model.ExceptionType Γ) (env : Env Γ)
+`MemOK` or `DevOK` where `RV32_Arch_Model`'s run reaches them. -/
+theorem sail_sim_acc (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig RV32_Arch_Model.ExceptionType Γ) (env : Env Γ)
     (hc : t.csrsIn csrRd csrWr = true) (hok : t.AccessOK archIface accOK a env a) :
     (t.run sailIface env s).1 = (t.run archIface env a).1 ∧
       Rel (t.run archIface env a).2 (t.run sailIface env s).2 ∧ Frame s (t.run sailIface env s).2 := by
   obtain ⟨h1, h2, h3⟩ := Stmt.run_sim (sailSimAcc s) t env ⟨h, Frame.refl s⟩ hc hok
   exact ⟨h1, h2, h3⟩
 
-/-- The same in the form of `Arch_Model.execute`'s and Sail's results (`sail_sim_run` with the devices). -/
-theorem sail_sim_run_acc (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig Arch_Model.ExceptionType Γ) (env : Env Γ)
+/-- The same in the form of `RV32_Arch_Model.execute`'s and Sail's results (`sail_sim_run` with the devices). -/
+theorem sail_sim_run_acc (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig RV32_Arch_Model.ExceptionType Γ) (env : Env Γ)
     (hc : t.csrsIn csrRd csrWr = true) (hok : t.AccessOK archIface accOK a env a) :
     sailRun t env s = .ok (resToSail (archRun t env a).1) (t.run sailIface env s).2 ∧
       Rel (archRun t env a).2 (t.run sailIface env s).2 ∧ Frame s (t.run sailIface env s).2 := by
@@ -123,14 +123,14 @@ theorem sail_sim_run_acc (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig A
 
 /-- The side condition of a load or store that succeeds on a device: its access is `DevOK`. No other
 instruction has one (`False`). -/
-def DevSide (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
-  | .LOAD imm rs1 _ _ w => DevOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
-  | .STORE imm _ rs1 w => DevOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+def DevSide (a : RV32_Arch_Model.Machine) : RV32_Arch_Model.Instr → Prop
+  | .LOAD imm rs1 _ _ w => DevOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+  | .STORE imm _ rs1 w => DevOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
   | _ => False
 
 /-- **The side condition, widened to the devices**: G2's (`ExecSide`: an even jump or branch target,
 a `MemOK` load or store) or a load or store that succeeds on a device (`DevSide`). -/
-def ExecSideD (a : Arch_Model.Machine) (i : Arch_Model.Instr) : Prop := ExecSide a i ∨ DevSide a i
+def ExecSideD (a : RV32_Arch_Model.Machine) (i : RV32_Arch_Model.Instr) : Prop := ExecSide a i ∨ DevSide a i
 
 /-- The bridge tactic's configuration for the device accesses: G2's (`sailBridge`) with the device
 side condition and lemmas (`Rel.vmem_read_dev`, `Rel.vmem_write_dev`, `Rel.sail_rdMem_dev`,
@@ -147,7 +147,7 @@ def sailBridgeDev : LIFT.ISemReify.BridgeConfig :=
 `sail_semOf_sound`): for every row of `semOf`, under `Rel` and `DevSide`, Sail's `execute` on the
 instruction is `sailRun` of its term. Only the 4-byte load and store rows (LW, SW) can have `DevSide`:
 the others are vacuous (no device side condition, or a width `DevOK` excludes). -/
-theorem sail_semOf_sound_dev {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arch_Model.ExceptionType} (hx : semOf i = some x)
+theorem sail_semOf_sound_dev {i : RV32_Arch_Model.Instr} {x : Inst LIFTRV.isemSig RV32_Arch_Model.ExceptionType} (hx : semOf i = some x)
     (h : Rel a s) (hs : DevSide a i) :
     LeanRV32IMC.Functions.execute (Instr.toSail i) s = sailRun x.t x.env s := by
   unfold semOf at hx
@@ -158,9 +158,9 @@ theorem sail_semOf_sound_dev {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arc
     | (cases hx; simp only [DevSide] at hs; exact absurd hs.width (by decide))
     | (cases hx; isem_bridge sailBridgeDev)
 
-/-- Every load and store a term of the table reaches on `Arch_Model`'s run is `accOK`, given the widened side
+/-- Every load and store a term of the table reaches on `RV32_Arch_Model`'s run is `accOK`, given the widened side
 condition. -/
-theorem semOf_accessOK_acc {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arch_Model.ExceptionType} (hx : semOf i = some x)
+theorem semOf_accessOK_acc {i : RV32_Arch_Model.Instr} {x : Inst LIFTRV.isemSig RV32_Arch_Model.ExceptionType} (hx : semOf i = some x)
     (hs : ExecSideD a i) : x.t.AccessOK archIface accOK a x.env a := by
   unfold semOf at hx
   split at hx
@@ -172,11 +172,11 @@ theorem semOf_accessOK_acc {i : Arch_Model.Instr} {x : Inst LIFTRV.isemSig Arch_
 
 /-! ## 3. The composition -/
 
-/-- **`Arch_Model` equals Sail on every instruction of the `ISem` table, devices included**: `exec_isem`
+/-- **`RV32_Arch_Model` equals Sail on every instruction of the `ISem` table, devices included**: `exec_isem`
 (G2) with the widened side condition `ExecSideD`. Composed from G1 (`execute_eq_isem`), the simulation
 with the devices (`sail_sim_run_acc`) and the per-kind theorems (`sail_semOf_sound`,
 `sail_semOf_sound_dev`). -/
-theorem exec_isemD (h : Rel a s) {i : Arch_Model.Instr} (hi : (semOf i).isSome = true) (hs : ExecSideD a i) :
+theorem exec_isemD (h : Rel a s) {i : RV32_Arch_Model.Instr} (hi : (semOf i).isSome = true) (hs : ExecSideD a i) :
     ExecRel a s i := by
   obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hi
   obtain ⟨h1, h2, h3⟩ := sail_sim_run_acc h x.t x.env (semOf_csrs hx) (semOf_accessOK_acc hx hs)
@@ -191,7 +191,7 @@ theorem exec_isemD (h : Rel a s) {i : Arch_Model.Instr} (hi : (semOf i).isSome =
 
 /-- A load or store with `DevSide` is in the `ISem` table (LW or SW), but the RV64 load
 `LOAD _ _ _ true 4` (LWU), which the decoder never makes. -/
-theorem devSide_semOf {i : Arch_Model.Instr} (hs : DevSide a i) (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) :
+theorem devSide_semOf {i : RV32_Arch_Model.Instr} (hs : DevSide a i) (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) :
     (semOf i).isSome = true := by
   cases i with
   | LOAD imm rs1 rd u w =>
@@ -206,11 +206,11 @@ theorem devSide_semOf {i : Arch_Model.Instr} (hs : DevSide a i) (hu : ∀ imm rs
     rfl
   | _ => exact absurd hs (by simp [DevSide])
 
-/-- **`Arch_Model` equals Sail on a load or store that succeeds on a device** (LW and SW at a CLINT or HTIF
-register, in M2.4's form `ExecRel`): Sail's `execute` returns `Arch_Model`'s result and a state related to
-`Arch_Model`'s new machine (for a store, the device's registers written: `mip`, `mtimecmp`, `mtime`, or HTIF's
+/-- **`RV32_Arch_Model` equals Sail on a load or store that succeeds on a device** (LW and SW at a CLINT or HTIF
+register, in M2.4's form `ExecRel`): Sail's `execute` returns `RV32_Arch_Model`'s result and a state related to
+`RV32_Arch_Model`'s new machine (for a store, the device's registers written: `mip`, `mtimecmp`, `mtime`, or HTIF's
 `tohost`, its command, `done` and `exit_code`), frame unchanged. -/
-theorem exec_dev (h : Rel a s) (i : Arch_Model.Instr) (hs : DevSide a i) (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) :
+theorem exec_dev (h : Rel a s) (i : RV32_Arch_Model.Instr) (hs : DevSide a i) (hu : ∀ imm rs1 rd, i ≠ .LOAD imm rs1 rd true 4) :
     ExecRel a s i :=
   exec_isemD h (devSide_semOf hs hu) (Or.inr hs)
 
@@ -220,12 +220,12 @@ As for G2's `sail_semOf_sound`, the proof of `sail_semOf_sound_dev` is made by a
 checks. The control shows that with the device configuration it does not prove everything: Sail's LW
 at a device against LH's term, and Sail's SW at a device against SH's term, leave a case open. -/
 
-#isem_bridge_refuses sailBridgeDev ∀ (a : Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs1 rd : BitVec 5), Rel a s →
+#isem_bridge_refuses sailBridgeDev ∀ (a : RV32_Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs1 rd : BitVec 5), Rel a s →
   DevSide a (.LOAD imm rs1 rd false 4) →
   LeanRV32IMC.Functions.execute (Instr.toSail (.LOAD imm rs1 rd false 4)) s =
     sailRun LIFTRV32Sail.ISem.sem_LH (.cons imm (.cons rs1 (.cons rd .nil))) s
 
-#isem_bridge_refuses sailBridgeDev ∀ (a : Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs2 rs1 : BitVec 5), Rel a s →
+#isem_bridge_refuses sailBridgeDev ∀ (a : RV32_Arch_Model.Machine) (s : St) (imm : BitVec 12) (rs2 rs1 : BitVec 5), Rel a s →
   DevSide a (.STORE imm rs2 rs1 4) →
   LeanRV32IMC.Functions.execute (Instr.toSail (.STORE imm rs2 rs1 4)) s =
     sailRun LIFTRV32Sail.ISem.sem_SH (.cons imm (.cons rs2 (.cons rs1 .nil))) s

@@ -16,7 +16,7 @@ engine contract by instantiation (`EngineSound.lean`).
 - `store_ok`: a store changes the memory only in the word of its address, and keeps the pages well
   formed (`PagesOK`), so a decode cache stays right when it drops that word's entry.
 - `step_spec`: the code's step (`stepOf`: `Fast_Engine`'s guards, fetch, the code's decoder and
-  instruction, `Fast_Engine`'s end of a step and slow path) is `Arch_Model`'s driver step on the view and keeps
+  instruction, `Fast_Engine`'s end of a step and slow path) is `RV32_Arch_Model`'s driver step on the view and keeps
   `Fast_Engine`'s invariant (M2.3's `RSpec`).
 -/
 import LIFTRV32Sail.Instruction_Code.Code_Knob
