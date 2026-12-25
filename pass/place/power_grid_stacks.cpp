@@ -16,7 +16,7 @@ std::optional<Pg_cuts> cuts_within(Pg_cuts a, const ph::Rect& window) {
     const double lo = axis ? window.yl : window.xl, hi = axis ? window.yh : window.xh;
     const int64_t low = low_edge(a, axis), step = std::max<int64_t>(1, a.pitch[axis]);
     const auto first = std::max<int64_t>(0, std::llround(std::floor((lo - double(low + a.size[axis])) / double(step))) + 1);
-    const auto last = std::min(a.count[axis] - 1, std::llround(std::ceil((hi - double(low)) / double(step))) - 1);
+    const auto last = std::min<int64_t>(a.count[axis] - 1, std::llround(std::ceil((hi - double(low)) / double(step))) - 1);
     if (first > last) {
       return {};
     }
