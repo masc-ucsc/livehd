@@ -246,6 +246,22 @@ fewer steps). Decided on the lists, the four facts cost the kernel 6 s on a
 200-node graph and 175 s on a 1,000-node one; through the slots 0.9 s and 3.7 s,
 and 31 s at 5,000 nodes (synthetic graphs, one run each, user CPU).
 
+Measured (2026-12-25; user CPU seconds to elaborate the file, `lean -j 1`, the
+median of 7 interleaved rounds on one CPU of an idle core pair; 1 of 98 runs
+dropped for a shared CPU). Rows of `whole_array_mem_oracle`, bridged: the
+parent's emitter (the four facts on the lists, three gates) against this one, on
+the same certificate: `clocked_array_flags` 6.54 / 5.85 s,
+`mem_bulk_vs_entry_order` 15.35 / 11.62 s. The same rows emitted before memories
+became `LMem` values (graph facts by `native_decide`) against the parent, on an
+older lhd's certificate (196 nodes against 150 for `mem_bulk_vs_entry_order`):
+5.28 / 6.68 s and 9.84 / 14.03 s. So the parent was 26% and 43% slower than
+before, this emitter is 11% and 24% faster than the parent, and what remains
+(about 13% and 8%, estimated from the two ratios) is the one gate walk (about
+0.5 s) and the per-node proofs on `LMem` values, not the graph facts.
+`nary_bridge_check.sh`'s fixtures (`cert_wf=chunked` and the bridge, one node),
+before (`native_decide`), the parent and this emitter: `or_wide` 4.91 / 5.11 /
+5.05 s, `sum_three` 3.68 / 3.73 / 3.77 s, within the rounds' spread.
+
 The certificate well-formedness proof (`cert_wf=chunked`, `<base>_graphCert_wf`)
 is kernel-only the same way (since 2026-12-24; before, every chunk rested on two
 `_native` axioms): `<base>_wf_slots` and `<base>_wf_idx` hold `sources ++ topo`,
