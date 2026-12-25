@@ -22,6 +22,7 @@ import HDLProof.Check.RefMapCausal
 import HDLProof.Check.RefMapWireN
 import HDLProof.Check.ProdRef
 import HDLProof.Check.ProdRefWire
+import HDLProof.Check.SpecLink
 import HDLProof.Check.ResetAll
 import HDLProof.Theory.DataIndep
 import HDLProof.Theory.OutOK
@@ -58,6 +59,12 @@ namespace HDLProof
 #audit_axioms Check.runRefMapOf_sound
 -- The spec's own facts: Moore and confluence of its channel events.
 #audit_axioms Check.runSpecFactsOf_sound
+-- The spec link: a hand-written spec model is the spec certificate's channel spec.
+#audit_axioms Check.ME.sym_sound
+#audit_axioms Check.runSpecLinkOf_sound
+#audit_axioms Check.SpecLinkOK.exec_refines
+#audit_axioms Check.SpecLinkChecked.ok
+#audit_axioms Check.SpecLinkCheckedOn.ok
 -- A checked refinement as a run of the channel spec; two of them composed; progress.
 #audit_axioms Check.execOf_refines
 #audit_axioms Check.implStream_eq

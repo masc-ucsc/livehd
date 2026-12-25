@@ -58,8 +58,11 @@
 #          ones by name, the emitted manifest theorem built by decide; abstraction_driver_test.sh:
 #          fixtures/abstraction_driver_test, the driver end to end on toy designs: the faithful
 #          search, the counterexample-driven repair, the rank search, the slot form of a bag, the
-#          protocol-respecting master, CEGAR on a chain and on a mixed system), reach_selftest,
-#          judge_selftest, and
+#          protocol-respecting master, CEGAR on a chain and on a mixed system), the spec link
+#          (speclink_selftest.sh: a toy spec's hand-written Lean model proved on three routes, four wrong
+#          models failing by the named item, names and shapes refused, a lying solver rejected, the F1
+#          file with its model guard, a theorem reading specOf's events off the model, a model text that
+#          fails the guard), reach_selftest, judge_selftest, and
 #          one design under lhd sim and cert_run from the same inputs, compared cycle by cycle
 #          (sim_compare_test.sh: scripts/sim_compare.py's stimulus bridge and comparison, and their
 #          controls).
@@ -371,11 +374,20 @@ if [[ -x "$LHD" ]]; then
   else
     record abstraction_driver_test FAIL 0 "the native sym_verify and sym_refmap did not build (sym_natives)"
   fi
+  # the spec link (sym_refmap speclink, Check.SpecLink): a hand-written Lean model is a spec certificate's
+  # spec; its negative controls (wrong next value, allowed bit, presented word), the F1 file and its guard
+  if [[ -n "$SYM_NAT_RUN" ]]; then
+    run_test speclink_selftest '^PASS speclink_selftest' env LHD="$LHD" SYM_NAT="$SYM_NAT_RUN" \
+      OUT="$OUT/out_speclink" bash "$SCRIPT_DIR/speclink_selftest.sh"
+  else
+    record speclink_selftest FAIL 0 "the native sym_refmap did not build (sym_natives)"
+  fi
   # lhd sim and cert_run on one design from the same inputs (sim/formats/vcd.md, trace.md)
   run_test sim_compare_test '^PASS sim_compare_test' env LHD="$LHD" OUT="$OUT/out_sim_compare" bash "$SCRIPT_DIR/sim_compare_test.sh"
 else
   record reach_selftest SKIP 0 "no lhd at $LHD"
   record judge_selftest SKIP 0 "no lhd at $LHD"
+  record speclink_selftest SKIP 0 "no lhd at $LHD"
   record sim_compare_test SKIP 0 "no lhd at $LHD"
 fi
 

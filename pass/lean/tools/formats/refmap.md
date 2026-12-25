@@ -463,3 +463,66 @@ obligation. `emit:f1:<file>` (with `lit` as for `refmap`, every certificate's li
 states `checked : ProdRefCheckedOn <route> DSs DE DG ps`; `checked.passes : ProdRefPasses` feeds
 `ProdRefPasses.toRef` and `prodRef_exec`. `tests/prodref_selftest.sh` is the worked example, with a
 wrong wiring, a wrong end spec, a wrong `init`, a missing guard and a lying solver.
+
+## The spec link (`speclink`): a spec model written by hand is the spec certificate
+
+Every verdict about a spec certificate DS speaks of `Check.specOf DS sp`, the channel spec the
+certificate denotes. It is defined through the certificate's semantics (`noncomputable`), so no
+property of it can be read off by evaluation. `sym_refmap speclink` ties it to a model written by
+hand in Lean, `Check.SpecModel` (`Check.SpecLink`):
+
+- `regs`: the registers, `(name, width)`, in the certificate's flop order (its `_io.json` flop
+  ordinals: lhd sorts them by name);
+- `chans`: per channel of the table, in its order: `name`, `rws` (the response words' widths, which
+  must be the table's), `allow` (nonzero: allowed), `out` (the presented words, one per `obs:`
+  word), `next` (each register's next value, one per register, taken modulo its width).
+
+Each item is a `Check.ME`: an exact integer over `reg k` (register k's unsigned value) and `resp k`
+(response word k's unsigned value at its width): `lit`, `add`, `sub`, `mul`, `eq` and `lt` (1 or 0),
+`ite c a b` (`a` when `c` is not 0), `wrap w a` (`a` modulo `2^w`), and the derived `not`, `ne`,
+`and`, `or`, `le`, `inc`, `dec`, `pick`. `allow` and `out` read the response words as 0, as `specOf`
+reads the spec's outputs before the response exists; `next` is compared on EVERY state of the
+declared shape, allowed or not (write the guard into the model when the certificate has one).
+`SpecModel.toSpec` is the model as a `Theory.Spec` of `specOf`'s types, computable.
+
+The file is a `.specfacts` file (its `spec` and `chan` lines; other lines are ignored) with one more
+line:
+
+| directive | meaning |
+|---|---|
+| `model <file>` | the model as text: `SpecModel.render` of the Lean constant (an S-expression, `(model (regs (<name> <width>) ...) (chan <name> (rws ...) (allow E) (out E ...) (next E ...)) ...)`; `;` starts a comment) |
+
+The run first checks the model against the certificate and the table: the register names in flop
+order and the channel names (exit 2), the widths, the response widths, the number of presented words
+and of next values (`REFUSED (the model's shape: ...)`, exit 4). Then, from a FREE state of the
+declared shape and FREE response words, per channel, one obligation per item: `allow <chan>`,
+`out <chan> #<j> (<output>)`, `next <chan> <register>`.
+
+| result | exit | meaning |
+|---|---|---|
+| `SPEC LINK PROVED` | 0 | `runSpecLinkOf` accepted the proofs: `runSpecLinkOf_sound`, `SpecLinkOK` |
+| `SPEC LINK FAILS: [<target>, ...]` | 1 | the named items differ on some state; each counterexample (the registers and the response words) is in `<work>/cex_<target>.txt` |
+| `REFUSED (...)` | 4 | the spec's side conditions, or the model's shape |
+| `SOLVER FAILED (...)` | 5 | the solver gave no answer |
+| `CHECK REJECTED` | 6 | the verified checker did not accept the solver's proofs |
+
+`SpecLinkOK DS sp M`: on every normalized state of the declared shape (`SpecNorm`) the two specs
+allow the same events, present the same words and reach the same state (`en`, `out`, `δ`), and the
+certificate's spec keeps the states normalized (`pres`). Along runs: `SpecLinkOK.valid_iff`,
+`run_eq`, `annot_eq`; `SpecLinkOK.exec_refines`: a run that refines `specOf DS sp` through normalized
+states (every leaf verdict's `execOf`, `Check.cycles_of`) refines `M.toSpec`. `specOf` depends on the
+table only (`SameSpec`, `specOf_same`), so a link checked on the `.specfacts` table holds for every
+map with the same table (`SpecLinkOK.same`).
+
+`emit:f1:<file>` needs `model:<module>=<constant>`: the hand-written model's Lean module and
+constant. The file imports the module (it must be on the build's search path before the F1 file),
+includes the model text the check read (`modelS`) and ties the two by the build-time guard
+`#guard SpecModel.parseIs modelS <constant>`: the text denotes exactly the constant, so a model text
+of another model, even one of the same meaning, fails the build. It states
+`checked : SpecLinkChecked <sf> <wf> DS spec <constant>` (`SpecLinkCheckedOn <route> ...` off fp);
+`checked.ok : SpecLinkOK DS spec <constant>`. With `lit` (or `litS:`) the certificate is its Lean
+literal, as for `refmap`. `tests/speclink_selftest.sh` is the worked example: a model, four wrong
+models (a next value, an allowed bit, a presented word, a next value on a state where the channel is
+not allowed), names and shapes refused, a lying solver, a text that is not a model, the F1 file with
+its guards, a theorem file that reads `specOf`'s events off the model, and a model text that fails
+the guard.
