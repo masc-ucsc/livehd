@@ -71,9 +71,9 @@ theorem stepOf_generated (pc : UInt64) (x : Regs) (pages : Pages) (minstret mcyc
   dsimp only
   by_cases hg : (noIrq mip k.hot && pc &&& 3 == 0) = true
   · simp only [hg, ↓reduceIte]
-    by_cases hr : ramOK k.hot (xlF k.hot pc) 3 = true
+    by_cases hr : ramOK k.hot (xlF k.hot pages pc) 3 = true
     · simp only [hr, ↓reduceIte, execOf, decodeOf]
-      generalize fastDecode (rd32 pages (xlF k.hot pc).toUInt32) k.hot.misaM = d
+      generalize fastDecode (rd32 pages (xlF k.hot pages pc).toUInt32) k.hot.misaM = d
       cases d
       case lb => arm_eq gen_LB
       case lh => arm_eq gen_LH
@@ -191,7 +191,7 @@ local macro "store_arm " f:ident mask:term:max ok:ident : tactic => `(tactic| (
   simp only [CS.regs, Bool.cond_false, regIdx_val] at h
   split at h
   · simp [retStore] at h
-  · by_cases hr : ramOK k.hot (xlW k.hot (rget x a + W64.sx imm)) $mask = true
+  · by_cases hr : ramOK k.hot (xlW k.hot pages (rget x a + W64.sx imm)) $mask = true
     · simp only [hr, ↓reduceIte, retStore, ExecResult.store.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact $ok _ hp _ _ _ hr

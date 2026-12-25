@@ -11,9 +11,11 @@ at the translated pc (`missC`), and a store or a drop only removes entries (`ste
 
 **Translation within a page.** A hit of the software TLB keeps the page offset (`look` puts the virtual address's
 low 12 bits under the entry's page base), and Bare mode is the identity, so: a translation that is not 0 has the
-virtual address's offset (`xlF_off`), and another virtual address in the same virtual page translates into the same
-physical page, at its own offset (`xlF_same_toNat`). So the next slot of a page is the translation of the next
-virtual pc (`xlF_add4`), and a jump within the virtual page lands in the same page array.
+virtual address's offset (`xlF4_off`), and another virtual address in the same virtual page translates into the same
+physical page, at its own offset (`xlF4_same_toNat`). So the next slot of a page is the translation of the next
+virtual pc (`xlF4_add4`), and a jump within the virtual page lands in the same page array. Blocks translate with
+`xlF4` (the 4 KiB table, no superpage), which reads no memory; where it gives an address, `stepC`'s `xlF` gives the
+same one (`xlF_of_xlF4`).
 
 **The counters at once: `adv`.** `adv k s C` is `s` updates of `Fast_Engine.fin` (`adv_succ`: one more step is one
 more `fin`, `finC_eq`), with the clock's ticks counted by parity and `mip.MTI` set by the last tick (`mipT_mipT`: a
@@ -136,7 +138,7 @@ theorem stepC_fok (hcon : Contract code) (pc : UInt64) (x : Regs) (pages : Pages
   split
   · split
     · rename_i hr
-      have hr' : ramOK k.hot (xlF k.hot pc).toUInt32.toUInt64 3 = true := by
+      have hr' : ramOK k.hot (xlF k.hot pages pc).toUInt32.toUInt64 3 = true := by
         rw [toUInt64_toUInt32_of_ramOK hr]; exact hr
       rw [hcon.exec_result]
       exact fok_elim hcon _ _ _ _ _ _ _ _ _ _ _ _ _ hc fun _ => missC_fok hcon _ _ _ _ _ _ _ _ _ _ _ _ hc hr'
@@ -191,10 +193,10 @@ theorem mask_eq_of_shr {t va : UInt64} (hpg : t >>> 12 = va >>> 12) :
   rw [mask_toNat, mask_toNat, e]
 
 /-- **A lookup of another address in the same page**: the hit's page base, at that address's offset. -/
-theorem look_same (tags pas : Vector UInt64 64) (bit va t : UInt64) (hpg : t >>> 12 = va >>> 12)
-    (hne : look tags pas bit va ≠ 0) :
-    look tags pas bit t = (look tags pas bit va &&& 0xFFFFFFFFFFFFF000) ||| (t &&& 0xFFF) := by
-  unfold look at hne ⊢
+theorem look4_same (tags pas : Vector UInt64 64) (bit va t : UInt64) (hpg : t >>> 12 = va >>> 12)
+    (hne : look4 tags pas bit va ≠ 0) :
+    look4 tags pas bit t = (look4 tags pas bit va &&& 0xFFFFFFFFFFFFF000) ||| (t &&& 0xFFF) := by
+  unfold look4 at hne ⊢
   have hs : slot t = slot va := by unfold slot; rw [hpg]
   simp only [hs, hpg]
   split
@@ -205,27 +207,27 @@ theorem look_same (tags pas : Vector UInt64 64) (bit va t : UInt64) (hpg : t >>>
 
 /-- **A fetch's translation of another address in the same virtual page**: the same physical page, at that address's
 offset (Bare: the address itself; Sv39: a hit of the same slot). -/
-theorem xlF_same (hh : Hot) (va t : UInt64) (hpg : t >>> 12 = va >>> 12) (hne : xlF hh va ≠ 0) :
-    xlF hh t = (xlF hh va &&& 0xFFFFFFFFFFFFF000) ||| (t &&& 0xFFF) := by
-  unfold xlF at hne ⊢
+theorem xlF4_same (hh : Hot) (va t : UInt64) (hpg : t >>> 12 = va >>> 12) (hne : xlF4 hh va ≠ 0) :
+    xlF4 hh t = (xlF4 hh va &&& 0xFFFFFFFFFFFFF000) ||| (t &&& 0xFFF) := by
+  unfold xlF4 at hne ⊢
   split
   · rw [mask_eq_of_shr hpg.symm]
     exact page_or_low t
   · rename_i hb
     simp only [hb, Bool.false_eq_true, ite_false] at hne
-    exact look_same _ _ 1 va t hpg hne
+    exact look4_same _ _ 1 va t hpg hne
 
 /-- **A translation that is not 0 keeps the page offset.** -/
-theorem xlF_off (hh : Hot) (va : UInt64) (hne : xlF hh va ≠ 0) : (xlF hh va).toNat % 4096 = va.toNat % 4096 := by
-  have h := congrArg UInt64.toNat (xlF_same hh va va rfl hne)
+theorem xlF4_off (hh : Hot) (va : UInt64) (hne : xlF4 hh va ≠ 0) : (xlF4 hh va).toNat % 4096 = va.toNat % 4096 := by
+  have h := congrArg UInt64.toNat (xlF4_same hh va va rfl hne)
   rw [or_low_toNat] at h
-  have := mask_mod (xlF hh va)
+  have := mask_mod (xlF4 hh va)
   omega
 
 /-- The translation of an address in the same virtual page, as a number. -/
-theorem xlF_same_toNat (hh : Hot) (va t : UInt64) (hpg : t >>> 12 = va >>> 12) (hne : xlF hh va ≠ 0) :
-    (xlF hh t).toNat = (xlF hh va).toNat / 4096 * 4096 + t.toNat % 4096 := by
-  rw [xlF_same hh va t hpg hne, or_low_toNat, mask_toNat]
+theorem xlF4_same_toNat (hh : Hot) (va t : UInt64) (hpg : t >>> 12 = va >>> 12) (hne : xlF4 hh va ≠ 0) :
+    (xlF4 hh t).toNat = (xlF4 hh va).toNat / 4096 * 4096 + t.toNat % 4096 := by
+  rw [xlF4_same hh va t hpg hne, or_low_toNat, mask_toNat]
 
 theorem shr12_eq {u v : UInt64} (h : u.toNat / 4096 = v.toNat / 4096) : u >>> 12 = v >>> 12 :=
   UInt64.toNat_inj.mp (by rw [shr12_toNat, shr12_toNat, h])
@@ -236,18 +238,18 @@ theorem add4_toNat (pc : UInt64) (h : pc.toNat % 4096 + 4 < 4096) : (pc + 4).toN
   exact Nat.mod_eq_of_lt (by omega)
 
 /-- **The next virtual pc in the page translates to the next physical address.** -/
-theorem xlF_add4 (hh : Hot) (pc : UInt64) (hne : xlF hh pc ≠ 0) (h : pc.toNat % 4096 + 4 < 4096) :
-    (xlF hh (pc + 4)).toNat = (xlF hh pc).toNat + 4 := by
+theorem xlF4_add4 (hh : Hot) (pc : UInt64) (hne : xlF4 hh pc ≠ 0) (h : pc.toNat % 4096 + 4 < 4096) :
+    (xlF4 hh (pc + 4)).toNat = (xlF4 hh pc).toNat + 4 := by
   have h4 := add4_toNat pc h
-  rw [xlF_same_toNat hh pc (pc + 4) (shr12_eq (by omega)) hne, h4]
-  have := xlF_off hh pc hne
+  rw [xlF4_same_toNat hh pc (pc + 4) (shr12_eq (by omega)) hne, h4]
+  have := xlF4_off hh pc hne
   omega
 
 /-- A 4-aligned address has a 4-aligned translation. -/
-theorem xlF_mod4 (hh : Hot) (t : UInt64) (ht : t.toNat % 4 = 0) : (xlF hh t).toNat % 4 = 0 := by
-  by_cases h0 : xlF hh t = 0
+theorem xlF4_mod4 (hh : Hot) (t : UInt64) (ht : t.toNat % 4 = 0) : (xlF4 hh t).toNat % 4 = 0 := by
+  by_cases h0 : xlF4 hh t = 0
   · rw [h0]; rfl
-  · have := xlF_off hh t h0
+  · have := xlF4_off hh t h0
     omega
 
 /-! ## The counters at once -/
@@ -504,7 +506,7 @@ pc's translation for a fetch; so the entry the block reads is `cget code c a`, `
 def BlockOK (code : CodeKnob) (k : K) (c : DC code) (p : Array (DecodedOf code)) (e j : USize) (pc : UInt64) : Prop :=
   pc.toNat % 4 = 0 ∧ e.toNat ≤ 1024 ∧
     (j.toNat < e.toNat → ∃ a : UInt32, a.toNat % 4 = 0 ∧ slotIdx a = j ∧ pageOf code c (pageIdx a) = p ∧
-      (ramOK k.hot a.toUInt64 3 = true → xlF k.hot pc = a.toUInt64))
+      (ramOK k.hot a.toUInt64 3 = true → xlF4 k.hot pc = a.toUInt64))
 
 theorem slot_of_slotIdx {a : UInt32} {j : USize} (h : slotIdx a = j) : j.toNat = a.toNat / 4 % 1024 := by
   rw [← h, slotIdx_toNat]
@@ -512,10 +514,10 @@ theorem slot_of_slotIdx {a : UInt32} {j : USize} (h : slotIdx a = j) : j.toNat =
 theorem pageIdx_eq_of {a b : UInt32} (h : a.toNat / 4096 = b.toNat / 4096) : pageIdx a = pageIdx b :=
   USize.toNat_inj.mp (by rw [pageIdx_toNat, pageIdx_toNat, h])
 
-/-- The next slot of the page: `a + 4` at `pc + 4`, its translation (`xlF_add4`). -/
+/-- The next slot of the page: `a + 4` at `pc + 4`, its translation (`xlF4_add4`). -/
 theorem blockOK_cont {k : K} {c : DC code} {p : Array (DecodedOf code)} {e j : USize} {pc : UInt64} {a : UInt32}
     (hpc : pc.toNat % 4 = 0) (he : e.toNat ≤ 1024) (h : j < e) (ha4 : a.toNat % 4 = 0) (hs : slotIdx a = j)
-    (hp : pageOf code c (pageIdx a) = p) (hx : xlF k.hot pc = a.toUInt64) (hr : ramOK k.hot a.toUInt64 3 = true) :
+    (hp : pageOf code c (pageIdx a) = p) (hx : xlF4 k.hot pc = a.toUInt64) (hr : ramOK k.hot a.toUInt64 3 = true) :
     BlockOK code k c p e (j + 1) (pc + 4) := by
   have hjn := USize.lt_iff_toNat_lt.mp h
   have hsz : 2 ^ 32 ≤ 2 ^ System.Platform.numBits := USize.le_size
@@ -528,25 +530,25 @@ theorem blockOK_cont {k : K} {c : DC code} {p : Array (DecodedOf code)} {e j : U
   · rw [UInt64.toNat_add, show (4 : UInt64).toNat = 4 from rfl]; omega
   · rw [hj1] at h2
     -- the physical address and the pc have the same offset, below the page's last slot
-    have hne : xlF k.hot pc ≠ 0 := by rw [hx]; exact ramOK_ne _ _ _ hr
-    have hoff := xlF_off k.hot pc hne
+    have hne : xlF4 k.hot pc ≠ 0 := by rw [hx]; exact ramOK_ne _ _ _ hr
+    have hoff := xlF4_off k.hot pc hne
     rw [hx, UInt32.toNat_toUInt64] at hoff
     have ha4' : (a + 4).toNat = a.toNat + 4 := by
       rw [UInt32.toNat_add, show (4 : UInt32).toNat = 4 from rfl]; exact Nat.mod_eq_of_lt (by omega)
     refine ⟨a + 4, by omega, USize.toNat_inj.mp (by rw [slotIdx_toNat, ha4', hj1]; omega), ?_, fun _ => ?_⟩
     · rw [pageIdx_eq_of (show (a + 4).toNat / 4096 = a.toNat / 4096 by omega), hp]
     · apply UInt64.toNat_inj.mp
-      rw [xlF_add4 k.hot pc hne (by omega), hx, UInt32.toNat_toUInt64, UInt32.toNat_toUInt64, ha4']
+      rw [xlF4_add4 k.hot pc hne (by omega), hx, UInt32.toNat_toUInt64, UInt32.toNat_toUInt64, ha4']
 
 /-- A jump within the virtual page: the same page array, at the target's slot. -/
 theorem blockOK_same {k : K} {c : DC code} {p : Array (DecodedOf code)} {e : USize} {pc t : UInt64} {a : UInt32}
     (he : e.toNat ≤ 1024) (ht : t &&& 3 = 0) (hpg : t >>> 12 = pc >>> 12) (hp : pageOf code c (pageIdx a) = p)
-    (hx : xlF k.hot pc = a.toUInt64) (hr : ramOK k.hot a.toUInt64 3 = true) :
+    (hx : xlF4 k.hot pc = a.toUInt64) (hr : ramOK k.hot a.toUInt64 3 = true) :
     BlockOK code k c p e (slotIdx t.toUInt32) t := by
   have ht4 := and3_mod4_64 t ht
   have ha := a.toNat_lt
-  have hne : xlF k.hot pc ≠ 0 := by rw [hx]; exact ramOK_ne _ _ _ hr
-  have hxt := xlF_same_toNat k.hot pc t hpg hne
+  have hne : xlF4 k.hot pc ≠ 0 := by rw [hx]; exact ramOK_ne _ _ _ hr
+  have hxt := xlF4_same_toNat k.hot pc t hpg hne
   rw [hx, UInt32.toNat_toUInt64] at hxt
   have hb : a.toNat / 4096 * 4096 + t.toNat % 4096 < 2 ^ 32 := by omega
   refine ⟨ht4, he, fun _ => ⟨UInt32.ofNat (a.toNat / 4096 * 4096 + t.toNat % 4096), ?_, ?_, ?_, fun _ => ?_⟩⟩
@@ -559,23 +561,23 @@ theorem blockOK_same {k : K} {c : DC code} {p : Array (DecodedOf code)} {e : USi
   · apply UInt64.toNat_inj.mp
     rw [hxt, UInt32.toNat_toUInt64, UInt32.toNat_ofNat_of_lt' hb]
 
-/-- A block entered at `t` through its translation `xlF h t`, below 2^32, whose page has an array. -/
-theorem blockOK_page {k : K} {c : DC code} {t : UInt64} (ht : t &&& 3 = 0) (hlt : xlF k.hot t < 0x100000000)
-    (hi : pageIdx (xlF k.hot t).toUInt32 < c.usize) :
-    BlockOK code k c (c.uget (pageIdx (xlF k.hot t).toUInt32) (ar_lt hi))
-      (pageEnd (c.uget (pageIdx (xlF k.hot t).toUInt32) (ar_lt hi))) (slotIdx (xlF k.hot t).toUInt32) t := by
+/-- A block entered at `t` through its translation `xlF4 h t`, below 2^32, whose page has an array. -/
+theorem blockOK_page {k : K} {c : DC code} {t : UInt64} (ht : t &&& 3 = 0) (hlt : xlF4 k.hot t < 0x100000000)
+    (hi : pageIdx (xlF4 k.hot t).toUInt32 < c.usize) :
+    BlockOK code k c (c.uget (pageIdx (xlF4 k.hot t).toUInt32) (ar_lt hi))
+      (pageEnd (c.uget (pageIdx (xlF4 k.hot t).toUInt32) (ar_lt hi))) (slotIdx (xlF4 k.hot t).toUInt32) t := by
   have ht4 := and3_mod4_64 t ht
-  have hl : (xlF k.hot t).toNat < 2 ^ 32 := UInt64.lt_iff_toNat_lt.mp hlt
-  have h32 : (xlF k.hot t).toUInt32.toNat = (xlF k.hot t).toNat := by
+  have hl : (xlF4 k.hot t).toNat < 2 ^ 32 := UInt64.lt_iff_toNat_lt.mp hlt
+  have h32 : (xlF4 k.hot t).toUInt32.toNat = (xlF4 k.hot t).toNat := by
     rw [UInt64.toNat_toUInt32]; exact Nat.mod_eq_of_lt hl
-  refine ⟨ht4, ?_, fun _ => ⟨(xlF k.hot t).toUInt32, ?_, rfl, ?_, fun _ => ?_⟩⟩
+  refine ⟨ht4, ?_, fun _ => ⟨(xlF4 k.hot t).toUInt32, ?_, rfl, ?_, fun _ => ?_⟩⟩
   · have h1024 : (1024 : USize).toNat = 1024 := USize.toNat_ofNat_of_lt (Nat.lt_of_lt_of_le (by decide) USize.le_size)
     unfold pageEnd
     split
     · have := USize.le_iff_toNat_le.mp ‹_›
       omega
     · omega
-  · rw [h32]; exact xlF_mod4 k.hot t ht4
+  · rw [h32]; exact xlF4_mod4 k.hot t ht4
   · unfold pageOf
     simp only [hi, ↓reduceDIte]
   · apply UInt64.toNat_inj.mp
@@ -611,14 +613,16 @@ step is the step `execI d`'s result stands for (`FetchOK` gives `ramOK`, so `a` 
 theorem stepC_hit (hcon : Contract code) {pc : UInt64} {x : Regs} {pages : Pages} {c : DC code} {C : Ctr} {k : K}
     {d : DecodedOf code} {a : UInt32}
     (hc : FetchOK code c k) (hpc : pc.toNat % 4 = 0) (ha : a.toNat % 4 = 0) (hd : cget code c a = d)
-    (hs : d ≠ unknownOf code) (hx : ramOK k.hot a.toUInt64 3 = true → xlF k.hot pc = a.toUInt64)
+    (hs : d ≠ unknownOf code) (hx : ramOK k.hot a.toUInt64 3 = true → xlF4 k.hot pc = a.toUInt64)
     (hi : noIrq C.mip k.hot = true) :
     stepCC code pc x pages c C k =
       (execI code d pc x pages c k).res pc x pages c C.minstret C.mcycle C.mtime C.mip C.minc C.cnt k := by
   have hr : ramOK k.hot a.toUInt64 3 = true := hc a ha (by rw [hd]; exact hs)
   have hxa := hx hr
+  have hxa' : xlF k.hot pages pc = a.toUInt64 := by
+    rw [xlF_of_xlF4 k.hot pages pc (by rw [hxa]; exact ramOK_ne _ _ _ hr), hxa]
   have hal := and3_of_mod4 hpc
-  simp only [stepCC, stepC, hi, hal, hxa, hr, Bool.true_and, beq_self_eq_true, ↓reduceIte,
+  simp only [stepCC, stepC, hi, hal, hxa', hr, Bool.true_and, beq_self_eq_true, ↓reduceIte,
     UInt32.toUInt32_toUInt64, hd]
   exact execI_res hcon d _ _ _ _ _ _ _ _ _ _ _ _ hs
 
@@ -723,13 +727,13 @@ theorem execBlock_sim (hcon : Contract code) (k : K) (C0 : Ctr) (Bud : Nat)
               (ih _ hlt (b - 1) rfl c p e he (slotIdx t.toUInt32) t x' pages (s + 1) (N - 1) hc
                 (blockOK_same he1024 ht3' (beq_iff_eq.mp hpg) hpa (hxa hr) hr) (by omega) (by omega))
           · simp only [hpg, Bool.false_eq_true, ↓reduceIte]
-            by_cases h32 : xlF k.hot t < 0x100000000
+            by_cases h32 : xlF4 k.hot t < 0x100000000
             · simp only [h32, ↓reduceIte]
               unfold withPage
-              by_cases hi : pageIdx (xlF k.hot t).toUInt32 < c.usize
+              by_cases hi : pageIdx (xlF4 k.hot t).toUInt32 < c.usize
               · simp only [hi, ↓reduceDIte]
                 exact simR_step hb0 (by omega) hstep
-                  (ih _ hlt (b - 1) rfl c _ _ _ (slotIdx (xlF k.hot t).toUInt32) t x' pages (s + 1) (N - 1) hc
+                  (ih _ hlt (b - 1) rfl c _ _ _ (slotIdx (xlF4 k.hot t).toUInt32) t x' pages (s + 1) (N - 1) hc
                     (blockOK_page ht3' h32 hi) (by omega) (by omega))
               · simp only [hi, ↓reduceDIte]
                 exact simR_step hb0 (by omega) hstep (simR_stay k C0 t x' pages c (b - 1) (s + 1) (N - 1) hc)
@@ -763,9 +767,9 @@ theorem enterBlock_sim (hcon : Contract code) (k : K) (C0 : Ctr) (Bud : Nat)
   unfold enterBlock withPage
   by_cases ha : (pc &&& 3 == 0) = true
   · simp only [ha, ↓reduceIte]
-    by_cases h32 : xlF k.hot pc < 0x100000000
+    by_cases h32 : xlF4 k.hot pc < 0x100000000
     · simp only [h32, ↓reduceIte]
-      by_cases hi : pageIdx (xlF k.hot pc).toUInt32 < c.usize
+      by_cases hi : pageIdx (xlF4 k.hot pc).toUInt32 < c.usize
       · simp only [hi, ↓reduceDIte]
         exact execBlock_sim hcon k C0 Bud hB _ b rfl c _ _ _ _ pc x pages 0 N hc
           (blockOK_page (beq_iff_eq.mp ha) h32 hi) (by omega) hN

@@ -8,11 +8,14 @@
 #      the first engine's view (pc, a register, x0's stored value, mstatus, satp, minstret, the privilege, a TLB
 #      entry, the reservation, the profile, HTIF, the tick count, a memory byte) must each be reported in their
 #      field; three broken copies of it (its counters, its commit lines, its run one step short) by the comparison
-#      of whole runs; and two copies that break an RV64 detail step by step, in the field they break: the ADDW arm's
-#      result zero-extended (in x10, on the self-test wops) and the TLB kept across SFENCE.VMA (in a TLB entry, on
-#      the self-test sv39: the software TLB for the engines on Fast_Engine's state, Sail's TLB for arch);
+#      of whole runs; and the copies that break an RV64 detail step by step, in the field they break: the ADDW arm's
+#      result zero-extended (in x10, on the self-test wops), the TLB kept across SFENCE.VMA (in a TLB entry, on
+#      the self-test sv39: the software TLB for the engines on Fast_Engine's state, Sail's TLB for arch), and for the
+#      engines on Fast_Engine's state the superpage's leaf PTE refreshed after a store changed it (in the pc, on the
+#      self-test superpage: a store through a 2 MiB page made read-only succeeds where arch faults);
 #   3. the directed programs (W instructions, LD/LWU/SD, M and its W forms, LR/SC and AMOs, a timer interrupt, User
-#      mode, Supervisor mode under Sv39 with an SFENCE.VMA, a program that fails on purpose), every engine of
+#      mode, Supervisor mode under Sv39 with an SFENCE.VMA, Supervisor mode under Sv39 with a 2 MiB and a 1 GiB page
+#      and a superpage's leaf changed with no SFENCE.VMA, a program that fails on purpose), every engine of
 #      ENGINES against arch and arch against fast, the same at every step and with the expected verdicts;
 #   4. 20 random RV64 programs (seeds 1 to 20: RV64I, M, A and their W forms, loads and stores of every width, CSRs,
 #      traps, User and Supervisor mode), step by step: fast against arch, every other engine against fast;
@@ -164,4 +167,4 @@ done
 [[ $bad -eq 0 ]] || exit 1
 if [[ $nelf -gt 0 ]]; then elftext="$nelf riscv-tests step by step against arch and lift_run64's stats, commit log and profile on each"
 else elftext="riscv-tests not run (RISCV_TESTS not set)"; fi
-echo "PASS rv64_engine_lockstep: the harness's control (13 view perturbations, 3 broken run paths, the ADDW and SFENCE.VMA breaks) on fast and generated against arch and arch against fast; for each of ${ENGINES// /, }: the self-tests and 8 self-modifying programs against arch, 20 random programs step by step and whole runs, and $elftext; the knob words; the selector's refusal of an unknown engine and of the old words cached and gen (results in $OUT)"
+echo "PASS rv64_engine_lockstep: the harness's control (13 view perturbations, 3 broken run paths, the ADDW and SFENCE.VMA breaks, and the superpage break on fast and generated) on fast and generated against arch and arch against fast; for each of ${ENGINES// /, }: the self-tests and 8 self-modifying programs against arch, 20 random programs step by step and whole runs, and $elftext; the knob words; the selector's refusal of an unknown engine and of the old words cached and gen (results in $OUT)"

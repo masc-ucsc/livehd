@@ -186,7 +186,7 @@ translation flags and misa bits are literals, so the compiler drops the tests th
     (minc cnt : Bool) (k : K) : R :=
   let h := kd.hot
   if noIrq mip h && pc &&& 3 == 0 then
-    let ppc := xlF h pc
+    let ppc := xlF h pages pc
     if ramOK h ppc 3 then
       let nx := pc + 4
       let r (v : UInt64) (rd : Reg) : R := fin nx (rset x rd v) pages minstret mcycle mtime mip cnt k
@@ -211,40 +211,40 @@ translation flags and misa bits are literals, so the compiler drops the tests th
       | .bltu a b imm => if rget x a < rget x b then go (pc + sx imm) else fin nx x pages minstret mcycle mtime mip cnt k
       | .bgeu a b imm => if rget x a < rget x b then fin nx x pages minstret mcycle mtime mip cnt k else go (pc + sx imm)
       | .lb rd a imm =>
-        let pa := xlR h (rget x a + sx imm)
+        let pa := xlR h pages (rget x a + sx imm)
         if ramOK h pa 0 then r (sext8 (rd8 pages pa.toUInt32)) rd else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .lh rd a imm =>
-        let pa := xlR h (rget x a + sx imm)
+        let pa := xlR h pages (rget x a + sx imm)
         if ramOK h pa 1 then r (sext16 (rd16 pages pa.toUInt32)) rd else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .lw rd a imm =>
-        let pa := xlR h (rget x a + sx imm)
+        let pa := xlR h pages (rget x a + sx imm)
         if ramOK h pa 3 then r (sx (rd32 pages pa.toUInt32)) rd else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .ld rd a imm =>
-        let pa := xlR h (rget x a + sx imm)
+        let pa := xlR h pages (rget x a + sx imm)
         if ramOK h pa 7 then r (rd64 pages pa.toUInt32) rd else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .lbu rd a imm =>
-        let pa := xlR h (rget x a + sx imm)
+        let pa := xlR h pages (rget x a + sx imm)
         if ramOK h pa 0 then r (rd8 pages pa.toUInt32).toUInt64 rd else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .lhu rd a imm =>
-        let pa := xlR h (rget x a + sx imm)
+        let pa := xlR h pages (rget x a + sx imm)
         if ramOK h pa 1 then r (rd16 pages pa.toUInt32).toUInt64 rd else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .lwu rd a imm =>
-        let pa := xlR h (rget x a + sx imm)
+        let pa := xlR h pages (rget x a + sx imm)
         if ramOK h pa 3 then r (rd32 pages pa.toUInt32).toUInt64 rd else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .sb a b imm =>
-        let pa := xlW h (rget x a + sx imm)
+        let pa := xlW h pages (rget x a + sx imm)
         if ramOK h pa 0 then fin nx x (wr8 pages pa.toUInt32 (rget x b).toUInt8) minstret mcycle mtime mip cnt k
         else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .sh a b imm =>
-        let pa := xlW h (rget x a + sx imm)
+        let pa := xlW h pages (rget x a + sx imm)
         if ramOK h pa 1 then fin nx x (wr16 pages pa.toUInt32 (rget x b).toUInt32) minstret mcycle mtime mip cnt k
         else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .sw a b imm =>
-        let pa := xlW h (rget x a + sx imm)
+        let pa := xlW h pages (rget x a + sx imm)
         if ramOK h pa 3 then fin nx x (wr32 pages pa.toUInt32 (rget x b).toUInt32) minstret mcycle mtime mip cnt k
         else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .sd a b imm =>
-        let pa := xlW h (rget x a + sx imm)
+        let pa := xlW h pages (rget x a + sx imm)
         if ramOK h pa 7 then fin nx x (wr64 pages pa.toUInt32 (rget x b)) minstret mcycle mtime mip cnt k
         else slowF pc x pages minstret mcycle mtime mip minc cnt k
       | .addi rd a imm => r (rget x a + sx imm) rd

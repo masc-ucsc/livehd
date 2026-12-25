@@ -13,8 +13,9 @@ the A extension, SFENCE.VMA). A constant is loaded as a compiler loads it on RV6
   reach: the W instructions and their sign extension, LD, LWU, SD and the narrower loads of a 64-bit word, 6-bit
   shifts, M and its W forms with division's corner cases (`wops`); LR/SC and the AMOs (`amo`); a timer interrupt
   through the CLINT (`timer`); User mode entered by MRET, and its ECALL (`user`); Supervisor mode under Sv39 with
-  4 KiB pages, a store and loads through the TLB, an SFENCE.VMA and the same load after it (`sv39`); and a program
-  that fails on purpose (`fail_control`, exit code 3).
+  4 KiB pages, a store and loads through the TLB, an SFENCE.VMA and the same load after it (`sv39`); Supervisor mode
+  under Sv39 with a 2 MiB and a 1 GiB page, and a superpage's leaf changed with no SFENCE.VMA (`superpage`); and a
+  program that fails on purpose (`fail_control`, exit code 3).
 - `smcPrograms`: self-modifying programs, for the engines with a decode cache: an instruction that has run is
   rewritten by SW, SH, SB, by one SD rewriting two instructions, by a SW from another page, by a SW that runs inside a
   block, and by a SW through another virtual page mapped to the code's physical page (Sv39), then run again.
@@ -193,13 +194,40 @@ def sv39 : ByteArray := assemble 0x80000000 <|
    lbl "handler", W (csrr t0 0x342)] ++ expect t0 9 ++ check 5 ++ li64 t0 0x80008000 ++ [W (ld a0 t0 0)] ++
   expect a0 0x1122334400000000 ++ [j "pass"] ++ passFail
 
+/-- The page tables of `superpage`: the root at 0x80004000; its entry 2 points to a table at 0x80005000 whose entry 0
+maps virtual 0x80000000 to itself as a 2 MiB page; its entry 3 maps virtual 0xC0000000 to physical 0x80000000 as a
+1 GiB page. Both leaves are R, W, X with A and D set. -/
+def superpageTables : List Item :=
+  li64 t0 0x80004010 ++ li64 t1 0x20001401 ++ [W (sd t1 t0 0)] ++ li64 t1 0x200000CF ++ [W (sd t1 t0 8)] ++
+  li64 t0 0x80005000 ++ li64 t1 0x200000CF ++ [W (sd t1 t0 0)]
+
+/-- Supervisor mode under Sv39 with superpages (`superpageTables`): the code runs in the 2 MiB page. A store and a
+load through the 2 MiB page at a page number that is not 0 modulo 64 (Sail's TLB lookup misses there and walks the
+table again), read back through the 1 GiB page; a store through the 1 GiB page, read back through the 2 MiB page, and
+a store and load at a page number 0 modulo 64 (Sail's TLB hit). Then the 2 MiB leaf (the code's page) is made
+read-only by a store through it, with no SFENCE.VMA: Sail walks the table again for the next store through it, at a
+page number that is not 0 modulo 64, which faults (store page fault, cause 15) and writes nothing. -/
+def superpage : ByteArray := assemble 0x80000000 <|
+  check 1 ++ superpageTables ++ li64 t1 0x8000000000080004 ++ [W (csrw 0x180 t1)] ++
+  la64 t0 "handler" ++ [W (csrw 0x305 t0)] ++ li64 t1 0x1800 ++ [W (csrrc 0 0x300 t1)] ++ li64 t1 0x800 ++
+  [W (csrrs 0 0x300 t1)] ++ la64 t0 "s" ++ [W (csrw 0x341 t0), W mret, lbl "s"] ++
+  check 2 ++ li64 s1 0x80003008 ++ li64 t1 0x1122334455667788 ++ [W (sd t1 s1 0), W (ld a0 s1 0),
+   br (bne a0 t1) "fail"] ++ li64 a1 0xC0003008 ++ [W (ld a0 a1 0)] ++ expect a0 0x1122334455667788 ++
+  check 3 ++ li64 s1 0xC0010000 ++ li64 t1 0x0102030405060708 ++ [W (sd t1 s1 0)] ++ li64 a1 0x80010000 ++
+   [W (ld a0 a1 0)] ++ expect a0 0x0102030405060708 ++ li64 s1 0xC0040000 ++ [W (sd t1 s1 0), W (ld a0 s1 0)] ++
+   expect a0 0x0102030405060708 ++
+  check 4 ++ li64 t0 0x80005000 ++ li64 t1 0x200000CB ++ [W (sd t1 t0 0)] ++ li64 s1 0x80003010 ++
+   [W (sd t1 s1 0), j "fail",
+   lbl "handler", W (csrr t0 0x342)] ++ expect t0 15 ++ check 5 ++ li64 t0 0x80003010 ++ [W (ld a0 t0 0)] ++
+  expect a0 0 ++ [j "pass"] ++ passFail
+
 /-- A program that fails its check 3 on purpose: verdict FAIL(3). -/
 def failControl : ByteArray := assemble 0x80000000 <| check 3 ++ [j "fail"] ++ passFail
 
 /-- The directed programs: a name, the bytes at 0x80000000 (`tohost` at `tohostAt`), the expected verdict. -/
 def selftests : List (String × ByteArray × String) :=
   [("wops", wops, "PASS"), ("amo", amoProgram, "PASS"), ("timer", timer, "PASS"), ("user", user, "PASS"),
-   ("sv39", sv39, "PASS"), ("fail_control", failControl, "FAIL(3)")]
+   ("sv39", sv39, "PASS"), ("superpage", superpage, "PASS"), ("fail_control", failControl, "FAIL(3)")]
 
 /-! ## Self-modifying programs (the cache and block engines) -/
 

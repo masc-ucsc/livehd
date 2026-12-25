@@ -53,7 +53,7 @@ theorem stepOf_next_k {code : CodeKnob} (hc : Contract code) {pc : UInt64} {x : 
   rw [hc.stepOf_eq] at h
   split at h
   · split at h
-    · generalize resultOf code (decodeOf code (rd32 pages (xlF k.hot pc).toUInt32) k) pc x pages k = r at h
+    · generalize resultOf code (decodeOf code (rd32 pages (xlF k.hot pages pc).toUInt32) k) pc x pages k = r at h
       cases r <;> simp only [ExecResult.elim] at h <;> first | exact fin_next_k h | exact absurd h slowF_ne_next
     · exact absurd h slowF_ne_next
   · exact absurd h slowF_ne_next

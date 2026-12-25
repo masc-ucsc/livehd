@@ -23,9 +23,9 @@ open LIFTRV64Sail Fast_Engine LIFT.ISem LIFTRV64Sail.ISem LIFTRV LIFTRV32Sail.Fa
 
 /-! ## The page offset -/
 
-theorem look_low (tags pas : Vector UInt64 64) (bit va : UInt64) (hne : look tags pas bit va ≠ 0) :
-    (look tags pas bit va).toNat % 4096 = va.toNat % 4096 := by
-  unfold look at hne ⊢
+theorem look4_low (tags pas : Vector UInt64 64) (bit va : UInt64) (hne : look4 tags pas bit va ≠ 0) :
+    (look4 tags pas bit va).toNat % 4096 = va.toNat % 4096 := by
+  unfold look4 at hne ⊢
   dsimp only at hne ⊢
   split
   · split
@@ -35,21 +35,45 @@ theorem look_low (tags pas : Vector UInt64 64) (bit va : UInt64) (hne : look tag
     · exact absurd (by simp_all) hne
   · exact absurd (by simp_all) hne
 
-theorem xlR_low (hh : Hot) (va : UInt64) (hne : xlR hh va ≠ 0) : (xlR hh va).toNat % 4096 = va.toNat % 4096 := by
+/-- The superpage's address has the page offset of the virtual address (its offset mask covers the low 12 bits). -/
+theorem lookSP_low (s : Sp) (pages : Pages) (bit va : UInt64) (hne : lookSP s pages bit va ≠ 0) :
+    (lookSP s pages bit va).toNat % 4096 = va.toNat % 4096 := by
+  unfold lookSP at hne ⊢
+  split
+  · have e : ((s.base &&& ~~~(s.off ||| 0xFFF)) ||| (va &&& (s.off ||| 0xFFF))) &&& 0xFFF = va &&& 0xFFF := by
+      apply u64_ext; intro i hi
+      have t : ∀ i < 64, (0xFFF : UInt64).toBitVec.getLsbD i = decide (i < 12) := by decide
+      simp only [UInt64.toBitVec_or, UInt64.toBitVec_and, UInt64.toBitVec_not, BitVec.getLsbD_or,
+        BitVec.getLsbD_and, BitVec.getLsbD_not, t i hi]
+      by_cases h12 : i < 12 <;> simp [h12]
+    have h1 := congrArg UInt64.toNat e
+    rw [low_toNat, low_toNat] at h1
+    exact h1
+  · exact absurd (by simp_all) hne
+
+theorem look_low (tags pas : Vector UInt64 64) (sp : Sp) (pages : Pages) (bit va : UInt64)
+    (hne : look tags pas sp pages bit va ≠ 0) : (look tags pas sp pages bit va).toNat % 4096 = va.toNat % 4096 := by
+  rcases look_cases tags pas sp pages bit va hne with ⟨h4, heq⟩ | ⟨-, heq⟩
+  · rw [heq]; exact look4_low _ _ _ _ h4
+  · rw [heq] at hne ⊢; exact lookSP_low _ _ _ _ hne
+
+theorem xlR_low (hh : Hot) (pages : Pages) (va : UInt64) (hne : xlR hh pages va ≠ 0) :
+    (xlR hh pages va).toNat % 4096 = va.toNat % 4096 := by
   unfold xlR at hne ⊢
   split
   · rfl
   · rename_i hb
     simp only [hb, Bool.false_eq_true, ite_false] at hne
-    exact look_low _ _ _ _ hne
+    exact look_low _ _ _ _ _ _ hne
 
-theorem xlW_low (hh : Hot) (va : UInt64) (hne : xlW hh va ≠ 0) : (xlW hh va).toNat % 4096 = va.toNat % 4096 := by
+theorem xlW_low (hh : Hot) (pages : Pages) (va : UInt64) (hne : xlW hh pages va ≠ 0) :
+    (xlW hh pages va).toNat % 4096 = va.toNat % 4096 := by
   unfold xlW at hne ⊢
   split
   · rfl
   · rename_i hb
     simp only [hb, Bool.false_eq_true, ite_false] at hne
-    exact look_low _ _ _ _ hne
+    exact look_low _ _ _ _ _ _ hne
 
 /-- The term's alignment test on the virtual address, from the physical address's (same page offset). -/
 theorem align_va (va pa : UInt64) (n : Nat) (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) (hpa : pa.toNat % n = 0)
@@ -95,16 +119,16 @@ theorem run_LWU : LoadRun sem_LWU 4 (fun v => v.setWidth 64) := by ld_run_tac se
 
 /-- **A load on the fast path**: `rd` gets the value the arm reads (`hval`: the term's value of the read). -/
 theorem load_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 12, .bv 5, .bv 5]) (hdec : RV64_Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
     (hsem : semOf i = some ⟨_, t, .cons (iF (wordAt m)) (.cons (rs1F (wordAt m)) (.cons (rdF (wordAt m)) .nil))⟩)
     (hA : i.isAMO = false) (n : Nat) (mask : UInt64)
     (hw : (n = 1 ∧ mask = 0) ∨ (n = 2 ∧ mask = 1) ∨ (n = 4 ∧ mask = 3) ∨ (n = 8 ∧ mask = 7))
     (ext : BitVec (8 * n) → BitVec 64) (hrun : LoadRun t n ext)
-    (hr : ramOK m.k.hot (xlR m.k.hot (rget m.x (rs1R (wordAt m)) + sx (immI (wordAt m)))) mask = true)
+    (hr : ramOK m.k.hot (xlR m.k.hot m.pages (rget m.x (rs1R (wordAt m)) + sx (immI (wordAt m)))) mask = true)
     (val : UInt64)
     (hval : val.toBitVec = ext (RV64_Arch_Model.readBytes (viewMem64 m.pages m.k.a.mem) n
-      (xlR m.k.hot (rget m.x (rs1R (wordAt m)) + sx (immI (wordAt m)))).toNat)) :
+      (xlR m.k.hot m.pages (rget m.x (rs1R (wordAt m)) + sx (immI (wordAt m)))).toNat)) :
     RSpec m (fin (m.pc + 4) (rset m.x (rdR (wordAt m)) val) m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   have hva : (rget m.x (rs1R (wordAt m)) + sx (immI (wordAt m))).toBitVec =
       RV64_Arch_Model.rX_bits (preExec m) (rs1F (wordAt m)) + (iF (wordAt m)).signExtend 64 := by
@@ -112,9 +136,9 @@ theorem load_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : 
   have hne := ramOK_ne _ _ _ hr
   have hs : SameXl m.k.a (preExec m) := ⟨rfl, rfl, rfl, rfl⟩
   obtain ⟨hpal, -, -⟩ := ramOK_al _ _ _ n hw hr
-  have h1 := align_va _ _ n (hw_n hw) hpal (xlR_low _ _ hne)
-  have h2 := xlatFill_R m h (preExec m) hs _ hne
-  have h3 := archRdMem_fast m h (preExec m) hs rfl _ mask n hw hr
+  have h1 := align_va _ _ n (hw_n hw) hpal (xlR_low _ _ _ hne)
+  have h2 := xlatFill_R m h (preExec m) hs m.pages (sameMem_pre m h) _ hne
+  have h3 := archRdMem_fast m h (preExec m) hs m.pages (sameMem_pre m h) _ mask n hw hr
   rw [hva] at h1 h2 h3
   rw [← wrcsr_xlatR] at h2
   apply reg_result m h hirq hal hpc hlow i hdec

@@ -42,37 +42,37 @@ header). -/
     | .bltu a b imm => if rget x a < rget x b then go (pc + sx imm) else next ()
     | .bgeu a b imm => if rget x a < rget x b then next () else go (pc + sx imm)
     | .lb rd a imm =>
-      let pa := xlR h (rget x a + sx imm)
+      let pa := xlR h pages (rget x a + sx imm)
       if ramOK h pa 0 then nextWrite rd (sext8 (rd8 pages pa.toUInt32)) else slow ()
     | .lh rd a imm =>
-      let pa := xlR h (rget x a + sx imm)
+      let pa := xlR h pages (rget x a + sx imm)
       if ramOK h pa 1 then nextWrite rd (sext16 (rd16 pages pa.toUInt32)) else slow ()
     | .lw rd a imm =>
-      let pa := xlR h (rget x a + sx imm)
+      let pa := xlR h pages (rget x a + sx imm)
       if ramOK h pa 3 then nextWrite rd (sx (rd32 pages pa.toUInt32)) else slow ()
     | .ld rd a imm =>
-      let pa := xlR h (rget x a + sx imm)
+      let pa := xlR h pages (rget x a + sx imm)
       if ramOK h pa 7 then nextWrite rd (rd64 pages pa.toUInt32) else slow ()
     | .lbu rd a imm =>
-      let pa := xlR h (rget x a + sx imm)
+      let pa := xlR h pages (rget x a + sx imm)
       if ramOK h pa 0 then nextWrite rd (rd8 pages pa.toUInt32).toUInt64 else slow ()
     | .lhu rd a imm =>
-      let pa := xlR h (rget x a + sx imm)
+      let pa := xlR h pages (rget x a + sx imm)
       if ramOK h pa 1 then nextWrite rd (rd16 pages pa.toUInt32).toUInt64 else slow ()
     | .lwu rd a imm =>
-      let pa := xlR h (rget x a + sx imm)
+      let pa := xlR h pages (rget x a + sx imm)
       if ramOK h pa 3 then nextWrite rd (rd32 pages pa.toUInt32).toUInt64 else slow ()
     | .sb a b imm =>
-      let pa := xlW h (rget x a + sx imm)
+      let pa := xlW h pages (rget x a + sx imm)
       if ramOK h pa 0 then store (wr8 pages pa.toUInt32 (rget x b).toUInt8) pa else slow ()
     | .sh a b imm =>
-      let pa := xlW h (rget x a + sx imm)
+      let pa := xlW h pages (rget x a + sx imm)
       if ramOK h pa 1 then store (wr16 pages pa.toUInt32 (rget x b).toUInt32) pa else slow ()
     | .sw a b imm =>
-      let pa := xlW h (rget x a + sx imm)
+      let pa := xlW h pages (rget x a + sx imm)
       if ramOK h pa 3 then store (wr32 pages pa.toUInt32 (rget x b).toUInt32) pa else slow ()
     | .sd a b imm =>
-      let pa := xlW h (rget x a + sx imm)
+      let pa := xlW h pages (rget x a + sx imm)
       if ramOK h pa 7 then store (wr64 pages pa.toUInt32 (rget x b)) pa else slow ()
     | .addi rd a imm => nextWrite rd (rget x a + sx imm)
     | .slti rd a imm => nextWrite rd (if slt64 (rget x a) (sx imm) then 1 else 0)

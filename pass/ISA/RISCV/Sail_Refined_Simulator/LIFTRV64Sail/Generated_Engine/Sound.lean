@@ -119,7 +119,7 @@ theorem immU_f (w : UInt32) : Rep.abs ((FForm.shl 12).val (t := .bv 20) (w &&& 0
 with the fields' values through their forms (`env.absF fm`, the words keeping the forms' promises), and the arm runs
 the code of `t` (`r`) from `start m`. -/
 theorem genFin_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : Instr)
     (hdec : ext_decode (view m).1 (wordAt m).toBitVec = i) (hA : i.isAMO = false)
     {Γ : List Ty} (t : Stmt isemSig64 ExceptionType Γ) (env : REnv Γ) (fm : List FForm) (hfm : env.Holds fm)
     (hsem : semOf i = some ⟨Γ, t, env.absF fm⟩)
@@ -148,7 +148,7 @@ abbrev armKf (m : M) : Unit → R :=
 continuations `armK m` and `armKf m`; by `compileRunK_eq` it is `genFin` of the direct code (on `retire`, whether a
 write is pending or not: `doneR`'s write is `CS.regs`'s). -/
 theorem genK_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : Instr)
     (hdec : ext_decode (view m).1 (wordAt m).toBitVec = i) (hA : i.isAMO = false)
     {Γ : List Ty} (t : Stmt isemSig64 ExceptionType Γ) (env : REnv Γ) (fm : List FForm) (hfm : env.Holds fm)
     (hsem : semOf i = some ⟨Γ, t, env.absF fm⟩)
@@ -165,7 +165,7 @@ theorem genK_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal :
 
 /-- An arm with three fields: their values `e0 e1 e2` are the instruction's fields. -/
 theorem arm3 (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : Instr)
     (hdec : ext_decode (view m).1 (wordAt m).toBitVec = i) (hA : i.isAMO = false)
     {t0 t1 t2 : Ty} (t : Stmt isemSig64 ExceptionType [t0, t1, t2]) (f0 : Rep t0) (f1 : Rep t1) (f2 : Rep t2)
     (p0 p1 p2 : FForm) (e0 : t0.denote) (e1 : t1.denote) (e2 : t2.denote) (h0 : Rep.abs (p0.val f0) = e0)
@@ -181,7 +181,7 @@ theorem arm3 (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc
 
 /-- An arm with two fields. -/
 theorem arm2 (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : Instr)
     (hdec : ext_decode (view m).1 (wordAt m).toBitVec = i) (hA : i.isAMO = false)
     {t0 t1 : Ty} (t : Stmt isemSig64 ExceptionType [t0, t1]) (f0 : Rep t0) (f1 : Rep t1) (p0 p1 : FForm)
     (e0 : t0.denote) (e1 : t1.denote) (h0 : Rep.abs (p0.val f0) = e0) (h1 : Rep.abs (p1.val f1) = e1)
@@ -197,7 +197,7 @@ theorem arm2 (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc
 section Arms
 
 variable (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-  (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true)
+  (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true)
 include h hirq hal hpc
 
 set_option quotPrecheck false
@@ -303,7 +303,7 @@ theorem genStepF_spec (m : M) (h : Inv m) :
       have hspec := decode_spec (wordAt m) m.k.hot.misaM _ rfl
       have hm : m.k.hot.misaM = true → RV64_Arch_Model.currentlyEnabled (view m).1 .Ext_M = true := by
         intro hx; rw [h.hot] at hx; exact hx
-      generalize fastDecode (rd32 m.pages (xlF m.k.hot m.pc).toUInt32) m.k.hot.misaM = d at hspec ⊢
+      generalize fastDecode (rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32) m.k.hot.misaM = d at hspec ⊢
       cases d with
       | slow => exact slowF_spec m h
       | fence => exact farm m h hirq hal hpc hspec _ (gen_FENCE.eq _ _ m (start m) _ _)

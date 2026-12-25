@@ -28,12 +28,15 @@ abbrev preExec (m : M) : Machine :=
   set_next_pc { (view m).1 with minstret_increment := should_inc_minstret (view m).1 (view m).1.priv }
     ((view m).1.pc + 4#64)
 
+/-- The machine the instructions run on has the state's pages as its memory (what the superpage's walk reads). -/
+theorem sameMem_pre (m : M) (h : Inv m) : SameMem m.k.a (preExec m) m.pages := ⟨h.pages, ⟨_, rfl⟩, rfl⟩
+
 /-- **A step on the fast path**, from what its instruction does on `RV64_Arch_Model`: the fetch reads the word at the
 physical pc, which decodes to `i`, and `i` retires leaving `afterExec … pc' x' pages'`. -/
 theorem fast_retire (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true)
-    (hlow : rd32 m.pages (xlF m.k.hot m.pc).toUInt32 &&& 3 = 3) (i : Instr)
-    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pc).toUInt32).toBitVec = i)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true)
+    (hlow : rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32 &&& 3 = 3) (i : Instr)
+    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32).toBitVec = i)
     (pc' : UInt64) (x' : Regs) (pages' : Pages) (hx0 : rget x' 0 = 0) (hp : PagesOK pages')
     (hx : execute (preExec m) i = (.Retire_Success, afterExec (view m).1 pc' x' pages')) :
     RSpec m (fin pc' x' pages' m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
@@ -43,9 +46,9 @@ theorem fast_retire (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal
 
 /-- An instruction that writes register `rd` with `v` and goes on to pc + 4. -/
 theorem reg_result (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true)
-    (hlow : rd32 m.pages (xlF m.k.hot m.pc).toUInt32 &&& 3 = 3) (i : Instr)
-    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pc).toUInt32).toBitVec = i) (rd : Reg) (v : UInt64)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true)
+    (hlow : rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32 &&& 3 = 3) (i : Instr)
+    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32).toBitVec = i) (rd : Reg) (v : UInt64)
     (hx : execute (preExec m) i = (.Retire_Success, wX_bits (preExec m) (rd.val.toBitVec.setWidth 5) v.toBitVec)) :
     RSpec m (fin (m.pc + 4) (rset m.x rd v) m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   apply fast_retire m h hirq hal hpc hlow i hdec _ _ _ (by rw [rget_rset_zero]; exact h.x0) h.pages
@@ -54,9 +57,9 @@ theorem reg_result (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal 
 
 /-- An instruction that writes memory (the new pages `pages'`) and goes on to pc + 4. -/
 theorem store_result (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true)
-    (hlow : rd32 m.pages (xlF m.k.hot m.pc).toUInt32 &&& 3 = 3) (i : Instr)
-    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pc).toUInt32).toBitVec = i) (pages' : Pages)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true)
+    (hlow : rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32 &&& 3 = 3) (i : Instr)
+    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32).toBitVec = i) (pages' : Pages)
     (hp : PagesOK pages')
     (hx : execute (preExec m) i = (.Retire_Success, { preExec m with mem := viewMem64 pages' m.k.a.mem })) :
     RSpec m (fin (m.pc + 4) m.x pages' m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
@@ -66,9 +69,9 @@ theorem store_result (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (ha
 
 /-- An instruction that changes nothing but the pc, which goes on to pc + 4. -/
 theorem next_result (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true)
-    (hlow : rd32 m.pages (xlF m.k.hot m.pc).toUInt32 &&& 3 = 3) (i : Instr)
-    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pc).toUInt32).toBitVec = i)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true)
+    (hlow : rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32 &&& 3 = 3) (i : Instr)
+    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32).toBitVec = i)
     (hx : execute (preExec m) i = (.Retire_Success, preExec m)) :
     RSpec m (fin (m.pc + 4) m.x m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   apply fast_retire m h hirq hal hpc hlow i hdec _ _ _ h.x0 h.pages
@@ -77,9 +80,9 @@ theorem next_result (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal
 
 /-- An instruction that changes nothing but the pc, which goes to `t`. -/
 theorem branch_result (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true)
-    (hlow : rd32 m.pages (xlF m.k.hot m.pc).toUInt32 &&& 3 = 3) (i : Instr)
-    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pc).toUInt32).toBitVec = i) (t : UInt64)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true)
+    (hlow : rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32 &&& 3 = 3) (i : Instr)
+    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32).toBitVec = i) (t : UInt64)
     (hx : execute (preExec m) i = (.Retire_Success, set_next_pc (preExec m) t.toBitVec)) :
     RSpec m (fin t m.x m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   apply fast_retire m h hirq hal hpc hlow i hdec _ _ _ h.x0 h.pages
@@ -88,9 +91,9 @@ theorem branch_result (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (h
 
 /-- An instruction that writes register `rd` with `v` and sends the pc to `t`. -/
 theorem jump_result (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true)
-    (hlow : rd32 m.pages (xlF m.k.hot m.pc).toUInt32 &&& 3 = 3) (i : Instr)
-    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pc).toUInt32).toBitVec = i) (rd : Reg) (v t : UInt64)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true)
+    (hlow : rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32 &&& 3 = 3) (i : Instr)
+    (hdec : ext_decode (view m).1 (rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32).toBitVec = i) (rd : Reg) (v t : UInt64)
     (hx : execute (preExec m) i =
       (.Retire_Success, set_next_pc (wX_bits (preExec m) (rd.val.toBitVec.setWidth 5) v.toBitVec) t.toBitVec)) :
     RSpec m (fin t (rset m.x rd v) m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by

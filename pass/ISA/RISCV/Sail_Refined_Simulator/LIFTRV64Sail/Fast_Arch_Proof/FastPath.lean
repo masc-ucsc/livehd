@@ -34,7 +34,7 @@ theorem stepF_spec (m : M) (h : Inv m) :
       have hspec := decode_spec (wordAt m) m.k.hot.misaM _ rfl
       have hm : m.k.hot.misaM = true → RV64_Arch_Model.currentlyEnabled (view m).1 .Ext_M = true := by
         intro hx; rw [h.hot] at hx; exact hx
-      generalize fastDecode (rd32 m.pages (xlF m.k.hot m.pc).toUInt32) m.k.hot.misaM = d at hspec ⊢
+      generalize fastDecode (rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32) m.k.hot.misaM = d at hspec ⊢
       cases d with
       | slow => exact slowF_spec m h
       | fence => exact fence_arm m h hirq hal hpc hspec

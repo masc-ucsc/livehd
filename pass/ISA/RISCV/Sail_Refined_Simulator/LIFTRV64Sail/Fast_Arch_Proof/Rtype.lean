@@ -20,7 +20,7 @@ namespace LIFTRV64Sail.Fast_Arch_Proof
 open LIFTRV64Sail Fast_Engine LIFT.ISem LIFTRV64Sail.ISem LIFTRV LIFTRV32Sail.Fast_Engine LIFTRV32Sail.Fast_Arch_Proof
 
 /-- The word the fast path fetches: `rd32` at the physical pc. -/
-abbrev wordAt (m : M) : UInt32 := rd32 m.pages (xlF m.k.hot m.pc).toUInt32
+abbrev wordAt (m : M) : UInt32 := rd32 m.pages (xlF m.k.hot m.pages m.pc).toUInt32
 
 theorem rX_pre (m : M) (h : Inv m) (r : Reg) :
     RV64_Arch_Model.rX_bits (preExec m) (r.val.toBitVec.setWidth 5) = (rget m.x r).toBitVec :=
@@ -35,7 +35,7 @@ theorem rX_rs2 (m : M) (h : Inv m) (w : UInt32) :
 
 /-- **Two registers**: the term writes `rd` with `g` of the two registers. -/
 theorem rr_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 5, .bv 5, .bv 5]) (hdec : RV64_Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
     (hsem : semOf i = some ⟨_, t, .cons (rs2F (wordAt m)) (.cons (rs1F (wordAt m)) (.cons (rdF (wordAt m)) .nil))⟩)
     (hA : i.isAMO = false) (f : UInt64 → UInt64 → UInt64) (g : BitVec 64 → BitVec 64 → BitVec 64)
@@ -49,7 +49,7 @@ theorem rr_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.
 
 /-- **A register and a 12-bit immediate**: the term writes `rd` with `g` of the register and the immediate. -/
 theorem ri_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 12, .bv 5, .bv 5]) (hdec : RV64_Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
     (hsem : semOf i = some ⟨_, t, .cons (iF (wordAt m)) (.cons (rs1F (wordAt m)) (.cons (rdF (wordAt m)) .nil))⟩)
     (hA : i.isAMO = false) (f : UInt64 → UInt32 → UInt64) (g : BitVec 64 → BitVec 12 → BitVec 64)
@@ -64,7 +64,7 @@ theorem ri_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.
 
 /-- **A register and a 6-bit shift amount** (the immediate shifts). -/
 theorem sh6_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 6, .bv 5, .bv 5]) (hdec : RV64_Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
     (hsem : semOf i = some ⟨_, t, .cons (sh6F (wordAt m)) (.cons (rs1F (wordAt m)) (.cons (rdF (wordAt m)) .nil))⟩)
     (hA : i.isAMO = false) (f : UInt64 → UInt32 → UInt64) (g : BitVec 64 → BitVec 6 → BitVec 64)
@@ -79,7 +79,7 @@ theorem sh6_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m
 
 /-- **A register and a 5-bit shift amount** (the word shifts by an immediate). -/
 theorem sh5_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 5, .bv 5, .bv 5]) (hdec : RV64_Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
     (hsem : semOf i = some ⟨_, t, .cons (rs2F (wordAt m)) (.cons (rs1F (wordAt m)) (.cons (rdF (wordAt m)) .nil))⟩)
     (hA : i.isAMO = false) (f : UInt64 → UInt32 → UInt64) (g : BitVec 64 → BitVec 5 → BitVec 64)
@@ -94,7 +94,7 @@ theorem sh5_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m
 
 /-- **A 20-bit immediate** (LUI, AUIPC): the term writes `rd` with `g` of the pc and the immediate. -/
 theorem u_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 20, .bv 5]) (hdec : RV64_Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
     (hsem : semOf i = some ⟨_, t, .cons (uF (wordAt m)) (.cons (rdF (wordAt m)) .nil)⟩)
     (hA : i.isAMO = false) (v : UInt64) (g : BitVec 64 → BitVec 20 → BitVec 64)
@@ -107,7 +107,7 @@ theorem u_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.p
 
 /-- **FENCE**: its term retires and changes nothing but the pc. -/
 theorem fence_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hw : wordAt m &&& 0xF00FFFFF = 0x0000000F) :
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hw : wordAt m &&& 0xF00FFFFF = 0x0000000F) :
     RSpec m (fin (m.pc + 4) m.x m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   obtain ⟨hdec, hsem⟩ := dec_fence (view m).1 _ hw
   apply next_result m h hirq hal hpc (fence_low _ hw) _ hdec

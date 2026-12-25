@@ -23,7 +23,7 @@ words:
 - everything else in `K`: `K.a` is the RV64 machine itself, with every field the fast path never changes (the other
   CSRs, the privilege, Sail's TLB, the reservation, the profile, HTIF), and `K.hot` the fields the fast path reads,
   computed from `K.a` (`hotOf`: the interrupt enables, the counter flags, `mtimecmp`, misa's bits, the HTIF window,
-  HTIF's `done`, the translation flags and the software TLB of `Fast_Engine/Tlb.lean`).
+  HTIF's `done`, the translation flags and the software TLB of `Fast_Engine/Tlb.lean`, its superpage included).
 
 `K.a`'s `pc`, `nextPC`, `x`, `minstret_increment`, its four CSRs above and its memory below 2^32 are not read: the
 state's fields stand for them. Its memory at and above 2^32 is the machine's memory there (nothing writes there).
@@ -100,14 +100,6 @@ not shared. -/
       (r.val + 33).toUSize (v >>> 32).toUInt32 (by rw [Array.size_uset, x.size_toArray]; exact r.hi_lt),
     by simp⟩
 
-/-! ## The HTIF window -/
-
-/-- The bounds `(hlo, hhi)` of the HTIF window: `[tohost, tohost + 8)`, as Sail's `within_htif_writable` computes it
-(`tohost + 8` on 64 bits). Without HTIF, `(0, 0)`: every access is outside. -/
-def hBounds : Option (BitVec 64) → UInt64 × UInt64
-  | none => (0, 0)
-  | some b => (⟨b⟩, ⟨b + BitVec.ofNat 64 RV64_Arch_Model.htif_tohost_size⟩)
-
 /-! ## The fields the fast path reads -/
 
 /-- What the fast path reads of `K.a`, computed from it (`hotOf`). -/
@@ -139,6 +131,8 @@ structure Hot where
   /-- the software TLB (`Fast_Engine/Tlb.lean`) -/
   tags     : Vector UInt64 64
   pas      : Vector UInt64 64
+  /-- the software TLB's superpage -/
+  sp       : Sp
 
 /-- The fields the fast path reads, from the machine. -/
 def hotOf (a : RV64_Arch_Model.Machine) : Hot :=
@@ -158,18 +152,31 @@ def hotOf (a : RV64_Arch_Model.Machine) : Hot :=
     bareF := bareFOf a,
     bareD := bareDOf a,
     tags := tagsOf a,
-    pas := pasOf a }
+    pas := pasOf a,
+    sp := spOf a }
 
 /-! ## Translation on the fast path -/
 
-/-- The physical address of a fetch at `va`: `va` in Bare mode, else a software TLB hit for fetch (0 on a miss). -/
-@[inline] def xlF (h : Hot) (va : UInt64) : UInt64 := if h.bareF then va else look h.tags h.pas 1 va
+/-- The physical address of a fetch at `va`: `va` in Bare mode, else a hit of the software TLB for fetch (0 on a
+miss). The pages are read only by the superpage's lookup (its PTEs). -/
+@[inline] def xlF (h : Hot) (pages : Pages) (va : UInt64) : UInt64 :=
+  if h.bareF then va else look h.tags h.pas h.sp pages 1 va
 
-/-- The physical address of a load at `va`: `va` in Bare mode, else a software TLB hit for read (0 on a miss). -/
-@[inline] def xlR (h : Hot) (va : UInt64) : UInt64 := if h.bareD then va else look h.tags h.pas 2 va
+/-- The physical address of a fetch at `va` without the superpage: `va` in Bare mode, else a hit of the 4 KiB table
+for fetch (0 on a miss). It reads no memory, so it holds while `K` does: the block dispatch keeps it for a run of
+blocks, during which stores may change the superpage's PTEs. -/
+@[inline] def xlF4 (h : Hot) (va : UInt64) : UInt64 :=
+  if h.bareF then va else look4 h.tags h.pas 1 va
 
-/-- The physical address of a store at `va`: `va` in Bare mode, else a software TLB hit for write (0 on a miss). -/
-@[inline] def xlW (h : Hot) (va : UInt64) : UInt64 := if h.bareD then va else look h.tags h.pas 4 va
+/-- The physical address of a load at `va`: `va` in Bare mode, else a hit of the software TLB for read (0 on a
+miss). -/
+@[inline] def xlR (h : Hot) (pages : Pages) (va : UInt64) : UInt64 :=
+  if h.bareD then va else look h.tags h.pas h.sp pages 2 va
+
+/-- The physical address of a store at `va`: `va` in Bare mode, else a hit of the software TLB for write (0 on a
+miss). -/
+@[inline] def xlW (h : Hot) (pages : Pages) (va : UInt64) : UInt64 :=
+  if h.bareD then va else look h.tags h.pas h.sp pages 4 va
 
 /-! ## The state -/
 

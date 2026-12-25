@@ -69,7 +69,7 @@ path from `k`. `genStepF` is it at `kd = k`; the loop folded to Bare translation
     (minc cnt : Bool) (k : K) : R :=
   let h := kd.hot
   if noIrq mip h && pc &&& 3 == 0 then
-    let ppc := xlF h pc
+    let ppc := xlF h pages pc
     if ramOK h ppc 3 then
       let w := rd32 pages ppc.toUInt32
       -- the end of a step that retired with no register write, shared by the arms

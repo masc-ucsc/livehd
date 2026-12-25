@@ -83,7 +83,7 @@ continuation; the slow path for `slow`, `miss` and a failed guard. -/
     (minstret mcycle mtime mip : UInt64) (minc cnt : Bool) (k : K) : R :=
   let h := k.hot
   if noIrq mip h && pc &&& 3 == 0 then
-    let ppc := xlF h pc
+    let ppc := xlF h pages pc
     if ramOK h ppc 3 then
       execOf code (decodeOf code (rd32 pages ppc.toUInt32) k) pc x pages k
         (fun _ => fin (pc + 4) x pages minstret mcycle mtime mip cnt k)
