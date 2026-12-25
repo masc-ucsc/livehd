@@ -475,6 +475,7 @@ const Help_doc* tool_help_doc(std::string_view name) {
         help_flag("match", "--match", "flag", "visualize pass.semdiff match attributes"),
         help_flag("structural", "--structural", "flag", "strict H5: semdiff identity plus IO/semantic-attribute equality"),
         help_flag("memory", "--memory", "flag", "compare the memories of the two designs"),
+        help_flag("keep-hierarchy", "--keep-hierarchy", "flag", "state diff within corresponding modules, without inlining unmatched children"),
         help_flag("register", "--register", "flag", "compare the registers of the two designs (combines with --memory)"),
         help_flag("ref-top", "--ref-top M", "string", "--memory/--register: the top of input a"),
         help_flag("impl-top", "--impl-top M", "string", "--memory/--register: the top of input b"),

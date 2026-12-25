@@ -118,6 +118,11 @@ registers belongs to the memory inventory and is not listed here.
 ## State comparison
 
 `lhd tool diff A B --memory` and `--register` compare the state of two designs.
+For large designs with different partitions, add `--keep-hierarchy` to
+compare corresponding definitions without inlining unmatched children.
+The inventories still include all descendants. Cross-boundary state
+may remain unpaired or appear as candidates. Use the default comparison
+to follow state through a removed wrapper or to expand `--lib` cell models.
 A is the reference and B the implementation. Each is an `lg:` library or one
 `.prp`, `.v` or `.sv` source, so a Pyrope translation can be compared with its
 SystemVerilog. The two flags combine. They do not combine with `--structural`

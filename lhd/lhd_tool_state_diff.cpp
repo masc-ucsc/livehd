@@ -1542,6 +1542,7 @@ std::string state_diff_command(const Options& opts, bool registers, bool memorie
   std::string out = std::format("lhd tool diff {} {}", quoted(opts.ref_kind + ":" + opts.ref_path), quoted(opts.impl_kind + ":" + opts.impl_path));
   out += memories ? " --memory" : "";
   out += registers ? " --register" : "";
+  out += opts.tool_keep_hierarchy ? " --keep-hierarchy" : "";
   for (const auto& [flag, top] : {
            std::pair{     "--top",      opts.top},
            std::pair{ "--ref-top",  opts.ref_top},
@@ -1635,7 +1636,16 @@ void tool_state_diff(Options& opts, Result& res, const std::vector<std::string>&
     registers[side] = register_inventory(side_opts, roots, models, /*scopes=*/true);
   }
   const auto variants = pair_variants(side_opts, var[0], var[1]);
-  const auto absorbed = dissolve_missing_instances(side_opts, var[0], var[1], variants);
+  // Dissolving two independently partitioned designs can turn a top
+  // comparison into a flat graph of the entire chip. In hierarchical
+  // mode leave one-sided descendants visible in the inventory and let
+  // the candidate search explain them without asserting a pairing.
+  absl::flat_hash_set<std::string> absorbed;
+  if (!opts.tool_keep_hierarchy) {
+    absorbed = dissolve_missing_instances(side_opts, var[0], var[1], variants);
+  } else if (!models.empty()) {
+    throw Lhd_error{"usage", "--keep-hierarchy cannot inline --lib cell models", "omit --keep-hierarchy for mapped netlists"};
+  }
   auto same = match_state(pair_semdiff_definitions(side_opts, var[0], var[1], absorbed, variants), below, !models.empty());
 
   Comparison memory(std::move(memories[0]), std::move(memories[1]), same, opts, memory_filters, &memory_filter_record);

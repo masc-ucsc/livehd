@@ -111,6 +111,8 @@ def same():
     text = lhd("tool", "diff", BASE, copy, *KINDS, "--top", "top", "--diag-fmt", "pretty").stdout
     assert text.count("identical\n") == 2 and "->" not in text, text
     assert set(diff(BASE, copy, "--memory", "--top", "top")) == {"memory"}
+    rows, summary = diff(BASE, copy, "--memory", "--keep-hierarchy", "--top", "top")["memory"]
+    assert not rows and summary["a"] == summary["b"] == 1 and summary["identical"], (rows, summary)
 
 
 def renamed():
