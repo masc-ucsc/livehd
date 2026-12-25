@@ -213,6 +213,27 @@ def arrays():
     assert (r["depth"], r["width"], r["reads"], r["writes"], r["ordering"]) == (4, 8, 1, 1, "fwd"), r
 
 
+def indexed_reads():
+    # Lifting the loop with the entire register array as an input used
+    # to replace twelve explicit read addresses with a whole-array view.
+    src = write("indexed.prp", """pub mod indexed(clock:Clock, addr:U132, wa:U11, data:U9) -> (q:U9@[]) {
+  reg rows:[1280]U9 = nil
+  mut codes:[12]U9 = nil
+  for j in 0..<12 {
+    const index = addr#[j*11..+11]
+    codes[j] = rows[index%1280]
+  }
+  rows[wa%1280] = data
+  mut x:U9 = 0
+  for j in 0..<12 { x ^= codes[j] }
+  q = x
+}
+""")
+    got = inventory(src, "--top", "indexed.indexed", "--workdir", root / "indexed_w")
+    r = got["indexed.indexed.rows"]
+    assert (r["reads"], r["writes"], r["whole_array_read"]) == (12, 1, False), r
+
+
 def groups():
     src = write("copies.prp", """type Entry = (data:U8, tag:U4)
 pub mod copies(wa:U5, d:U32, e:Entry, we:Bool, a:U5, b:U5) -> (x:U32@[0], y:U32@[0], z:U8@[0], t:U4@[0]) {
@@ -426,5 +447,5 @@ def macros():
 
 
 with ThreadPoolExecutor() as pool:
-    for job in [pool.submit(check) for check in (bank, ports, verilog, arrays, groups, contents, resets, copies, stubs, offsets, mapped, macros)]:
+    for job in [pool.submit(check) for check in (bank, ports, verilog, arrays, indexed_reads, groups, contents, resets, copies, stubs, offsets, mapped, macros)]:
         job.result()

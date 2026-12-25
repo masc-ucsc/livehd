@@ -354,6 +354,10 @@ bool Symbol_table::set(std::string_view key, std::shared_ptr<Bundle> bundle) {
       Bundle::Entry e = var_bundle->get_entry(fpath);
       e.decl_max = old_e.decl_max;
       e.decl_min = old_e.decl_min;
+      // A copy from a const record must not freeze a declared mutable leaf.
+      if (old_e.mode != upass::Mode::unknown) {
+        e.mode = old_e.mode;
+      }
       var_bundle->set(fpath, std::move(e));
     }
   }

@@ -14793,8 +14793,9 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   //    ordinal and write it back;
   //  * a body that reads a `wire` (prp2lnast rejects a drive): the wire is a
   //    module-wide net whose driver may follow the loop and depend on it;
-  //  * a body that reads an `ordering="none"` memory: unrolled, each indexed read
-  //    stays a read port, which `lhd sim` checks against the writes;
+  //  * a body that reads an outer memory: each indexed read stays a
+  //    port. Passing the whole array to a lifted loop would turn even
+  //    a few independent reads into a full-width combinational view;
   //  * a loop whose own output rings back into its inputs through a wire (see
   //    loop_output_rings_back).
   // A body with a runtime `break`/`continue` has no unrolled form (unroll_for
@@ -14864,6 +14865,13 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     for (const auto& n : read) {
       if (!is_local(n) && facts.no_collision.contains(n)) {
         return refuse(std::format("the body reads memory `{}`, whose ordering may be \"none\": every read is checked", n));
+      }
+    }
+  }
+  if (!must_roll && !facts.arrays.empty()) {
+    for (const auto& n : read) {
+      if (!is_local(n) && facts.regs.contains(n) && facts.arrays.contains(n)) {
+        return refuse(std::format("the body reads memory `{}` (preserve indexed ports)", n));
       }
     }
   }

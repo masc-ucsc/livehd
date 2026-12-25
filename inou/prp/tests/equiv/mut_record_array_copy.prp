@@ -1,0 +1,19 @@
+/*
+:name: mut_record_array_copy
+:type: equiv
+:verilog_top: top
+:pyrope_top: top
+*/
+type Operand = (tag:U8, valid:U1)
+
+// Copying an immutable operand does not change the type of the destination.
+pub mod top(a:U8) -> (y:U8@[0], other:U8@[0]) {
+  const empty:Operand = (tag=3, valid=0)
+  mut req:[3]Operand = nil
+  for i in 0..<3 {
+    req[i] = empty
+  }
+  req[1] = (tag=a, valid=1)
+  y = req[1].tag
+  other = req[0].tag
+}
