@@ -1,0 +1,17 @@
+/*
+:name: nested_actual
+:type: equiv
+:verilog_top: top
+:pyrope_top: top
+*/
+type Pair  = (a:U8, b:U8)
+type Entry = (valid:U1, op:Pair)
+
+mod choose(ordered:Entry) -> (v:U8@[0]) {
+  v = if ordered.valid != 0 { ordered.op.a } else { ordered.op.b }
+}
+
+pub mod top(a:U8, b:U8, take:U1) -> (v:U8@[0]) {
+  const op:Pair = (a=a, b=b)
+  v = choose(ordered=(valid=take, op=op)).v
+}

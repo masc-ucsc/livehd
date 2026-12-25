@@ -5854,8 +5854,8 @@ bool uPass_runner::bind_call_actuals(const std::shared_ptr<Lnast>& callee, const
     // A typed local keeps its values in the declared leaf storage, even
     // for a forward wire whose driver appears later in the containing module.
     const std::string root = detuple_split_name(tup);
+    std::vector<std::pair<std::string, Lnast_node>> values;
     if (const auto it = detuple_splits_.find(root); it != detuple_splits_.end() && !it->second.fields.empty()) {
-      std::vector<std::pair<std::string, Lnast_node>> values;
       if (it->second.memory) {
         if (param_index(std::string(prefix) + ".0." + it->second.fields.front().name) == nbind) {
           return false;
@@ -5869,6 +5869,18 @@ bool uPass_runner::bind_call_actuals(const std::shared_ptr<Lnast>& callee, const
       if (values.empty()) {
         return false;
       }
+    } else if (tup.starts_with("%") && detuple_tuple_values_.contains(tup)) {
+      // An inline literal can contain a typed local whose runtime leaves
+      // live in split storage. The literal's bundle only sees the parent
+      // field. Project it just as we do for a typed record initializer.
+      const auto& fields = detuple_tuple_values_.at(std::string(tup)).fields;
+      if (std::ranges::any_of(fields, [&](const auto& field) {
+            return field.second.is_ref() && detuple_splits_.contains(detuple_split_name(field.second.get_name()));
+          })) {
+        detuple_flatten_tuple_value(std::string(tup), "", values);
+      }
+    }
+    if (!values.empty()) {
       // A generic field (packet.data:T) still occupies a single formal
       // until specialization. Group the actual's leaves by that formal
       // and project the subrecord only after all slots have matched.
