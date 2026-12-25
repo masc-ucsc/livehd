@@ -94,9 +94,9 @@ def rvForm : Ty → FForm
 
 /-- The TLB fill of a read's translation at the virtual address `a` (`xlatRCsr`): no change when data accesses are
 not translated or the software TLB has a hit for a read; else (a page walk, which may fill Sail's TLB) it declines.
-The read that follows makes its own test (`rdMemF`: a plain RAM access at the translation). In a loop folded to
-Bare translation (`Profile_Fold.lean`) the test is the literal `true`, so the compiler drops the fill and keeps the
-compiled code's state in machine registers (a test there made it build that state as a heap record at every load). -/
+The read that follows makes its own test (`rdMemF`: a plain RAM access at the translation), which fails wherever this
+one does, so the compiled engine runs each load without this test (`Generated_Engine/Funs.lean`, `@[csimp]`): with it,
+a branch before the read, the compiled code built its state as a heap record at every load when translation was on. -/
 @[inline] def wrCsrF (h : Hot) (s : CS) (a : UInt64) : Option CS :=
   if h.bareD || look h.tags h.pas h.sp s.pages 2 a != 0 then some s else none
 

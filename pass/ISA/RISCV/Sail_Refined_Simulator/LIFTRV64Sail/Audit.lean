@@ -870,6 +870,23 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Generated_Engine.gen_DIVUW.eq
 #audit_axioms LIFTRV64Sail.Generated_Engine.gen_REMW.eq
 #audit_axioms LIFTRV64Sail.Generated_Engine.gen_REMUW.eq
+-- the loads without the fill's test (`@[csimp]`: the compiled engine runs `NoFillTest.gen_L*`) and their code's lemmas
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LB.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LH.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LW.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LD.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LBU.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LHU.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LWU.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.ramOK_zero
+#audit_axioms LIFTRV64Sail.Generated_Engine.xlR_of_fill
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LB_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LH_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LW_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LD_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LBU_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LHU_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LWU_nf
 #audit_axioms LIFTRV64Sail.Generated_Engine.genRun
 #audit_axioms LIFTRV64Sail.Generated_Engine.genRunStats
 -- the engine `generated`: `Fast_Engine`'s state as the compiler's target, proved against `archIface`
