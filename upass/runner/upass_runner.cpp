@@ -17369,15 +17369,23 @@ uPass_detuple_registry::Layout uPass_runner::record_array_fields(const std::shar
           }
           continue;
         }
-        // An inline record may itself contain a file-local named record.
+        uPass_detuple_registry::Scalar_type scalar;
         if (Lnast_ntype::is_ref(callee->get_type(type))) {
-          if (!append_named(type, path + ".")) {
+          if (append_named(type, path + ".")) {
+            continue;
+          }
+          // A scalar import in an array element (key:line.Key) has
+          // no record layout. Resolve its public range in the callee's
+          // namespace before expanding the array into instance pins.
+          auto alias = detuple_resolve_alias(detuple_registry_key(callee->get_name(type), callee->get_top_module_name()));
+          if (const auto sep = alias.find('\n'); sep != std::string::npos) {
+            alias[sep] = '.';
+          }
+          if (!imported_alias_range(alias, scalar.max, scalar.min) && !imported_alias_range(callee->get_name(type), scalar.max, scalar.min)) {
             return false;
           }
-          continue;
-        }
-        uPass_detuple_registry::Scalar_type scalar;
-        if (Lnast_ntype::is_prim_type_bool(callee->get_type(type))) {
+          scalar.kind = upass::Kind::integer;
+        } else if (Lnast_ntype::is_prim_type_bool(callee->get_type(type))) {
           scalar.kind = upass::Kind::boolean;
         } else if (Lnast_ntype::is_prim_type_int(callee->get_type(type))) {
           scalar.kind = upass::Kind::integer;

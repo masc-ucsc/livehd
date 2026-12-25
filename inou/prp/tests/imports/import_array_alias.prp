@@ -1,0 +1,22 @@
+/*
+:name: import_array_alias
+:type: simulation
+*/
+const pair = import("lib_array_alias")
+
+pub mod import_array_alias(data:U5) -> (result:U5@[], tag:U5@[], flag:U2@[]) {
+  const a = pair.Producer<2>(data)
+  const b = pair.Consumer<2>(send=a.send)
+  result = b.value
+  tag = a.first
+  flag = b.flag
+}
+
+test import_array_alias.connected {
+  mut d = import_array_alias
+  tick 32 {
+    d.data = clock
+    step
+    assert(d.result == (clock ^ 1) and d.tag == clock and d.flag == 1)
+  }
+}

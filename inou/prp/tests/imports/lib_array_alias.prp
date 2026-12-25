@@ -1,0 +1,14 @@
+const fields = import("lib_tuple_alias")
+pub type Lane<N> = (tag:fields.Byte, flag:Unsigned(bits=N))
+
+pub mod Producer<N=2>(data:U5) -> (send:[N]Lane<N>@[], first:U5@[]) {
+  for i in 0..<N {
+    send[i] = (tag=data ^ i, flag=i)
+  }
+  first = data
+}
+
+pub mod Consumer<N=2>(send:[N]Lane<N>) -> (value:U5@[], flag:Unsigned(bits=N)@[]) {
+  value = send[1].tag
+  flag = send[1].flag
+}
