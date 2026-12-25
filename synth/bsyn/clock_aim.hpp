@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <utility>
+
 #include "pass/timing/sdc.hpp"
 
 namespace livehd::bsyn {
@@ -20,6 +22,9 @@ public:
   // only the clocks already found out of reach move. An aim within 5% of its value in `last`, the aims of an earlier run at
   // this point, takes that value: a small edit then leaves what follows from the aim alone.
   bool move(const timing::fast::Clock_reaches& reached, double fraction, bool enlist, const timing::fast::Clock_periods* last = nullptr);
+
+  // Go on with the aims of an earlier run.
+  void resume(timing::fast::Clock_periods periods) { periods_ = std::move(periods); }
 
 private:
   timing::fast::Clock_periods periods_;

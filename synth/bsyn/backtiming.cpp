@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <format>
 #include <map>
 #include <set>
@@ -11,6 +13,8 @@
 
 #include "backcontrol.hpp"
 #include "color_groups.hpp"
+#include "debug_env.hpp"
+#include "diag.hpp"
 #include "node_util.hpp"
 #include "pass/synth/physical_record.hpp"
 #include "synth/ware/identity.hpp"
@@ -29,6 +33,11 @@ double standard_area(const fast::Bound_graph& bound, bool combinational_only = f
   return area;
 }
 constexpr float eps = 0.0001f;
+
+// The timer knows less of `next` than of `ref`: pins without a driver, cells without a model, registers without a clock.
+bool less_timed(const Score& next, const Score& ref) {
+  return next.unresolved > ref.unresolved || next.unsupported > ref.unsupported || next.unclocked > ref.unclocked;
+}
 
 // `trade`: a design that meets setup gives slack away for area. It has to keep meeting setup and may otherwise get slower.
 bool protects(const Score& ref, const Score& stretched, const Score& next, const Options& options, std::string* reason = nullptr, float allowance = 0,
@@ -56,8 +65,8 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
   // Where the timer cuts a combinational loop, and in how many places, depends on the order of the pins. With hundreds of
   // loops the count moves by a few between two netlists of one design. A design without loops may not gain one.
   const auto cuts = ref.cuts + ref.cuts / 100;
-  if (next.over > ref.over || next.excess > ref.excess || next.cuts > cuts || next.unresolved > ref.unresolved || next.unsupported > ref.unsupported
-      || next.unclocked > ref.unclocked || next.total + eps < tns_floor || next.worst + eps < worst_floor) {
+  if (next.over > ref.over || next.excess > ref.excess || next.cuts > cuts || less_timed(next, ref) || next.total + eps < tns_floor
+      || next.worst + eps < worst_floor) {
     if (reason) {
       *reason = next.total + eps < tns_floor     ? "TNS"
                 : next.worst + eps < worst_floor ? "WNS"
@@ -523,6 +532,39 @@ Score Timer::capture(Loads loads) {
     record_loads(s);
   }
   return s;
+}
+
+namespace {
+Timer::Drivers::value_type driver_name(const fast::Bound_graph& bound, uint32_t net) {
+  const auto& nl = *bound.netlist;
+  const auto pin = nl.driver_of(net);
+  return {std::string(bound.name(nl.cell_of(pin))), std::string(nl.pin_type(pin).name)};
+}
+}  // namespace
+
+Timer::Drivers Timer::broken_drivers() const {
+  Drivers result;
+  for (const auto net : new_fanout_violations({})) {
+    result.insert(driver_name(timing.bound(), net));
+  }
+  return result;
+}
+
+std::vector<uint32_t> Timer::new_fanout_violations(const Drivers& before, hhds::Graph* candidate) const {
+  const auto check = [&](const fast::Bound_graph& bound, const fast::Fanout_binding& binding) {
+    auto audit = tmap::check_design_fanout(bound, binding, in, cells, options.max_fanout, options.fanout);
+    if (!before.empty()) {
+      std::erase_if(audit.broken, [&](uint32_t net) { return before.contains(driver_name(bound, net)); });
+    }
+    return std::move(audit.broken);
+  };
+  if (!candidate) {
+    return check(timing.bound(), fanout);
+  }
+  // Prefix trials need connectivity only. Leave the timer bound to the full batch.
+  fast::Fanout_binding binding;
+  const auto bound = fast::bind_hier(*candidate, timing.bound().netlist->types(), nullptr, &binding);
+  return check(bound, binding);
 }
 
 std::vector<uint32_t> Timer::net_limits(std::vector<uint8_t>* clocks) const {
@@ -1158,10 +1200,12 @@ std::vector<std::vector<std::string>> Cover_search::join_spare(const synth::Back
   const auto worst = worst_slacks(mapped);
   const float window = static_cast<float>(limits.match_window_percent / 100);
   const float period = longest_period(), slowest = std::max(period, period - initial().worst);
-  // Whether every path through a color is at least this many timing windows shorter than the slowest one, or than the period.
+  const bool met = initial().worst >= 0;
+  // Whether every path through a color is at least this many timing windows shorter than the slowest one. In a design that
+  // meets its clock no path is too slow for that: the group is asked for the times that the design measures.
   const auto spare = [&](const std::string& name, const synth::Backsynth_seeds::Place& place, float windows) {
     const auto slack = worst.find(name);
-    return (slack == worst.end() || slack->second >= period - (1 - windows * window) * slowest)
+    return (met || slack == worst.end() || slack->second >= period - (1 - windows * window) * slowest)
            && (!rest || std::ranges::none_of(rest->groups, [&](const auto& group) {
                 return !group.spare && group.definition == place.definition && std::ranges::contains(group.colors, place.color);
               }));
@@ -1414,44 +1458,84 @@ float wire_share(const fast::Bound_graph& bound, const physical::Region_areas* a
 }
 }  // namespace
 
-std::shared_ptr<const synth::Cone_plan> Cover_search::join_critical(const synth::Backsynth_seeds& mapped, double fraction, size_t limit,
-                                                                    const std::optional<Cone_record::Joined>& last) {
-  const auto period = longest_period();
-  if (bound || !(period > 0) || !(initial().area > 0) || !(initial().worst < 0)) {
-    return {};
-  }
+std::vector<Cover_search::Crossing> Cover_search::critical_crossings(const synth::Backsynth_seeds& mapped) {
   const auto& binding = timer.timing.bound();
   const auto& nl = *binding.netlist;
   const auto& engine = timer.timing.engine();
-  // The regions along the worst path of each slow endpoint, slowest first.
-  std::map<std::vector<std::string>, float> paths;
-  auto window = engine.setup_window(limits.match_window_percent);
-  const auto pins = window ? std::move(window->pins) : engine.endpoint_pins();
-  for (const auto pin : pins) {
-    const auto slack = engine.endpoint_setup_slack(pin);
-    if (!std::isfinite(slack) || slack >= 0 || !engine.endpoint_path_covers_worst(pin)) {
+  std::vector<const std::string*> names;
+  std::map<hhds::Gid, uint32_t> definitions;
+  for (const auto& [name, place] : mapped.places) {
+    const auto seed = mapped.regions.find(name);
+    const auto io = seed != mapped.regions.end() && seed->second ? baseline->find_io(name) : nullptr;
+    if (io && io->get_graph()) {
+      definitions.emplace(io->get_graph()->get_gid(), static_cast<uint32_t>(names.size()));
+      names.push_back(&name);
+    }
+  }
+  // The region whose logic a cell is. No path goes through a register.
+  std::vector<uint32_t> region(nl.cells(), fast::no_index);
+  for (uint32_t c = 0; c < nl.cells(); ++c) {
+    const auto& node = binding.cell_node[c];
+    if (!node.is_invalid() && !nl.types().type(nl.type_of(c)).sequential) {
+      if (const auto at = definitions.find(node.get_definition_index().gid); at != definitions.end()) {
+        region[c] = at->second;
+      }
+    }
+  }
+  // What drives a pin, behind the buffers between the regions.
+  const auto source = [&](uint32_t pin) {
+    constexpr unsigned kBuffers = 32;
+    for (unsigned level = 0; level < kBuffers; ++level) {
+      const auto net = nl.net_of(pin), driver = net == fast::no_index ? fast::no_index : nl.driver_of(net);
+      const auto c = driver == fast::no_index ? fast::no_index : nl.cell_of(driver);
+      if (c == fast::no_index || region[c] != fast::no_index) {
+        return c == fast::no_index ? c : region[c];
+      }
+      const auto& type = nl.types().type(nl.type_of(c));
+      if (type.sequential || type.pin_count != 2) {
+        break;
+      }
+      pin = nl.pin(c, nl.pin(c, 0) == driver ? 1 : 0);
+    }
+    return fast::no_index;
+  };
+  // What misses the clock by the least slack, or by up to one timing window less.
+  const float window = static_cast<float>(limits.match_window_percent / 100), period = longest_period();
+  const float limit = window > 0 ? std::min(0.F, period - (1 - window) * (period - initial().worst)) : 0;
+  std::map<std::pair<uint32_t, uint32_t>, float> slacks;
+  for (uint32_t c = 0; c < nl.cells(); ++c) {
+    if (region[c] == fast::no_index) {
       continue;
     }
-    std::vector<std::string> regions;
-    for (const auto& point : engine.worst_path(pin)) {
-      const auto c = nl.is_driver(point.pin) && !engine.clock_network(point.pin) ? nl.cell_of(point.pin) : fast::no_index;
-      if (c == fast::no_index || binding.cell_node[c].is_invalid() || nl.types().type(nl.type_of(c)).sequential) {
+    for (uint32_t local = 0; local < nl.types().type(nl.type_of(c)).pin_count; ++local) {
+      const auto pin = nl.pin(c, local);
+      if (nl.is_driver(pin) || engine.clock_network(pin)) {
         continue;
       }
-      std::string name(binding.cell_node[c].get_graph()->get_name());
-      const auto seed = mapped.regions.find(name);
-      if ((regions.empty() || regions.back() != name) && seed != mapped.regions.end() && seed->second && mapped.places.contains(name)) {
-        regions.push_back(std::move(name));
+      const auto slack = engine.slack(pin);
+      if (!(slack < limit)) {
+        continue;
+      }
+      if (const auto from = source(pin); from != fast::no_index && from != region[c]) {
+        const auto [at, fresh] = slacks.try_emplace({from, region[c]}, slack);
+        at->second = fresh ? slack : std::min(at->second, slack);
       }
     }
-    const auto [at, fresh] = paths.try_emplace(std::move(regions), slack);
-    at->second = fresh ? slack : std::min(at->second, slack);
   }
-  std::vector<std::pair<float, const std::vector<std::string>*>> order;
-  for (const auto& [regions, slack] : paths) {
-    order.emplace_back(slack, &regions);
+  std::vector<Crossing> crossings;
+  for (const auto& [regions, slack] : slacks) {
+    crossings.push_back({slack, names[regions.first], names[regions.second]});
   }
-  std::ranges::stable_sort(order, {}, &std::pair<float, const std::vector<std::string>*>::first);
+  std::ranges::stable_sort(crossings, {}, &Crossing::slack);
+  return crossings;
+}
+
+std::shared_ptr<const synth::Cone_plan> Cover_search::join_critical(const synth::Backsynth_seeds& mapped, double fraction, size_t limit,
+                                                                    const std::optional<Cone_record::Joined>& last, bool again) {
+  if (bound || !(longest_period() > 0) || !(initial().area > 0) || !(initial().worst < 0)) {
+    return {};
+  }
+  const auto crossings = critical_crossings(mapped);
   struct Group {
     std::vector<std::string> members;
     size_t size;
@@ -1475,14 +1559,14 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::join_critical(const synth:
       group_of[name] = a;
     }
   };
-  // What the last run joined stays joined while a slow path runs through it. A group is made again from the paths through its
-  // regions when the logic of one of them changed. Elsewhere only a path through a region with new logic joins others.
+  // What the last run joined stays joined while a slow path crosses between its regions. A group is made again from the
+  // crossings of its regions when the logic of one of them changed. Elsewhere only a region with new logic joins others.
   std::set<std::string_view> open;
   if (last) {
     open.insert(last->changed.begin(), last->changed.end());
-    std::set<std::string, std::less<>> slow;
-    for (const auto& [slack, regions] : order) {
-      slow.insert(regions->begin(), regions->end());
+    std::set<std::string_view> slow;
+    for (const auto& crossing : crossings) {
+      slow.insert({*crossing.from, *crossing.to});
     }
     const auto same = [&](const std::string& name) {
       const auto seed = mapped.regions.find(name);
@@ -1498,12 +1582,9 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::join_critical(const synth:
       }
     }
   }
-  for (const auto& [slack, regions] : order) {
-    if (last && std::ranges::none_of(*regions, [&](const auto& name) { return open.contains(name); })) {
-      continue;
-    }
-    for (size_t i = 1; i < regions->size(); ++i) {
-      join(regions->at(i - 1), regions->at(i));
+  for (const auto& crossing : crossings) {
+    if (!last || open.contains(*crossing.from) || open.contains(*crossing.to)) {
+      join(*crossing.from, *crossing.to);
     }
   }
   std::erase_if(group_of, [](const auto& g) { return g.second->members.size() < 2; });
@@ -1512,6 +1593,24 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::join_critical(const synth:
   for (const auto& [first, joined] : group_of) {
     if (done.insert(joined.get()).second) {
       groups.push_back(joined->members);
+    }
+  }
+  if (again && mapped.available.rest) {
+    // What was joined before gets the times that count now.
+    std::set<std::string_view> grouped;
+    for (const auto& members : groups) {
+      grouped.insert(members.begin(), members.end());
+    }
+    const auto worst = worst_slacks(mapped);
+    const float window = static_cast<float>(limits.match_window_percent / 100), period = longest_period();
+    const float slowest = window > 0 ? std::min(0.F, period - (1 - window) * (period - initial().worst)) : 0;
+    for (const auto& [name, place] : mapped.places) {
+      const auto slack = worst.find(name);
+      if (!grouped.contains(name) && slack != worst.end() && slack->second < slowest && std::ranges::any_of(mapped.available.rest->groups, [&](const auto& g) {
+            return g.definition == place.definition && std::ranges::contains(g.colors, place.color);
+          })) {
+        groups.push_back({name});
+      }
     }
   }
   // The other regions keep what they were mapped for, and so their cells.
@@ -1590,15 +1689,79 @@ void Cover_search::join(const synth::Backsynth_seeds& mapped, const std::vector<
 
 Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other) {
   const auto calls = stats.calls;
-  const auto before = clock_reach();
+  const auto trace_paths = [&](const char* which) {
+    const char* wanted = debug::env<"LHD_TMP_PATH">();
+    if (!wanted || !diag::enabled("pass.tmap", "cover-path")) {
+      return;
+    }
+    const auto& b = timer.timing.bound();
+    const auto& nl = *b.netlist;
+    const auto& e = timer.timing.engine();
+    std::vector<std::pair<float, uint32_t>> ends;
+    for (uint32_t p = 0; p < nl.pins(); ++p) {
+      if (!nl.is_driver(p) && !e.clock_network(p) && std::isfinite(e.endpoint_setup_slack(p))) {
+        ends.emplace_back(e.endpoint_setup_slack(p), p);
+      }
+    }
+    std::ranges::sort(ends);
+    std::set<std::string> seen;
+    size_t shown = 0;
+    for (const auto& [slack, end] : ends) {
+      const auto place = nl.cell_of(end) == fast::no_index ? std::string("port") : std::string(b.name(nl.cell_of(end)));
+      const bool named = std::strlen(wanted) > 1 && place.find(wanted) != std::string::npos;
+      if (!named && shown >= 5) {
+        continue;
+      }
+      std::string line, last, chain;
+      uint32_t pin = end;
+      for (unsigned step = 0; step < 400; ++step) {
+        const auto net = nl.net_of(pin), driver = net == fast::no_index ? fast::no_index : nl.driver_of(net);
+        const auto c = driver == fast::no_index ? fast::no_index : nl.cell_of(driver);
+        if (c == fast::no_index) {
+          break;
+        }
+        const auto& node = b.cell_node[c];
+        const std::string module = node.is_invalid() ? "-" : std::string(node.get_graph()->get_name());
+        const auto arrival = std::max(e.arrival(driver, 0, 0), e.arrival(driver, 0, 1));
+        if (module != last) {
+          line += std::format("\n    {}:", module);
+          chain += module;
+          last = module;
+        }
+        line += std::format(" {:.0f} {}/{}", arrival, nl.types().type(nl.type_of(c)).name, nl.sinks_of(net).size());
+        uint32_t next = fast::no_index;
+        for (uint32_t local = 0; local < nl.types().type(nl.type_of(c)).pin_count; ++local) {
+          const auto in = nl.pin(c, local);
+          if (!nl.is_driver(in) && !e.clock_network(in) && (next == fast::no_index || e.slack(in) < e.slack(next))) {
+            next = in;
+          }
+        }
+        if (nl.types().type(nl.type_of(c)).sequential || next == fast::no_index) {
+          line += std::format(" from {}", b.name(c));
+          break;
+        }
+        pin = next;
+      }
+      if (seen.insert(chain).second) {
+        ++shown;
+        diag::info("pass.tmap", "cover-path", "time").msg("{} slack {:.1f} at {}{}", which, slack, place, line).emit();
+      }
+    }
+  };
   retired = std::move(other);  // the timer holds it until the next measurement
   const auto score = timer.measure(*retired->find_io(top)->get_graph(), 0, Timer::Loads::defer);
-  Rival rival;
+  trace_paths("rival");
   const auto after = timer.clock_reach();
+  // Measure the baseline last. A rejected rival must not supply paths or arrivals to the next cone trial.
+  const auto before = clock_reach();
+  retired.reset();
+  trace_paths("baseline");
+  Rival rival;
   rival.period = period_ratio(before, after);
   stats.calls = calls;
   rival.area = score.priced_area() / initial().priced_area();
-  if (!(rival.period > 0 && rival.area > 0) || score.endpoints.size() < initial().endpoints.size() || (limits.max_area > 0 && score.area > limits.max_area)) {
+  // An endpoint whose logic became constant is gone, and that is no loss. The loops of another netlist are cut elsewhere.
+  if (!(rival.period > 0 && rival.area > 0) || less_timed(score, initial()) || (limits.max_area > 0 && score.area > limits.max_area)) {
     return rival;
   }
   const bool passes = std::ranges::all_of(before, [](const auto& clock) { return clock.second.shortest_ps <= clock.second.requested_ps; });
@@ -1719,18 +1882,23 @@ std::map<std::string, Cover_search::Block> block_slack(fast::Synth_timing& timin
   }
   return blocks;
 }
-// A generated bank can replace feedback muxes with clock gates. The
-// ordinary guards below still match every original endpoint by name. Only
-// additional, fully checked enables with passing setup and hold are legal.
-bool added_bank_checks(Timer& timer, const Score& base, const Score& score, const Score& nominal) {
-  if (score.endpoints.size() <= base.endpoints.size() || !clock_checks_complete(timer)) {
+// `score` still checks every endpoint of `base`, and what it has beside them needs no other look. A port or a register whose
+// logic only `base` found constant is one more path in the sums. A generated bank can replace feedback muxes with clock
+// gates: such a gate has to pass setup and hold, with the wires of `nominal` too.
+bool only_adds_checks(Timer& timer, const Score& base, const Score& score, const Score* nominal) {
+  if (score.endpoints.size() <= base.endpoints.size()) {
     return false;
   }
+  const bool gates = nominal && clock_checks_complete(timer);
   const auto& bound = timer.timing.bound();
   const auto& nl = *bound.netlist;
   size_t extra = 0;
   timer.each_endpoint([&](uint32_t pin, const std::string& name) {
-    if (base.endpoints.contains(name) || !clock_control(nl, pin)) {
+    if (base.endpoints.contains(name)) {
+      return;
+    }
+    if (!clock_control(nl, pin)) {
+      ++extra;
       return;
     }
     const auto cell = nl.cell_of(pin);
@@ -1742,7 +1910,7 @@ bool added_bank_checks(Timer& timer, const Score& base, const Score& score, cons
       return it != timed.endpoints.end() && std::isfinite(it->second.setup) && it->second.setup >= 0 && std::isfinite(it->second.hold) && it->second.hold >= 0;
     };
     // A tied test-enable pin on the same gate has no timing check.
-    extra += generated && (timer.timing.engine().case_fixed(pin) || (passes(score) && passes(nominal)));
+    extra += gates && generated && (timer.timing.engine().case_fixed(pin) || (passes(score) && passes(*nominal)));
   });
   return base.endpoints.size() + extra == score.endpoints.size();
 }
@@ -1820,7 +1988,7 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
   std::optional<Score> stretched;
   Trial trial{score.worst, score.total, score.area, false, "timing or coverage"};
   trial.repair_area = score.repair_area;
-  if (score.endpoints.size() != base.endpoints.size() && !(nominal && !blocks.empty() && added_bank_checks(timer, base, score, *nominal))) {
+  if (score.endpoints.size() != base.endpoints.size() && !only_adds_checks(timer, base, score, nominal && !blocks.empty() ? &*nominal : nullptr)) {
     // Name one endpoint of the difference. A count alone does not say which checks a cover lost or added.
     const auto only_in = [](const Score& a, const Score& b) {
       for (const auto& [name, e] : a.endpoints) {

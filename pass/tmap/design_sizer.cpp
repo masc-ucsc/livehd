@@ -844,24 +844,23 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   };
 
   // Replay only checked operations on the disposable timer. No cached
-  // graph or timing value is installed. A refused operation discards the
-  // whole session before the first write to the graph.
-  const Size_plan plan(bound, groups, session.engine().wire(), inputs, options,
-                       replay);
-  stats.reused = plan.reused;
-  stats.boundary = plan.boundary;
-  stats.searched = groups.size() - stats.reused + stats.boundary;
+  // graph or timing value is installed. An operation of a module beside an
+  // edited one can fit no longer (a net has more loads now): the search visits
+  // that cell and its neighbors again.
+  Size_plan plan(bound, groups, session.engine().wire(), inputs, options,
+                 replay);
   if (plan.reused) {
     auto &engine = session.engine();
-    for (const auto &edit : plan.connections) {
+    engine.stop_timing();  // evaluate() below starts another one on the assembled design
+    const auto redo = [&](const Rewire &edit) {
       const auto group = edit.group;
       const auto cell = groups[group].front();
       if (dissolved[group]) {
-        return std::nullopt;
+        return false;
       }
       if (edit.levels == kDissolve) {
         if (!dissolve(engine, group)) {
-          return std::nullopt;
+          return false;
         }
         dissolved[group] = true;
       } else if (edit.levels == 0) {
@@ -872,7 +871,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
             });
         if (fixed_pins[group] || pick == pairs.end() ||
             !trade(engine, group, pick->a, pick->b)) {
-          return std::nullopt;
+          return false;
         }
         const auto a = source_of(cell, edit.i);
         pending.insert_or_assign(input_key(cell, edit.i),
@@ -881,16 +880,16 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       } else {
         const auto &ports = cells.cells().type(gate_of[netlist.type_of(cell)]);
         if (edit.i >= ports.inputs.size()) {
-          return std::nullopt;
+          return false;
         }
         const auto pin = netlist.pin(cell, ports.inputs[edit.i]);
         if (pin == kNone) {
-          return std::nullopt;
+          return false;
         }
         const auto up = above(cell, pin, edit.i);
         if (up.levels != edit.levels ||
             !hoist(engine, group, netlist.local_of(pin), edit.i, up)) {
-          return std::nullopt;
+          return false;
         }
         pending.insert_or_assign(input_key(cell, edit.i),
                                  source_of(up.last, 0));
@@ -899,8 +898,17 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           ++stats.flipped;
         }
       }
-      engine.accept_edits();
-      rewires.push_back(edit);
+      return true;
+    };
+    for (const auto &edit : plan.connections) {
+      const auto mark = engine.mark();
+      if (redo(edit)) {
+        engine.accept_edits();
+        rewires.push_back(edit);
+      } else {
+        engine.rollback(mark);
+        plan.reopen(netlist, groups[edit.group]);
+      }
     }
     for (const auto &[group, name] : plan.sizes) {
       const auto type = types.find(name);
@@ -909,7 +917,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         continue;
       }
       if (type == kNone || ladder_of[from] == kNone || ladder_of[from] != ladder_of[type] || !compatible(group, type)) {
-        return std::nullopt;
+        plan.reopen(netlist, groups[group]);  // the size of a cell that a refused operation would have changed
+        continue;
       }
       try {
         for (const auto c : groups[group]) {
@@ -922,6 +931,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     // Rebuild wire capacitances and select targets on the assembled design.
     evaluate();
   }
+  stats.reused = plan.reused;
+  stats.boundary = plan.boundary;
+  stats.searched = groups.size() - stats.reused + stats.boundary;
 
   // What decides a refused cell: the slew, load and order of its inputs and its
   // own load. A later sweep asks again only once one of them moved; a shift of
@@ -1805,11 +1817,12 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     const auto arcs = engine.cell_criticality();
     // In a speed run even short paths can have negative slack. Use the
     // same boundary as the critical-arc selector for a single relation.
-    const bool relative = options.size_passing_path && !options.area_priority;
+    // A design that passes by now has the plain guard band.
     const float worst_slack = engine.wns();
+    const bool relative = options.size_passing_path && !options.area_priority && !(worst_slack >= 0);
     float area_guard = guard;
     if (relative) {
-      if (engine.critical_relations() != 1 || engine.approximate_criticality() || worst_slack >= 0 || arcs.empty()) {
+      if (engine.critical_relations() != 1 || engine.approximate_criticality() || arcs.empty()) {
         break;
       }
       float budget = 0;

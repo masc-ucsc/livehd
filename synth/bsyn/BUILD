@@ -127,8 +127,8 @@ cc_test(
 
 cc_library(
     name = "bsyn",
-    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp", "clock_aim.cpp", "color_groups.cpp", "cone_record.cpp", "finished.cpp", "geometry.cpp"],
-    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp", "clock_aim.hpp", "color_groups.hpp", "cone_record.hpp", "finished.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt", "//synth/xag:xag_salt"],
+    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp", "clock_aim.cpp", "color_groups.cpp", "cone_record.cpp", "cover_cache.cpp", "finished.cpp", "geometry.cpp"],
+    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp", "clock_aim.hpp", "color_groups.hpp", "cone_record.hpp", "cover_cache.hpp", "finished.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt", "//synth/xag:xag_salt"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -171,6 +171,13 @@ cc_test(
 cc_test(
     name = "cone_record_test",
     srcs = ["cone_record_test.cpp"],
+    copts = COPTS,
+    deps = [":bsyn", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "cover_cache_test",
+    srcs = ["cover_cache_test.cpp"],
     copts = COPTS,
     deps = [":bsyn", "@googletest//:gtest_main"],
 )

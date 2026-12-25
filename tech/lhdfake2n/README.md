@@ -28,13 +28,60 @@ run `python3 tech/lhdfake2n/generate.py /tmp/mycells --profile mixed --seed 47`.
 Every profile has the AO, AOI, OA and OAI gates of the groups 2222, 332 and 333,
 with eight and nine inputs, for the paths that a six-input truth table cannot hold.
 
-Each target generates the three library views above and functional Verilog in
+Each target generates the three library views above, [wireframe LEFs](#wireframe-placement-and-routing) and functional Verilog in
 `cells.v`. All except `sized` also supply a five-instance circuit as mapped `lane.v`, placed `lane.def`
 and a 500 ps constraint in `lane.sdc`. The mapped and placed forms share a
 connectivity description. The DEF supplies legal row bands, tracks and M4 ports.
 The Verilog lets the tool generate its own rows.
 
-All profiles share the M4 and M5 routing rules. Boundary strips exclude the
+## Wireframe placement and routing
+
+Use the `sized` target for a core with registers, clock gates and generated
+SRAMs. Each target supplies a `wireframe.tech.lef` and a matching
+`wireframe.lef` alongside its `cells.lib`. The `sized` target also supplies
+`wireframe_dual.lef` for a mixed-height run with the same Liberty and Verilog.
+Choose one cell LEF. Leave `tech.lef`, `cells.lef` and `grid.lef` out of this
+bundle.
+
+```sh
+bazel build -c opt //lhd //tech/lhdfake2n:sized
+t=bazel-bin/tech/lhdfake2n/sized
+bazel-bin/lhd/lhd synth design.v --top top --workdir work --result-json result.json \
+  --set synth.liberty="$t/cells.lib" --set synth.sdc=design.sdc \
+  --set synth.lef="$t/wireframe.tech.lef,$t/wireframe_dual.lef" --set synth.rcx_rules="" \
+  --set synth.memory=sram --set synth.place=true --set synth.place.utilization=0.40 \
+  --set synth.route=true
+```
+
+The Liberty time unit is ns. Use a period of `1.0` for 1 GHz. For a
+single-height comparison use `wireframe.lef` with a fresh work directory.
+The dual view folds 143 of the 544 masters into two rows. A candidate needs
+an even width of at least 16 sites and room for one site per signal after
+folding. Halving the width preserves the Liberty area exactly.
+
+The abstract pin layer `AP` exposes only landing rectangles and supply
+alignment shapes. Signal pins are spread across the width on 24 nm centers.
+In each 168 nm row, data inputs alternate between the lower and upper three
+interior M2 tracks. Clocks and outputs can use all four. The `tracks` profile
+uses continuous landings across its 28 nm rows and leaves the outer columns
+for supply stubs. Multiple rectangles in one port give the router a choice
+of access points. M2 through M6 keep the pitches and wire RC of the shared
+technology with simple spacing rules and one square via per layer pair.
+These views omit cell internals, power distribution and manufacturing checks.
+
+Check `qor.place.global_route.verdict` and `qor.place.route.complete` in the
+result JSON. The router assigns final sites, so inspect
+`work/synth/route/routed.def` and `findings.tsv` for the finished layout.
+Timing closure is a separate check.
+
+Generated SRAMs get their own LEF in the work directory. By default the
+area estimate uses eleven minimum inverters per bit. For a compact synthetic
+array the smoke test uses `--set synth.memory.um2_per_bit=0.012096`, or
+one and a half placement sites per bit before rounding and pin clearance.
+
+## Detailed rule fixtures
+
+In the original `tech.lef` and `cells.lef` views all profiles share the M4 and M5 routing rules. Boundary strips exclude the
 outermost tracks. Offset line-end bands allow pins to reach the die edge.
 A 24 nm wide pin needs 100 nm of length to meet the conditional minimum area.
 The corner keepout prevents adjacent tracks from holding aligned pin ends.
@@ -142,9 +189,13 @@ real capacity independently of the step status.
   by capacity and with successful insertion and a fresh capacity verdict.
 
 * [sized_smoke.py](sized_smoke.py) checks the combinational models against Liberty,
-  verifies the mapped design and checks all 28 legalized M4 and M5 port rectangles.
+  verifies the mapped design, checks all 28 legalized M4 and M5 port rectangles
+  and routes an XOR and register with both wireframe footprints. It also
+  routes a generated SRAM with automatic perimeter pin assignment.
 * [views_smoke.cpp](views_smoke.cpp) checks the footprint area, direction and
-  clock binding of every Liberty cell against LEF. It verifies fixed port geometry
+  clock binding of every Liberty cell against LEF. It enumerates wireframe pin
+  access in all four row orientations and retries with one escape blocked.
+  It verifies fixed port geometry
   and spacing in each generated lane DEF. It checks horizontal
   ROWPATTERN phase and orientation, and blocks the only access point of one
   HA pin with a neighbouring cut while leaving the other pin accessible.

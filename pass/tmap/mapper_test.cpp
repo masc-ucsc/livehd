@@ -854,6 +854,26 @@ TEST(Mapper, AreaRecoveryNeverCostsDepthAndRarelyCostsArea) {
   EXPECT_LT(last, 0.9 * first);  // the rounds recover a real share of the delay cover's area
 }
 
+TEST(Mapper, TheExactRoundWalksOnlyWhatACandidateChanges) {
+  const auto lib = test::library_of(test::rich_library());
+  // Every node of the chain has all the logic below it to itself, so pricing a candidate with that logic would be quadratic.
+  const auto steps_per_gate = [&](unsigned gates) {
+    std::mt19937_64 rng(5);
+    Subject g;
+    auto chain = g.add_source();
+    for (unsigned i = 0; i < gates; ++i) {
+      const auto side = g.add_source() ^ static_cast<uint32_t>(rng() & 1U);
+      chain = rng() % 4 == 0 ? g.add_mux(side, chain, g.add_source()) : g.add_and(chain ^ static_cast<uint32_t>(rng() & 1U), side);
+    }
+    g.outputs.push_back(chain);
+    const auto mapped = map(g, lib, {});
+    EXPECT_TRUE(mapped.ok) << mapped.reason;
+    EXPECT_GT(mapped.stats.exact_steps, 0U);
+    return static_cast<double>(mapped.stats.exact_steps) / gates;
+  };
+  EXPECT_LT(steps_per_gate(4000), 1.5 * steps_per_gate(500));
+}
+
 TEST(Mapper, FindsComplexCellsAndXors) {
   const auto lib = test::library_of(test::rich_library());
   {

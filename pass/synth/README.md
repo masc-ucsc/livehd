@@ -136,6 +136,12 @@ lost-hold counterexample.
    And in the producer's color, so the producing region exports constant 0 for the unread bits and the mapper drops their
    logic. Only known bits that some reader asks for get a cell; both rewrites are idempotent. No proof search: satopt's
    `boundary` stage is the SAT-backed version for what the structural facts cannot see.
+   **Products** (`narrow_products.cpp`). The source often writes a product with more bits than it has: the upper half of a
+   signed 64 x 64 product is `(a * b)[64..128]` with both factors extended to 128 bits, so its result has 256. A generated
+   multiplier and the shared lowering size themselves by the factors and the result, and the reader's slice may sit behind a
+   sign extension or a mux where neither sees it. Here a factor becomes the shorter signed or unsigned value it is as far as
+   the read bits go, and all readers take the product through one slice that ends at the last bit any of them reads. It runs
+   on every definition before the operators are taken out of it.
    Duplicate cells need no step here: the e-graph fold shares them (hash-consing, its `cse` count: 661,958 cells in
    XiangShan Mini16's first compile fold). A mapper-side structural-hash pass for the twins that only appear once a color
    inlines several modules was tried and removed: 1,562 cells on Mini16, none on floonoc, no area change.
@@ -219,16 +225,20 @@ lost-hold counterexample.
    instance's color and the cells the refold then creates (the constant-position
    slices and splices a loop's per-index bit writes fold to, an accumulation
    guard moved onto its term) take a colored neighbor's
-   (`specialize::inherit_colors`), so no stray color-0 region cuts a per-bit
+   (`graph/inherit_colors.hpp`), so no stray color-0 region cuts a per-bit
    state update off its register (ABC would see each unwritten bit as a fresh
-   input to mux). A carried loop expanded for
+   input to mux). In a module that dissolves into its parents a node has one color
+   per instance path, which none of these steps knows about. From the private copy
+   until the end of the preparation each such node holds one number for all of its
+   colors instead (`path_colors.hpp`), and whatever a step makes, copies or points
+   at another definition gets its colors back from it. A carried loop expanded for
    synthesis leaves one two-input cell per iteration (`acc |= term` is a
    left-deep Or chain) in colored cells, which cprop's associative flattening
    treats as boundaries. For `pass.abc`, `reassoc.cpp` then merges every
    single-consumer And/Or/Xor tree the expansion minted (never the source's
    own trees, never a mapped netlist re-prepared for `tmap`) that stays inside
-   one region (same flat color, same per-instance `hier_color` on every path,
-   same control-cone membership, no per-cell synth policy, no latch operand --
+   one region (same color, on every instance path of the cell, same control-cone
+   membership, no per-cell synth policy, no latch operand --
    an ICG keeps its `clk & latch`) into one n-ary cell, width-exact under the
    blaster's truncate/extend semantics, after first moving an expanded
    `if c { acc |= x }` guard onto its term (cprop's rule, for links that share

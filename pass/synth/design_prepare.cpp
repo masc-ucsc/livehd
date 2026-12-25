@@ -15,8 +15,10 @@
 #include "flat_state.hpp"
 #include "graph_library_singleton.hpp"
 #include "latch_contract.hpp"
+#include "narrow_products.hpp"
 #include "node_util.hpp"
 #include "pass_partition.hpp"
+#include "path_colors.hpp"
 #include "reassoc.hpp"
 #include "region_blast.hpp"
 #include "specialize.hpp"
@@ -419,6 +421,8 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
       result->definitions.push_back(std::move(graph));
     }
   }
+  // Until the last step below, a node under the top holds the class of its per-path colors as its color.
+  const Path_colors path_colors(result->definitions, result->roots);
   // pass.specialize: constants an instance is tied to (and constants a callee
   // returns) cross the instance boundary in the PRIVATE copy, after pass.color
   // decided the regions -- the same specialization the simulator runs on its
@@ -639,6 +643,22 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
       }
     }
   }
+  Narrowed_products narrowed;
+  for (const auto& graph : result->definitions) {
+    const auto done = narrow_products(graph.get(), budget);
+    if (!done) {
+      return {};
+    }
+    narrowed.products += done->products;
+    narrowed.factor_bits += done->factor_bits;
+    narrowed.result_bits += done->result_bits;
+  }
+  if (narrowed.products > 0) {
+    livehd::diag::stat(from_pass, "products-narrowed", "progress")
+        .msg("{}: {} product(s) without {} repeated factor bit(s) and {} result bit(s) that nothing reads", from_pass, narrowed.products, narrowed.factor_bits,
+             narrowed.result_bits)
+        .emit();
+  }
   uint64_t clock_cells = 0;
   // synth.clock.gate: tidy the existing gates and factor the enables registers share into new ones, before the Clock_cells are
   // spelled structurally below. After the carried loops are prepared: registers a loop expansion mints share enables too.
@@ -695,6 +715,7 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
         .msg("{}: spelled {} clock gate(s) as `clk & latch` for ICG mapping", from_pass, clock_cells)
         .emit();
   }
+  path_colors.restore(result->definitions, result->roots);
   result->resolve_graphs = result->roots;
   std::unordered_set<hhds::Gid> listed;
   for (const auto& graph : result->roots) {

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <print>
@@ -285,6 +286,12 @@ Region_cache::Region_cache(std::string dir, uint64_t salt, bool scoped_libraries
     }
     if (auto m = v.FindMember("div_blackbox"); m != v.MemberEnd() && m->value.IsInt()) {
       row.div_blackbox = m->value.GetInt();
+    }
+    if (auto m = v.FindMember("search"); m != v.MemberEnd() && m->value.IsArray() && m->value.Size() == 5) {
+      const auto& s = m->value;
+      if (s[0].IsString() && s[1].IsUint() && s[2].IsBool() && s[3].IsBool() && s[4].IsUint64()) {
+        row.search = {s[0].GetString(), s[1].GetUint(), s[2].GetBool(), s[3].GetBool(), s[4].GetUint64()};
+      }
     }
     const auto digest = gets("digest");
     if (digest.size() == 32 && parse_hex64(std::string_view{digest}.substr(0, 16), row.digest0) && parse_hex64(std::string_view{digest}.substr(16), row.digest1)
@@ -692,6 +699,7 @@ bool Region_cache::store(const livehd::partition::Region_body& rb, hhds::GraphLi
   row.crit_src = q.crit_src;
   row.structure = q.structure;
   row.cover = q.cover;
+  row.search = q.search;
   row.div_blackbox = q.div_blackbox;
   if (q.evidence && q.evidence->size() <= max_evidence_bytes) {
     row.evidence = q.evidence;
@@ -796,6 +804,72 @@ bool Region_cache::reuse_hit(const livehd::partition::Region_body& rb, const Com
   }
   ++hits_;
   return true;
+}
+
+void Region_cache::follow(std::span<const livehd::partition::Region_body* const> regions) {
+  absl::flat_hash_set<std::string_view> present;
+  std::vector<const livehd::partition::Region_body*> renamed;
+  for (const auto* rb : regions) {
+    present.insert(rb->module_name);
+    if (!rows_.contains(rb->module_name)) {
+      renamed.push_back(rb);
+    }
+  }
+  std::vector<const Row*> gone;
+  for (const auto& [name, row] : rows_) {
+    if (!row.stored_this_run && !row.search.offers.empty() && !present.contains(name)) {
+      gone.push_back(&row);
+    }
+  }
+  if (renamed.empty() || gone.empty()) {
+    return;
+  }
+  std::ranges::sort(gone, {}, &Row::module);
+  absl::flat_hash_map<std::string_view, std::vector<size_t>> with;  // port -> the rows that have it
+  for (size_t i = 0; i < gone.size(); ++i) {
+    for (const auto* ports : {&gone[i]->in, &gone[i]->out}) {
+      for (const auto& port : *ports) {
+        with[port].push_back(i);
+      }
+    }
+  }
+  const auto definition = [](std::string_view region) { return region.substr(0, region.rfind("__")); };
+  for (const auto* rb : renamed) {
+    std::vector<size_t> shared(gone.size());
+    for (const auto* ports : {&rb->inputs, &rb->outputs}) {
+      for (const auto& port : *ports) {
+        if (const auto at = with.find(port.name); at != with.end()) {
+          for (const auto i : at->second) {
+            shared[i] += definition(gone[i]->module) == definition(rb->module_name);
+          }
+        }
+      }
+    }
+    std::vector<size_t> found;
+    for (size_t i = 0; i < gone.size(); ++i) {
+      if (2 * shared[i] >= std::max<size_t>(1, rb->inputs.size() + rb->outputs.size())) {
+        found.push_back(i);
+      }
+    }
+    std::ranges::stable_sort(found, std::greater{}, [&](size_t i) { return shared[i]; });
+    auto& searches = follows_[rb->module_name];
+    searches.clear();
+    for (const auto i : found) {
+      searches.push_back(gone[i]->search);
+    }
+  }
+}
+
+const Form_search* Region_cache::last_search(std::string_view module, std::string_view offers) const {
+  if (const auto own = rows_.find(module); own != rows_.end() && !own->second.stored_this_run) {
+    return own->second.search.offers == offers ? &own->second.search : nullptr;
+  }
+  if (const auto others = follows_.find(module); others != follows_.end()) {
+    if (const auto at = std::ranges::find(others->second, offers, &Form_search::offers); at != others->second.end()) {
+      return &*at;
+    }
+  }
+  return nullptr;
 }
 
 void Region_cache::refresh_qor(std::string_view module, const Region_qor& q) {
@@ -962,6 +1036,9 @@ void Region_cache::save_to(const std::string& directory, bool strict) {
         out += r.cover[i] == std::numeric_limits<uint32_t>::max() ? std::string{"-1"} : std::to_string(r.cover[i]);
       }
       out += "]";
+    }
+    if (const auto& s = r.search; !s.offers.empty()) {
+      out += std::format(",\"search\":[\"{}\",{},{},{},{}]", json_util::escape(s.offers), s.form, s.later, s.tight, s.size);
     }
     out += std::format(",\"io_env\":\"{}\"}}", json_util::escape(r.io_env));
   }

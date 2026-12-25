@@ -153,7 +153,7 @@ compares version numbers, even between gcc and clang (clang 18 beats gcc 16), so
 name the compiler yourself if the wrong one is picked. To inspect or change it:
 
 ```bash
-tools/configure_toolchain.py --list           # what is on PATH, and whether it works
+tools/configure_toolchain.py --list           # check each compiler and show the Linux linker choice
 tools/configure_toolchain.py gcc-16           # a name on PATH
 tools/configure_toolchain.py /opt/gcc-16      # an install prefix, bin directory or compiler
 tools/configure_toolchain.py                  # back to the automatic choice
@@ -164,6 +164,14 @@ fixes both, so `CC=... bazel build` no longer overrides them. A C++ library
 outside the system directories is linked with an rpath to it. The check runs
 without `LD_LIBRARY_PATH`, as Bazel's build actions do. The automatic selection
 is done by `tools/bazel`, which Bazelisk runs; it needs `python3`.
+
+On Linux, the selector compiles the C++23 probe once per compiler and tries
+linkers until the program links and runs. It tries the compiler default first,
+then `ld.lld`, `ld.gold`, `ld.mold` and `ld.bfd`. If `ld.lld` or `ld.gold` is on
+`PATH`, Bazel may select one on its own, so the selector checks the named
+linkers first and tries the compiler default last. It saves the working
+linker flags in `.bazelrc.toolchain`. If no compiler and linker work together,
+`tools/bazel` reports the failures and stops before the build.
 
 On macOS the Command Line Tools clang (`/usr/bin/clang`) is the tested compiler;
 selecting another one switches Bazel from the Apple toolchain to the generic one.

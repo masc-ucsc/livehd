@@ -61,8 +61,10 @@ instantiates RAM cells.
 A source group (`synth.color`) is one color as written.
 
 A module instantiated more than once is mapped once and kept when it holds at
-least `pass.color.reuse_min_ge` (64) gates, together with the modules it
-instantiates.
+least `pass.color.reuse_min_ge` (64) gates. It is colored on its own, over the
+flat view of its body: a smaller module inside it dissolves there, as it does in
+the top, and one that is itself worth keeping stays. Below the top and below each
+kept module a node has one color per instance path (`attrs::hier_color`).
 
 ## Placement colors after synthesis
 

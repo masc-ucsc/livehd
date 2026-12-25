@@ -22,6 +22,7 @@
 #include "diag.hpp"
 #include "finished.hpp"
 #include "graph_library_singleton.hpp"
+#include "hash_util.hpp"
 #include "node_util.hpp"
 
 namespace livehd::bsyn {
@@ -2212,6 +2213,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     }
   }
   const bool cells_only = options.mode == Mode::cells;
+  // An edit does not answer for a net that broke a fanout rule before the first one.
+  const auto broken_before = cells_only && options.rounds ? timer.broken_drivers() : Timer::Drivers{};
   // The one period the cover ranking measures delay against, when the design has one.
   const double period = timer.timing.engine().constraints().single_period().value_or(0.F);
   set_trade(options, period, reference, timer.timing.aimed());
@@ -2507,7 +2510,13 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   };
   const auto slow_paths = [&] { return !(options.trade_floor > 0 && incumbent.worst >= 0); };
   // After a round without a gain: is there anything left to look at?
-  const auto go_on = [&] { return sweeping || (deep && slow_paths() && !std::exchange(narrow, true)); };
+  // A paired master is slower than the gates it replaces, and a late path refuses it. After a sweep, or when nothing else is
+  // left, the pairs have another round if the paths have more slack than they had then.
+  std::pair<float, float> paired{-inf, -inf};
+  const auto pair_again = [&] {
+    return adders = cells_only && !pairs.empty() && (incumbent.worst > paired.first + 0.001f || incumbent.total > paired.second + 0.001f);
+  };
+  const auto go_on = [&] { return sweeping || (deep && slow_paths() && !std::exchange(narrow, true)) || pair_again(); };
   for (unsigned round = 0; search && (!scoped || !open.empty()) && round < options.rounds && std::isfinite(incumbent.worst); ++round) {
     if (stats.calls + 3 * rebind_calls > options.calls || !work.available()) {
       stats.exhausted = true;
@@ -2517,6 +2526,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     // The cell rounds end when no path gains. Their credits are one ceiling for all of them, not a share per round.
     // The round of the paired masters visits each cell once. It has no share in them.
     const bool pairing = std::exchange(adders, false);
+    if (pairing) {
+      paired = {incumbent.worst, incumbent.total};
+    }
     xag::Budget sweep{xag::unlimited_work};
     auto round_work = pairing ? sweep : work.slice(xag::unlimited_work, cells_only ? 1 : options.rounds - round);
     if (cells_only && !choices) {
@@ -2549,6 +2561,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       had_turn = std::move(scheduler.had_turn);
       if (sweeping && !scheduler.swept) {
         end_of_sweep();
+        pair_again();
       }
     }
     if (!pairing) {
@@ -2583,19 +2596,19 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     }
     // Shared leaves can create a new cross-color broadcast. Reject that
     // proposal on the private graph before it reaches the published netlist.
-    const auto legal = [&](Library& candidate) {
-      return !cells_only || tmap::check_design_fanout(*root(candidate, top), inputs, cells, options.max_fanout, options.fanout).error.empty();
-    };
-    // The same for the graph the timer holds: the nets that break a rule.
     const auto timed_illegal = [&]() -> std::vector<uint32_t> {
       if (!cells_only) {
         return {};
       }
-      auto audit = tmap::check_design_fanout(timer.timing.bound(), timer.fanout, inputs, cells, options.max_fanout, options.fanout);
-      if (!audit.error.empty()) {
-        livehd::diag::info("pass.tmap", "backward-batch", "time").msg("round {} breaks a fanout rule: {}", round, audit.error).emit();
+      auto broken = timer.new_fanout_violations(broken_before);
+      if (!broken.empty()) {
+        const auto& bound = timer.timing.bound();
+        const auto pin = bound.netlist->driver_of(broken.front());
+        livehd::diag::info("pass.tmap", "backward-batch", "time")
+            .msg("round {} breaks a fanout rule at {}.{}", round, bound.name(bound.netlist->cell_of(pin)), bound.netlist->pin_type(pin).name)
+            .emit();
       }
-      return std::move(audit.broken);
+      return broken;
     };
     // Set while the timer still holds the winner, timed in full.
     bool timed_winner = false;
@@ -2664,7 +2677,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       // Ranking and guards need the engine's actual loads, but only an
       // installable result needs a named snapshot for the rebind check.
       timer.record_loads(result);
-      if (!admissible(*current, result) || !legal(*scratch)) {
+      // admissible() may rebind the timer to a spacing control.
+      if (!timed_illegal().empty() || !admissible(*current, result)) {
         return reject();
       }
       best = result;
@@ -2974,7 +2988,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
             const auto middle = good + (bad - good) / 2;
             auto prefix = assemble(middle);
             failed = prefix.failed;
-            (legal(*prefix.graph) ? good : bad) = middle;
+            if (!failed) {
+              (timer.new_fanout_violations(broken_before, root(*prefix.graph, top).get()).empty() ? good : bad) = middle;
+            }
           }
           ++illegal;
           ++stats.rejected;
@@ -3142,17 +3158,24 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     timer.measure(*root(*current, top));
     stats.clocks = timer.clock_reach();
   }
+  std::map<std::string, uint64_t, std::less<>> history;  // module -> a digest of the edits in it so far
   for (const auto& edit : installed) {
     stats.edited.insert(edit.module);
+    // An edit can read a cell that an earlier one built.
+    auto& own = history[edit.module];
+    own = hash_util::fnv1a64(std::format("{:x} {}", own, describe(edit, cells, false)));
     if (edit.cross) {
       const auto& x = *edit.cross;
       ++stats.crossed;
       stats.boundary.ports += x.ports;
       stats.read_only += !x.writes_source;
-      stats.crossing.insert({edit.module, x.parent});
-      stats.crossing.insert(x.wrappers.begin(), x.wrappers.end());
-      if (x.writes_source) {
-        stats.crossing.insert(x.source);
+      const auto digest = hash_util::fnv1a64(std::format("{:x} {:x}", own, history[x.source]));
+      history[x.source] = digest;
+      auto touched = x.wrappers;
+      touched.insert(touched.end(), {edit.module, x.parent, x.source});
+      for (const auto& module : touched) {
+        auto& all = stats.crossing[module];
+        all = hash_util::fnv1a64(std::format("{:x} {:x}", all, digest));
       }
     }
   }
@@ -3266,27 +3289,39 @@ Stats optimize_cells(Library& library, std::string_view top, const fast::Report_
     const auto before = prepared(library);
     Timer timer(*root(*before, top), inputs, cells, options, measured);
     std::unique_ptr<Library> trial;
-    // An edit can add loads to a net that the finished netlists fill up to its limit. The colors on such a net keep the
-    // netlist of this run.
-    for (bool fits = false; !fits && !same.empty();) {
+    // An edit can add loads to a net that the finished netlists fill up to its limit, or a reader that needs a buffer at the
+    // driver. The modules on such a net keep the netlist of this run.
+    const auto broken_before = timer.broken_drivers();
+    for (bool fits = false; !fits;) {
+      options.finished.clear();
+      if (same.empty()) {
+        break;
+      }
       trial = copy_of(library);
       options.finished = record.restore(*trial, same);
       const auto timed = prepared(*trial);
       timer.measure(*root(*timed, top));
       const auto& bound = timer.timing.bound();
       const auto left = same.size();
-      const auto keep = [&](uint32_t pin) {
-        if (const auto& node = bound.cell_node[bound.netlist->cell_of(pin)]; !node.is_invalid()) {
-          if (const auto at = same.find(node.get_graph()->get_name()); at != same.end()) {
-            same.erase(at);
-          }
+      const auto keep = [&](const hhds::Node_class& node) {
+        if (!node.is_invalid()) {
+          same.erase(std::string(node.get_graph()->get_name()));
         }
       };
-      for (const auto net : tmap::check_design_fanout(bound, timer.fanout, inputs, cells, options.max_fanout, options.fanout).broken) {
-        keep(bound.netlist->driver_of(net));
-        std::ranges::for_each(bound.netlist->sinks_of(net), keep);
+      const auto broken = timer.new_fanout_violations(broken_before);
+      for (const auto net : broken) {
+        // The output of a memory belongs to no cell.
+        const auto driver = bound.netlist->driver_of(net);
+        const auto source = timer.fanout.sources.find(driver);
+        keep(source == timer.fanout.sources.end() ? bound.cell_node[bound.netlist->cell_of(driver)] : source->second.pin.get_master_node());
+        for (const auto sink : bound.netlist->sinks_of(net)) {
+          keep(bound.cell_node[bound.netlist->cell_of(sink)]);
+        }
       }
-      fits = same.size() == left;
+      fits = broken.empty();
+      if (!fits && same.size() == left) {
+        same.clear();  // the net goes through a module without a cell on it
+      }
     }
     if (!options.finished.empty()) {
       auto done = optimize(*trial, top, inputs, cells, no_seeds, options);

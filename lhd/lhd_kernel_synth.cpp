@@ -157,6 +157,7 @@
 #include "synth/bsyn/backtiming.hpp"
 #include "synth/bsyn/clock_aim.hpp"
 #include "synth/bsyn/cone_record.hpp"
+#include "synth/bsyn/cover_cache.hpp"
 #include "synth/bsyn/finished.hpp"
 #include "synth/bsyn/wire_profile.hpp"
 #include "synth/ware/generator.hpp"
@@ -366,6 +367,26 @@ std::shared_ptr<const Route_si> load_route_si(const fs::path& path) {
   return pairs;
 }
 
+// Partition and join experiments can change the netlist without changing the command line.
+std::string synthesis_experiments() {
+  std::string key;
+  const auto add = [&]<livehd::debug::Env_name Name>() {
+    if (const auto* value = livehd::debug::env<Name>()) {
+      key += std::format("|{}:{}:{}", Name.text, std::string_view(value).size(), value);
+    }
+  };
+  add.operator()<"LHD_TMP_INCR">();
+  add.operator()<"LHD_TMP_LIMIT">();
+  add.operator()<"LHD_TMP_ADDER">();
+  add.operator()<"LHD_TMP_SMALL">();
+  add.operator()<"LHD_TMP_FLOOR">();
+  add.operator()<"LHD_TMP_SHIFT">();
+  add.operator()<"LHD_TMP_OPER">();
+  add.operator()<"LHD_TMP_SHUFFLE">();
+  add.operator()<"LHD_TMP_JOINROUNDS">();
+  return key;
+}
+
 std::string physical_descriptor(const Options& opts, const livehd::placement::Options& place_options, const std::string& top, const hhds::GraphIO& io,
                                 const std::string& plan_key) {
   rapidjson::StringBuffer buffer;
@@ -418,6 +439,9 @@ std::string physical_descriptor(const Options& opts, const livehd::placement::Op
   for (const auto& [name, value] : env_overrides) {
     w.String(name);
     w.String(value ? value : "");
+  }
+  if (const auto experiments = synthesis_experiments(); !experiments.empty()) {
+    w.String(experiments.c_str());
   }
   w.EndArray();
   return buffer.GetString();
@@ -658,12 +682,12 @@ public:
   struct Edited {
     uint64_t regions = 0, all = 0;
   };
-  static constexpr double kNoise = 0.01;  // of the recorded slack, as between two covers
+  static constexpr double kNoise = 0.01;  // of the delay, between two covers
 
 private:
   std::string path, identity;
   Losers lost;
-  double worst = 0;
+  double reached = 0;   // the delay of the winner
   uint64_t edited = 0;  // regions with new logic since the search
   bool active = false, searched = false;
   static constexpr uint64_t kEditedShare = 10;  // search again once this fraction (1/N) of the regions changed
@@ -674,8 +698,8 @@ private:
     writer.StartObject();
     writer.Key("key");
     writer.String(identity.c_str());
-    writer.Key("wns_ps");
-    writer.Double(worst);
+    writer.Key("delay_ps");
+    writer.Double(reached);
     writer.Key("edited");
     writer.Uint64(edited);
     writer.Key("lost");
@@ -727,7 +751,7 @@ public:
     const auto is = [&](const char* name, auto test) { return doc.HasMember(name) && test(doc[name]); };
     const auto number = [](const rapidjson::Value& v) { return v.IsNumber(); };
     const auto string = [](const rapidjson::Value& v) { return v.IsString(); };
-    if (doc.HasParseError() || !doc.IsObject() || !is("key", string) || identity != doc["key"].GetString() || !is("wns_ps", number)
+    if (doc.HasParseError() || !doc.IsObject() || !is("key", string) || identity != doc["key"].GetString() || !is("delay_ps", number)
         || !is("edited", [](const auto& v) { return v.IsUint64(); }) || !is("lost", [](const auto& v) { return v.IsObject(); })) {
       return;
     }
@@ -746,15 +770,15 @@ public:
         }
       }
     }
-    worst = doc["wns_ps"].GetDouble();
+    reached = doc["delay_ps"].GetDouble();
     active = true;
   }
   // Ware retries depend on the preceding block slacks and cached port loads. The
   // same round number can describe a different plan after an edit. Memoize the
   // search as a whole under its first recipe.
   bool skips(const Cover_recipe& recipe) const { return active && recipe.memoizable() && lost.contains(recipe.name); }
-  // The best cover so far still reaches what the search recorded. Only the worst slack ranks covers.
-  bool holds(double wns) const { return active && wns >= std::min(worst, 0.) * (1 + kNoise); }
+  // The best cover so far still reaches about what the search recorded. The record stays, so small losses do not add up.
+  bool holds(double delay) const { return active && delay <= reached + std::abs(reached) * kNoise / 2; }
   // Forgets a cover that lost if one of its recorded scores `wins` now, so that it is tried again.
   bool reopen(const std::string& name, const auto& wins) {
     const auto at = lost.find(name);
@@ -764,14 +788,14 @@ public:
     lost.erase(at);
     return searched = true;
   }
-  void finish(double wns, Losers losers) {
+  void finish(double delay, Losers losers) {
     if (path.empty()) {
       return;
     }
     if (!active || searched) {  // a replay keeps the scores of its search: small losses must not add up unseen
       losers.merge(lost);       // the ones that stayed out of the search
       lost = std::move(losers);
-      worst = wns;
+      reached = delay;
     }
     if (!active) {
       edited = 0;
@@ -1017,24 +1041,6 @@ public:
     return {};
   }
 };
-// Copies a cover's cache for the round that extends it. A mapping cache keeps the generations it has replaced beside
-// the one its `current` file names. Only that one is read, so the others stay behind.
-void copy_cover_cache(const fs::path& from, const fs::path& to, std::error_code& ec) {
-  fs::create_directories(to, ec);
-  std::string live;
-  if (const auto text = livehd::file_utils::read_file((from / "current").string())) {
-    live = *text;
-    live.erase(live.find_last_not_of(" \t\r\n") + 1);
-  }
-  for (fs::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
-    const auto name = it->path().filename();
-    if (!it->is_directory() || it->is_symlink()) {
-      fs::copy(it->path(), to / name, fs::copy_options::copy_symlinks, ec);
-    } else if (live.empty() || !name.string().starts_with("entry-") || name == live) {
-      copy_cover_cache(it->path(), to / name, ec);
-    }
-  }
-}
 // Does any operation or memory of the compiled design pin ::[synth.ware.direct=smallest|fastest|false]?
 bool source_ware_pins(const std::string& lg_dir) {
   auto& source = livehd::Hhds_graph_library::instance(lg_dir);
@@ -4644,7 +4650,8 @@ std::unique_ptr<lhd::steps::Workdir_steps> steps_open(const Options& opts) {
   if (!plan.from.empty() && !plan.until.empty() && st::find(plan.until)->ordinal < st::find(plan.from)->ordinal) {
     throw Lhd_error{"usage", std::format("--until {} comes before --from {}", plan.until, plan.from), ""};
   }
-  const auto salts = std::format("{:x}:{:x}:{:x}:{:x}", livehd::kCompileSrcSalt, kAbcMapperSalt, livehd::opentimer::kStaSrcSalt, kPhysicalSrcSalt);
+  const auto salts
+      = std::format("{:x}:{:x}:{:x}:{:x}", livehd::kCompileSrcSalt, kAbcMapperSalt, livehd::opentimer::kStaSrcSalt, kPhysicalSrcSalt) + synthesis_experiments();
   return std::make_unique<st::Workdir_steps>(fs::absolute(opts.workdir), mode, std::move(plan), steps_effective_options(opts), salts);
 }
 }  // namespace
@@ -4684,6 +4691,7 @@ uint64_t file_content_hash(const std::string& path) {
 // Everything the synthesis options bring in, by content, and the versions of the passes that read it.
 std::string option_identity(std::vector<std::pair<std::string, std::string>> sets) {
   auto buf = std::format("|mapper-defaults:{}", kDefaultSynthMapper);
+  buf += synthesis_experiments();
   buf += std::format("|salts:{:x}:{:x}:{:x}:{:x}", livehd::kCompileSrcSalt, kAbcMapperSalt, livehd::opentimer::kStaSrcSalt, kPhysicalSrcSalt);
   // Every file named by an option (liberty, sdc, ...) is an input whose CONTENT
   // matters; run_id only sees the option text.
@@ -7259,7 +7267,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // The clocks the unplaced BSYN flow works towards while a requested one is out of reach (synth.backsynth.aim).
     livehd::bsyn::Clock_aim aim;
     // An incremental run goes on asking for what the last one did wherever the design measures about the same.
-    livehd::bsyn::Cone_record requests(bsyn && labels.contains("cache_dir") ? labels.at("cache_dir") + "/backsynth/requests" : "", top);
+    livehd::bsyn::Cone_record requests(bsyn && labels.contains("cache_dir") ? labels.at("cache_dir") + "/backsynth/requests" : "",
+                                       top + synthesis_experiments());
     const auto aim_at = [&](std::string_view stage, const livehd::timing::fast::Clock_reaches& reached, double fraction, bool enlist) {
       if (!requests.move(aim, stage, reached, fraction, enlist)) {
         return false;
@@ -7493,6 +7502,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const auto drop_dead_gates
         = [&](hhds::GraphLibrary& lib) { return livehd::tmap::remove_dead_gates(*lib.find_io(top)->get_graph(), design_inputs("dead gates")); };
     livehd::bsyn::Finished::Digests mapped_modules;  // of the published mapping
+    std::optional<Refinement> unrefined;             // engaged: the next published mapping only waits here
     const auto finish_mapping = [&](const std::string& dir, bool publish, Refinement result = {}) {
       auto& regions = result.regions;
       if (!result.finished) {
@@ -7515,6 +7525,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         ensure_dir(root);
         write_color_index(regions, root + "/color_index.json");
         res.outputs.push_back(root + "/color_index.json");
+      }
+      if (publish && unrefined) {
+        *unrefined = result;
+        return result;
       }
       refine(dir, publish, result);
       if (pack_pairs && !result.finished) {
@@ -7805,6 +7819,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // remove to be worth another.
     constexpr unsigned kMeasuredRounds = 6;
     constexpr float kMeasuredGain = .02F;
+    constexpr float kFarBehind = .05F;  // of the clock period
     // Share of the slack at its outputs that a region may spend on a smaller form. Regions of one path share its slack.
     constexpr double kSpareShare = .9;
     const std::string kMeasuredCones = "cones_due";
@@ -7981,6 +7996,37 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       if (scope) {
         const auto steps = res.recipe_steps.size(), outputs = res.outputs.size();
+        // What decides which mapping wins, besides the design.
+        const auto mapping_setting = [&] {
+          auto setting = top;
+          const std::map<std::string, std::string> ordered(labels.begin(), labels.end());  // labels iterates in a random order
+          for (const auto& [key, value] : ordered) {
+            if (key != "out" && key != "qor" && key != "cache_dir" && key != "threads" && key != "stats") {
+              setting += std::format("|{}={}", key, value);
+            }
+          }
+          auto sets = opts.sets;
+          std::erase_if(sets, [](const auto& kv) { return kv.first.starts_with("lhd."); });
+          std::ranges::sort(sets);
+          for (const auto& [key, value] : sets) {
+            setting += std::format("|{}={}", key, value);
+          }
+          return setting + option_identity(std::move(sets));
+        };
+        // The last run found the mapping to publish through others that this one can leave out. Its first mapping only has to
+        // name the regions then.
+        std::string lead_setting;
+        if (direct_search) {
+          lead_setting = mapping_setting();
+          if (const auto text = sdc.empty() ? std::nullopt : livehd::file_utils::read_file(sdc)) {
+            lead_setting += "|" + *text;
+          }
+          lead_setting = std::format("{:016x}", lhd::steps::hash_bytes(lead_setting));
+        }
+        const bool may_resume = direct_search && requests.has_lead(lead_setting);
+        if (may_resume) {
+          unrefined.emplace();
+        }
         auto base = map_design(labels, net_dir, true);
         const auto timing_copy = [&](const std::string& path) {
           auto copy = std::make_unique<hhds::GraphLibrary>();
@@ -8003,7 +8049,29 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             search.emplace(std::move(copy), top, std::move(in), design_cells("backward covers"), limits);
           }
         };
-        if (price_covers && (base || timed_ware)) {
+        std::optional<livehd::bsyn::Cone_record::Lead> lead;
+        std::shared_ptr<const livehd::synth::Cone_plan> lead_rest;
+        Refinement first_mapping;
+        if (may_resume) {
+          first_mapping = std::move(*unrefined);
+          unrefined.reset();
+          if (var.backsynth_seeds) {
+            requests.start(*var.backsynth_seeds);
+            lead = requests.lead(lead_setting);
+            if (lead && !lead->rest.empty() && !(lead_rest = requests.repeat(lead->rest, *var.backsynth_seeds))) {
+              lead.reset();
+            }
+          }
+          if (lead) {
+            requests.resumed(*var.backsynth_seeds);
+            aim.resume(lead->at_rest);
+          }
+          if (!lead_rest) {
+            refine(net_dir, true, first_mapping);
+            base = first_mapping.sized;
+          }
+        }
+        if (price_covers && !lead_rest && (base || timed_ware)) {
           open_search();
         }
         // Map the design in a directory of its own, to measure it beside the published one. Null: refused.
@@ -8040,7 +8108,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         };
         // An incremental run repeats the request of whatever did not change.
         const auto settle = [&](const std::string& name, std::shared_ptr<const livehd::synth::Cone_plan> plan) {
-          plan = requests.settle(name, std::move(plan), *var.backsynth_seeds, target_policy.window_percent / 100, search->inverter_ps());
+          plan = requests.settle(name, std::move(plan), target_policy.window_percent / 100, search->inverter_ps());
           if (const auto [all, same] = requests.settled(); opts.stats && same) {
             std::print("synth[stats]: {}: {} of {} requests as in the last run\n", name, same, all);
           }
@@ -8049,6 +8117,31 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // Map the design again with what was measured on the leading mapping, and go on with the better one. True: the new one.
         unsigned mappings = 1;
         bool measured_leads = false;  // the leading mapping was made against measured times
+        livehd::bsyn::Cone_record::Lead leads;  // what this run leaves for the next one
+        const auto lead_with = [&](std::unique_ptr<Candidate> rival, const std::string& name, Eprp_var::Eprp_dict with) {
+          search.reset();
+          scope.reset();
+          res.recipe_steps.resize(steps);
+          res.outputs.resize(outputs);
+          labels = std::move(with);
+          if (labels.contains("delay")) {
+            direct_labels["delay"] = labels.at("delay");
+          }
+          fs::remove_all(net_dir);
+          ensure_dir(net_dir);
+          scope.emplace(net_dir);
+          {
+            Phase_timer phase(res, "pass.tmap.publish_mapping");
+            auto published = publish_aside(std::move(rival), name);
+            baseline_history = published.history;
+            base = std::move(published.sized);
+          }
+          leads.rest = name;
+          leads.delay = labels.contains("delay") ? labels.at("delay") : "";
+          leads.at_rest = aim.periods();
+          open_search();
+          measured_leads = true;
+        };
         const auto first_cache = labels.contains("cache_dir") ? labels.at("cache_dir") : std::string{};
         const auto map_again = [&](const std::string& name, Eprp_var::Eprp_dict with, std::shared_ptr<const livehd::synth::Cone_plan> request,
                                    bool keeps_regions) {
@@ -8056,6 +8149,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             return false;
           }
           ++mappings;
+          // Each mapping finds its own regions on the next run. One that changes a few regions of the one before it starts from there.
+          with["cache_dir"] = (first_cache.empty() ? root + "/cover_cache" : first_cache) + "/" + name;
+          if (keeps_regions && labels.contains("cache_dir") && !fs::exists(with["cache_dir"])) {
+            std::error_code copy_error;
+            livehd::bsyn::copy_cover_cache(labels.at("cache_dir"), with["cache_dir"], copy_error);
+            if (copy_error) {
+              fs::remove_all(with["cache_dir"], copy_error);
+            }
+          }
           request = settle(name, std::move(request));
           if (opts.stats) {
             for (const auto& group : request->rest->groups) {
@@ -8064,15 +8166,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 colors += std::format("{}{}", colors.empty() ? "" : "+", color);
               }
               std::print("synth[stats]: mapping {} joins colors {} of {}, wire share {:.3g}\n", mappings, colors, group.definition, group.wire_share);
-            }
-          }
-          // Each mapping finds its own regions on the next run. One that changes a few regions of the one before it starts from there.
-          with["cache_dir"] = (first_cache.empty() ? root + "/cover_cache" : first_cache) + "/" + name;
-          if (keeps_regions && labels.contains("cache_dir") && !fs::exists(with["cache_dir"])) {
-            std::error_code copy_error;
-            copy_cover_cache(labels.at("cache_dir"), with["cache_dir"], copy_error);
-            if (copy_error) {
-              fs::remove_all(with["cache_dir"], copy_error);
             }
           }
           auto rival = map_aside(name, with, std::move(request), false);
@@ -8093,31 +8186,39 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           if (!score.wins) {
             return false;
           }
-          search.reset();
-          scope.reset();
-          res.recipe_steps.resize(steps);
-          res.outputs.resize(outputs);
-          labels = std::move(with);
-          if (labels.contains("delay")) {
-            direct_labels["delay"] = labels.at("delay");
-          }
-          fs::remove_all(net_dir);
-          ensure_dir(net_dir);
-          scope.emplace(net_dir);
-          {
-            Phase_timer phase(res, "pass.tmap.publish_mapping");
-            auto published = publish_aside(std::move(rival), name);
-            baseline_history = published.history;
-            base = std::move(published.sized);
-          }
-          open_search();
-          measured_leads = true;
+          lead_with(std::move(rival), name, std::move(with));
           return true;
         };
-        if (var.backsynth_seeds) {
+        if (lead_rest) {
+          auto with = labels;
+          if (!lead->delay.empty()) {
+            with["delay"] = lead->delay;
+          }
+          with["cache_dir"] = first_cache + "/" + lead->rest;
+          if (auto again = map_aside(lead->rest, with, lead_rest, false)) {
+            lead_with(std::move(again), lead->rest, std::move(with));
+          } else {
+            lead.reset();
+            aim.resume({});
+            refine(net_dir, true, first_mapping);
+            base = first_mapping.sized;
+            open_search();
+          }
+        } else if (var.backsynth_seeds && !may_resume) {
           requests.start(*var.backsynth_seeds);
         }
-        if (direct_search && search && search->initial().worst < 0 && var.backsynth_seeds) {
+        if (lead) {
+          mappings += !lead->rest.empty();
+          if (opts.stats) {
+            std::print("synth[stats]: goes on from the last run: mapping {}, cover {}, {} regions edited since the search\n",
+                       lead->rest.empty() ? "of the flow" : lead->rest, lead->cover.empty() ? "none" : lead->cover, lead->edited);
+          }
+          if (search && aim.periods() != lead->at_search) {
+            aim.resume(lead->at_search);
+            search->work_towards(aim.periods());
+          }
+        }
+        if (direct_search && !lead && search && search->initial().worst < 0 && var.backsynth_seeds) {
           // Against a clock far out of reach the first mapping makes every region fast, and most of that area buys nothing.
           // Map the design again towards a clock it can reach, each region against the times measured on the whole design.
           const bool far = ahead > 0 && aim_at("the first mapping", search->clock_reach(), cone_target, true);
@@ -8131,21 +8232,29 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             map_again("reachable", std::move(with), search->whole_design(*var.backsynth_seeds), false);
           }
           // Colors fix what one mapper run sees. Map the ones along the slowest paths as one region.
-          if (search && join_limit > 0) {
+          const auto* rounds = livehd::debug::env<"LHD_TMP_JOINROUNDS">();
+          const auto join_rounds = rounds ? static_cast<unsigned>(std::max(1, std::atoi(rounds))) : 1U;
+          for (unsigned round = 1; search && join_limit > 0; ++round) {
+            const auto name = round == 1 ? std::string("joined") : std::format("joined{}", round);
             if (far) {
               aim_at(std::format("mapping {}", mappings), search->clock_reach(), cone_target, false);
               search->work_towards(aim.periods());
             }
-            map_again("joined", labels, search->join_critical(*var.backsynth_seeds, cone_target, join_limit, requests.joined("joined")), true);
+            const auto before = search->clock_reach();
+            if (!map_again(name, labels,
+                           search->join_critical(*var.backsynth_seeds, cone_target, join_limit, requests.joined(name, *var.backsynth_seeds), round > 1), true)
+                || !far || round >= join_rounds || livehd::bsyn::period_ratio(before, search->clock_reach()) > 1 - kMeasuredGain) {
+              break;
+            }
           }
           if (search && far) {
             aim_at("the whole-design mappings", search->clock_reach(), ahead, false);
             search->work_towards(aim.periods());
           }
         }
-        if (direct_search && search && search->initial().worst >= 0 && var.backsynth_seeds) {
+        if (direct_search && !lead && search && search->initial().worst >= 0 && var.backsynth_seeds) {
           // The first mapping gave every region the same share of the clock. A smaller form may do where the design leaves more.
-          map_again("slower", labels, search->spare_time(*var.backsynth_seeds, kSpareShare, join_limit, requests.joined("slower")), false);
+          map_again("slower", labels, search->spare_time(*var.backsynth_seeds, kSpareShare, join_limit, requests.joined("slower", *var.backsynth_seeds)), false);
         }
         livehd::Hhds_graph_library::save(net_dir);
         scope.reset();
@@ -8175,9 +8284,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 env.area_scale = wire.reference_area_um2 / wire.reference_liberty_area;
               }
               const livehd::ware::Generator probe(std::move(cells), {}, true, false);
-              const bool compete = probe.competitive_sum(*single_sum, env, native->area, native->window_ps);
+              // Local pricing estimates loads before sizing and uses the native launch delay. Give a smaller sum within
+              // one timing window of the estimate a full trial. Only the assembled design decides whether it meets setup.
+              const auto screen_ps = native->window_ps * (1 + target_policy.window_percent / 100);
+              const bool compete = probe.competitive_sum(*single_sum, env, native->area, screen_ps);
               livehd::diag::info("synth", "ware-screen", "progress")
-                  .msg("constant sum native area={:.4f} window_ps={:.2f} try_ware={}", native->area, native->window_ps, compete)
+                  .msg("constant sum native area={:.4f} window_ps={:.2f} screen_ps={:.2f} try_ware={}", native->area, native->window_ps, screen_ps, compete)
                   .emit();
               if (!compete) {
                 std::erase_if(recipes, [](const Cover_recipe& recipe) { return recipe.ware; });
@@ -8193,6 +8305,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                         && (replay_mode == "off" || replay_mode == "adaptive") && synth_set(opts, "backsynth.rounds", "").empty()
                         && search->relaxed_setup(target_policy.window_percent / 100);
         bool localized = false;
+        bool goes_on = false;  // the first cover is the one that the last run published
         // Few of many regions hold the failing paths. A cover of the whole design then maps all the others again to change
         // those few, which the cone covers already do one by one.
         bool few_critical = false;
@@ -8205,7 +8318,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto& available = var.backsynth_seeds->available;
           const bool widen_late = synth_set(opts, "timing.window_percent", "").empty() && automatic_seed;
           const auto trials = search->cone_trials(available, backseed == "balanced", widen_late);
-          const Cover_recipe measured{kMeasuredCones, {}, false, trials.critical, kConeRounds};
+          Cover_recipe measured{kMeasuredCones, {}, false, trials.critical, kConeRounds};
+          if (auto cover = lead && !lead->cover.empty() ? requests.repeat_cover(lead->cover, *var.backsynth_seeds) : nullptr; cover && trials.critical) {
+            measured.name = lead->cover;
+            measured.cones = std::move(cover);
+            const auto round = std::string_view(lead->cover).substr(kMeasuredCones.size());
+            measured_rounds = round.empty() ? 0 : std::max(1U, static_cast<unsigned>(std::strtoul(round.data(), nullptr, 10))) - 1;
+            goes_on = true;
+          }
           if (trials.critical && available.regions.size() == 1) {
             // A cover of the whole design costs no more than one of its only region, so the measured remap follows them.
             recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), measured);
@@ -8236,6 +8356,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), Cover_recipe{"native", {{"seed", "native"}}});
         }
         const bool recover = met && std::ranges::any_of(recipes, &Cover_recipe::ware);
+        bool keeps_lead = direct_search && search;
+        leads.at_search = aim.periods();
         const bool try_covers = price_covers ? search && (!met || recover) : small_enough && (base->wns_after_ps < 0 || recover_area);
         if (try_covers) {
           struct Cover {
@@ -8265,6 +8387,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                          target_policy.window_percent),
                              ware_budget);
           unsigned ware_rounds = 1;
+          std::optional<float> last_ware;  // the worst slack of the last generated cover
           Ware_search::Blocks kept_blocks;       // the generated blocks of the leading cover
           std::optional<std::string> bank_plan;  // the plan that tries other forms of its late register files
           // What every plan of the search shares: the cover it starts from, and the generator over the kinds it set.
@@ -8287,7 +8410,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (!recipe.seed_cache.empty() && !fs::exists(with["cache_dir"])) {
               // A round changes a few regions of the one before it: start from its regions and sizes.
               std::error_code seed_error;
-              copy_cover_cache(recipe.seed_cache, with["cache_dir"], seed_error);
+              livehd::bsyn::copy_cover_cache(recipe.seed_cache, with["cache_dir"], seed_error);
               if (seed_error) {
                 fs::remove_all(with["cache_dir"], seed_error);
               }
@@ -8323,32 +8446,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               ++job_units;
             }
           }
-          auto setting = top;
-          const std::map<std::string, std::string> ordered(labels.begin(), labels.end());  // labels iterates in a random order
-          for (const auto& [key, value] : ordered) {
-            if (key != "out" && key != "qor" && key != "cache_dir" && key != "threads" && key != "stats") {
-              setting += std::format("|{}={}", key, value);
-            }
-          }
-          auto sets = opts.sets;
-          std::erase_if(sets, [](const auto& kv) { return kv.first.starts_with("lhd."); });
-          std::ranges::sort(sets);
-          for (const auto& [key, value] : sets) {
-            setting += std::format("|{}={}", key, value);
-          }
-          setting += option_identity(std::move(sets));
+          auto setting = mapping_setting();
           for (const auto& [clock, period] : aim.periods()) {
             setting += std::format("|aim {}={}", clock, period);
           }
           const auto edited = var.backsynth_seeds ? Cover_memo::Edited{requests.changed(), requests.regions()} : Cover_memo::remapped(qor_path);
           Cover_memo memo(search && user_workdir && opts.incremental ? root + "/cover_choice.json" : "",
                           std::format("{:016x}", lhd::steps::hash_bytes(setting)), edited);
+          std::map<size_t, livehd::timing::fast::Clock_periods> aims;  // while a cover was mapped
           Cover_memo::Losers losers;
           std::vector<size_t> passed;  // covers that lost the recorded search
+          // Under another aim the same design has another slack. A clock that is met counts as its period.
+          const auto delay_of = [&](double wns) { return (search ? search->shortest_period() : 0) - std::min(wns, 0.); };
           const auto pending = [&](size_t i) {
             if (i >= recipes.size() && !passed.empty()) {
               const auto wins = [&](const Cover_memo::Score& s) { return !search || search->would_lead(s.delay * (1 - Cover_memo::kNoise), s.area); };
-              const bool holds = memo.holds(tried[best].wns);
+              const bool holds = memo.holds(delay_of(tried[best].wns));
               const auto lost = std::exchange(passed, {});
               for (const auto index : lost) {
                 if (!holds && memo.reopen(recipes[index].name, wins)) {
@@ -8402,7 +8515,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
               continue;
             }
-            if (recipes[i].name == kMeasuredCones) {
+            const bool repeated = goes_on && recipes[i].name == lead->cover;
+            if (repeated && aim.periods() != lead->at_cover) {
+              aim.resume(lead->at_cover);
+              search->work_towards(aim.periods());
+              tried[best].wns = search->initial().worst;
+              tried[best].tns = search->initial().total;
+            }
+            aims[i] = aim.periods();
+            if (recipes[i].name == kMeasuredCones && !repeated) {
               const auto& from = kept != kNone && recipes[kept].cones && !recipes[kept].ware ? recipes[kept] : recipes[i];
               auto plan = search->clocked(*from.cones, var.backsynth_seeds->available, cone_target);
               if (!plan) {
@@ -8561,10 +8682,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 }
               }
             }
+            // The blocks took a step and nothing got faster, far behind the best cover: what is late there is no block.
+            const bool stuck = priced && recipes[i].ware && last_ware && trial.wns < *last_ware + kMeasuredGain * std::abs(*last_ware)
+                               && trial.wns < tried[best].wns - kFarBehind * search->shortest_period();
+            if (priced && recipes[i].ware) {
+              last_ware = trial.wns;
+            }
             // A cover refused for its endpoint set stays refused under every plan that keeps the generated register
             // file, so the only plan worth mapping next is the one without it.
-            if (priced && recipes[i].ware && ware_rounds < kWareRounds
-                && (priced->coverage || !(better && memo.holds(priced->wns))
+            if (priced && recipes[i].ware && ware_rounds < kWareRounds && !stuck
+                && (priced->coverage || !(better && memo.holds(delay_of(priced->wns)))
                     || std::ranges::any_of(priced->blocks, [](const auto& b) { return b.second.critical; }))) {
               if (auto plan = priced->coverage ? blocks.without_bank() : blocks.next(priced->blocks, area_priority, already_fastest)) {
                 more_ware = true;
@@ -8606,7 +8733,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 tried[best].wns = search->leading().worst;
                 tried[best].tns = search->leading().total;
               }
-              if (measured_round && measured_rounds < kMeasuredRounds && gained) {
+              // The rounds after the cover of the last run lost there.
+              if (measured_round && measured_rounds < kMeasuredRounds && gained && !(repeated && memo.holds(delay_of(tried[best].wns)))) {
                 const auto& available = var.backsynth_seeds->available;
                 smaller_step = search->refresh(available, *recipes[i].cones, *leading->seeds, cone_target, true);
                 if (auto more = search->refresh(available, *recipes[i].cones, *leading->seeds, cone_target, false)) {
@@ -8647,7 +8775,21 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
           }
-          memo.finish(tried[best].wns, std::move(losers));
+          if (kept != kNone) {
+            const auto& cover = recipes[kept];
+            leads.cover = cover.name;
+            leads.at_cover = aims.at(kept);
+            if (cover.cones && leading && leading->seeds) {
+              for (const auto& [region, seed] : leading->seeds->regions) {
+                if (seed && cover.cones->regions.contains(region)) {
+                  leads.forms.emplace(region, seed->form);
+                }
+              }
+            }
+          }
+          // Another kind of cover, or a result behind the last one: the next run searches from the start.
+          keeps_lead = (kept == kNone || recipes[kept].name.starts_with(kMeasuredCones)) && (!lead || memo.holds(delay_of(tried[best].wns)));
+          memo.finish(delay_of(tried[best].wns), std::move(losers));
           std::string report;
           for (const auto& cover : tried) {
             report += std::format("{}{} wns {:.1f} ps area {:.2f}", report.empty() ? "" : ", ", cover.name, cover.wns, cover.area);
@@ -8694,6 +8836,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           }
           res.recipe_steps.emplace_back(std::format("synth.covers.tried={}.kept={}", tried.size(), tried[best].name));
+        }
+        if (keeps_lead) {
+          leads.setting = lead_setting;
+          leads.edited = lead ? lead->edited : 0;
+          requests.lead(std::move(leads));
         }
         if (search) {
           cover_selection = std::move(*search).finish();
@@ -8998,7 +9145,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             final_cells->cache_directory = config.cache_directory;
           }
         }
-        livehd::bsyn::Finished::crossed(mapped_modules, result.crossing, lib);
+        livehd::bsyn::Finished::crossed(mapped_modules, result.crossing);
         aim_at("the backward search", result.clocks, ahead, true);
         backsynth_report = std::move(result.report_json);
         auto summary = describe(result, labels.at("seed"));
@@ -9024,7 +9171,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           comparison_work = result.work + other.work;
           generated_report = std::move(other.report_json);
           generated_summary = describe(other, direct_labels.at("seed"));
-          livehd::bsyn::Finished::crossed(generated->refinement.mapped, other.crossing, candidate);
+          livehd::bsyn::Finished::crossed(generated->refinement.mapped, other.crossing);
         } else {
           generated.reset();
         }
@@ -9106,7 +9253,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             sizing.recover_area();
           } else {
             sizing.size_passing_path = speed;
-            sizing.area_sweeps = speed && built.estimated_wns_ps < 0 ? 1 : 0;
+            sizing.area_sweeps = speed ? 1 : 0;
           }
           if (!area_priority || built.estimated_wns_ps < 0) {
             sizing.delay_sweeps = 4;

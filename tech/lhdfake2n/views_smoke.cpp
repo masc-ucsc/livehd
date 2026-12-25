@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -47,6 +48,82 @@ TEST(LhdFake2n, MatchingFootprintsAndPins) {
         EXPECT_EQ(p.direction, signal.direction == "input" ? "INPUT" : "OUTPUT");
         EXPECT_EQ(p.use == "CLOCK", signal.clock);
       }
+    }
+  }
+}
+
+TEST(LhdFake2n, WireframePinAccess) {
+  ph::Floorplan fp;
+  fp.dbu = 1000;
+  fp.die = {0, 0, 5000, 5000};
+  fp.tracks = {
+      {"X", "AP", 12, 200, 24},
+      {"Y", "M2", 14, 175, 28}
+  };
+  const ph::Pin_access_layers layers{"AP", "M2", "C1"};
+  for (const std::string profile : {"base", "single", "mixed", "renamed", "tall", "tracks", "sized", "sized_dual"}) {
+    SCOPED_TRACE(profile);
+    const bool dual = profile == "sized_dual";
+    const auto source = dual ? "sized" : profile;
+    const auto dir = root + source + "/";
+    const auto tech = ph::read_lef({dir + "wireframe.tech.lef", dir + (dual ? "wireframe_dual.lef" : "wireframe.lef")});
+    const ph::Signal_metal_rules rules(tech, fp);
+    const auto library = timing(source);
+    ASSERT_EQ(tech.macros.size(), library.cells.size());
+    size_t folded = 0;
+    for (const auto& [name, cell] : library.cells) {
+      SCOPED_TRACE(name);
+      const auto& m = tech.macros.at(name);
+      const auto& site = tech.sites.at(m.site);
+      const auto rows = std::llround(m.height / site.height);
+      EXPECT_NEAR(m.width / site.width, std::round(m.width / site.width), 1e-9);
+      EXPECT_NEAR(m.height / site.height, rows, 1e-9);
+      EXPECT_NEAR(m.width * m.height, cell.area, 1e-9);
+      EXPECT_EQ(m.pins.size(), cell.pins.size() + 2);
+      folded += rows == 2;
+      ph::Component inst{"u", name, Ann_place(1008, 1008, m.width * fp.dbu, m.height * fp.dbu)};
+      inst.place.status = ph::Status::PLACED;
+      for (auto orientation : {ph::Orientation::N, ph::Orientation::FS, ph::Orientation::FN, ph::Orientation::S}) {
+        inst.place.orientation = orientation;
+        for (const auto& [pin, signal] : cell.pins) {
+          SCOPED_TRACE(pin);
+          const auto& port = m.pins.at(pin);
+          EXPECT_EQ(port.direction, signal.direction == "input" ? "INPUT" : "OUTPUT");
+          EXPECT_EQ(port.use == "CLOCK", signal.clock);
+          std::vector<ph::Shape> obstacles;
+          for (const auto& [other, neighbour] : m.pins) {
+            if (other == pin) {
+              continue;
+            }
+            for (const auto& shape : neighbour.shapes) {
+              const auto box = ph::placed_rect(m, inst.place, fp.dbu, shape.rect);
+              obstacles.push_back({shape.layer, ph::snapped_dbu(box, 1e-6).value()});
+            }
+          }
+          for (const auto& shape : port.shapes) {
+            const auto box = ph::placed_rect(m, inst.place, fp.dbu, shape.rect);
+            const ph::Shape landing{shape.layer, ph::snapped_dbu(box, 1e-6).value()};
+            for (const auto& obstacle : obstacles) {
+              EXPECT_TRUE(rules.spacing(landing, obstacle).legal);
+            }
+          }
+          const auto access = ph::enumerate_pin_access(tech, fp, inst, pin, obstacles, rules, 100, layers);
+          const auto tracks = profile == "tracks" ? 1 : signal.clock || signal.direction == "output" ? 4 : 3;
+          ASSERT_EQ(access.points.size(), size_t(rows * tracks));
+          for (const auto& point : access.points) {
+            EXPECT_EQ(point.x % 24, 12);
+            EXPECT_EQ(point.y % 28, 14);
+          }
+          // Occupying one escape must leave the other choices available.
+          obstacles.push_back(access.points.front().escape);
+          const auto retry = ph::enumerate_pin_access(tech, fp, inst, pin, obstacles, rules, 100, layers);
+          EXPECT_EQ(retry.points.size() + 1, access.points.size());
+        }
+      }
+    }
+    if (dual) {
+      EXPECT_GT(folded, 0u);
+      EXPECT_LT(folded, library.cells.size());
     }
   }
 }

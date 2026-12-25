@@ -502,6 +502,10 @@ public:
   Mapper(const Subject& subject, const Match_library& library, const Map_options& options)
       : g_(subject), lib_(library), opt_(options), inv_(library.gate(library.inverter())) {
     wire_price_ = options.wire_cost * inv_.area / 100.0;
+    for (uint32_t id = 0; id < library.size(); ++id) {
+      gate_units_.push_back(std::llround(gate_cost(library.gate(id)) * kAreaUnits));
+    }
+    inverter_units_ = std::llround(gate_cost(inv_) * kAreaUnits);
     branch_cap_ = options.post_fanout ? options.post_fanout : options.max_fanout;
     if (branch_cap_ >= 2 && library.buffer() && (options.post_fanout || wire_price_)) {
       branch_price_ = (options.post_fanout ? library.buffer_area_bound() : library.gate(*library.buffer()).area) + wire_price_;
@@ -560,6 +564,7 @@ private:
     return std::max(arrival, target - (target > 0 && std::isfinite(target) ? opt_.guard * target : 0));
   }
   std::vector<uint32_t> stack_;
+  uint64_t exact_steps_ = 0;
   std::vector<Cut> fresh_, left_, right_;  // the candidate cuts of the node being enumerated and of its fanins
   double wire_price_ = 0, branch_price_ = 0;
   uint32_t branch_cap_ = 0;
@@ -660,41 +665,67 @@ private:
       }
     }
   }
-  [[nodiscard]] double cell_area(uint32_t v) const {
+  // The exact round sums areas in integer units, so a sum does not depend on the order in which cells enter and leave.
+  static constexpr double kAreaUnits = 1U << 24U;
+  std::vector<int64_t> gate_units_;
+  int64_t inverter_units_ = 0;
+  [[nodiscard]] int64_t cell_units(uint32_t v) const {
     const auto& impl = impl_[v];
-    return impl.kind == Kind::gate ? gate_cost(lib_.gate(impl.match->gate)) : impl.kind == Kind::inverter ? gate_cost(inv_) : 0.0;
+    return impl.kind == Kind::gate ? gate_units_[impl.match->gate] : impl.kind == Kind::inverter ? inverter_units_ : 0;
+  }
+  // The price of the last reader of `leaf` beyond the first.
+  [[nodiscard]] int64_t branch_units(uint32_t leaf) { return branch_price_ ? std::llround(branch_cost(leaf) * kAreaUnits) : 0; }
+  // One more reader of `leaf`, or one less. A first reader references what implements the leaf, and losing the last
+  // one takes that out. Returns the area that brings in, or frees.
+  int64_t acquire_leaf(uint32_t leaf) { return refs_[leaf]++ == 0 ? acquire(leaf) : branch_units(leaf); }
+  int64_t release_leaf(uint32_t leaf) {
+    if (refs_[leaf] > 1) {
+      const auto freed = branch_units(leaf);
+      --refs_[leaf];
+      return freed;
+    }
+    --refs_[leaf];
+    return release(leaf);
   }
   // `v` became referenced: reference what implements it. Returns the area that brings in, its own cell included.
-  double acquire(uint32_t v) {
-    double area = 0;
+  int64_t acquire(uint32_t v) {
+    int64_t area = 0;
     const auto base = stack_.size();
     stack_.push_back(v);
     while (stack_.size() > base) {
       const auto u = stack_.back();
       stack_.pop_back();
-      area += cell_area(u);
+      ++exact_steps_;
+      area += cell_units(u);
       for_each_leaf(u, [&](uint32_t leaf) {
         if (refs_[leaf]++ == 0) {
           stack_.push_back(leaf);
-        } else if (branch_price_) {
-          area += branch_cost(leaf);
+        } else {
+          area += branch_units(leaf);
         }
       });
     }
     return area;
   }
-  void release(uint32_t v) {
+  int64_t release(uint32_t v) {
+    int64_t area = 0;
     const auto base = stack_.size();
     stack_.push_back(v);
     while (stack_.size() > base) {
       const auto u = stack_.back();
       stack_.pop_back();
+      ++exact_steps_;
+      area += cell_units(u);
       for_each_leaf(u, [&](uint32_t leaf) {
+        if (refs_[leaf] > 1) {
+          area += branch_units(leaf);
+        }
         if (--refs_[leaf] == 0) {
           stack_.push_back(leaf);
         }
       });
     }
+    return area;
   }
 
   std::vector<float> pin_load_, slew_, branch_delay_, placed_wire_, placed_delay_;
@@ -745,32 +776,47 @@ private:
     }
     return flow / est;
   }
-  double acquire_match(const Cut& cut, const Match& match) {
-    double area = gate_cost(lib_.gate(match.gate));
-    const unsigned pins = pins_of(cut, match);
-    for (unsigned i = 0; i < pins; ++i) {
-      const auto leaf = leaf_lit(cut, match, i);
-      if (refs_[leaf]++ == 0) {
-        area += acquire(leaf);
-      } else if (branch_price_) {
-        area += branch_cost(leaf);
-      }
+  int64_t acquire_match(const Cut& cut, const Match& match) {
+    int64_t area = gate_units_[match.gate];
+    for (unsigned i = 0; i < pins_of(cut, match); ++i) {
+      area += acquire_leaf(leaf_lit(cut, match, i));
     }
     return area;
   }
-  void release_match(const Cut& cut, const Match& match) {
+  int64_t release_match(const Cut& cut, const Match& match) {
+    int64_t area = gate_units_[match.gate];
     for (unsigned i = 0; i < pins_of(cut, match); ++i) {
-      const auto leaf = leaf_lit(cut, match, i);
-      if (--refs_[leaf] == 0) {
-        release(leaf);
-      }
+      area += release_leaf(leaf_lit(cut, match, i));
+    }
+    return area;
+  }
+  // The exact round holds one match of the node in the cover and moves it from candidate to candidate. A new
+  // candidate enters before the old one leaves, so what both use is never walked: the price of a move is the cells
+  // the two do not share, not the whole cone behind them. `held_units_` counts from the cover the node started with.
+  struct Held {
+    const Cut* cut = nullptr;
+    const Match* match = nullptr;
+  };
+  Held held_;
+  int64_t held_units_ = 0;
+  void hold(const Cut& cut, const Match& match) {
+    if (held_.cut == &cut && held_.match == &match) {
+      return;
+    }
+    held_units_ += acquire_match(cut, match);
+    drop_held();
+    held_ = {&cut, &match};
+  }
+  void drop_held() {
+    if (held_.cut) {
+      held_units_ -= release_match(*held_.cut, *held_.match);
+      held_ = {};
     }
   }
-  // The area a match would add to the cover as it stands.
+  // The area of the cover with this match, against the one the node started with.
   [[nodiscard]] float match_exact(const Cut& cut, const Match& match) {
-    const auto area = acquire_match(cut, match);
-    release_match(cut, match);
-    return static_cast<float>(area);
+    hold(cut, match);
+    return static_cast<float>(static_cast<double>(held_units_) / kAreaUnits);
   }
 
   // The best cell for one phase of one cut. delay: the earliest. flow/exact: the cheapest that meets `limit`,
@@ -1172,17 +1218,30 @@ bool Mapper::select(uint32_t node, Mode mode) {
 // re-enters it.
 bool Mapper::select_exact(uint32_t node) {
   const uint32_t v0 = 2 * node, v1 = v0 + 1;
-  // Take what the node references out of the cover; refs_ of its own two literals keep their outside readers.
-  for (const auto v : impl_[v0].kind == Kind::inverter ? std::array<uint32_t, 2>{v0, v1} : std::array<uint32_t, 2>{v1, v0}) {
-    if (refs_[v] > 0) {
-      for_each_leaf(v, [&](uint32_t leaf) {
-        if (--refs_[leaf] == 0) {
-          release(leaf);
-        }
-      });
+  // refs_ of the node's own two literals keep their outside readers.
+  std::array<bool, 2> placed{refs_[v0] > 0, refs_[v1] > 0};
+  for (unsigned p = 0; p < 2; ++p) {
+    if (placed[p] && impl_[v0 + p].kind == Kind::inverter) {
+      --refs_[(v0 + p) ^ 1U];
     }
   }
   const std::array<bool, 2> used{refs_[v0] > 0, refs_[v1] > 0};
+  // A cell of the node stays as the held match. Every option then counts from the same cover, except that without a
+  // branching price two cells are priced apart, which needs the area of each alone.
+  held_units_ = 0;
+  held_ = {};
+  const bool apart = !branch_price_ && used[0] && used[1];
+  for (unsigned p = 0; p < 2; ++p) {
+    const auto& impl = impl_[v0 + p];
+    if (!placed[p] || impl.kind != Kind::gate) {
+      continue;
+    }
+    if (!held_.cut && !apart) {
+      held_ = {&cuts_[impl.cut], impl.match};
+    } else {
+      (void)release_match(cuts_[impl.cut], *impl.match);
+    }
+  }
   std::array<Cand, 2> real{best_real(node, 0, Mode::exact, req_[v0]), best_real(node, 1, Mode::exact, req_[v1])};
   if (!real[0].valid() && !real[1].valid()) {
     return false;
@@ -1203,9 +1262,10 @@ bool Mapper::select_exact(uint32_t node) {
     float area = (used[0] ? real[0].cost : 0) + (used[1] ? real[1].cost : 0);
     if (branch_price_ && used[0] && used[1]) {
       // Two phases can cross a branching threshold together even when neither does alone.
-      acquire_match(cuts_[real[0].cut], *real[0].match);
-      area = real[0].cost + match_exact(cuts_[real[1].cut], *real[1].match);
-      release_match(cuts_[real[0].cut], *real[0].match);
+      hold(cuts_[real[1].cut], *real[1].match);
+      const auto both = held_units_ + acquire_match(cuts_[real[0].cut], *real[0].match);
+      (void)release_match(cuts_[real[0].cut], *real[0].match);
+      area = static_cast<float>(static_cast<double>(both) / kAreaUnits);
     }
     offer(2, real[0].feasible && real[1].feasible, area);
   }
@@ -1237,14 +1297,25 @@ bool Mapper::select_exact(uint32_t node) {
   if (choice != 2) {
     set_inverter(v0 + static_cast<uint32_t>(choice));
   }
-  // Back into the cover: the cells first, then the inverter on one of them.
-  for (const auto v : impl_[v0].kind == Kind::inverter ? std::array<uint32_t, 2>{v1, v0} : std::array<uint32_t, 2>{v0, v1}) {
-    if (refs_[v] > 0) {
-      for_each_leaf(v, [&](uint32_t leaf) {
-        if (refs_[leaf]++ == 0) {
-          acquire(leaf);
-        }
-      });
+  // Back into the cover: the held match moves to the first cell the choice needs.
+  bool first = true;
+  for (unsigned p = 0; p < 2; ++p) {
+    const auto& impl = impl_[v0 + p];
+    if (impl.kind != Kind::gate || (!used[p] && !(used[p ^ 1U] && impl_[(v0 + p) ^ 1U].kind == Kind::inverter))) {
+      continue;
+    }
+    if (first) {
+      hold(cuts_[impl.cut], *impl.match);
+      held_ = {};
+      first = false;
+    } else {
+      (void)acquire_match(cuts_[impl.cut], *impl.match);
+    }
+  }
+  drop_held();
+  for (unsigned p = 0; p < 2; ++p) {
+    if (used[p] && impl_[v0 + p].kind == Kind::inverter) {
+      ++refs_[(v0 + p) ^ 1U];
     }
   }
   return true;
@@ -1866,6 +1937,7 @@ void Mapper::compare_covers(Map_result& result, Map_result& trial) {
       }
       record_timing(mixed, cover_wires(mixed));
       mixed.stats.cuts = trial.stats.cuts;
+      mixed.stats.exact_steps = trial.stats.exact_steps;
       mixed.stats.fastest = result.stats.fastest;
       mixed.stats.recovered = result.stats.recovered;
       mixed.stats.rewritten = result.stats.rewritten;
@@ -2149,6 +2221,7 @@ Map_result Mapper::run() {
       return refused();
     }
   }
+  result.stats.exact_steps = exact_steps_;
   result.stats.planned = planned();
   emit(result);
   const auto restore = [&] {
@@ -2217,6 +2290,7 @@ Map_result Mapper::run() {
   if (early && early->stats.delay <= opt_.target && result.stats.delay <= opt_.target && early->stats.area < result.stats.area) {
     result = std::move(*early);
     result.stats.early_cover = true;
+    result.stats.exact_steps = exact_steps_;
   }
   if (opt_.control) {
     auto original = Mapper(g_, lib_, *opt_.control).run();

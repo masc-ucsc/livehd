@@ -27,15 +27,18 @@ public:
             const Design_size_options& options, bool replay);
   void save(const std::vector<Rewire>& edits, const Groups& groups, const std::vector<uint32_t>& original, const timing::fast::Netlist& netlist) const;
   bool active(uint32_t group) const { return search.empty() || search[group]; }
+  // A recorded operation of this group does not fit the design as it is now: search the group and those on its nets.
+  void reopen(const timing::fast::Netlist& netlist, const std::vector<uint32_t>& cells);
 
   std::vector<Rewire> connections;
   std::vector<std::pair<uint32_t, std::string>> sizes;
-  size_t reused = 0, boundary = 0;
+  size_t reused = 0, boundary = 0;  // groups of the modules found in the record, and those of them to search all the same
 
 private:
   std::string path;
   uint64_t policy = 0;
   std::vector<bool> search;
+  std::vector<uint32_t> owner;  // the group of each cell
   std::vector<uint64_t> crossing;
   std::vector<std::pair<uint64_t, uint32_t>> keys;
   std::map<uint64_t, std::vector<uint32_t>> modules;

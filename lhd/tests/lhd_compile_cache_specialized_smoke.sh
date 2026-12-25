@@ -114,4 +114,95 @@ import sys
 v = json.load(open(sys.argv[1]))["incremental"]["compile"]
 assert v["hits"] > 0 and v["misses"] > 0 and v["refused"] == 0 and v["store_failed"] == 0, v
 PYCHECK
+# The design itself asks for a generic top at its defaults, and no caller does. An edit below it keeps that one, and the
+# totals that --stats prints for the whole run do not keep the other files from being restored.
+W="$W/default"
+mkdir -p "$W/src"
+cat > "$W/src/left.prp" <<'EOF'
+pub mod left(clk:Clock, a:U8) -> (y:U8@[1]) {
+  reg q:U8:[ordering="old"] = 0
+  q = a ^ 1
+  y = q
+}
+EOF
+sed 's/mod left/mod right/' "$W/src/left.prp" > "$W/src/right.prp"
+cat > "$W/src/top.prp" <<'EOF'
+const left = import("left.left")
+const right = import("right.right")
+pub mod top<K=3>(clk:Clock, a:U8) -> (y:U8@[1]) {
+  const l = left(clk=clk, a=a)
+  const r = right(clk=clk, a=a ^ K)
+  y = l.y ^ r.y
+}
+EOF
+compile before warm_work --stats
+sed 's/a ^ 1/a ^ 2/' "$W/src/left.prp" > "$W/new.prp"
+mv "$W/new.prp" "$W/src/left.prp"
+compile edited warm_work --stats
+compile cold cold_work --set lhd.incremental=false
+[ "$("$LHD" tool diff "lg:$W/cold" "lg:$W/edited" --structural -q)" = identical ]
+[ "$("$LHD" tool diff "lg:$W/before" "lg:$W/edited" --structural -q)" != identical ]
+python3 - "$W/edited.json" <<'PYCHECK'
+import json
+import sys
+v = json.load(open(sys.argv[1]))["incremental"]["compile"]
+assert v["hits"] > 0 and v["misses"] > 0 and v["refused"] == 0 and v["store_failed"] == 0, v
+PYCHECK
+# One caller binds a constant and another does not, so the module and a copy of it for the constant both exist. An edit above
+# them drops the module with its loop body. The copy has no caller either: it must not keep the other files from being restored.
+W="$W/copy"
+mkdir -p "$W/src"
+cat > "$W/src/slot.prp" <<'EOF'
+pub mod slot<N=4>(clk:Clock, a:U8, m:U8, k:U1) -> (y:U8@[]) {
+  reg q:U8:[ordering="old"] = 0
+  mut x:U8 = 0
+  for i in 0..<N {
+    if m#[i] != 0 {
+      x#[i] = a#[i] ^ q#[i]
+    }
+  }
+  y = if k == 0 { q } else { q ^ m }
+  q = x
+}
+EOF
+cat > "$W/src/queue.prp" <<'EOF'
+const slot = import("slot.slot")
+pub mod queue<N=4>(clk:Clock, a:U8, m:U8, k:U1) -> (y:U8@[]) {
+  const s = slot<N>(clk=clk, a=a, m=m, k=0)
+  const t = slot<N>(clk=clk, a=a, m=m, k=k)
+  y = s.y ^ t.y
+}
+EOF
+cat > "$W/src/leaf.prp" <<'EOF'
+pub mod leaf(clk:Clock, a:U8) -> (y:U8@[]) {
+  reg q:U8:[ordering="old"] = 0
+  q = a ^ 1
+  y = q
+}
+EOF
+cat > "$W/src/top.prp" <<'EOF'
+const queue = import("queue.queue")
+const leaf = import("leaf.leaf")
+pub mod top(clk:Clock, a:U8, m:U8, k:U1) -> (y:U8@[]) {
+  const q = queue<6>(clk=clk, a=a, m=m, k=k)
+  const l = leaf(clk=clk, a=a)
+  y = q.y ^ l.y
+}
+EOF
+compile before warm_work
+edit() {
+  sed "$2" "$W/src/$1.prp" > "$W/new.prp"
+  mv "$W/new.prp" "$W/src/$1.prp"
+  compile "edited_$1" warm_work
+  compile "cold_$1" "cold_work_$1" --set lhd.incremental=false
+  [ "$("$LHD" tool diff "lg:$W/cold_$1" "lg:$W/edited_$1" --structural -q)" = identical ]
+  python3 - "$W/edited_$1.json" <<'PYCHECK'
+import json
+import sys
+v = json.load(open(sys.argv[1]))["incremental"]["compile"]
+assert v["hits"] > 0 and v["misses"] > 0 and v["refused"] == 0 and v["store_failed"] == 0, v
+PYCHECK
+}
+edit leaf 's/a ^ 1/a ^ 2/'
+edit top 's/q.y/q.y ^ 1/'
 echo "PASS: specialized callee survives incremental caller edits"

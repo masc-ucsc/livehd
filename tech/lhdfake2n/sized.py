@@ -14,7 +14,7 @@ from hashlib import sha256
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from generate import HEADER, LEF, ROW, SITE, Cell, abstract, technology  # noqa: E402
+from generate import HEADER, LEF, ROW, SITE, Cell, abstract, technology, wireframe_lef  # noqa: E402
 
 FULL = (1, 2, 3, 4, 6, 8, 10, 12)
 SHORT = (1, 2, 4, 6, 8)
@@ -132,9 +132,14 @@ class Sized:
     def name(self):
         return f"{self.function.name}_X{self.strength}"
 
-    def view(self):
+    def view(self, *, dual=False):
         """What the shared LEF writer reads."""
-        return Cell(self.name, self.function.pins, self.function.outputs, self.sites)
+        # Fold wide cells only when two full rows preserve area and leave
+        # at least one site per signal. The Liberty ladder stays identical.
+        pins, outputs = self.function.pins, self.function.outputs
+        fold = dual and self.sites >= 16 and self.sites % 2 == 0 and self.sites // 2 >= len(pins) + len(outputs)
+        rows = 2 if fold else 1
+        return Cell(self.name, pins, outputs, self.sites // rows, rows=rows)
 
 
 def ladder(f):
@@ -350,6 +355,9 @@ def generate(directory):
         ("cells.lib", "\n".join([HEADER + template, *map(tie, TIES), *map(liberty, cells), "}", ""])),
         ("cells.v", "\n".join([*ties, *map(verilog, cells)]) + "\n"),
         ("tech.lef", technology(False, ROW)),
+        ("wireframe.tech.lef", technology(False, ROW, wireframe=True)),
+        ("wireframe.lef", wireframe_lef([*TIES, *(c.view() for c in cells)])),
+        ("wireframe_dual.lef", wireframe_lef([*TIES, *(c.view(dual=True) for c in cells)])),
         ("cells.lef", "\n".join([LEF, *map(abstract, TIES), *(abstract(c.view()) for c in cells), "END LIBRARY", ""])),
     ]:
         (directory / filename).write_text(body)

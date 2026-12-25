@@ -19,8 +19,9 @@ namespace livehd::bsyn {
 //
 // The name of a color only tells its registers and outputs. Its logic is the same when the mapper gave it the same
 // netlist, because the later steps keep the function of a module over its ports. One of them does not: an edit across two
-// colors can move logic from one to the other, and send another signal through an existing port. For the modules of such
-// an edit the netlist right after it counts (crossed).
+// colors can move logic from one to the other, and send another signal through an existing port. The modules of such an
+// edit are the same when the edits on them are the same too (crossed). Their cells right after it do not tell that: the
+// sizes among them follow the whole design.
 class Finished {
 public:
   using Digests = std::map<std::string, std::string, std::less<>>;
@@ -28,8 +29,8 @@ public:
 
   // A digest of each module of a design as the mapper left it.
   static Digests digests(hhds::GraphLibrary& library);
-  // After edits across colors that changed these modules of `library`.
-  static void crossed(Digests& mapped, const Names& modules, hhds::GraphLibrary& library);
+  // After edits across colors: the modules they changed, with a digest of the edits.
+  static void crossed(Digests& mapped, const std::map<std::string, uint64_t, std::less<>>& edits);
 
   // Without a directory it keeps nothing.
   Finished(std::filesystem::path directory, std::string identity) : directory_(std::move(directory)), identity_(std::move(identity)) {}

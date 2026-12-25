@@ -63,6 +63,16 @@ cc_test(
 )
 
 cc_test(
+    name = "shared_definitions_test",
+    srcs = ["shared_definitions_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":pass_color",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "color_test",
     srcs = [
         "color_acyclic_test.cpp",

@@ -220,33 +220,6 @@ TEST(Reassoc, RegionCutsSharedValuesAndOtherOperatorsStayBoundaries) {
   EXPECT_EQ(d.truth(1), before);
 }
 
-// A virtual-flat coloring stores a sub-definition's regions per instance path
-// (hier_color); two cells share a region only when every path agrees.
-TEST(Reassoc, PerInstanceRegionsMustAgreeOnEveryPath) {
-  for (const bool split_on_second_path : {false, true}) {
-    Design d(
-        {
-            {"a", 1, false},
-            {"b", 1, false},
-            {"c", 1, false}
-    },
-        1);
-    auto link = d.cell(Ntype_op::Or, {d.in("a"), d.in("b")}, 1, 0);
-    auto root = d.cell(Ntype_op::Or, {link.create_driver_pin(0), d.in("c")}, 1, 0);
-    const auto set = [&](const hhds::Node_class& node, hhds::Nid site, int32_t color) {
-      const auto key = hhds::make_node_attr_key(static_cast<uint64_t>(node.get_debug_nid() & ~static_cast<hhds::Nid>(3)));
-      hhds::AttrRef<livehd::attrs::hier_color_t>{d.graph.get(), key, d.graph->get_gid(), {{d.graph->get_gid(), site, std::nullopt}}}.set(color);
-    };
-    set(link, 8, 1);
-    set(root, 8, 1);
-    set(link, 12, 2);
-    set(root, 12, split_on_second_path ? 3 : 2);
-    d.output(root);
-    const auto stats = run(d);
-    EXPECT_EQ(stats.absorbed, split_on_second_path ? 0U : 1U);
-  }
-}
-
 TEST(Reassoc, NarrowerLinksFoldOnlyWhenTheirExtensionIsValueNeutral) {
   {
     // A 2-bit unsigned link over 3-bit operands truncates bit 2: keep it.

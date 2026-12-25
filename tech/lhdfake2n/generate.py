@@ -4,6 +4,7 @@ import argparse
 import re
 from dataclasses import dataclass, replace
 from hashlib import sha256
+from itertools import pairwise
 from pathlib import Path
 
 SITE, ROW = 48, 168
@@ -305,14 +306,16 @@ def rect(*coords):
     return "RECT " + " ".join(map(um, coords)) + " ;"
 
 
-def technology(mixed, row, row_tracks=False):
+def technology(mixed, row, row_tracks=False, *, wireframe=False):
     lines = [
         LEF,
         """UNITS
   DATABASE MICRONS 1000 ;
 END UNITS
-MANUFACTURINGGRID 0.001 ;
-PROPERTYDEFINITIONS
+MANUFACTURINGGRID 0.001 ;""",
+    ]
+    if not wireframe:
+        lines.append("""PROPERTYDEFINITIONS
   LAYER LEF58_CUTCLASS STRING ;
   LAYER LEF58_ENCLOSURE STRING ;
   LAYER LEF58_SPACINGTABLE STRING ;
@@ -332,22 +335,25 @@ PROPERTYDEFINITIONS
   LAYER LEF58_ENCLOSURETABLE STRING ;
   LAYER LEF58_ARRAYSPACING STRING ;
   LAYER LEF58_PITCH STRING ;
-END PROPERTYDEFINITIONS""",
-    ]
+END PROPERTYDEFINITIONS""")
     for name in ["reed", "fern"] if mixed else ["reed"]:
         lines.append(f"""SITE {name}
   CLASS CORE ;
   SYMMETRY Y ;
   SIZE {um(SITE)} BY {um(row)} ;
 END {name}""")
-    if mixed:
+    if mixed and not wireframe:
         lines.append("""SITE weave
   CLASS CORE ;
   SIZE 0.384 BY 0.168 ;
   ROWPATTERN reed N reed FN reed N reed FN fern N fern FN fern N fern FN ;
 END weave""")
+
+    def metal(i):
+        return "AP" if wireframe and i == 1 else f"M{i}"
+
     for i, (pitch, width, resistance) in enumerate(METALS, 1):
-        lines.append(f"""LAYER M{i}
+        lines.append(f"""LAYER {metal(i)}
   TYPE ROUTING ;
   DIRECTION {"VERTICAL" if i % 2 else "HORIZONTAL"} ;
   PITCH {um(pitch)} ;
@@ -357,6 +363,11 @@ END weave""")
   RESISTANCE RPERSQ {resistance} ;
   CAPACITANCE CPERSQDIST 0.001 ;
   EDGECAPACITANCE 0.000045 ;""")
+        if wireframe:
+            lines.append(f"END {metal(i)}")
+            if i < len(METALS):
+                lines += [f"LAYER C{i}", "  TYPE CUT ;", "  WIDTH 0.010 ;", "  SPACING 0.010 ;", f"END C{i}"]
+            continue
         if i == 2 and row_tracks:
             lines.append(
                 f'  PROPERTY LEF58_PITCH "PITCH {um(pitch)} FIRSTLASTPITCH {um(ROW_TRACKS[0])} ;" ;'
@@ -435,10 +446,10 @@ END weave""")
                 '  PROPERTY LEF58_SPACING "SPACING 0.012 LAYER C4 ;" ;',
             ]
         lines.append(f"END C{i}")
-    if mixed:
+    if mixed and not wireframe:
         lines.append("MAXVIASTACK 1 RANGE M1 M3 ;")
     # Half-widths of landing, cut and landing. C2 prefers the wider landing near parallel wires.
-    for i, via, lower, cut, upper in [
+    vias = [
         (1, "hop12", (6, 8), (5, 5), (8, 6)),
         (2, "hop23", (8, 6), (5, 5), (6, 8)),
         (2, "hop23_pad", (8, 6), (5, 5), (8, 8)),
@@ -446,16 +457,51 @@ END weave""")
         (3, "hop34_bar", (6, 12), (5, 10), (8, 12)),
         (4, "hop45", (12, 12), (5, 5), (12, 12)),
         (5, "hop56", (12, 12), (5, 5), (12, 12)),
-    ]:
+    ]
+    if wireframe:
+        # One square cut with a wire-width landing on each metal.
+        vias = [
+            (i, f"hop{i}{i + 1}", (lo[1] // 2,) * 2, (5, 5), (hi[1] // 2,) * 2)
+            for i, (lo, hi) in enumerate(pairwise(METALS), 1)
+        ]
+    for i, via, lower, cut, upper in vias:
         # Synthetic via resistance in ohms, inversely proportional to cut area.
         lines += [f"VIA {via} DEFAULT", f"  RESISTANCE {12 * 25 / (cut[0] * cut[1]):g} ;"]
-        for layer, (x, y) in [(f"M{i}", lower), (f"C{i}", cut), (f"M{i + 1}", upper)]:
+        for layer, (x, y) in [(metal(i), lower), (f"C{i}", cut), (metal(i + 1), upper)]:
             lines += [f"  LAYER {layer} ;", "    " + rect(-x, -y, x, y)]
         lines.append(f"END {via}")
     return "\n".join(lines + ["END LIBRARY", ""])
 
 
-def abstract(cell):
+def wireframe_pin(cell, i):
+    """Spread the pins across the footprint, snapping to the nearest access column."""
+    count = len(cell.inputs) + len(cell.outputs)
+    pitch, width, _ = METALS[0]
+    columns = cell.sites * SITE // pitch
+    # Leave the two outside columns to the supply stubs of track-height cells.
+    margin = 0 if cell.pitch == ROW else 1
+    usable = columns - 2 * margin
+    if usable < count:
+        raise ValueError(f"{cell.name} has {usable} access columns for {count} signals")
+    column = margin + (2 * i + 1) * usable // (2 * count)
+    x = column * pitch + pitch // 2
+    height = cell.rows * cell.pitch
+    if cell.pitch == ROW:
+        # Four interior escape tracks for clocks and outputs. Alternate the
+        # three-track input windows so neighbouring pins have different exits.
+        low, high = ROW_TRACKS[0], ROW_TRACKS[-1]
+        if i < len(cell.inputs) and cell.inputs[i] != "K":
+            if i % 2:
+                low += ROW_TRACKS.step
+            else:
+                high -= ROW_TRACKS.step
+        spans = [(y + low - 10, y + high + 10) for y in range(0, height, ROW)]
+    else:
+        spans = [(4, height - 4)]
+    return [rect(x - width // 2, lo, x + width // 2, hi) for lo, hi in spans]
+
+
+def abstract(cell, *, wireframe=False):
     row = cell.pitch
     w, h = cell.sites * SITE, cell.rows * row
     lines = [
@@ -466,7 +512,7 @@ def abstract(cell):
         "  SYMMETRY X Y ;",
         f"  SITE {cell.site} ;",
     ]
-    # One M1 column per signal. A split output and a single-track input exercise alternative access.
+    layer = "AP" if wireframe else "M1"
     for i, pin in enumerate([*cell.inputs, *cell.outputs]):
         direction = "INPUT" if pin in cell.inputs else "OUTPUT"
         lines += [
@@ -474,25 +520,29 @@ def abstract(cell):
             f"    DIRECTION {direction} ;",
             f"    USE {'CLOCK' if pin == 'K' else 'SIGNAL'} ;",
             "    PORT",
-            "      LAYER M1 ;",
+            f"      LAYER {layer} ;",
         ]
-        x = (
-            36 + SITE * i
-            if pin in cell.inputs
-            else w - 36 - SITE * (len(cell.inputs) + len(cell.outputs) - 1 - i)
-        )
-        # In the track-height deck use a continuous
-        # M1 landing so that the via enclosure can extend past one pitch.
-        spans = (
-            [(y + 32, y + row - 32) for y in range(0, h, row)]
-            if row == ROW
-            else [(4, h - 4)]
-        )
-        if row == ROW and cell.name == "FA" and pin == "S":
-            spans = [(32, 53), (115, 136)]
-        if row == ROW and cell.name == "HA" and pin == "A":
-            spans = [(60, 80)]
-        lines += ["        " + rect(x - 6, lo, x + 6, hi) for lo, hi in spans]
+        if wireframe:
+            shapes = wireframe_pin(cell, i)
+        else:
+            x = (
+                36 + SITE * i
+                if pin in cell.inputs
+                else w - 36 - SITE * (len(cell.inputs) + len(cell.outputs) - 1 - i)
+            )
+            # In the track-height deck use a continuous
+            # M1 landing so that the via enclosure can extend past one pitch.
+            spans = (
+                [(y + 32, y + row - 32) for y in range(0, h, row)]
+                if row == ROW
+                else [(4, h - 4)]
+            )
+            if row == ROW and cell.name == "FA" and pin == "S":
+                spans = [(32, 53), (115, 136)]
+            if row == ROW and cell.name == "HA" and pin == "A":
+                spans = [(60, 80)]
+            shapes = [rect(x - 6, lo, x + 6, hi) for lo, hi in spans]
+        lines += ["        " + shape for shape in shapes]
         lines += ["    END", f"  END {pin}"]
     for pin, use, positions in [
         ("VSS", "GROUND", range(0, h + 1, 2 * row)),
@@ -504,9 +554,9 @@ def abstract(cell):
             f"    USE {use} ;",
             "    SHAPE ABUTMENT ;",
             "    PORT",
-            "      LAYER M1 ;",
+            f"      LAYER {layer} ;",
         ]
-        # M1 edge stubs keep both M2 escape tracks usable on a two-row gate.
+        # Edge stubs keep both M2 escape tracks usable on a two-row gate.
         edges = [(0, w)] if row == ROW else [(0, 12), (w - 12, w)]
         lines += [
             "        " + rect(left, y - 6, right, y + 6)
@@ -514,7 +564,7 @@ def abstract(cell):
             for left, right in edges
         ]
         lines += ["    END", f"  END {pin}"]
-    if cell.name == "FA":
+    if not wireframe and cell.name == "FA":
         lines += [
             "  OBS",
             "    LAYER M1 ;",
@@ -672,6 +722,10 @@ def supply_grid():
     return "\n".join([*lines, "END WT", "END LIBRARY", ""])
 
 
+def wireframe_lef(cells):
+    return "\n".join([LEF, *(abstract(c, wireframe=True) for c in cells), "END LIBRARY", ""])
+
+
 def generate(directory, profile, seed=None):
     cells = list(catalog(profile))
     mixed = profile == "mixed"
@@ -686,6 +740,8 @@ def generate(directory, profile, seed=None):
         ("cells.v", "\n".join(map(verilog, cells)) + "\n"),
         ("tech.lef", technology(mixed or profile == "tall", cells[0].pitch, mixed)),
         ("cells.lef", "\n".join([LEF, *map(abstract, cells), "END LIBRARY", ""])),
+        ("wireframe.tech.lef", technology(mixed or profile == "tall", cells[0].pitch, wireframe=True)),
+        ("wireframe.lef", wireframe_lef(cells)),
         ("lane.def", floorplan(mixed, cells[0].pitch)),
         ("lane.v", mapped(mixed)),
         ("lane.sdc", "create_clock -period 0.5 [get_ports clk]\n"),

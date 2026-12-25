@@ -205,10 +205,10 @@ TEST(DesignSizer, SharedDriverGainsOnlyWhenItsInvertersShrinkTogether) {
   EXPECT_GE(sized.tns_after_ps, sized.tns_before_ps);
 }
 
-TEST(DesignSizer, RecoverAreaOutsideWorstWindowEvenWhenEveryPathIsLate) {
-  // A fixed 420 ps path and a 410 ps inverter are in the 10% window.
-  // On the independent 110 ps path x2 (210 ps) fits, x1 (410 ps) does not.
-  Design d(1);
+// A fixed 420 ps path and a 410 ps inverter are in the 10% window.
+// On the independent 110 ps path x2 (210 ps) fits, x1 (410 ps) does not.
+tmap::Design_size_stats recover_beside_a_slow_path(float period, std::string& independent) {
+  Design d(period);
   auto top = d.library.create_io("top");
   for (int i = 0; i < 3; ++i) {
     top->add_input(std::format("a{}", i), 1 + i);
@@ -222,10 +222,26 @@ TEST(DesignSizer, RecoverAreaOutsideWorstWindowEvenWhenEveryPathIsLate) {
     gate.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", i)));
   }
   const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 1, .area_sweeps = 1, .size_passing_path = true});
+  independent = cell_of(*g, "g2_");
+  return sized;
+}
+
+TEST(DesignSizer, RecoverAreaOutsideWorstWindowEvenWhenEveryPathIsLate) {
+  std::string independent;
+  const auto sized = recover_beside_a_slow_path(1, independent);
   EXPECT_LT(sized.wns_before_ps, 0);
   EXPECT_GE(sized.wns_after_ps, sized.wns_before_ps);
   EXPECT_GE(sized.tns_after_ps, sized.tns_before_ps);
-  EXPECT_EQ(cell_of(*g, "g2_"), "INVx2");
+  EXPECT_EQ(independent, "INVx2");
+}
+
+TEST(DesignSizer, RecoverAreaBeyondTheGuardBandOfADesignThatPasses) {
+  std::string independent;
+  const auto sized = recover_beside_a_slow_path(430, independent);
+  EXPECT_GE(sized.wns_before_ps, 0);
+  EXPECT_LT(sized.wns_before_ps, 43);  // inside the band: the pass still works on the slowest path first
+  EXPECT_GE(sized.wns_after_ps, sized.wns_before_ps);
+  EXPECT_EQ(independent, "INVx2");
 }
 
 TEST(DesignSizer, TheCeilingCountsChangedCellsNotVisitedOnes) {
@@ -1022,6 +1038,72 @@ TEST(DesignSizer, ReplayRemovesTheBypassedBuffer) {
   }
 }
 
+TEST(DesignSizer, ReplayGoesOnBesideAnOperationThatNoLongerFits) {
+  // The buffer of B hands its two loads to the net of A. An edit then gives that net more loads in A, and there is no room
+  // for them. The buffer stays and the cells on its nets are searched again. The record of the others holds.
+  const tmap::Design_size_options opts{.max_fanout = 4, .history = testing::TempDir() + "/sizing/unfit"};
+  enum class Run { first, edited, again };
+  for (const auto run : {Run::first, Run::edited, Run::again}) {
+    Design d(2000);
+    const uint32_t loads = run == Run::first ? 1 : 3;
+    const auto a = d.library.create_io("A"), b = d.library.create_io("B"), top = d.library.create_io("top");
+    a->add_input("i", 1);
+    a->add_output("o", 2);
+    for (uint32_t k = 0; k < loads; ++k) {
+      a->add_output(std::format("o{}", k), 3 + k);
+      top->add_output(std::format("ya{}", k), 6 + k);
+    }
+    const auto ga = a->create_graph();
+    const auto drive = d.cell(*ga, "INVx2", "drive");
+    ga->get_input_pin("i").connect_sink(drive.create_sink_pin("A"));
+    const auto net = drive.create_driver_pin("Y");
+    net.connect_sink(ga->get_output_pin("o"));
+    for (uint32_t k = 0; k < loads; ++k) {
+      const auto load = d.cell(*ga, "INVx1", std::format("load{}", k));
+      net.connect_sink(load.create_sink_pin("A"));
+      load.create_driver_pin("Y").connect_sink(ga->get_output_pin(std::format("o{}", k)));
+    }
+    b->add_input("i", 1);
+    b->add_input("j", 2);
+    const auto gb = b->create_graph();
+    const auto tree = d.cell(*gb, "BUFx1", "tree");
+    gb->get_input_pin("i").connect_sink(tree.create_sink_pin("A"));
+    for (const auto* name : {"left", "right", "beside"}) {
+      b->add_output(name, 3 + (name[0] == 'r') + 2 * (name[0] == 'b'));
+      const auto cell = d.cell(*gb, name[0] == 'b' ? "INVx4" : "INVx1", name);
+      (name[0] == 'b' ? gb->get_input_pin("j") : tree.create_driver_pin("Y")).connect_sink(cell.create_sink_pin("A"));
+      cell.create_driver_pin("Y").connect_sink(gb->get_output_pin(name));
+    }
+    top->add_input("a", 1);
+    top->add_input("b", 2);
+    const auto gt = top->create_graph();
+    const auto instance = [&](const auto& io, const char* name) {
+      auto node = gu::create_typed_node(*gt, Ntype_op::Sub);
+      node.set_subnode(io);
+      node.attr(hhds::attrs::name).set(std::string(name));
+      return node;
+    };
+    const auto ua = instance(a, "ua"), ub = instance(b, "ub");
+    gt->get_input_pin("a").connect_sink(ua.create_sink_pin(1));
+    ua.create_driver_pin(2).connect_sink(ub.create_sink_pin(1));
+    gt->get_input_pin("b").connect_sink(ub.create_sink_pin(2));
+    for (uint32_t k = 0; k < loads; ++k) {
+      ua.create_driver_pin(3 + k).connect_sink(gt->get_output_pin(std::format("ya{}", k)));
+    }
+    for (uint32_t k = 0; k < 3; ++k) {
+      top->add_output(std::format("yb{}", k), 10 + k);
+      ub.create_driver_pin(3 + k).connect_sink(gt->get_output_pin(std::format("yb{}", k)));
+    }
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, opts);
+    EXPECT_FALSE(stats.reverted);
+    EXPECT_EQ(cell_of(*gb, "beside"), "INVx1");
+    EXPECT_EQ(has(*gb, "tree"), run != Run::first);
+    EXPECT_EQ(stats.reused, run == Run::first ? 0u : run == Run::edited ? 4u : 8u);
+    EXPECT_EQ(stats.boundary, run == Run::edited ? 3u : 0u);  // the buffer and its loads
+    EXPECT_EQ(stats.searched, run == Run::first ? 6u : run == Run::edited ? 7u : 0u);
+  }
+}
+
 TEST(DesignSizer, ReopenOnlyTheFirstCellAcrossAChangedBoundary) {
   // A -> B -> C. Change the cell driving the output of A. Even though B has
   // two cells, the only one to reopen is its first, never C.
@@ -1120,16 +1202,27 @@ TEST(DesignSizer, FastOutputIsolationStaysWhereThePathNeedsIt) {
 }
 
 TEST(DesignSizer, ADesignWithTimeToSpareRecoversArea) {
-  for (const auto& [period, faster] : {std::pair{200, true}, std::pair{1000, false}}) {
+  // With 200 ps the slack is just short of the guard band of 20. The path gets faster first, and an area sweep then takes
+  // back what it has beyond the band.
+  struct Scenario {
+    int period;
+    uint32_t area_sweeps;
+    std::string first, second;
+  };
+  for (const auto& [period, area_sweeps, first, second] :
+       {Scenario{200, 0, "INVx4", "INVx4"}, Scenario{200, 2, "INVx1", "INVx2"}, Scenario{1000, 2, "INVx1", "INVx1"}}) {
     Design d(period);
     d.inputs.io_load_ff = 40;
     const auto graph = d.chain("INVx2", "INVx1");  // 12 and 170 ps
-    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16, .setup_guard = 0, .size_passing_path = true});
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                                         {.area_sweeps = area_sweeps, .max_fanout = 16, .setup_guard = 0, .size_passing_path = true});
+    const bool faster = period == 200;
     EXPECT_GT(stats.wns_before_ps, 0);
     EXPECT_EQ(stats.wns_after_ps > stats.wns_before_ps, faster);
+    EXPECT_GE(stats.wns_after_ps, period / 10.0);
     EXPECT_EQ(stats.area_after < stats.area_before, !faster);
-    EXPECT_EQ(cell_of(*graph, "g0_"), faster ? "INVx4" : "INVx1");
-    EXPECT_EQ(cell_of(*graph, "g1_"), faster ? "INVx4" : "INVx1");
+    EXPECT_EQ(cell_of(*graph, "g0_"), first);
+    EXPECT_EQ(cell_of(*graph, "g1_"), second);
   }
 }
 

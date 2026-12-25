@@ -4627,6 +4627,9 @@ constexpr uint8_t refresh_arcs = 4;
 }  // namespace
 
 void Engine::push_forward(uint32_t pin, bool reuse_arcs) {
+  if (stopped_) {
+    return;
+  }
   // A direct edit or any changed input slew wins over a previous wakeup
   // for arrival alone. Bit 2 is consumed with the forward queue entry.
   if (!reuse_arcs) {
@@ -4644,6 +4647,9 @@ void Engine::push_forward(uint32_t pin, bool reuse_arcs) {
 }
 
 void Engine::push_backward(uint32_t pin) {
+  if (stopped_) {
+    return;
+  }
   if (!(queued_[pin] & queued_backward)) {
     queued_[pin] |= queued_backward;
     if (grouped_ || defer_required_) {
@@ -4739,6 +4745,9 @@ void Engine::settle_slack() { propagate(!defer_required_); }
 
 // Without `backward` the pins whose requirement can change stay queued.
 void Engine::propagate(bool backward, uint64_t through) {
+  if (stopped_) {
+    return;
+  }
   if (!fwd_group_.empty()) {
     for (const auto pin : fwd_group_) {
       fwd_heap_.emplace_back(key_[pin], pin);
@@ -5330,9 +5339,7 @@ float Engine::tns_below(float limit_ps) {
     slack_all_stale_ = true;
   }
   total_slack();
-  // Charged as a walk over the endpoints: the budgets of the callers are set
-  // for that, and a cheaper query must not turn into more trials.
-  edit_work_ += endpoint_slack_.size();
+  edit_work_ += slack_below_.size();
   double sum = 0;
   for (const auto s : slack_below_) {
     sum += s;

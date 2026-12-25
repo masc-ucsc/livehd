@@ -53,7 +53,10 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   the critical window can avoid the whole-design ware trial. The mapper
   prices the generated circuits locally against the native combinational
   area (including virtual data buffers) and the time from launch Q to
-  capture D. It stops at the first predicted area saving that fits.
+  capture D. The local estimate can differ from the assembled, sized
+  design. A predicted area saving within `synth.timing.window_percent`
+  above that time also gets a full trial. The trial must meet the same
+  setup checks as any other cover.
   `-d ware-screen` reports this decision. Explicit recipes, mixed logic,
   multiple variable operands and missing timing data bypass the screen.
   When a single generated arithmetic block already selected its fastest

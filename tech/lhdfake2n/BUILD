@@ -7,10 +7,12 @@ py_binary(
     legacy_create_init = 0,
 )
 
+_VIEWS = ["tech.lef", "cells.lef", "cells.lib", "cells.v", "wireframe.tech.lef", "wireframe.lef"]
+
 [
     genrule(
         name = name,
-        outs = [name + "/" + f for f in ["tech.lef", "cells.lef", "cells.lib", "cells.v", "lane.def", "lane.v", "lane.sdc"] + extra],
+        outs = [name + "/" + f for f in _VIEWS + ["lane.def", "lane.v", "lane.sdc"] + extra],
         cmd = "$(execpath :generate) $(RULEDIR)/" + name + " " + args,
         tools = [":generate"],
         visibility = ["//visibility:public"],
@@ -38,7 +40,7 @@ py_binary(
 # A library as large as a real one, for the speed and quality of synthesis. No lane example.
 genrule(
     name = "sized",
-    outs = ["sized/" + f for f in ["tech.lef", "cells.lef", "cells.lib", "cells.v"]],
+    outs = ["sized/" + f for f in _VIEWS + ["wireframe_dual.lef"]],
     cmd = "$(execpath :generate_sized) $(RULEDIR)/sized",
     tools = [":generate_sized"],
     visibility = ["//visibility:public"],

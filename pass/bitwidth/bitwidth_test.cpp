@@ -1338,6 +1338,43 @@ TEST(BitwidthInfer, LaneFitSurvivesAssignmentBypass) {
   }
 }
 
+// A word-level loop through an instance makes the first walk meet the And before the driver of its operand. The
+// And must wait for that operand instead of keeping the width of the mask, which is wider than the lane.
+TEST(BitwidthInfer, AndWaitsForAnOperandWithoutWidth) {
+  namespace gu = livehd::graph_util;
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
+  auto child = lib.create_io("bw_and_loop_child");
+  child->add_input("a", 1);
+  child->set_bits("a", 10);
+  child->set_unsign("a", true);
+  child->add_output("o", 2);
+  child->set_bits("o", 10);
+  child->set_unsign("o", true);
+  (void)child->create_graph();
+  auto g = bounded_inputs("bw_and_loop", 5, 1);
+  g->get_io()->set_unsign("a", true);
+  auto both = gu::create_typed_node(*g, Ntype_op::And);  // stored before the driver of its operand
+  auto concat = gu::create_typed_node(*g, Ntype_op::Concat);
+  auto sub = gu::create_typed_node(*g, Ntype_op::Sub);
+  sub.set_subnode(child);
+  auto low = gu::create_typed_node(*g, Ntype_op::Get_mask);
+  sub.create_driver_pin("o").connect_sink(gu::setup_sink_by_name(low, "a"));
+  gu::connect_bit_range(low, 0, 5);
+  low.create_driver_pin(0).connect_sink(gu::setup_sink_pid(both, 0));
+  gu::create_const(*g, *Dlop::from_pyrope("0xfffffffc1f")).connect_sink(gu::setup_sink_pid(both, 0));
+  g->get_input_pin("a").connect_sink(gu::setup_sink_pid(concat, 0));
+  gu::create_const(*g, *Dlop::create_integer(5)).connect_sink(gu::setup_sink_pid(concat, 1));
+  both.create_driver_pin(0).connect_sink(gu::setup_sink_pid(concat, 2));
+  gu::create_const(*g, *Dlop::create_integer(5)).connect_sink(gu::setup_sink_pid(concat, 3));
+  concat.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(sub, "a"));
+  concat.create_driver_pin(0).connect_sink(g->get_output_pin("o"));
+  Bitwidth bw(3);
+  EXPECT_NO_THROW(bw.do_trans(g));
+  const auto lanes = gu::concat_lanes(concat);
+  ASSERT_EQ(lanes.size(), 2u);
+  EXPECT_TRUE(gu::concat_lane_violation(lanes).empty());
+}
+
 TEST(BitwidthInfer, LaneFitIsPerLaneNotPerDriver) {
   namespace gu = livehd::graph_util;
   auto g = bounded_inputs("bw_concat_per_lane_fit", 8, 8);

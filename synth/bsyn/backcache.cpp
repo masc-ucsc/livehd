@@ -116,6 +116,60 @@ std::string_view Replay_timing::compare(const Replay_timing& now) const {
   return "stable";
 }
 
+std::string describe(const Edit& edit, const tmap::Match_library& cells, bool sizes) {
+  const auto& r = edit.request;
+  std::ostringstream os;
+  os << edit.transaction << ' ' << std::quoted(edit.module) << ' ' << std::quoted(edit.structure) << ' ' << r.variables << ' ' << r.truth << ' '
+     << edit.companion << ' ' << edit.upstream << ' ' << edit.group << ' ' << edit.share;
+  for (auto word : r.high) {
+    os << ' ' << word;
+  }
+  for (const auto& key : edit.support) {
+    os << ' ' << std::quoted(key);
+  }
+  os << ' ' << r.available.size();
+  for (const auto& v : r.available) {
+    os << ' ' << v.truth;
+  }
+  os << ' ' << edit.cone.size();
+  for (const auto& inst : edit.cone) {
+    os << ' ' << std::quoted(inst.name);
+    if (sizes) {
+      os << ' ' << std::quoted(cells.gate(inst.gate).name);
+    }
+  }
+  os << ' ' << edit.move.size();
+  for (const auto& dest : edit.move) {
+    os << ' ' << std::quoted(dest.instance) << ' ' << std::quoted(dest.pin);
+  }
+  os << ' ' << edit.plan.output << ' ' << edit.plan.steps.size();
+  for (const auto& step : edit.plan.steps) {
+    os << ' ' << std::quoted(cells.gate(step.gate).name);
+    for (auto pin : step.inputs) {
+      os << ' ' << pin;
+    }
+  }
+  os << ' ' << std::quoted(edit.pair ? edit.pair->name : std::string{});
+  if (edit.pair) {
+    os << ' ' << edit.binding.first << ' ' << edit.binding.flipped << ' ' << edit.binding.negated;
+    if (edit.binding.inverters()) {
+      os << ' ' << std::quoted(cells.gate(edit.inverter).name);
+    }
+    for (auto pin : edit.binding.inputs) {
+      os << ' ' << pin;
+    }
+  }
+  if (edit.cross) {
+    const auto& x = *edit.cross;
+    os << " cross " << std::quoted(x.parent) << ' ' << (x.writes_source ? "write" : "read") << ' ' << std::quoted(x.source) << ' ' << std::quoted(x.structure)
+       << ' ' << std::quoted(x.route) << " write " << std::quoted(edit.module) << ' ' << std::quoted(x.input) << ' ' << x.ports << ' ' << x.wrappers.size();
+    for (const auto& name : x.wrappers) {
+      os << ' ' << std::quoted(name);
+    }
+  }
+  return os.str();
+}
+
 Cache::Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty, bool predict_clock) {
   if (options.cache_directory.empty()) {
     return;
@@ -159,59 +213,13 @@ void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, 
   }
   os << std::format("{} {} {} {} {}\n", kept, published.constraints, published.coverage, published.path, published.worst);
   for (const auto& edit : edits) {
-    const auto& r = edit.request;
     if (!bindable(edit)) {
       diag::info("pass.tmap", "backward-cache-binding", "cache")
           .msg("not journaled, missing canonical support for {} transaction {}", edit.module, edit.transaction)
           .emit();
       continue;
     }
-    os << edit.transaction << ' ' << std::quoted(edit.module) << ' ' << std::quoted(edit.structure) << ' ' << r.variables << ' ' << r.truth << ' '
-       << edit.companion << ' ' << edit.upstream << ' ' << edit.group << ' ' << edit.share;
-    for (auto word : r.high) {
-      os << ' ' << word;
-    }
-    for (const auto& key : edit.support) {
-      os << ' ' << std::quoted(key);
-    }
-    os << ' ' << r.available.size();
-    for (const auto& v : r.available) {
-      os << ' ' << v.truth;
-    }
-    os << ' ' << edit.cone.size();
-    for (const auto& inst : edit.cone) {
-      os << ' ' << std::quoted(inst.name) << ' ' << std::quoted(cells.gate(inst.gate).name);
-    }
-    os << ' ' << edit.move.size();
-    for (const auto& dest : edit.move) {
-      os << ' ' << std::quoted(dest.instance) << ' ' << std::quoted(dest.pin);
-    }
-    os << ' ' << edit.plan.output << ' ' << edit.plan.steps.size();
-    for (const auto& step : edit.plan.steps) {
-      os << ' ' << std::quoted(cells.gate(step.gate).name);
-      for (auto pin : step.inputs) {
-        os << ' ' << pin;
-      }
-    }
-    os << ' ' << std::quoted(edit.pair ? edit.pair->name : std::string{});
-    if (edit.pair) {
-      os << ' ' << edit.binding.first << ' ' << edit.binding.flipped << ' ' << edit.binding.negated;
-      if (edit.binding.inverters()) {
-        os << ' ' << std::quoted(cells.gate(edit.inverter).name);
-      }
-      for (auto pin : edit.binding.inputs) {
-        os << ' ' << pin;
-      }
-    }
-    if (edit.cross) {
-      const auto& x = *edit.cross;
-      os << " cross " << std::quoted(x.parent) << ' ' << (x.writes_source ? "write" : "read") << ' ' << std::quoted(x.source) << ' ' << std::quoted(x.structure)
-         << ' ' << std::quoted(x.route) << " write " << std::quoted(edit.module) << ' ' << std::quoted(x.input) << ' ' << x.ports << ' ' << x.wrappers.size();
-      for (const auto& name : x.wrappers) {
-        os << ' ' << std::quoted(name);
-      }
-    }
-    os << '\n';
+    os << describe(edit, cells) << '\n';
   }
   auto text = os.str();
   auto tmp = file.string() + ".tmp";

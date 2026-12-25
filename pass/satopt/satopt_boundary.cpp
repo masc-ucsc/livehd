@@ -7,6 +7,7 @@
 #include <optional>
 #include <print>
 
+#include "inherit_colors.hpp"
 #include "satopt_detail.hpp"
 #include "specialize.hpp"
 
@@ -343,7 +344,7 @@ bool read_with(hhds::Graph& g, const Pin& pin, const Port_bits& bits, int w) {
   f.mask = bits.mask;
   f.value = bits.value;
   f.bits = count_bits(bits.mask, w);
-  // The reader's color comes from specialize::inherit_colors afterwards.
+  // The reader's color comes from graph_util::inherit_colors afterwards.
   const auto like = gu::is_graph_input_pin(pin) ? sinks.front().get_master_node() : pin.get_master_node();
   const auto replacement = rebuild(g, pin, f, 0, like, w);
   for (const auto& sink : sinks) {  // collected before the rebuild: its own And is not among them
@@ -578,7 +579,7 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
     }
     ++rounds;
     for (auto& [g, ids] : existed) {
-      specialize::inherit_colors(*ours.at(g), &ids);
+      graph_util::inherit_colors(*ours.at(g), &ids);
     }
     existed.clear();
   }

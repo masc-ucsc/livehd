@@ -78,3 +78,49 @@ assert any(name == "FDR" for name, _ in used), used
 assert len({strength for _, strength in used}) > 2, used
 assert result["qor"]["sta"]["designs"][0]["max_delay"] > 0
 prove("mapped", root / "net.v", root / "design.v", "sized_top", *library)
+
+
+def route_wireframe(label, top, view, *settings):
+    placed = run(
+        label, "synth", root / f"{top}.v", "--top", top,
+        "--set", f"synth.liberty={tech}/cells.lib", "--set", f"synth.sdc={root}/wireframe.sdc",
+        "--set", f"synth.lef={tech}/wireframe.tech.lef,{tech}/{view}.lef", "--set", "synth.rcx_rules=",
+        "--set", "synth.place=true", "--set", "synth.place.utilization=0.40", "--set", "synth.route=true",
+        *(arg for setting in settings for arg in ("--set", setting)),
+    )["qor"]["place"]  # fmt: skip
+    assert placed["global_route"]["verdict"] == "passed", label
+    route = placed["route"]
+    assert route["complete"] and not route["unrouted"] and not route["findings"], route
+    return placed
+
+
+(root / "wireframe.sdc").write_text("create_clock -period 1.0 [get_ports clk]\n")
+# Route the same netlist with single-row and folded flops. Both D and K
+# need a usable escape, including when the row beneath the XOR is flipped.
+(root / "lane.v").write_text("""module lane(input clk, input a, input b, output q);
+  wire d;
+  XOR2_X1 logic_gate(.A(a), .B(b), .Y(d));
+  FD_X1 storage(.D(d), .K(clk), .Q(q));
+endmodule
+""")
+for view in ("wireframe", "wireframe_dual"):
+    lane = route_wireframe(view, "lane", view, "synth.input_mapped=true", "compile.slang.liberty_cells=true")
+    routed = Path(lane["route"]["routed_def"]).read_text()
+    assert " storage FD_X1 " in routed and "( logic_gate Y ) ( storage D )" in routed, routed
+
+# Macro placement moves pins around corners and the final stage can freeze
+# those positions. Exercise automatic layer selection on both edge directions.
+(root / "bank.v").write_text("""module bank(input clk, input [7:0] a, input we, input [7:0] d, output reg [7:0] q);
+  reg [7:0] mem [0:255];
+  always @(posedge clk) begin
+    if (we) mem[a] <= d;
+    q <= mem[a];
+  end
+endmodule
+""")
+bank = route_wireframe(
+    "bank", "bank", "wireframe_dual",
+    "synth.memory=sram", "synth.memory.um2_per_bit=0.012096",
+    "synth.place.iterations=20", "synth.place.macro.arrangement_search=false",
+)  # fmt: skip
+assert bank["hard_macro_area_um2"] > 0

@@ -411,7 +411,14 @@ so the comment-only case remains equivalent as the source evolves.
 - **A specialization belongs to its call sites.** A generic `mod`'s
   specialization (or a lifted loop body) is restored only while a restored,
   clean tree still mints it (`mints` in `graph_inventory.json`); a dirty
-  caller that rebinds a generic re-specializes from the template.
+  caller that rebinds a generic re-specializes from the template. The design
+  itself mints a generic top at its defaults, so that one has no caller and is kept.
+- **Totals of a run block nothing.** `--stats` messages without an owning unit
+  belong to the run, not to a module: a partial restore drops them and the run
+  prints its own.
+- `-d compile.cache` names the units that an edit lowers again (`units-edited`)
+  and those that run live although nothing in them changed, with the reason
+  (`unit-runs-live`).
 
 ---
 

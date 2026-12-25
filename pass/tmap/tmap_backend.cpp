@@ -9,10 +9,12 @@
 #include <tuple>
 
 #include "bus_name.hpp"
+#include "debug_env.hpp"
 #include "diag.hpp"
 #include "region_blast.hpp"
 #include "synth/bsyn/backseed.hpp"
 #include "synth/xag/and_rewrite.hpp"
+#include "synth/xag/region_import.hpp"
 
 namespace livehd::tmap {
 
@@ -391,6 +393,36 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
   return tmap::map(subject, *library_, options);
 }
 
+namespace {
+void report_depth(std::string_view stage, std::string_view region, const xag::Xag_region& logic) {
+  std::vector<uint32_t> depth(logic.graph.size(), 0);
+  size_t gates = 0;
+  for (xag::Id id = 1; id < logic.graph.size(); ++id) {
+    const auto& n = logic.graph.node(id);
+    if (n.kind != xag::Xag::Kind::source && n.kind != xag::Xag::Kind::constant) {
+      depth[id] = 1 + std::max(depth[n.inputs[0].id], depth[n.inputs[1].id]);
+      ++gates;
+    }
+  }
+  std::vector<std::pair<uint32_t, std::string>> ends;
+  for (const auto& o : logic.outputs) {
+    ends.emplace_back(depth[o.signal.id], o.name);
+  }
+  for (const auto& s : logic.state) {
+    ends.emplace_back(depth[s.d.id], "D " + s.name);
+  }
+  std::ranges::sort(ends, std::greater{});
+  const char* path = debug::env<"LHD_TMP_PATH">();
+  std::string line;
+  for (size_t i = 0; i < ends.size(); ++i) {
+    if (i < 4 || (path && ends[i].second.contains(path))) {
+      line += std::format(" {}:{}", ends[i].first, ends[i].second);
+    }
+  }
+  diag::info("pass.tmap", "region-depth", "progress").msg("{} {} gates {}{}", region, stage, gates, line).emit();
+}
+}  // namespace
+
 std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, synth::Region_qor& q) {
   if (!library_) {
     return std::nullopt;
@@ -466,6 +498,20 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   } else {
     ordinary = subject_from_lnet(net, library_->maps_xor());
   }
+  std::string traced_region;
+  if (const char* wanted = debug::env<"LHD_TMP_REGION">(); seed && wanted && diag::enabled("pass.tmap", "region-depth")) {
+    auto label = std::format("{} form {:x}", ctx.rb.module_name, ctx.options.form);
+    if (label.contains(wanted)) {
+      traced_region = std::move(label);
+    }
+  }
+  if (!traced_region.empty()) {
+    xag::Budget raw{xag::unlimited_work};
+    if (auto before = xag::import_region(net, *blast.source_state, raw); before.region) {
+      report_depth("imported", traced_region, before.region->logic);
+    }
+    report_depth("seed", traced_region, seed->region.logic);
+  }
   trace("translated");
   q.word_saved = seed && !ctx.options.word_seed && seed->word_saved * 32 > seed->subject.nodes.size() ? seed->word_saved : 0;
   using Clock = std::chrono::steady_clock;
@@ -501,6 +547,9 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
                mixed->subject.nodes.size(), seed->subject.nodes.size())
           .emit();
       seed = std::move(mixed);
+      if (!traced_region.empty()) {
+        report_depth("mixed", traced_region, seed->region.logic);
+      }
     }
   }
   std::string structure;

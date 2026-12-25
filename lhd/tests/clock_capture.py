@@ -145,10 +145,11 @@ warm = search(early, 2, "local", warm=True, reserve=5, data=True)
 for mode, trial in warm.items():
     assert trial["sha256"]["route/routed.def"] == cold[mode]["sha256"]["route/routed.def"]
 search(early, 1, None, warm=True, reserve=5, data=True)
-# With early controls the reference and local meet hold without a repair but not the
-# reserve. The shared bypass fails hold, and its routed repair clears the reserve.
-tight = search(early_arrival(10), 3, "bypass", reserve=40)
-assert 0 < tight["local"]["hold_ps"] < 40 <= tight["bypass"]["hold_ps"] and tight["local"]["reject"] == ["hold"]
+# Leave both the reference and local above the 2 ps repair target and below the
+# reserve. Otherwise a last-resort repair can lift local over the reserve too.
+tight = search(early_arrival(32), 3, "bypass", reserve=40)
+assert 2 <= tight["keep"]["hold_ps"] < 40
+assert 2 <= tight["local"]["hold_ps"] < 40 <= tight["bypass"]["hold_ps"] and tight["local"]["reject"] == ["hold"]
 # A few ps earlier one endpoint of the reference is below the 2 ps target. It has no setup room at its own pin and shares its
 # start net with no other failing endpoint (synth.dr.hold_min_share=2): the last resort repairs it there.
 early = early_arrival(0)

@@ -1,5 +1,6 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-"""An RTL edit maps its own color again, and the colors joined along the slow path only when their logic changed."""
+"""An RTL edit maps its own color again, and the colors joined along the slow path only when their logic changed.
+The run after goes straight to the mapping that the last one published."""
 import json
 import os
 from pathlib import Path
@@ -32,19 +33,26 @@ def run(*args):
     return proc.stdout
 
 
-def synth(text):
+def synth(text, *options):
     """For each mapping the cache verdict on every region, the colors that each pass of the cell rounds opened, the netlist.
 
     The mappings: the colors one by one, the same against measured times, and the joined ones. The covers behind them do not
     count, because one that loses leaves no cache. Without the generator, a cover that wins keeps the colors."""
+    global log
     rtl.write_text(text)
     shutil.rmtree(work / "logs", ignore_errors=True)
     log = run("synth", rtl, "--top", "m", "--workdir", work, "--stats", "--emit", f"verilog:{root}/net.v",
-              "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}", "--set", "synth.ware.direct=false")
+              "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}", "--set", "synth.ware.direct=false", *options)
     mappings = [dict(re.findall(r"region='(\w+)' .*?cache=(\w+)", path.read_text())) for path in sorted((work / "logs").glob("*_bsyn.log"))]
     rounds = [int(n) for n in re.findall(r"cell rounds: \d+ rounds .* modules as in the last run, (\d+) of \d+ open", log)]
-    assert len(mappings) >= 3 and " joins colors " in log, log
-    return mappings[:3], rounds, (root / "net.v").read_bytes()
+    assert len(mappings) >= (2 if goes_on() else 3) and (goes_on() or " joins colors " in log), log
+    return mappings[:2 if goes_on() else 3], rounds, (root / "net.v").read_bytes()
+
+
+def goes_on():
+    """The mapping that the run started from, and how many regions had new logic since the search."""
+    found = re.search(r"goes on from the last run: mapping (\S+), cover \S+, (\d+) regions edited", log)
+    return found and (found[1], int(found[2]))
 
 
 def prove():
@@ -61,11 +69,13 @@ assert missed(first[0]) == set(first[0]), first
 
 # Without an edit nothing is mapped, and no color goes through the cell rounds.
 same, rounds, again = synth(source)
+assert goes_on() == ("joined", 0), log
 assert not any(map(missed, same)) and rounds and not any(rounds) and again == net, (same, rounds)
 
 # Beside the slow path: its own color, in each mapping.
 beside = source.replace("rd + re", "rd - re")
 mappings, rounds, _ = synth(beside)
+assert not goes_on(), "one of so few regions is a large part of the design"
 own, group = missed(mappings[0]), set(mappings[2]) - set(mappings[0])
 assert len(own) == 1 and len(group) == 1 and all(missed(mapping) <= own for mapping in mappings), (own, group, mappings)
 assert rounds and max(rounds) == 1, rounds
@@ -77,3 +87,19 @@ assert len(missed(mappings[0])) == 1 and not any(own & missed(mapping) for mappi
 assert group & missed(mappings[2]), (group, mappings)
 assert rounds and all(rounds), rounds
 prove()
+
+# In a design of many colors an edit is a small part, so the run also starts from the last mapping. Its result does not depend
+# on the number of threads.
+sums = "".join(f"  always @(posedge clk) q{i} <= rs[0] ? (rs[1] ? rd & re : rd | re) : rd + (re ^ 16'd{i * 2741});\n" for i in range(12))
+many = source.replace("output reg p)", "output reg p" + "".join(f", output reg [15:0] q{i}" for i in range(12)) + ")").replace("endmodule", sums + "endmodule")
+work = root / "many"
+first, _, net = synth(many)
+assert len(first[0]) > 10, first
+changed, options = many.replace("rd + (re ^ 16'd2741)", "rd - (re ^ 16'd2741)"), ("--set", "lhd.jobs=1")
+mappings, rounds, _ = synth(changed)
+assert goes_on() == ("joined", 1) and all(len(missed(mapping)) <= 1 for mapping in mappings), (log, mappings)
+prove()
+mappings, _, edited = synth(changed)
+assert goes_on() == ("joined", 1) and not any(map(missed, mappings)), (log, mappings)
+work = root / "serial"
+assert synth(many, *options)[2] == net

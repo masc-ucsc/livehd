@@ -31,9 +31,9 @@ bool data_cell(const hhds::Node_class& n) {
   return Ntype::is_comb(op) && op != Ntype_op::Sub && op != Ntype_op::Clock_cell && op != Ntype_op::Memory;
 }
 
-// A pin that may be handed the rebuilt value: a data operand of a combinational cell or a register's D. A shift
-// amount keeps its driver (the blaster recognizes an affine amount by its cells), and so does every clock, reset,
-// enable, instance and memory pin.
+// A pin that may be handed the rebuilt value: an operand of a combinational cell or a register's D. The amount of a word
+// select keeps its driver (the blaster recognizes it by its cells), and so does every clock, reset, enable, instance and
+// memory pin.
 bool data_reader(const hhds::Pin_class& sink) {
   const auto n = sink.get_master_node();
   const auto op = gu::type_op_of(n);
@@ -44,8 +44,8 @@ bool data_reader(const hhds::Pin_class& sink) {
   if (!data_cell(n)) {
     return false;
   }
-  if (op == Ntype_op::SHL || op == Ntype_op::SRA) {
-    return sink.get_port_id() != kShiftAmount;
+  if ((op == Ntype_op::SHL || op == Ntype_op::SRA) && sink.get_port_id() == kShiftAmount) {
+    return !affine_chain(sink.get_driver_pin());
   }
   return true;
 }

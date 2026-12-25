@@ -524,16 +524,16 @@ set_false_path -through [get_nets u.q]
   EXPECT_EQ(sdc.false_paths[1].through.front().kind, fast::Sdc_object::Kind::net);
 }
 
-// A design bound again and again reads its constraint file once, unless the file asks for more than the ports or the
-// ports differ.
+// A design bound again and again reads its constraint file once, unless the ports differ, a cell that the file names came
+// or went, or the file goes through all the cells.
 TEST(Sdc, ReadingIsKeptWhileThePortsAre) {
   Ports ports, same;
   constexpr std::string_view by_port = "create_clock -name clk -period 10 [get_ports clk]\nset_false_path -from [get_ports reset]\n";
   fast::Sdc_reading reading;
-  EXPECT_EQ(reading.read(by_port, {}, *ports.netlist, &ports).clocks.size(), 1u);
-  EXPECT_EQ(reading.read(by_port, {}, *same.netlist, &same).false_paths.size(), 1u);
+  EXPECT_EQ(reading.read(by_port, {}, *ports.netlist, &ports)->clocks.size(), 1u);
+  EXPECT_EQ(reading.read(by_port, {}, *same.netlist, &same)->false_paths.size(), 1u);
   EXPECT_EQ(reading.reads(), 1u);
-  EXPECT_FLOAT_EQ(static_cast<float>(reading.read(by_port, {10, 1}, *ports.netlist, &ports).clocks.at(0).period_ps), 100.f);
+  EXPECT_FLOAT_EQ(static_cast<float>(reading.read(by_port, {10, 1}, *ports.netlist, &ports)->clocks.at(0).period_ps), 100.f);
   EXPECT_EQ(reading.reads(), 2u);
   same.netlist->add_input_port("late");
   reading.read(by_port, {10, 1}, *same.netlist, &same);
@@ -542,6 +542,31 @@ TEST(Sdc, ReadingIsKeptWhileThePortsAre) {
   reading.read(by_cell, {}, *ports.netlist, &ports);
   reading.read(by_cell, {}, *ports.netlist, &ports);
   EXPECT_EQ(reading.reads(), 5u);
+}
+
+TEST(Sdc, ReadingIsKeptWhileTheNamedCellsAre) {
+  const auto bank = [](std::initializer_list<const char*> cells) {
+    auto d = std::make_unique<Design>();
+    const auto clk = d->in("clk");
+    for (const auto* cell : cells) {
+      d->cell("FF", cell);
+      d->wire(clk, d->pin(cell, "CLK"));
+    }
+    d->netlist->finalize();
+    return d;
+  };
+  const auto two = bank({"a", "b"}), grown = bank({"a", "b", "other"}), one = bank({"b"});
+  constexpr std::string_view text = "create_clock -name clk -period 10 [get_ports clk]\n"
+                                    "set_false_path -from [get_cells a] -to [get_pins b/D]\n";
+  fast::Sdc_reading reading;
+  const auto first = reading.read(text, {}, *two->netlist, two.get());
+  EXPECT_EQ(first->false_paths.size(), 1u);
+  EXPECT_EQ(reading.read(text, {}, *grown->netlist, grown.get()), first);
+  EXPECT_EQ(reading.reads(), 1u);
+  EXPECT_FALSE(reading.read(text, {}, *one->netlist, one.get())->unsupported.empty());
+  EXPECT_EQ(reading.reads(), 2u);
+  EXPECT_TRUE(reading.read(text, {}, *two->netlist, two.get())->unsupported.empty());
+  EXPECT_EQ(reading.reads(), 3u);
 }
 
 // ---- the script as flat commands, for a consumer with its own command handlers (pass.opentimer) ----

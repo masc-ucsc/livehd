@@ -40,7 +40,9 @@ protected:
   static Attr get_key_attr(std::string_view key);
 
   bool not_finished;
+  bool first_walk{false};
   absl::flat_hash_map<hhds::Class_index, Bitwidth_range> bwmap;  // keyed by driver pin's class_index
+  absl::flat_hash_set<hhds::Class_index> provisional_ands;       // Ands bounded before every operand had a range
 
   // Nodes added by attr_set processing (Get_mask insertions) that must be
   // re-visited after the forward iterator finishes the current pass.

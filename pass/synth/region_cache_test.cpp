@@ -420,6 +420,58 @@ TEST(AbcIncr, EditMiss) {
   EXPECT_FALSE(c2.lookup_compare(f2.rb, pre2, "R").hit) << "an edited region must not reuse";
 }
 
+// The name of a region goes by its registers and the logic behind its outputs, so an edit often changes it.
+TEST(AbcIncr, ARenamedRegionFollowsTheRowThatLostItsRegion) {
+  auto& out = livehd::Hhds_graph_library::instance("lgdb_follow_out");
+  const auto store = [&](Region_cache& cache, const char* source, const char* name, const char* offers, uint32_t form) {
+    auto f = make_region(source, out, name);
+    Region_qor q;
+    q.search = {.offers = offers, .form = form, .later = true, .tight = false, .size = 90};
+    ASSERT_TRUE(cache.store(f.rb, *f.slib, f.src_name, q, "R", &out));
+  };
+  {
+    Region_cache cache("lgdb_follow_cache", 7);
+    store(cache, "lgdb_follow_s1", "top__a_1", "late", 5);
+    store(cache, "lgdb_follow_s2", "top__a_2", "late", 6);
+    store(cache, "lgdb_follow_s3", "top__a_0", "small", 7);
+    EXPECT_EQ(cache.last_search("top__a_1", "late"), nullptr) << "this run mapped it";
+    cache.save();
+  }
+
+  auto f = make_region("lgdb_follow_s4", out, "top__a_3");
+  auto kept = make_region("lgdb_follow_s5", out, "top__a_2");
+  // The form that a region gets when `shared` of its four ports keep their names.
+  const auto followed = [&](const std::string& name, int shared, const char* offers = "late") -> int {
+    Region_cache cache("lgdb_follow_cache", 7);
+    f.rb.module_name = name;
+    f.rb.inputs = f.in;
+    f.rb.outputs = f.out;
+    for (int i = 3; i >= shared; --i) {
+      (i == 3 ? f.rb.outputs.front() : f.rb.inputs[static_cast<size_t>(i)]).name += "_new";
+    }
+    const std::vector<const Region_body*> regions{&f.rb, &kept.rb};
+    cache.follow(regions);
+    const auto* search = cache.last_search(name, offers);
+    return search ? static_cast<int>(search->form) : -1;
+  };
+  EXPECT_EQ(followed("top__a_1", 0), 5) << "its own row";
+  EXPECT_EQ(followed("top__a_3", 3), 5) << "`top__a_2` still has its region";
+  EXPECT_EQ(followed("top__a_3", 3, "small"), 7) << "another request had the same region";
+  EXPECT_EQ(followed("top__a_3", 3, "other"), -1);
+  EXPECT_EQ(followed("top__a_1", 0, "other"), -1);
+  EXPECT_EQ(followed("top__a_3", 2), 5);
+  EXPECT_EQ(followed("top__a_3", 1), -1) << "most of the ports are others";
+  EXPECT_EQ(followed("unit__a_3", 4), -1) << "a region of another definition";
+
+  Region_cache cache("lgdb_follow_cache", 7);
+  const auto* search = cache.last_search("top__a_2", "late");
+  ASSERT_NE(search, nullptr);
+  EXPECT_EQ(search->form, 6U);
+  EXPECT_TRUE(search->later);
+  EXPECT_FALSE(search->tight);
+  EXPECT_EQ(search->size, 90U);
+}
+
 // A reuse-ineligible boundary (automorphic lanes) must miss, never guess a stitch.
 TEST(AbcIncr, ReuseIneligibleMiss) {
   auto& out1 = livehd::Hhds_graph_library::instance("lgdb_p2d_o1");

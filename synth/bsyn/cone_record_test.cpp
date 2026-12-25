@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <format>
 #include <fstream>
 
 namespace livehd::bsyn {
@@ -70,8 +71,8 @@ TEST(Cone_record, ARegionWithTheSameLogicKeepsItsRequest) {
     const Mapped mapped(kNames, {"a", "b", "c", "d"}, 1);
     Cone_record record(file, "options");
     record.start(mapped.seeds);
-    EXPECT_FALSE(record.joined("reachable"));
-    EXPECT_EQ(record.settle("reachable", first, mapped.seeds, kWindow, kInverter)->rest->regions, first->rest->regions);
+    EXPECT_FALSE(record.joined("reachable", mapped.seeds));
+    EXPECT_EQ(record.settle("reachable", first, kWindow, kInverter)->rest->regions, first->rest->regions);
     EXPECT_EQ(record.settled().all, 4U);
     EXPECT_EQ(record.settled().kept, 0U);
     record.save();
@@ -86,7 +87,7 @@ TEST(Cone_record, ARegionWithTheSameLogicKeepsItsRequest) {
                     {"a", a},
                     {"d", choice(10, 30)}
     }),
-                mapped.seeds, kWindow, kInverter)
+                kWindow, kInverter)
         ->rest->regions;
   };
   const auto old = choice(9, 30);
@@ -117,7 +118,7 @@ TEST(Cone_record, AnOutputMayWaitForAboutAsLong) {
     record.start(mapped.seeds);
     auto c = choice(9, 30);
     c.spare = std::move(spare);
-    const auto plan = record.settle("slower", request({{"a", c}}), mapped.seeds, kWindow, kInverter);
+    const auto plan = record.settle("slower", request({{"a", c}}), kWindow, kInverter);
     if (save) {
       record.save();
     }
@@ -159,31 +160,43 @@ TEST(Cone_record, AGroupKeepsItsRequestUnderNewSourcePins) {
                           {"c", choice(9, 30)}
     },
                       {group(1000, 7, 20)}),
-                  mapped.seeds, kWindow, kInverter);
+                  kWindow, kInverter);
     record.save();
   }
   {
     const Mapped mapped(kNames, {"c"}, 5000);  // every pin has another number
     Cone_record record(file, "options");
     record.start(mapped.seeds);
-    const auto joined = record.joined("joined");
+    const auto joined = record.joined("joined", mapped.seeds);
     ASSERT_TRUE(joined);
     EXPECT_EQ(joined->groups, (std::vector<std::vector<std::string>>{
                                   {"a", "b"}
     }));
     EXPECT_EQ(joined->changed, (std::set<std::string, std::less<>>{"c"}));
-    const auto plan = record.settle("joined", request({}, {group(5000, 10, 23, .55F)}), mapped.seeds, kWindow, kInverter);
+    const auto plan = record.settle("joined", request({}, {group(5000, 10, 23, .55F)}), kWindow, kInverter);
     EXPECT_EQ(plan->rest->groups.front().late, group(5000, 7, 20).late);
     EXPECT_EQ(plan->rest->groups.front().due, group(5000, 7, 20).due);
     EXPECT_EQ(plan->rest->groups.front().wire_share, .5F);
     EXPECT_EQ(record.settled().kept, 1U);
-    const auto longer = record.settle("joined", request({}, {group(5000, 7, 20, .7F)}), mapped.seeds, kWindow, kInverter);
+    const auto longer = record.settle("joined", request({}, {group(5000, 7, 20, .7F)}), kWindow, kInverter);
     EXPECT_EQ(longer->rest->groups.front().wire_share, .7F) << "the design around it is another one";
+  }
+  {
+    // An early input may disappear within the timing window. Its old source pin cannot be replayed.
+    Mapped edited(kNames, {}, 5000);
+    edited.seeds.places.at("a").drivers.erase("in a");
+    Cone_record record(file, "options");
+    record.start(edited.seeds);
+    auto now = group(5000, 0, 20);
+    now.late.clear();
+    const auto plan = record.settle("joined", request({}, {now}), kWindow, kInverter);
+    EXPECT_TRUE(plan->rest->groups.front().late.empty());
+    EXPECT_EQ(record.settled().kept, 0U);
   }
   const Mapped mapped(kNames, {"b"}, 5000);  // one of its colors has new logic
   Cone_record record(file, "options");
   record.start(mapped.seeds);
-  const auto plan = record.settle("joined", request({}, {group(5000, 10, 23)}), mapped.seeds, kWindow, kInverter);
+  const auto plan = record.settle("joined", request({}, {group(5000, 10, 23)}), kWindow, kInverter);
   EXPECT_EQ(plan->rest->groups.front().late, group(5000, 10, 23).late);
   EXPECT_EQ(record.settled().kept, 0U);
 }
@@ -197,12 +210,12 @@ TEST(Cone_record, AGroupThatSavesAreaIsNotOneOfASlowPath) {
   {
     Cone_record record(file, "options");
     record.start(mapped.seeds);
-    record.settle("slower", request({}, {group({0, 1}, true, 4), group({2, 3}, false, 4)}), mapped.seeds, kWindow, kInverter);
+    record.settle("slower", request({}, {group({0, 1}, true, 4), group({2, 3}, false, 4)}), kWindow, kInverter);
     record.save();
   }
   Cone_record record(file, "options");
   record.start(mapped.seeds);
-  const auto joined = record.joined("slower");
+  const auto joined = record.joined("slower", mapped.seeds);
   ASSERT_TRUE(joined);
   EXPECT_EQ(joined->spare, (std::vector<std::vector<std::string>>{
                                {"a", "b"}
@@ -211,9 +224,46 @@ TEST(Cone_record, AGroupThatSavesAreaIsNotOneOfASlowPath) {
                                 {"c", "d"}
   }));
   // The price moved a little, so a group keeps its request. One that a slow path runs through now is another group.
-  const auto plan = record.settle("slower", request({}, {group({0, 1}, false, 4.1F), group({2, 3}, false, 4.1F)}), mapped.seeds, kWindow, kInverter);
+  const auto plan = record.settle("slower", request({}, {group({0, 1}, false, 4.1F), group({2, 3}, false, 4.1F)}), kWindow, kInverter);
   EXPECT_FLOAT_EQ(plan->rest->groups[0].price, 4.1F);
   EXPECT_FLOAT_EQ(plan->rest->groups[1].price, 4);
+}
+
+TEST(Cone_record, AGroupOfJoinedRegionsIsRecordedByTheOnesOfTheFirstMapping) {
+  const auto file = fresh_file("twice");
+  const synth::Cone_group slow{.definition = "top", .colors = {0, 1}, .target = 400, .price = 4, .late = {}, .due = {}};
+  // The mapping "joined" made one region of a and b. "slower" goes on from that one, and joins it with c.
+  synth::Cone_group both{.definition = "top", .colors = {0, 1, 2}, .target = 400, .price = 4, .spare = true, .late = {}, .due = {}};
+  both.late = {
+      {{{1001, 0}, 2}, 7}
+  };
+  const Mapped first(kNames, {}, 1000);
+  Mapped second({"ab", "none", "c", "d"}, {}, 1000);
+  second.seeds.regions.erase("none");
+  second.seeds.places.erase("none");
+  second.seeds.available.rest = request({}, {slow})->rest;
+  {
+    Cone_record record(file, "options");
+    record.start(first.seeds);
+    record.settle("slower", request({}, {both}), kWindow, kInverter);
+    record.save();
+  }
+  const Mapped edited(kNames, {"b"}, 1000);
+  Cone_record record(file, "options");
+  record.start(edited.seeds);
+  // The next run starts from the first mapping, which has no region "ab".
+  const auto plan = record.repeat("slower", edited.seeds);
+  ASSERT_TRUE(plan);
+  ASSERT_EQ(plan->rest->groups.size(), 1U);
+  EXPECT_EQ(plan->rest->groups.front().colors, both.colors);
+  EXPECT_EQ(plan->rest->groups.front().late, both.late);
+  // One that joins again compares with the regions it has then.
+  const auto joined = record.joined("slower", second.seeds);
+  ASSERT_TRUE(joined);
+  EXPECT_EQ(joined->spare, (std::vector<std::vector<std::string>>{
+                               {"ab", "c"}
+  }));
+  EXPECT_EQ(joined->changed, (std::set<std::string, std::less<>>{"ab"}));
 }
 
 TEST(Cone_record, AnAimStaysWhereTheLastRunHadIt) {
@@ -239,6 +289,219 @@ TEST(Cone_record, AnAimStaysWhereTheLastRunHadIt) {
   EXPECT_NE(run({600, 440})[0], first[0]);
 }
 
+// What a run leaves that published the mapping "joined" and the cover "cones_due2" on it.
+Cone_record::Lead lead_of(size_t edited = 0) {
+  Cone_record::Lead lead{.setting = "setting",
+                         .rest = "joined",
+                         .cover = "cones_due2",
+                         .delay = "431.5",
+                         .at_rest = {},
+                         .at_search = {},
+                         .at_cover = {},
+                         .forms = {},
+                         .edited = edited};
+  lead.at_rest = {
+      {"clk", 480.25F}
+  };
+  lead.at_search = {
+      {"clk", 470}
+  };
+  lead.at_cover = {
+      {       "clk",  460},
+      {"slow clock", 1900}
+  };
+  lead.forms = {
+      {"a", 5},
+      {"d", 7}
+  };
+  return lead;
+}
+
+TEST(Cone_record, TheNextRunStartsFromTheMappingThatWasPublished) {
+  const auto file = fresh_file("lead");
+  std::vector<std::string> names;
+  for (int i = 0; i < 40; ++i) {
+    names.push_back(std::format("r{}", i));
+  }
+  const auto run = [&](const std::set<std::string>& changed, bool leaves) {
+    const Mapped mapped(names, changed, 1);
+    Cone_record record(file, "options");
+    record.start(mapped.seeds);
+    EXPECT_FALSE(record.lead("another setting"));
+    auto lead = record.lead("setting");
+    if (leaves) {
+      record.lead(lead_of(lead ? lead->edited : 0));
+    }
+    record.save();
+    return lead;
+  };
+  EXPECT_FALSE(run({}, true)) << "no run before it";
+  const auto same = run({}, true);
+  ASSERT_TRUE(same);
+  const auto left = lead_of();
+  EXPECT_EQ(std::tie(same->rest, same->cover, same->delay, same->at_rest, same->at_search, same->at_cover, same->forms, same->edited),
+            std::tie(left.rest, left.cover, left.delay, left.at_rest, left.at_search, left.at_cover, left.forms, left.edited));
+  // Small edits add up: past a tenth of the regions the design is searched again.
+  EXPECT_EQ(run({"r1", "r2"}, true)->edited, 2U);
+  EXPECT_EQ(run({"r1", "r2"}, true)->edited, 4U);
+  EXPECT_FALSE(run({"r1"}, false));
+  EXPECT_FALSE(run({}, true)) << "the last run left none";
+}
+
+TEST(Cone_record, AnInvalidLeadIsNotReplayable) {
+  const auto file = fresh_file("invalid-lead");
+  const Mapped mapped(kNames, {}, 1);
+  for (const auto& [rest, cover] : {
+           std::pair{"../joined",        "cones_due"},
+           {   "joined",            "other"},
+           {   "joined", "cones_due2/extra"}
+  }) {
+    auto lead = lead_of();
+    lead.rest = rest;
+    lead.cover = cover;
+    Cone_record record(file, "options");
+    record.lead(lead);
+    record.save();
+    Cone_record next(file, "options");
+    next.start(mapped.seeds);
+    EXPECT_FALSE(next.lead("setting"));
+  }
+}
+
+TEST(Cone_record, ALeadKeepsTheRequestsOfTheLastRun) {
+  const auto file = fresh_file("repeat");
+  // Regions are named by their definition and a digest of the registers and outputs.
+  const std::vector<std::string> names{"top__a", "top__b", "top__c", "sub__d"};
+  auto formed = choice(9, 30);
+  formed.form = 3;
+  {
+    const Mapped mapped(names, {}, 1000);
+    synth::Cone_group group{
+        .definition = "top", .colors = {0, 1},
+             .target = 400, .price = 4, .wire_share = .5F, .late = {},
+             .due = {}
+    };
+    group.late = {
+        {{{1000, 0}, 2}, 7}
+    };
+    group.due = {
+        {{{1101, 1}, 0}, 20}
+    };
+    Cone_record record(file, "options");
+    record.start(mapped.seeds);
+    record.settle("reachable",
+                  request({
+                      {"top__c", choice(9, 30)},
+                      {"sub__d", choice(9, 30)}
+    }),
+                  kWindow, kInverter);
+    record.settle("joined",
+                  request(
+                      {
+                          {"top__c", formed},
+                          {"sub__d", choice(8, 25)}
+    },
+                      {group}),
+                  kWindow, kInverter);
+    auto cover = std::make_shared<synth::Cone_plan>();
+    cover->regions = {
+        {"top__c", choice(5, 11)},
+        {"sub__d", choice(6, 12)}
+    };
+    record.settle("cones_due2", cover, kWindow, kInverter);
+    auto lead = lead_of();
+    lead.forms = {
+        {"top__c", 5},
+        {"sub__d", 7}
+    };
+    record.lead(lead);
+    record.save();
+  }
+  // The edit gave one region another name, and every pin another number.
+  Mapped mapped({"top__a", "top__b", "top__new", "sub__d"}, {"top__new"}, 5000);
+  mapped.seeds.regions.at("top__new") = [] {
+    auto seed = std::make_unique<Backseed>();
+    seed->form = 9;
+    return seed;
+  }();
+  mapped.seeds.available.regions["top__new"];
+  mapped.seeds.available.regions["sub__d"];
+  Cone_record record(file, "options");
+  record.start(mapped.seeds);
+  EXPECT_FALSE(record.repeat("slower", mapped.seeds));
+  const auto rest = record.repeat("joined", mapped.seeds);
+  ASSERT_TRUE(rest && rest->rest);
+  EXPECT_TRUE(rest->regions.empty());
+  auto again = formed;
+  again.form = 9;  // what the first mapping found for the new logic
+  EXPECT_EQ(rest->rest->regions, (std::map<std::string, synth::Cone_choice, std::less<>>{
+                                     {"top__new", again},
+                                     {"sub__d", choice(8, 25)}
+  }));
+  ASSERT_EQ(rest->rest->groups.size(), 1U);
+  const auto& group = rest->rest->groups.front();
+  EXPECT_EQ(group.colors, (std::vector<int>{0, 1}));
+  EXPECT_EQ(group.wire_share, .5F);
+  EXPECT_EQ(group.late, (decltype(group.late){
+                            {{{5000, 0}, 2}, 7}
+  }));
+  EXPECT_EQ(group.due, (decltype(group.due){
+                           {{{5101, 1}, 0}, 20}
+  }));
+
+  const auto cover = record.repeat_cover("cones_due2", mapped.seeds);
+  ASSERT_TRUE(cover);
+  EXPECT_EQ(cover->regions.at("sub__d"), choice(6, 12));
+  auto pinned = choice(5, 11);
+  pinned.form = 5;  // the one that won before the edit
+  EXPECT_EQ(cover->regions.at("top__new"), pinned);
+  // A second run without an edit still has both, under the new name. The mapping that this one skipped keeps its requests
+  // for the next search, but not that of the region with new logic.
+  record.settle("cones_due2", cover, kWindow, kInverter);
+  record.resumed(mapped.seeds);
+  record.lead(lead_of());
+  record.save();
+  const Mapped later({"top__a", "top__b", "top__new", "sub__d"}, {}, 9000);
+  Cone_record next(file, "options");
+  next.start(later.seeds);
+  EXPECT_EQ(next.repeat("joined", later.seeds)->rest->regions, rest->rest->regions);
+  EXPECT_EQ(next.repeat("reachable", later.seeds)->rest->regions, (std::map<std::string, synth::Cone_choice, std::less<>>{
+                                                                      {"sub__d", choice(9, 30)}
+  }));
+}
+
+TEST(Cone_record, AnIncompleteGroupIsNotReplayable) {
+  const auto file = fresh_file("unknown-colors");
+  const Mapped mapped(kNames, {}, 1000);
+  {
+    Cone_record record(file, "options");
+    record.start(mapped.seeds);
+    synth::Cone_group group{
+        .definition = "top", .colors = {6, 7}
+    };
+    record.settle("joined", request({}, {group}), kWindow, kInverter);
+    record.save();
+  }
+  const auto joined = Cone_record(file, "options").joined("joined", mapped.seeds);
+  EXPECT_TRUE(!joined || joined->groups.empty());
+}
+
+TEST(Cone_record, ARepeatedCoverNeedsAnAvailableRegion) {
+  const auto file = fresh_file("unavailable");
+  const Mapped mapped(kNames, {}, 1000);
+  {
+    Cone_record record(file, "options");
+    record.start(mapped.seeds);
+    auto cover = std::make_shared<synth::Cone_plan>();
+    cover->regions.emplace("a", choice(5, 11));
+    record.settle("cones_due2", cover, kWindow, kInverter);
+    record.save();
+  }
+  Cone_record record(file, "options");
+  record.start(mapped.seeds);
+  EXPECT_FALSE(record.repeat_cover("cones_due2", mapped.seeds));
+}
+
 TEST(Cone_record, ARecordOfSomethingElseCountsAsNone) {
   const auto file = fresh_file("other");
   const Mapped mapped(kNames, {}, 1);
@@ -248,16 +511,16 @@ TEST(Cone_record, ARecordOfSomethingElseCountsAsNone) {
                   request({
                       {"a \"quoted\" name", choice(9, 30)}
     }),
-                  mapped.seeds, kWindow, kInverter);
+                  kWindow, kInverter);
     record.save();
   };
   save("");
-  EXPECT_FALSE(Cone_record("", "options").joined("reachable"));
+  EXPECT_FALSE(Cone_record("", "options").joined("reachable", mapped.seeds));
   save(file);
-  EXPECT_TRUE(Cone_record(file, "options").joined("reachable"));
-  EXPECT_FALSE(Cone_record(file, "other options").joined("reachable"));
+  EXPECT_TRUE(Cone_record(file, "options").joined("reachable", mapped.seeds));
+  EXPECT_FALSE(Cone_record(file, "other options").joined("reachable", mapped.seeds));
   std::ofstream(file, std::ios::app) << "region\n";
-  EXPECT_FALSE(Cone_record(file, "options").joined("reachable"));
+  EXPECT_FALSE(Cone_record(file, "options").joined("reachable", mapped.seeds));
 }
 
 }  // namespace

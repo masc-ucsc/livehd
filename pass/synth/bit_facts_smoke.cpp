@@ -269,4 +269,36 @@ TEST(ColorBoundary, WordSelectAmountsAreCopiedIntoTheReadingColor) {
   EXPECT_EQ(livehd::synth::trim_color_boundaries(g.get()).amount_cells, 0U);
 }
 
+// `d << ((lane << 6) + (at << 3))`: two values make the amount, so it is no word select, and color 2 keeps its barrel. The
+// three low bits are zero all the same. A barrel that does not know it has eight stages instead of five.
+TEST(ColorBoundary, AShiftKnowsTheConstantBitsOfAnAmountFromAnotherColor) {
+  auto g = make_graph("lgdb_color_barrel");
+  auto d = g->get_input_pin("d");
+  const auto colored = [](const hhds::Pin_class& p, int color) {
+    gu::set_color(p.get_master_node(), color);
+    return p;
+  };
+  const auto shift = [&](int bits, const hhds::Pin_class& a, const hhds::Pin_class& b, int color) {
+    auto node = gu::create_typed_node(*g, Ntype_op::SHL);
+    a.connect_sink(gu::setup_sink_by_name(node, "a"));
+    b.connect_sink(gu::setup_sink_by_name(node, "b"));
+    auto out = node.create_driver_pin(0);
+    gu::set_ubits(out, bits);
+    return colored(out, color);
+  };
+  const auto lane = colored(cell(*g, Ntype_op::And, 2, {d, constant(*g, 3)}), 1);
+  const auto at = colored(cell(*g, Ntype_op::Xor, 3, {lane, constant(*g, 5)}), 1);
+  const auto amount = colored(cell(*g, Ntype_op::Sum, 8, {shift(8, lane, constant(*g, 6), 1), shift(6, at, constant(*g, 3), 1)}), 1);
+  ASSERT_FALSE(livehd::synth::affine_chain(amount));
+  const auto out = shift(8, d, amount, 2);
+  out.connect_sink(g->get_output_pin("o"));
+
+  const auto by = [&] { return gu::get_driver_of_sink_name(out.get_master_node(), "b"); };
+  EXPECT_EQ(livehd::synth::trim_color_boundaries(g.get()).constant_bits, 3U);
+  EXPECT_NE(by(), amount);
+  EXPECT_EQ(gu::color_of(by().get_master_node()), 2);
+  EXPECT_EQ(text(bf::known_bits(by(), 8)), "?????000");
+  EXPECT_EQ(livehd::synth::trim_color_boundaries(g.get()).constant_values, 0U);
+}
+
 }  // namespace

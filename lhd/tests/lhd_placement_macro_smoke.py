@@ -723,6 +723,8 @@ def check_macro_seed():
 def check_macro_backoff():
     # The first handoff cannot route at either track share. Growing
     # once more recovers the 20% case, while 5% exhausts the budget.
+    # Spread the bus over the available tracks so a single crowded IO
+    # tile does not limit every core size in the backoff search.
     fixed = ['place.utilization=0.3875']
     for case, share, flags in [('grow', .05, []), ('recover', .20, []), ('fixed', .05, ['place.die=0,0,25,25']),
                                ('untimed', .05, fixed), ('calibrated', .05, fixed + ['place.calibrate=true'])]:
@@ -731,7 +733,7 @@ def check_macro_backoff():
                '--result-json', str(root / (case + '.json'))]
         for opt in [f'liberty={library}', 'rcx_rules=', f'lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}',
                     'flat_sweep=false', 'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo=0.5',
-                    'place.iterations=30', 'place.area_restarts=3', f'place.legroute.real_share={share}',
+                    'place.io.spread=true', 'place.iterations=30', 'place.area_restarts=3', f'place.legroute.real_share={share}',
                     'place.legroute.plan.tile_rounds=1', 'place.legroute.area_restarts=0', *flags]:
             cmd += ['--set', 'synth.' + opt]
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)

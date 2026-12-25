@@ -15,6 +15,7 @@
 #include "hhds/graph.hpp"
 #include "logic_depth.hpp"
 #include "physical_rank.hpp"
+#include "sdc.hpp"
 
 namespace livehd::timing::fast {
 
@@ -62,8 +63,11 @@ std::string clock_audit_json(const Physical_ranker&, const Feedback&);
 // One entry per synthesis invocation. Fanout repair, sizing, backward
 // trials and signoff may share immutable cells, never graph bindings or
 // constraints. A macro substitution can change either corner mid-flow.
+// They share the reading of the constraint file too, which checks what it asked the design for.
 class Synth_library_cache {
   friend std::shared_ptr<const Cell_types> cell_types(const Report_inputs&, Sdc_units*);
+  friend class Synth_timing;
+  Sdc_reading sdc;
   std::mutex mutex;
   std::string setup, hold, setup_name, hold_name;
   Sdc_units units;

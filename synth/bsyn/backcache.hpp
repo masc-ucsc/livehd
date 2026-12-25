@@ -23,6 +23,9 @@ struct Replay_timing {
 
 // A cache stores Boolean edits in dependency order. Timing is re-evaluated
 // against both the current boundary and the initial design on every reuse.
+// The row of an edit in the journal. Without `sizes` the cells it replaces are only named: their sizes follow the design.
+std::string describe(const Edit& edit, const tmap::Match_library& cells, bool sizes = true);
+
 class Cache {
 public:
   Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty, bool predict_clock = false);

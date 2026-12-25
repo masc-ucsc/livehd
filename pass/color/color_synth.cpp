@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <numeric>
 #include <optional>
@@ -21,6 +22,8 @@
 #include "absl/strings/str_cat.h"
 #include "affine_amount.hpp"
 #include "cell.hpp"
+#include "debug_env.hpp"
+#include "diag.hpp"
 #include "predict_abc_size.hpp"
 #include "synth_groups.hpp"
 
@@ -260,6 +263,17 @@ Partition::Partition(hhds::Graph* g, const Color_opts& opts, const Synth_rules& 
     f.node = f.node == kNone ? kNone : same_[f.node];
   }
 
+  static const bool tmp_incr = debug::env<"LHD_TMP_INCR">() != nullptr;
+  // One wide operand beside constants and single bits: a chain of half adders that the logic around it simplifies.
+  const auto counts = [&](const auto& node) {
+    unsigned wide = 0;
+    for (const auto& sink : node.inp_sorted_pins()) {
+      for (const auto& driver : sink.get_driver_pins()) {
+        wide += !driver.is_const() && bits_of(driver) > 1;
+      }
+    }
+    return wide <= 1;
+  };
   for (uint32_t i = 0; i < n; ++i) {
     const auto& node = node_[i];
     const auto op = op_[i];
@@ -274,7 +288,7 @@ Partition::Partition(hhds::Graph* g, const Color_opts& opts, const Synth_rules& 
       kind_[i] = Kind::reg;
     } else if (node.is_loop_break()) {
       kind_[i] = Kind::box;
-    } else if (op == Ntype_op::Sum ? bits_[i] > rules_.adder_bits
+    } else if (op == Ntype_op::Sum ? bits_[i] > rules_.adder_bits && !(tmp_incr && counts(node))
                                    : (op == Ntype_op::Mult || op == Ntype_op::Div || op == Ntype_op::Rem) && size_[i] >= rules_.operator_size) {
       kind_[i] = Kind::arith;
     }
@@ -502,6 +516,10 @@ void Partition::mark_enables() {
   // Quantize in small-color units so small edits usually leave the budget unchanged.
   constexpr uint64_t step = Synth_rules{}.small_size;
   limit_ = std::max({rules_.small_size, rules_.floor_size, ((total / 10 + step - 1) / step) * step});
+  if (const char* tmp = debug::env<"LHD_TMP_LIMIT">()) {
+    diag::info("pass.color", "partition-limit", "progress").msg("total {} limit {} -> {}", total, limit_, tmp).emit();
+    limit_ = std::strtoull(tmp, nullptr, 10);
+  }
   for (uint32_t i = n; i-- > 0;) {
     if (!enable_[i]) {
       continue;
@@ -1063,7 +1081,23 @@ Node2Id Partition::colors() const {
 
 }  // namespace
 
-Color_synth::Color_synth(Color_opts opts_, Synth_rules rules_) : opts(std::move(opts_)), rules(rules_) {}
+Color_synth::Color_synth(Color_opts opts_, Synth_rules rules_) : opts(std::move(opts_)), rules(rules_) {
+  if (const char* tmp = debug::env<"LHD_TMP_ADDER">()) {
+    rules.adder_bits = std::strtoul(tmp, nullptr, 10);
+  }
+  if (const char* tmp = debug::env<"LHD_TMP_SMALL">()) {
+    rules.small_size = std::strtoull(tmp, nullptr, 10);
+  }
+  if (const char* tmp = debug::env<"LHD_TMP_FLOOR">()) {
+    rules.floor_size = std::strtoull(tmp, nullptr, 10);
+  }
+  if (const char* tmp = debug::env<"LHD_TMP_SHIFT">()) {
+    rules.shift_stages = std::strtoul(tmp, nullptr, 10);
+  }
+  if (const char* tmp = debug::env<"LHD_TMP_OPER">()) {
+    rules.operator_size = std::strtoull(tmp, nullptr, 10);
+  }
+}
 
 void Color_synth::keep_clock_gates_whole(hhds::Graph* g, Node2Id& colors) {
   // A latch-based CLOCK GATE (`clk & en_l`, en_l a latch whose Q feeds only that
@@ -1111,6 +1145,22 @@ void Color_synth::label(hhds::Graph* g) {
   partition.run();
   auto colors = partition.colors();
   keep_clock_gates_whole(g, colors);
+  if (const char* tmp = debug::env<"LHD_TMP_SHUFFLE">(); tmp && std::atoi(tmp)) {  // TMP: the same partition with other numbers
+    int last = 0;
+    for (const auto& [node, color] : colors) {
+      last = std::max(last, color);
+    }
+    std::vector<int> to(last + 1);
+    std::iota(to.begin(), to.end(), 0);
+    uint64_t state = std::strtoull(tmp, nullptr, 10) * 0x9E3779B97F4A7C15ULL;
+    for (int i = last; i > 1; --i) {
+      state ^= state << 13, state ^= state >> 7, state ^= state << 17;
+      std::swap(to[i], to[1 + state % i]);
+    }
+    for (auto& [node, color] : colors) {
+      color = to[color];
+    }
+  }
   const int n_colors = apply_coloring(g, colors, opts.sizes);
   if (opts.verbose) {
     std::print(stderr, "[color.synth] {}: {} color(s), {} wall operator(s), {} overlapping cone(s) joined\n", g->get_name(), n_colors, partition.n_walls(),

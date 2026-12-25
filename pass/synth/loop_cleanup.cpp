@@ -10,6 +10,7 @@
 #include "coloring_info.hpp"
 #include "diag.hpp"
 #include "fold_body.hpp"
+#include "inherit_colors.hpp"
 #include "inline_sub.hpp"
 #include "node_util.hpp"
 #include "occurrence_materialize.hpp"
@@ -198,7 +199,7 @@ std::shared_ptr<hhds::Graph> extract_parallel_data(const std::shared_ptr<hhds::G
   return shared;
 }
 
-bool cleanup_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, const absl::flat_hash_set<hhds::Node_class>& expanded_instances,
+bool cleanup_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, const absl::flat_hash_set<hhds::Definition_index>& expanded_instances,
                          const absl::flat_hash_set<hhds::Gid>& parallel_defs, std::string_view from_pass, Preparation_budget* budget) {
   namespace gu = livehd::graph_util;
   std::unordered_set<hhds::Gid> visited;
@@ -222,7 +223,7 @@ bool cleanup_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
     // guard below (Cprop::set_guard_scope) is a loop rule, so it may touch only
     // what an expansion mints, never the definition's own loop-free logic.
     absl::flat_hash_set<uint64_t> before_expansion;
-    if (std::ranges::any_of(instances, [&](const auto& inst) { return expanded_instances.contains(inst); })) {
+    if (std::ranges::any_of(instances, [&](const auto& inst) { return expanded_instances.contains(inst.get_definition_index()); })) {
       for (const auto node : graph->body().nodes()) {
         before_expansion.insert(static_cast<uint64_t>(node.get_debug_nid()));
       }
@@ -236,7 +237,7 @@ bool cleanup_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
       if (!visit(child)) {
         return false;
       }
-      if (!expanded_instances.contains(inst)) {
+      if (!expanded_instances.contains(inst.get_definition_index())) {
         continue;
       }
       // Colors are local to each definition. A source block with its own ABC
@@ -353,7 +354,7 @@ bool cleanup_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
           }
         }
       } while (specialized);
-      livehd::specialize::inherit_colors(*graph, &existed);
+      gu::inherit_colors(*graph, &existed);
     }
     return true;
   };
@@ -418,7 +419,8 @@ bool prepare_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
       }
     }
   }
-  absl::flat_hash_set<hhds::Node_class> expanded_instances;
+  // A node handle alone compares equal to a node of another definition: the definition is part of the key.
+  absl::flat_hash_set<hhds::Definition_index> expanded_instances;
   for (const auto& graph : graphs) {
     std::vector<hhds::Node_class> loops;
     for (const auto node : graph->body().nodes()) {
@@ -460,7 +462,9 @@ bool prepare_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
       if (!admit_preparation(budget, "loop-materialized", 0)) {
         return false;
       }
-      expanded_instances.insert(replicas.begin(), replicas.end());
+      for (const auto& replica : replicas) {
+        expanded_instances.insert(replica.get_definition_index());
+      }
       ++result.expanded;
     }
   }

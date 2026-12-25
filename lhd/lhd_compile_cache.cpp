@@ -3609,7 +3609,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       // case only; fully attributed generations still take the partial path.
       bool unattributed = false;
       for (const auto& stored : expected->pipeline_diags) {
-        if (stored.owner.empty()) {
+        if (stored.owner.empty() && stored.diagnostic.category != "progress") {  // the totals of a run are not replayed
           unattributed = true;
           break;
         }
@@ -3624,17 +3624,24 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
         return refuse("stored diagnostic has no source owner");
       }
     }
-    // Units that run live instead of being restored. A default-top
-    // specialization (minter "", see pass_upass) REPLACED its generic template
-    // in the stored forest, so restoring its unit would leave a dirty caller no
-    // template to mint a new binding from: such a unit is only restored whole.
+    // Units that run live instead of being restored.
     std::set<std::string> run_live;
-    if (!full_clean) {
-      for (const auto& mint : expected->mints) {
-        if (std::find(mint.minters.begin(), mint.minters.end(), "") != mint.minters.end()) {
-          run_live.insert(owner_of(expected->lnast_order[mint.index], res));
+    const bool explain = livehd::diag::enabled("compile.cache");
+    const auto go_live = [&](const std::string& owner, std::string_view reason, std::string_view cause) {
+      const bool added = run_live.insert(owner).second;
+      if (added && explain) {
+        livehd::diag::info("compile.cache", "unit-runs-live", "io").msg("unit `{}` is lowered again: {} `{}`", owner, reason, cause).emit();
+      }
+      return added;
+    };
+    if (!full_clean && explain) {
+      std::string edited;
+      for (const auto& [unit, key] : res.compile_cache_unit_keys) {
+        if (!clean.contains(unit)) {
+          absl::StrAppend(&edited, edited.empty() ? "`" : ", `", unit, "`");
         }
       }
+      livehd::diag::info("compile.cache", "units-edited", "io").msg("lowered again for the edit: {}", edited).emit();
     }
     // Only this design's modules: a generation stored from a shared lg: dir
     // also snapshots other designs' modules, and restoring one would revert
@@ -3666,9 +3673,48 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
           }
           for (const auto& callee : row.inlined) {
             const auto owner = owner_of(callee, res);
-            if (!owner.empty() && clean.contains(owner) && run_live.insert(owner).second) {
+            if (!owner.empty() && clean.contains(owner) && go_live(owner, "inlined by the live module", row.name)) {
               grew = true;
             }
+          }
+        }
+      }
+    };
+    // The units a unit lowered again can call: its imports, and what those import.
+    const absl::flat_hash_map<std::string, std::vector<std::string>> imports_of(res.compile_cache_imports.begin(), res.compile_cache_imports.end());
+    const auto reached_by_live = [&] {
+      std::vector<std::string> pending(run_live.begin(), run_live.end());
+      for (const auto& unit : res.compile_cache_unit_keys) {
+        if (!clean.contains(unit.first)) {
+          pending.push_back(unit.first);
+        }
+      }
+      std::set<std::string> reached;
+      while (!pending.empty()) {
+        const auto from = std::move(pending.back());
+        pending.pop_back();
+        if (const auto it = imports_of.find(from); it != imports_of.end()) {
+          for (const auto& to : it->second) {
+            if (reached.insert(to).second) {
+              pending.push_back(to);
+            }
+          }
+        }
+      }
+      return reached;
+    };
+    // A default-top specialization (minter "", see pass_upass) REPLACED its
+    // generic template in the stored forest, so a live caller would find no
+    // template to mint a new binding from. Without one the unit stays whole.
+    const auto pull_replaced_templates_live = [&] {
+      for (bool grew = true; grew;) {
+        grew = false;
+        const auto reached = reached_by_live();
+        for (const auto& mint : expected->mints) {
+          const auto& name = expected->lnast_order[mint.index];
+          const auto owner = owner_of(name, res);
+          if (std::ranges::contains(mint.minters, "") && reached.contains(owner) && go_live(owner, "its default specialization replaced the template", name)) {
+            grew = true;
           }
         }
       }
@@ -3705,7 +3751,6 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       vp_top = resolve_top_name(expected->lnast_order, top, /*diag_pass=*/"");
       vp_top_lost = vp_top.empty();
     }
-    absl::flat_hash_map<std::string, std::vector<std::string>> imports_of(res.compile_cache_imports.begin(), res.compile_cache_imports.end());
     // The prior metadata tree of each re-lowered entry, loaded once for every
     // round of the loop below (nullptr: none on disk).
     std::vector<std::shared_ptr<Lnast>> vp_prior(expected->lnast_order.size());
@@ -3835,12 +3880,32 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       return row.has_body && cache.find_io(row.name)->get_graph()->get_input_node().attr(livehd::attrs::specialization_origin).has();
     });
     std::vector<std::shared_ptr<Lnast>> cached(expected->lnast_order.size());
+    auto decoded = cached;                                     // every tree that a round read
+    std::vector<std::pair<size_t, std::string>> kept_minters;  // the callers of the last round that still mint a tree
     // Graph names of runner-minted trees no kept call site mints any more.
     std::set<std::string> unminted;
     std::vector<std::string> pending_mints;
+    // The modules with a body that each module of the generation instantiates.
+    absl::flat_hash_map<std::string, std::vector<std::string>> uses;
+    const auto used_by = [&](const std::string& name) -> const std::vector<std::string>& {
+      const auto [at, fresh] = uses.try_emplace(name);
+      if (fresh) {
+        std::set<std::string> children;
+        for (const auto node : cache.find_io(name)->get_graph()->body().nodes()) {
+          if (livehd::graph_util::type_op_of(node) == Ntype_op::Sub) {
+            if (const auto child = node.get_subnode_io(); child && child->has_graph()) {
+              children.emplace(child->get_name());
+            }
+          }
+        }
+        at->second.assign(children.begin(), children.end());
+      }
+      return at->second;
+    };
     for (;;) {
       if (!full_clean) {
-        pull_inlined_children_live();  // run_live only grows, here and below
+        pull_replaced_templates_live();  // run_live only grows, here and below
+        pull_inlined_children_live();
       }
       restored_owners.clear();
       for (const auto& row : expected->rows) {
@@ -3854,10 +3919,14 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       std::fill(cached.begin(), cached.end(), nullptr);
       unminted.clear();
       pending_mints.clear();
+      kept_minters.clear();
       for (size_t i = 0; i < expected->lnast_order.size(); ++i) {
         const auto& name = expected->lnast_order[i];
         if (owner_graph_restored(name)) {
-          cached[i] = load_compact_lnast(res.compile_cache_scope + "/lg/lowered_ln/" + lowered_lnast_dir(i), name);
+          if (!decoded[i]) {
+            decoded[i] = load_compact_lnast(res.compile_cache_scope + "/lg/lowered_ln/" + lowered_lnast_dir(i), name);
+          }
+          cached[i] = decoded[i];
         }
       }
       // Specialization can retire a concrete unit's original GraphIO when
@@ -3866,6 +3935,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       // including comb callees instantiated by a newly live caller. Rebuild just such
       // owners from their source trees; unrelated final graphs remain reusable.
       bool missing_concrete_body = false;
+      const auto reached = reached_by_live();
       for (const auto& ln : cached) {
         if (!ln || ln->is_template()) {
           continue;
@@ -3873,7 +3943,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
         const auto kind = ln->get_lambda_kind();
         if (!ln->is_test() && (kind == "mod" || kind == "pipe" || kind == "comb") && !cache.find_io(std::string(ln->get_graph_name()))) {
           const auto owner = owner_of(ln->get_top_module_name(), res);
-          if (!owner.empty() && run_live.insert(owner).second) {
+          if (reached.contains(owner) && go_live(owner, "every old caller used a specialized copy of", ln->get_top_module_name())) {
             missing_concrete_body = true;
           }
         }
@@ -3892,7 +3962,9 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       for (const auto& mint : expected->mints) {
         mint_at[mint.index] = &mint;
       }
-      std::set<std::string> kept;  // trees whose call sites stay in effect
+      // Trees whose call sites stay in effect. "" stands for the design itself,
+      // which mints its generic top at the declaration defaults.
+      std::set<std::string> kept{""};
       for (size_t i = 0; i < cached.size(); ++i) {
         if (cached[i] && mint_at[i] == nullptr && !cached[i]->is_template()) {
           kept.insert(expected->lnast_order[i]);
@@ -3952,7 +4024,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
         }
         for (const auto& minter : mint_at[i]->minters) {
           if (kept.contains(minter)) {
-            cached[i]->add_minter(minter);  // a dirty minter re-records itself if it still mints it
+            kept_minters.emplace_back(i, minter);  // a dirty minter re-records itself if it still mints it
           }
         }
       }
@@ -3966,6 +4038,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
         if (std::any_of(expected->pipeline_diags.begin(), expected->pipeline_diags.end(),
                         [&owner](const Stored_diag& stored) { return stored.owner == owner; })) {
           stale_records.insert(owner);
+          go_live(owner, "stored messages of a specialization without a caller", name);
         }
       }
       // A restored body was built with the hidden valid ports (and
@@ -3980,14 +4053,51 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       if (!check_after_upass) {
         for (auto& owner : valid_port_live_owners(cached, run_live)) {
           if (clean.contains(owner) && !run_live.contains(owner)) {
+            go_live(owner, "its hidden valid ports may move", owner);
             stale_records.insert(std::move(owner));
+          }
+        }
+      }
+      // A copy of a module for the constants of its callers (pass.specialize) has no tree of its own. When it uses a module that
+      // is not restored, its callers run live and derive it again. A module with a tree has to run live itself.
+      if (stale_records.empty()) {
+        std::set<std::string> restored, trees;
+        for (size_t i = 0; i < actual.size(); ++i) {
+          if (actual[i].has_body && owner_eligible(expected->rows[i]) && !unminted.contains(actual[i].name)) {
+            restored.insert(actual[i].name);
+          }
+        }
+        for (const auto& ln : cached) {
+          if (ln && !ln->is_template()) {
+            trees.emplace(ln->get_graph_name());
+          }
+        }
+        for (bool changed = true; changed;) {
+          changed = false;
+          for (auto it = restored.begin(); it != restored.end();) {
+            const auto& children = used_by(*it);
+            const auto missing = std::ranges::find_if(children, [&](const auto& child) { return !restored.contains(child); });
+            if (missing == children.end()) {
+              ++it;
+              continue;
+            }
+            const auto owner = owner_of(*it, res);
+            if (trees.contains(*it) || std::ranges::contains(expected->pipeline_diags, owner, &Stored_diag::owner)) {
+              go_live(owner, "it uses the module", *missing);
+              stale_records.insert(owner);
+            }
+            unminted.insert(*it);
+            it = restored.erase(it);
+            changed = true;
           }
         }
       }
       if (stale_records.empty()) {
         break;
       }
-      run_live.insert(stale_records.begin(), stale_records.end());
+    }
+    for (const auto& [i, minter] : kept_minters) {
+      cached[i]->add_minter(minter);
     }
     auto eligible = [&](const Graph_row& row) { return owner_eligible(row) && !unminted.contains(row.name); };
 
@@ -4014,13 +4124,9 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     // Never mix a final caller with a retired specialization of a live
     // owner. Its callee can acquire different port ids during live lowering.
     for (const auto& name : eligible_names) {
-      for (const auto node : cache.find_io(name)->get_graph()->body().nodes()) {
-        if (livehd::graph_util::type_op_of(node) != Ntype_op::Sub) {
-          continue;
-        }
-        const auto child = node.get_subnode_io();
-        if (child && child->has_graph() && !eligible_names.contains(std::string(child->get_name()))) {
-          return refuse("restored graph depends on a live definition: ", child->get_name());
+      for (const auto& child : used_by(name)) {
+        if (!eligible_names.contains(child)) {
+          return refuse("restored graph depends on a live definition: ", child);
         }
       }
     }

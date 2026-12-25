@@ -261,6 +261,68 @@ TEST_F(NativeTmap, AGroupOfColorsIsOneRegionWithTheTimesOfItsSourcePins) {
   EXPECT_EQ(gu::color_of(y.get_master_node()), 2);
 }
 
+// The name of a region goes by the logic behind its outputs, so an edit changes it. The search for the form does not start
+// again.
+TEST_F(NativeTmap, AnEditedRegionKeepsTheFormOfItsLastSearch) {
+  std::vector<std::string> inputs;
+  for (const char bus : {'a', 'b'}) {
+    for (int bit = 0; bit < 8; ++bit) {
+      inputs.push_back(bus + std::to_string(bit));
+    }
+  }
+  open("edited", inputs, {"y"});
+  // color 1: the parity of a & b, one bit after the other. Color 2 reads it.
+  hhds::Pin_class chain, last;
+  for (int bit = 0; bit < 8; ++bit) {
+    last = gate(Ntype_op::And, {top->get_input_pin(inputs[bit]), top->get_input_pin(inputs[bit + 8])}, 1);
+    chain = bit == 0 ? last : gate(Ntype_op::Xor, {chain, last}, 1);
+  }
+  gate(Ntype_op::Or, {chain, top->get_input_pin("a0")}, 2).connect_sink(top->get_output_pin("y"));
+
+  struct Mapped {
+    std::string region;
+    uint32_t form = 0;
+    size_t forms = 0;  // tried after the first one
+  };
+  diag::set_stats(true);
+  const auto map = [&](const std::string& cache) {
+    synth::Tmap_options options;
+    options.library = "inou/prp/tests/abc/test.lib";
+    options.backsynth_seed = "balanced";
+    options.backsynth_topology = "rewritten";
+    Mapped out;
+    const auto plain = map_design(top, options);
+    EXPECT_TRUE(plain.design) << plain.reason;
+    for (const auto& [name, place] : plain.design->backsynth_seeds->places) {
+      if (place.color == 1) {
+        out.region = name;
+      }
+    }
+    auto plan = std::make_shared<synth::Cone_plan>();
+    plan->regions[out.region] = {.target = 1, .price = 0.01f};
+    options.cone_plan = plan;
+    options.cache_directory = directory + "/" + cache;
+    diag::sink().clear();
+    const auto mapped = map_design(top, options);
+    EXPECT_TRUE(mapped.design) << mapped.reason;
+    out.form = mapped.design->backsynth_seeds->regions.at(out.region)->form;
+    for (const auto& record : diag::sink().records()) {
+      out.forms += record.code == "region-forms" && record.message.contains(out.region);
+    }
+    return out;
+  };
+  const auto before = map("cache");
+  EXPECT_GT(before.forms, 1U);
+  gu::set_type_op(last.get_master_node(), Ntype_op::Or);
+  const auto after = map("cache"), fresh = map("fresh");
+  diag::set_stats(false);
+  EXPECT_NE(after.region, before.region);
+  EXPECT_EQ(after.region, fresh.region);
+  EXPECT_EQ(after.form, before.form);
+  EXPECT_EQ(after.forms, 0U);
+  EXPECT_GT(fresh.forms, 1U);
+}
+
 TEST_F(NativeTmap, MapsTheDesignAndPreservesItsStateFunction) {
   std::vector<std::string> stages;
   synth::Tmap_options options;

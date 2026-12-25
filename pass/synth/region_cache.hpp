@@ -27,6 +27,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,10 +37,9 @@
 #include "hhds/graph.hpp"
 #include "memory_module.hpp"   // livehd::synth::Memory_fold
 #include "pass_partition.hpp"  // livehd::partition::Region_body
+#include "region_qor.hpp"
 
 namespace livehd::synth {
-
-struct Region_qor;  // region_qor.hpp
 
 // The persistent cache: a directory holding
 //   * abc_cache.json -- {schema, salt, regions: {module_name: {module, pre,
@@ -63,6 +63,7 @@ public:
     std::string crit_src;
     std::string structure;        // Region_qor::structure
     std::vector<uint32_t> cover;  // Region_qor::cover
+    Form_search search;           // Region_qor::search
     int div_blackbox = 0;
     uint64_t digest0 = 0;
     uint64_t digest1 = 0;
@@ -98,6 +99,14 @@ public:
   // Cross-name candidates instead compare using numeric IO identities.
   [[nodiscard]] Compare_result lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body, std::string_view recipe,
                                               bool numeric_ports = false);
+
+  // The regions about to be looked up. An edit can rename a region, because the name goes by its registers and the logic behind
+  // its outputs. One without a row under its name then follows the rows that no region has now and that share at least half of
+  // its ports.
+  void follow(std::span<const livehd::partition::Region_body* const> regions);
+  // The search among these choices that an earlier run made for this region, or for the one it follows that shares most ports.
+  // Null: none is known.
+  [[nodiscard]] const Form_search* last_search(std::string_view module, std::string_view offers) const;
 
   // Snapshot a freshly mapped region: add the metadata row and copy `pre_body`
   // (in `pre_lib`, under `pre_name`) into the cache's pre library -- `pre_lib`
@@ -172,7 +181,8 @@ private:
   bool dirty_ = false;
   int hits_ = 0, misses_ = 0;
 
-  absl::flat_hash_map<std::string, Row> rows_;  // module_name -> row
+  absl::flat_hash_map<std::string, Row> rows_;                          // module_name -> row
+  absl::flat_hash_map<std::string, std::vector<Form_search>> follows_;  // of a region without a row under its name, most ports first
   // A semantic edit can give an old name to a new specialization before the
   // unchanged specialization is visited under a new name. Keep a lazy,
   // private view of the saved generation for exact cross-name comparison.

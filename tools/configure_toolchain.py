@@ -11,7 +11,8 @@
 The choice is written to .bazelrc.toolchain (per machine, not tracked), which
 .bazelrc imports. tools/bazel runs this script the first time Bazel is invoked.
 
-A compiler is usable when it builds and runs a -std=c++23 program. "Newest" is
+A compiler is usable when it builds and runs a -std=c++23 program. On Linux
+we check the linker too (see --list for the fallback order). "Newest" is
 the highest version number; macOS prefers any usable clang over gcc. When $CC is
 set, the automatic choice is that compiler instead.
 """
@@ -66,8 +67,9 @@ int main() {
 """
 C_PROBE = "int main(void) { return 0; }\n"
 
-Compiler = collections.namedtuple("Compiler", "cc cxx family apple version order")
+Compiler = collections.namedtuple("Compiler", "cc cxx family apple version order linker_opts")
 Result = collections.namedtuple("Result", "returncode stdout stderr")
+LINUX_LINKERS = ("lld", "gold", "mold", "bfd")
 
 
 class ToolchainError(Exception):
@@ -148,7 +150,7 @@ def identify(path, order=0):
     if not is_executable(cxx):
         raise ToolchainError("%s: the matching C++ compiler (%s) is missing" % (cc, cxx or "unknown name"))
 
-    return Compiler(cc, cxx, family, "Apple clang" in text, tuple(int(x) for x in version.split(".")), order)
+    return Compiler(cc, cxx, family, "Apple clang" in text, tuple(int(x) for x in version.split(".")), order, ())
 
 
 def version_string(compiler):
@@ -261,10 +263,38 @@ def macos_flags(compiler):
     return [(flag, "-isysroot" + MACOS_SDK) for flag in ("--copt", "--host_copt", "--linkopt", "--host_linkopt")]
 
 
+def linker_options(compiler, path):
+    """Yield driver flags in probe order, with () for the driver default."""
+    if not sys.platform.startswith("linux"):
+        yield ()
+        return
+
+    # rules_cc tries lld and gold before the driver default, using an empty
+    # program. When either is on PATH, validate and pin a named linker instead
+    # of letting that weaker check override a successful C++23 probe.
+    paths = {name: shutil.which("ld." + name, path=path) for name in LINUX_LINKERS}
+    named_first = paths["lld"] or paths["gold"]
+    if not named_first:
+        yield ()
+    for name in LINUX_LINKERS:
+        # The driver can also find linkers in its private search directories.
+        flags = ("-fuse-ld=" + name,)
+        binary = paths[name]
+        if binary and compiler.family == "clang":
+            # Override any --ld-path added by rules_cc for a different linker.
+            flags += ("--ld-path=" + binary,)
+        elif binary and os.path.dirname(binary) not in action_path(compiler).split(os.pathsep):
+            # Bazel actions have a shorter PATH than repository rules.
+            flags += ("-B" + os.path.dirname(binary),)
+        yield flags
+    if named_first:
+        yield ()
+
+
 def probe(compiler, path_value):
-    """Build and run the C and C++23 probes. Returns None, or why it failed."""
+    """Return the compiler with its tested link options, or raise ToolchainError."""
     if is_macos() and compiler.apple and not uses_apple_toolchain(compiler):
-        return "Apple clang is only supported from the Command Line Tools (use /usr/bin/clang)"
+        raise ToolchainError("Apple clang is only supported from the Command Line Tools (use /usr/bin/clang)")
 
     # Bazel actions do not inherit LD_LIBRARY_PATH and friends, so neither does the probe.
     env = {"PATH": toolchain_path(compiler, path_value)}
@@ -281,38 +311,60 @@ def probe(compiler, path_value):
     if libs is None:
         libs = ["-lc++" if is_macos() else "-lstdc++", "-lm"]
 
+    def check(what, cmd):
+        result = run(cmd, env)
+        if result.returncode != 0:
+            lines = (result.stderr or result.stdout).strip().splitlines()
+            # Do not hide the linker's diagnostic behind a generic driver summary.
+            errors = [
+                line
+                for line in lines
+                if ("error" in line.lower() or "undefined reference" in line)
+                and "ld returned" not in line
+                and "linker command failed" not in line
+            ]
+            detail = (errors or lines)[0] if lines else "exit " + str(result.returncode)
+            raise ToolchainError(what + " failed: " + detail)
+
     with tempfile.TemporaryDirectory(prefix="livehd-toolchain-") as tmp:
         c_src, cxx_src = os.path.join(tmp, "probe.c"), os.path.join(tmp, "probe.cpp")
         for source, text in ((c_src, C_PROBE), (cxx_src, CXX_PROBE)):
             with open(source, "w") as handle:
                 handle.write(text)
+        obj = os.path.join(tmp, "probe.o")
         binary = os.path.join(tmp, "probe")
-        steps = (
-            ("-std=gnu17", [compiler.cc, "-std=gnu17"] + platform_flags + ["-c", c_src, "-o", os.path.join(tmp, "probe.o")]),
-            # Like Bazel, link C++ through the C driver.
-            ("-std=c++23", [compiler.cc, "-std=c++23", "-fexceptions"] + platform_flags + [cxx_src, "-o", binary] + opts + libs),
-            ("running the -std=c++23 probe", [binary]),
-        )
-        for what, cmd in steps:
-            result = run(cmd, env)
-            if result.returncode != 0:
-                lines = (result.stderr or result.stdout).strip().splitlines()
-                errors = [line for line in lines if "error" in line.lower()] or lines
-                return "%s failed: %s" % (what, errors[0] if errors else "exit %d" % result.returncode)
-    return None
+        driver = [compiler.cc] + platform_flags
+        check("-std=gnu17", driver + ["-std=gnu17", "-c", c_src, "-o", os.path.join(tmp, "c.o")])
+        check("-std=c++23", driver + ["-std=c++23", "-fexceptions", "-c", cxx_src, "-o", obj])
+
+        # Like Bazel, link C++ through the C driver. Reuse the object on retries.
+        failures = []
+        for flags in linker_options(compiler, env["PATH"]):
+            label = flags[0] if flags else "default linker"
+            try:
+                check("linking with " + label, driver + [obj, "-o", binary] + opts + list(flags) + libs)
+                check("running the -std=c++23 probe with " + label, [binary])
+            except ToolchainError as exc:
+                failures.append(str(exc))
+                continue
+            return compiler._replace(linker_opts=flags)
+        raise ToolchainError(" | ".join(failures))
 
 
 def first_usable(compilers, path_value, log):
     rejected = []
     for compiler in rank(compilers):
-        why = probe(compiler, path_value)
-        if why is None:
-            return compiler
-        rejected.append("  %s (%s): %s" % (compiler.cc, version_string(compiler), why))
-        log("skipping %s (%s): %s" % (compiler.cc, version_string(compiler), why))
+        try:
+            selected = probe(compiler, path_value)
+        except ToolchainError as exc:
+            rejected.append("%s (%s): %s" % (compiler.cc, version_string(compiler), exc))
+            continue
+        for reason in rejected:
+            log("skipping " + reason)
+        return selected
     if not rejected:
         raise ToolchainError("no gcc or clang found")
-    raise ToolchainError("no compiler supports -std=c++23:\n" + "\n".join(rejected))
+    raise ToolchainError("no compiler supports -std=c++23 with a working linker and runtime:\n  " + "\n  ".join(rejected))
 
 
 def select(request, path_value, log):
@@ -334,10 +386,10 @@ def select(request, path_value, log):
             raise ToolchainError("%s is not on PATH" % request)
         request = found
     compiler = identify(request)
-    why = probe(compiler, path_value)
-    if why is not None:
-        raise ToolchainError("%s (%s) cannot be used: %s" % (compiler.cc, version_string(compiler), why))
-    return compiler
+    try:
+        return probe(compiler, path_value)
+    except ToolchainError as exc:
+        raise ToolchainError("%s (%s) cannot be used: %s" % (compiler.cc, version_string(compiler), exc))
 
 
 def rc_quote(text):
@@ -377,6 +429,8 @@ def render(compiler, path_value, mode):
         opts, libs = link_settings(compiler)
         if opts:
             lines.append("# The C++ library is outside the loader's default path: link and rpath it.")
+        opts.extend(compiler.linker_opts)
+        if opts:
             repo_env("BAZEL_LINKOPTS", ":".join(list_escape(o) for o in opts))
         if libs:
             repo_env("BAZEL_LINKLIBS", ":".join(list_escape(o) for o in libs))
@@ -416,7 +470,7 @@ def default_output():
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("compiler", nargs="?", help="compiler path or name, bin directory or install prefix")
-    parser.add_argument("--list", action="store_true", help="list the compilers on PATH and check each one")
+    parser.add_argument("--list", action="store_true", help="check compilers on PATH and show the linker chosen on Linux")
     parser.add_argument("--dry-run", action="store_true", help="print the file instead of writing it")
     parser.add_argument("--ensure", action="store_true", help="only write if the file is missing or its compiler is gone")
     parser.add_argument("--output", default=None, help="file to write (default: <repo>/%s)" % RC_NAME)
@@ -435,8 +489,17 @@ def main(argv=None):
     if args.list:
         compilers = rank(discover(path_dirs(path_value)))
         for compiler in compilers:
-            why = probe(compiler, path_value)
-            print("%-40s %-24s %s" % (compiler.cc, version_string(compiler), "ok" if why is None else why))
+            try:
+                selected = probe(compiler, path_value)
+                status = "ok"
+                if sys.platform.startswith("linux"):
+                    status += " ({})".format(" ".join(selected.linker_opts) or "driver default")
+            except ToolchainError as exc:
+                status = str(exc)
+            print("%-40s %-24s %s" % (compiler.cc, version_string(compiler), status))
+        if sys.platform.startswith("linux"):
+            print("Linux checks " + ", ".join("ld." + name for name in LINUX_LINKERS) + " in order until the C++23 probe runs.")
+            print("The driver default comes first, or last as a fallback when ld.lld or ld.gold is on PATH.")
         current = read_marker(output, CC_MARKER)
         print("configured: %s" % (current or "nothing"))
         return 0 if compilers else 1
@@ -468,7 +531,8 @@ def main(argv=None):
         sys.stdout.write(text)
         return 0
     write_atomically(output, text)
-    log("selected %s (%s), wrote %s" % (compiler.cc, version_string(compiler), output))
+    linker = " with " + " ".join(compiler.linker_opts) if compiler.linker_opts else ""
+    log("selected %s (%s)%s, wrote %s" % (compiler.cc, version_string(compiler), linker, output))
     return 0
 
 

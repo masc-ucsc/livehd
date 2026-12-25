@@ -1593,6 +1593,7 @@ void Bitwidth::process_bit_and(hhds::Node_class& node, Inp_pins& inp_edges) {
 
   int32_t pos_min_sbits = Bits_unknown;
   int32_t unk_max_sbits = 0;
+  bool provisional = false;
 
   for (auto i = 0u; i < inp_edges.size(); ++i) {
     const auto& e = inp_edges[i];
@@ -1611,8 +1612,17 @@ void Bitwidth::process_bit_and(hhds::Node_class& node, Inp_pins& inp_edges) {
         } else {
           unk_max_sbits = std::max(unk_max_sbits, stamp);
         }
+        provisional = true;  // a stale stamp can be wider than the range this operand gets
         continue;
       }
+      // Neither a range nor a stamp: a cell a rewrite just made, met before its driver has a range. The next
+      // walk visits drivers first, so the first one leaves the And without a range. A later walk bounds it by
+      // the other operands, for a value nothing else bounds, but that bound gives way once this operand has a range.
+      if (first_walk) {
+        not_finished = true;
+        return;
+      }
+      provisional = true;
       unk_max_sbits = Bits_unknown;
       continue;
     }
@@ -1655,7 +1665,13 @@ void Bitwidth::process_bit_and(hhds::Node_class& node, Inp_pins& inp_edges) {
 
   Bitwidth_range bw(min_val, max_val);
 
-  adjust_bw(node.create_driver_pin(0), bw);
+  const auto dpin = node.create_driver_pin(0);
+  if (provisional) {
+    provisional_ands.insert(dpin.get_class_index());
+  } else if (provisional_ands.erase(dpin.get_class_index()) != 0) {
+    bwmap.erase(dpin.get_class_index());
+  }
+  adjust_bw(dpin, bw);
   if (node.is_invalid()) {
     return;  // adjust_bw folded the whole cell to a constant
   }
@@ -2227,6 +2243,7 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
   // collisions depends on cross-graph allocation/processing order, so the same
   // module compiled alone vs. alongside others would otherwise differ.
   bwmap.clear();
+  provisional_ands.clear();
   discovered_some_backward_nodes_try_again = true;
   not_finished = false;
 
@@ -2252,6 +2269,7 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
   while (discovered_some_backward_nodes_try_again || not_finished) {
     discovered_some_backward_nodes_try_again = false;
     not_finished = false;
+    first_walk = n_iterations == 0;
 
     // Seed bw from input pin declarations.
     if (gio) {

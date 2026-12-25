@@ -19,9 +19,12 @@ source = Path("lhd/tests/clock_gate_priority.v").resolve()
 lib, lef = seq_library(root)
 tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
 sdc = root / "priority.sdc"
+# In the policy case the early inputs must still fail hold after the
+# last-resort start-net repair unless the repair can spend setup slack.
+early_delay = "0.20" if sys.argv[1:] == ["policy"] else "0.30"
 sdc.write_text(
     "create_clock -period 2.9 -name clk [get_ports clk]\n"
-    "set_input_delay -clock clk 0.30 [get_ports {early lane request decision d rst}]\n"
+    f"set_input_delay -clock clk {early_delay} [get_ports {{early lane request decision d rst}}]\n"
     "set_input_delay -clock clk 1.95 [get_ports late]\n"
     "set_output_delay -clock clk 0.10 [all_outputs]\n"
 )

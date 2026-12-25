@@ -153,7 +153,11 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 5. **Rounds.** One delay round picks the fastest cover. Two area-flow rounds
    rebuild the cuts ranked by area flow and choose, per phase, the cheapest
    cell that meets the phase's required time. Two exact-area rounds then choose
-   by the area a cell really adds or frees in the cover. A target the delay
+   by the area a cell really adds or frees in the cover. A node moves from
+   candidate to candidate, and the next one enters before the last one leaves:
+   only the cells that the two do not share are walked, not the cone behind
+   them, so the work grows with the number of gates also where one output owns
+   a deep cone (`Map_stats::exact_steps`). A target the delay
    round cannot meet is relaxed to what it reached. Every round is one forward
    pass: no trial networks, no backtracking.
    A cell is priced behind two inputs of the reference inverter, about what a

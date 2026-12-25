@@ -1,0 +1,25 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#pragma once
+
+#include <cstdint>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace livehd::color {
+
+// One definition of a hierarchy, for the choice of those that keep one implementation for all their instances.
+struct Shared_definition {
+  uint64_t size = 0;                                     // of its own nodes
+  std::vector<std::pair<uint32_t, uint64_t>> instances;  // another definition and how often this one holds it
+  bool kept = false;                                     // has an implementation of its own; the logic of the others is part of what holds them
+  bool optional = false;                                 // a kept one that may dissolve
+};
+
+// A shared implementation is mapped once, and it pays for that. No region, fanout tree or sizing step crosses its ports, and
+// its most critical instance decides for the others. A small module that a few larger ones hold is hardly worth that: a copy
+// in each of its places adds next to nothing to the logic to map. Dissolve the kept definitions that cost the least, while
+// all of their copies together add no more than `percent` of the design. Returns how many.
+size_t dissolve_cheap(std::span<Shared_definition> definitions, unsigned percent);
+
+}  // namespace livehd::color

@@ -144,6 +144,7 @@ struct Map_stats {
   Cover_stage fastest, recovered, rewritten;
   uint32_t restored_outputs = 0;
   uint64_t cuts = 0;
+  uint64_t exact_steps = 0;  // cells that the exact area rounds took in or out of the cover to price candidates
   bool early_cover = false;  // the cover of the first area round was kept (Map_options::early_cover)
   uint32_t gates = 0, inverters = 0, buffers = 0, depth = 0;
   uint32_t upsized = 0, downsized = 0, swapped = 0;  // sizing moves

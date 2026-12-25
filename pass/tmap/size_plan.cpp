@@ -66,7 +66,7 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
   policy = timing_key(in, options);
   const auto& netlist = *bound.netlist;
   const auto& types = netlist.types();
-  std::vector<uint32_t> owner(netlist.cells(), no_index);
+  owner.assign(netlist.cells(), no_index);
   std::map<hhds::Gid, std::vector<uint32_t>> definitions;
   std::vector<uint64_t> identity(netlist.cells());
   // Hierarchical report names add/remove a synthetic wrapper whenever
@@ -120,9 +120,16 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
           if (driver == no_index) {
             hash = combine64(hash, no_index);
           } else if (driver == pin) {
+            uint64_t outside = 0;  // in any order: an edit elsewhere can number the other colors differently
             for (auto sink : netlist.sinks_of(net)) {
-              auto& signature = local(c, netlist.cell_of(sink)) ? hash : crossing[g];
-              signature = combine64(signature, endpoint(sink));
+              if (local(c, netlist.cell_of(sink))) {
+                hash = combine64(hash, endpoint(sink));
+              } else {
+                outside += endpoint(sink);
+              }
+            }
+            if (outside) {
+              crossing[g] = combine64(crossing[g], outside);
             }
           } else {
             auto& signature = local(c, netlist.cell_of(driver)) ? hash : crossing[g];
@@ -239,6 +246,26 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
         const auto clean = dirty[a] ? b : a;
         boundary += !search[clean];
         search[clean] = true;
+      }
+    }
+  }
+}
+
+void Size_plan::reopen(const Netlist& netlist, const std::vector<uint32_t>& cells) {
+  const auto open = [&](uint32_t cell) {
+    if (const auto g = owner[cell]; g != no_index && !search[g]) {
+      search[g] = true;
+      ++boundary;
+    }
+  };
+  for (const auto c : cells) {
+    open(c);
+    for (uint32_t i = 0; i < netlist.types().type(netlist.type_of(c)).pin_count; ++i) {
+      const auto pin = netlist.pin(c, i), net = netlist.net_of(pin), driver = net == no_index ? no_index : netlist.driver_of(net);
+      if (driver == pin) {
+        std::ranges::for_each(netlist.sinks_of(net), [&](uint32_t sink) { open(netlist.cell_of(sink)); });
+      } else if (driver != no_index) {
+        open(netlist.cell_of(driver));
       }
     }
   }

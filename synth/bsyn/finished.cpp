@@ -39,17 +39,10 @@ Finished::Digests Finished::digests(hhds::GraphLibrary& library) {
   return result;
 }
 
-void Finished::crossed(Digests& mapped, const Names& modules, hhds::GraphLibrary& library) {
-  for (const auto& name : modules) {
-    const auto at = mapped.find(name);
-    if (at == mapped.end()) {
-      continue;
-    }
-    const auto io = library.find_io(name);
-    if (const auto digest = io && io->has_graph() ? digest_of(*io->get_graph()) : std::nullopt) {
-      at->second = "crossed:" + *digest;  // never equal to one of the mapper
-    } else {
-      mapped.erase(at);
+void Finished::crossed(Digests& mapped, const std::map<std::string, uint64_t, std::less<>>& edits) {
+  for (const auto& [name, digest] : edits) {
+    if (const auto at = mapped.find(name); at != mapped.end()) {
+      at->second += std::format("/{:016x}", digest);
     }
   }
 }

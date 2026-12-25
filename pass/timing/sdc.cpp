@@ -1391,40 +1391,61 @@ Sdc read_sdc(std::string_view text, Sdc_units units, const Sdc_command_check& ch
 }
 
 namespace {
-// Notes whether the text asked for more than the ports.
+// Notes what the text asked for besides the ports.
 class Watched_design final : public Sdc_design {
 public:
   Watched_design(const Netlist& netlist, const Design_names* names) : design_(netlist, names) {}
   void ports(const std::function<void(std::string_view, bool)>& visit) const override { design_.ports(visit); }
-  void pins(const std::function<void(std::string_view, std::string_view)>& visit) const override { more().pins(visit); }
-  bool has_pin(std::string_view instance, std::string_view pin) const override { return more().has_pin(instance, pin); }
-  void nets(const std::function<void(std::string_view)>& visit) const override { more().nets(visit); }
-  bool has_net(std::string_view name) const override { return more().has_net(name); }
-  void cells(const std::function<void(std::string_view)>& visit) const override { more().cells(visit); }
-  bool has_cell(std::string_view name) const override { return more().has_cell(name); }
-  [[nodiscard]] bool ports_only() const { return !more_; }
+  void pins(const std::function<void(std::string_view, std::string_view)>& visit) const override { all().pins(visit); }
+  bool has_pin(std::string_view instance, std::string_view pin) const override {
+    return note(Sdc_object::Kind::pin, instance, pin, design_.has_pin(instance, pin));
+  }
+  void nets(const std::function<void(std::string_view)>& visit) const override { all().nets(visit); }
+  bool has_net(std::string_view name) const override { return note(Sdc_object::Kind::net, name, {}, design_.has_net(name)); }
+  void cells(const std::function<void(std::string_view)>& visit) const override { all().cells(visit); }
+  bool has_cell(std::string_view name) const override { return note(Sdc_object::Kind::cell, name, {}, design_.has_cell(name)); }
+
+  [[nodiscard]] bool by_name() const { return !all_; }  // it never went through all the pins, nets or cells
+  [[nodiscard]] std::vector<Sdc_reading::Lookup> take() { return std::move(lookups_); }
 
 private:
-  const Netlist_design& more() const {
-    more_ = true;
+  const Netlist_design& all() const {
+    all_ = true;
     return design_;
   }
+  bool note(Sdc_object::Kind kind, std::string_view name, std::string_view pin, bool found) const {
+    lookups_.push_back({kind, std::string(name), std::string(pin), found});
+    return found;
+  }
   Netlist_design design_;
-  mutable bool more_ = false;
+  mutable bool all_ = false;
+  mutable std::vector<Sdc_reading::Lookup> lookups_;
 };
+
+bool same_answer(const Netlist_design& design, const Sdc_reading::Lookup& last) {
+  switch (last.kind) {
+    case Sdc_object::Kind::pin: return design.has_pin(last.name, last.pin) == last.found;
+    case Sdc_object::Kind::net: return design.has_net(last.name) == last.found;
+    default                   : return design.has_cell(last.name) == last.found;
+  }
+}
 }  // namespace
 
-const Sdc& Sdc_reading::read(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names) {
+std::shared_ptr<const Sdc> Sdc_reading::read(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names) {
+  const std::scoped_lock lock(mutex_);
   const auto& ports = netlist.ports();
-  if (ports_only_ && text == text_ && units.time_ps == units_.time_ps && units.capacitance_ff == units_.capacitance_ff
+  if (sdc_ && text == text_ && units.time_ps == units_.time_ps && units.capacitance_ff == units_.capacitance_ff
       && std::ranges::equal(ports, ports_, [](const auto& a, const auto& b) { return a.input == b.second && a.name == b.first; })) {
-    return sdc_;
+    const Netlist_design design(netlist, names);
+    if (std::ranges::all_of(lookups_, [&](const Lookup& last) { return same_answer(design, last); })) {
+      return sdc_;
+    }
   }
-  ports_only_ = false;  // no stale answer when the text does not read
-  const Watched_design design(netlist, names);
-  sdc_ = read_sdc(text, units, design);
+  sdc_.reset();  // no stale answer when the text does not read
+  Watched_design design(netlist, names);
+  auto sdc = std::make_shared<const Sdc>(read_sdc(text, units, design));
   ++reads_;
-  if (design.ports_only()) {
+  if (design.by_name()) {
     text_ = text;
     units_ = units;
     ports_.clear();
@@ -1432,9 +1453,15 @@ const Sdc& Sdc_reading::read(std::string_view text, Sdc_units units, const Netli
     for (const auto& port : ports) {
       ports_.emplace_back(port.name, port.input);
     }
-    ports_only_ = true;
+    lookups_ = design.take();
+    sdc_ = sdc;
   }
-  return sdc_;
+  return sdc;
+}
+
+size_t Sdc_reading::reads() const {
+  const std::scoped_lock lock(mutex_);
+  return reads_;
 }
 
 Constraints read_constraints(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names) {

@@ -140,25 +140,20 @@ TEST(Finished, ARecordOfSomethingElseCountsAsNone) {
 }
 
 // An edit across two colors sent another signal through a port of `one`. The rounds after it keep that.
-TEST(Finished, TheNetlistAfterAnEditAcrossColorsTellsItsLogic) {
+TEST(Finished, TheEditsAcrossColorsTellTheLogicOfTheirModules) {
   const Finished record(fresh_directory("crossed"), "options");
-  const auto after = [](const Cells& one) {
+  const auto after = [](uint64_t edits) {
     Flow run;
-    Library edited;
-    chain(edited, "one", one);
-    Finished::crossed(run.digests, {"one", "gone"}, edited);
+    Finished::crossed(run.digests, {{"gone", edits}, {"one", edits}});
     return run.digests;
   };
-  const auto digests = after({"INV"});
+  const auto digests = after(7);
   EXPECT_FALSE(digests.contains("gone"));
   Flow run;
   record.save(run.last, "top", digests);
-  EXPECT_EQ(record.unchanged(after({"INV"})), (Names{"one", "top", "two"}));
-  EXPECT_EQ(record.unchanged(after({"BUF"})), (Names{"top", "two"}));
+  EXPECT_EQ(record.unchanged(after(7)), (Names{"one", "top", "two"}));
+  EXPECT_EQ(record.unchanged(after(8)), (Names{"top", "two"}));
   EXPECT_EQ(record.unchanged(run.digests), (Names{"top", "two"})) << "no such edit this time";
-  Library lost;
-  Finished::crossed(run.digests, {"one"}, lost);
-  EXPECT_EQ(record.unchanged(run.digests), (Names{"top", "two"}));
 }
 
 // The name of a color says nothing about its logic.

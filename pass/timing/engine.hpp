@@ -636,6 +636,9 @@ public:
   // them, so a refused trial never walks backward. Until then slack() and
   // required() are old values: the caller settles before it reads them.
   void defer_required(bool on) { defer_required_ = on; }
+  // Edits that nobody asks a time about, like the ones a former run made: from here on they change the netlist, its wires and
+  // the order of its pins, and nothing is propagated. Every time value stays the old one. The design needs a new engine then.
+  void stop_timing() { stopped_ = true; }
   // What the slack queries do first.
   void settle_slack();
   [[nodiscard]] float
@@ -1015,6 +1018,7 @@ private:
                                                 // or deferred
   uint64_t edit_work_ = 0;
   bool defer_required_ = false;
+  bool stopped_ = false;  // stop_timing()
   void propagate(bool backward, uint64_t through = unset_key);
   struct Virtual_undo {
     Wire_model::Virtual_tree options;

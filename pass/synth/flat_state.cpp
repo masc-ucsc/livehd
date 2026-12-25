@@ -14,6 +14,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "debug_env.hpp"
 #include "hash_util.hpp"
+#include "inherit_colors.hpp"
 #include "inline_sub.hpp"
 #include "node_util.hpp"
 #include "specialize.hpp"
@@ -216,6 +217,13 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   for (int32_t c = 1; c < n; ++c) {
     children[static_cast<size_t>(origin.contexts[static_cast<size_t>(c)].parent)].emplace_back(origin.contexts[static_cast<size_t>(c)].sub, c);
   }
+  Nid_index index;
+  const auto label = [&](int32_t context, hhds::Nid nid) {
+    const auto def = by_gid.find(origin.contexts[static_cast<size_t>(context)].def);
+    const auto node = def == by_gid.end() ? hhds::Node_class{} : index.find(*def->second, nid);
+    const auto name = node.is_invalid() ? std::string_view{} : gu::node_name_of(node);
+    return name.empty() ? static_cast<uint64_t>(nid) : hash_util::fnv1a64(name);
+  };
   absl::flat_hash_map<std::vector<int64_t>, int32_t> interned;
   std::vector<uint64_t> sig_digest;
   std::vector<bool> sig_has;
@@ -240,16 +248,29 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
     }
     auto [it, added] = interned.emplace(std::move(content), static_cast<int32_t>(sig_digest.size()));
     if (added) {
-      // Graph IDs and interned signature indices depend on other modules in this invocation.
-      // Placement uses definition names to identify colors across source edits.
+      // The synthesis caches and placement identify the colors of a definition by its name across source edits. Graph IDs
+      // and signature indices depend on other modules in this invocation, and node ids move with every edit. The names of
+      // the registers, memories and instances that have facts stay.
       const auto io = library->find_io(origin.contexts[static_cast<size_t>(c)].def);
       auto digest = hash_util::fnv1a64(io ? io->get_name() : std::string_view{});
-      digest = hash_util::combine64(digest, mine.size());
+      std::vector<std::tuple<uint64_t, int, int8_t>> facts;
       for (const auto& [nid, bit, value] : mine) {
-        digest = hash_util::combine64(hash_util::combine64(hash_util::combine64(digest, nid), bit), value);
+        facts.emplace_back(label(c, nid), bit, value);
       }
+      std::ranges::sort(facts);
+      digest = hash_util::combine64(digest, facts.size());
+      for (const auto& [name, bit, value] : facts) {
+        digest = hash_util::combine64(hash_util::combine64(hash_util::combine64(digest, name), bit), value);
+      }
+      std::vector<std::pair<uint64_t, uint64_t>> inside;
       for (const auto& [nid, child] : kids) {
-        digest = hash_util::combine64(hash_util::combine64(digest, nid), sig_digest[sig[static_cast<size_t>(child)]]);
+        if (const auto s = static_cast<size_t>(sig[static_cast<size_t>(child)]); sig_has[s]) {
+          inside.emplace_back(label(c, nid), sig_digest[s]);
+        }
+      }
+      std::ranges::sort(inside);
+      for (const auto& [name, facts_of] : inside) {
+        digest = hash_util::combine64(hash_util::combine64(digest, name), facts_of);
       }
       sig_digest.push_back(digest);
       sig_has.push_back(has);
@@ -259,7 +280,6 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
 
   // ---- one definition per signature: `top` in place, a fresh copy for any other signature with facts ----
   std::vector<std::shared_ptr<hhds::Graph>> graph_of(sig_digest.size());
-  absl::flat_hash_map<const hhds::Graph*, const hhds::Graph*> copied_from;
   graph_of[static_cast<size_t>(sig[0])] = root;
   absl::flat_hash_set<std::string> used;
   for (int32_t c = 1; c < n; ++c) {
@@ -281,11 +301,9 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
     }
     used.insert(name);
     graph_of[s] = specialize::clone_definition(definitions, def->second, name);
-    copied_from.emplace(graph_of[s].get(), def->second.get());
     ++stats.copies;
   }
 
-  Nid_index index;
   // Re-point each instance in a copy at its own signature's copy.
   for (int32_t c = 1; c < n; ++c) {
     const auto& ctx = origin.contexts[static_cast<size_t>(c)];
@@ -303,8 +321,6 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
       node.set_subnode(graph_of[s]->get_io());
     }
   }
-  // pass.color already ran: give the copies the per-path colors of the instances now pointing at them.
-  rehome_hier_colors(definitions, root, copied_from);
 
   // Fold each signature's own facts into its definition, once.
   absl::flat_hash_set<const hhds::Graph*> done;
@@ -364,7 +380,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
     if (changed) {
       ++stats.graphs_folded;
       specialize::refold_private_body(g, specialize::Refold_cost::synth, "synth.flat_state");
-      specialize::inherit_colors(*g, &existed);
+      gu::inherit_colors(*g, &existed);
     }
   }
 
@@ -417,7 +433,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
       }
       if (changed) {
         specialize::refold_private_body(g, specialize::Refold_cost::synth, "synth.flat_state");
-        specialize::inherit_colors(*g, &existed);
+        gu::inherit_colors(*g, &existed);
         ++stats.outputs_folded;
         any = true;
       }
@@ -431,78 +447,6 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
                sig_digest.size(), stats.copies, stats.folded_bits, stats.memories_dropped, stats.graphs_folded, stats.lost_bits, stats.outputs_folded);
   }
   return stats;
-}
-
-void rehome_hier_colors(const std::vector<std::shared_ptr<hhds::Graph>>& definitions, const std::shared_ptr<hhds::Graph>& root,
-                        const absl::flat_hash_map<const hhds::Graph*, const hhds::Graph*>& original_of) {
-  if (!root || original_of.empty()) {
-    return;
-  }
-  absl::flat_hash_set<const hhds::Graph*> ours;
-  for (const auto& g : definitions) {
-    if (g) {
-      ours.insert(g.get());
-    }
-  }
-  const auto original = [&](const hhds::Graph* g) {
-    const auto it = original_of.find(g);
-    return it == original_of.end() ? g : it->second;
-  };
-  // Each original's entries grouped by path (root + steps), so a reached (copy, path) pair copies its group at once.
-  using Path_key = hhds::Hier_attr_key;
-  absl::flat_hash_map<const hhds::Graph*, absl::flat_hash_map<Path_key, std::vector<std::pair<hhds::Attr_key, int32_t>>, hhds::Hier_attr_key_hash>> grouped;
-  const auto groups_of = [&](const hhds::Graph* orig) -> const auto& {
-    auto [it, added] = grouped.try_emplace(orig);
-    if (added) {
-      if (const auto* store = orig->find_attr_store(livehd::attrs::hier_color)) {
-        for (const auto& [key, color] : *store) {
-          Path_key path{key.root_gid, key.steps, 0};
-          it->second[path].emplace_back(key.flat_key, color);
-        }
-      }
-    }
-    return it->second;
-  };
-  const auto root_gid = root->get_gid();
-  struct Frame {
-    hhds::Graph* graph;
-    std::vector<hhds::Hier_attr_step> new_steps;
-    std::vector<hhds::Hier_attr_step> old_steps;
-  };
-  std::vector<Frame> work;
-  work.push_back({root.get(), {}, {}});
-  uint64_t guard = 0;
-  while (!work.empty()) {
-    auto frame = std::move(work.back());
-    work.pop_back();
-    if (++guard > 50'000'000) {
-      break;  // a malformed (cyclic) hierarchy: leave the rest as is
-    }
-    auto* g = frame.graph;
-    const auto orig = original(g);
-    if (orig != g || frame.new_steps != frame.old_steps) {
-      const auto& groups = groups_of(orig);
-      if (const auto it = groups.find(Path_key{root_gid, frame.old_steps, 0}); it != groups.end()) {
-        for (const auto& [flat_key, color] : it->second) {
-          hhds::AttrRef<livehd::attrs::hier_color_t>{g, flat_key, root_gid, frame.new_steps}.set(color);
-        }
-      }
-    }
-    for (auto node : g->body().nodes()) {
-      if (gu::type_op_of(node) != Ntype_op::Sub || node.subnode_loop()) {
-        continue;
-      }
-      auto callee = node.get_subnode_graph();
-      if (!callee || !ours.contains(callee.get())) {
-        continue;
-      }
-      const auto site = node.get_definition_index();
-      Frame next{callee.get(), frame.new_steps, frame.old_steps};
-      next.new_steps.push_back({site.gid, site.value, std::nullopt});
-      next.old_steps.push_back({orig->get_gid(), site.value, std::nullopt});
-      work.push_back(std::move(next));
-    }
-  }
 }
 
 }  // namespace livehd::synth

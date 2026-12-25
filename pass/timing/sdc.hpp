@@ -3,6 +3,8 @@
 
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -182,21 +184,30 @@ private:
   const Design_names* names_;
 };
 
-// The constraint file of the last netlist, for one that binds the same design again and again. Reading the text needs
-// the design only to answer object queries. A text that asks for ports alone reads the same as long as the ports and
-// their order do, and that is checked name by name; any other query is read again.
+// The constraint file as the last netlist read it, for one that binds the same design again and again and for several that
+// bind it at once. Reading the text needs the design only to answer object queries. It reads the same as long as the ports
+// and their order do, and as long as every pin, net and cell that it names is still there, or still missing. A text that
+// looks through all the pins, nets or cells (a pattern) is read again.
 class Sdc_reading {
 public:
-  // read_sdc(text, units, Netlist_design(netlist, names)). The result lives until the next call.
-  const Sdc& read(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names);
-  [[nodiscard]] size_t reads() const { return reads_; }  // times the text was run
+  // read_sdc(text, units, Netlist_design(netlist, names)), from any thread.
+  std::shared_ptr<const Sdc> read(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names);
+  [[nodiscard]] size_t reads() const;  // times the text was run
+
+  // A query for one name and its answer.
+  struct Lookup {
+    Sdc_object::Kind kind = Sdc_object::Kind::cell;
+    std::string name, pin;  // of an instance, for a pin
+    bool found = false;
+  };
 
 private:
+  mutable std::mutex mutex_;
   std::string text_;
   Sdc_units units_;
   std::vector<std::pair<std::string, bool>> ports_;
-  Sdc sdc_;
-  bool ports_only_ = false;
+  std::vector<Lookup> lookups_;
+  std::shared_ptr<const Sdc> sdc_;  // null: there is nothing to keep
   size_t reads_ = 0;
 };
 

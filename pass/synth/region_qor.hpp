@@ -86,6 +86,15 @@ inline Region_fanout region_fanout(int color, const Region_opts_map& graph, cons
 // mistyped hint must never silently no-op). Returns nullopt after a diag.
 std::optional<Region_opts_map> parse_region_opts(std::string_view json, std::string_view where);
 
+// How a region came to its form, stored with its cache row. A region whose logic changes a little keeps the form.
+struct Form_search {
+  std::string offers;  // the choices it had. Empty: it had none
+  uint32_t form = 0;   // Region_form
+  bool later = false;  // found with the later required times of Driver_options::spare_outputs
+  bool tight = true;   // Region_qor::tight
+  uint64_t size = 0;   // Region_qor::pred_aig when all of the choices were tried
+};
+
 // Per-region quality of results. The region driver fills the
 // identity and input-size fields, the backend the mapped result: `gates`/
 // `area`/`logic_depth`/`delay`/`crit_*` (the base the region cache stores),
@@ -136,6 +145,7 @@ struct Region_qor {
   // tree buffer. Stored with the cache row, so a hit reports the cover of the body it reuses. Both empty otherwise.
   std::string structure;
   std::vector<uint32_t> cover;
+  Form_search search;
   int wired = 0;  // cells loaded with a wire the workdir physical record measured; a cache hit reports 0
   // The mapping-objective decision (map_region's budget ladder), diagnostic
   // only -- a cache hit reports none of it. `budget` is the region's delay

@@ -237,7 +237,7 @@ Otherwise search defaults to `off`.
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `upstream` runs the backward search. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
 | `calls`, `rounds`, `work` | 110 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
-| `cell_work` | Defaults to 4000000. Zero turns it off. A positive budget enables extra rounds on the final unplaced netlist. Each traced path selects the form, pin order and drive strength of all its stages together, on windows that take in the cells beside the path, and the rounds repeat until no path gains. Beside the slowest paths, every cell of the design gets a turn to give back speed it does not need. A buffer is a stage as any other: a stronger gate in front of it can take over its readers. The first round looks at the cells with [two outputs](#cells-with-two-outputs) instead. The budget is a ceiling on the paths looked at, with one credit per window; no candidate is dropped by rank. See [cell selection and testing](cell_choices.md). |
+| `cell_work` | Defaults to 4000000. Zero turns it off. A positive budget enables extra rounds on the final unplaced netlist. Each traced path selects the form, pin order and drive strength of all its stages together, on windows that take in the cells beside the path, and the rounds repeat until no path gains. Beside the slowest paths, every cell of the design gets a turn to give back speed it does not need. A buffer is a stage as any other: a stronger gate in front of it can take over its readers. The first round looks at the cells with [two outputs](#cells-with-two-outputs) instead, and another one does when the paths have gained slack since. The budget is a ceiling on the paths looked at, with one credit per window; no candidate is dropped by rank. See [cell selection and testing](cell_choices.md). |
 | `cell_inputs` | Defaults to 9, from 6. Inputs of the largest window of the cell rounds. |
 | `cell_gates` | Defaults to 9, from 2. Gates that a window of the cell rounds may replace, and that its new form may use. |
 | `cell_trade` | Defaults to true. Lets the cell rounds exchange area and delay where area × delay^`delay_exponent` falls. The other endpoints then keep the slack of `critical_band_percent`. With `false` none of the late ones may lose any. |
@@ -495,8 +495,9 @@ other. Clock and reset trees are excluded. After a successful group edit
 the delay sweep stops at 192 visits if area recovery is enabled, leaving
 up to 64 of the 256 visits for area.
 
-For a failing virtual plan, the balanced speed run can use the remaining
-post-realization budget for one area sweep. With one exact setup relation,
+The balanced speed run then makes one area sweep. A design that meets its
+clock gives up the slack beyond the window. One that fails can use the remaining
+post-realization budget. With one exact setup relation,
 the cutoff is the worst path delay times
 `1 - synth.timing.window_percent / 100`. With the usual 10% window
 and a 500 ps worst path, paths shorter than 450 ps can give up speed
@@ -690,14 +691,16 @@ that crosses several colors is mapped in pieces, no piece can move logic into th
 is built twice. So the first mapping uses the colors, and the next one joins some of them, up to `synth.backsynth.join`
 subject nodes in one group (0 turns it off):
 
-- **Along a slow path.** When the leading mapping misses its clocks, `Cover_search::join_critical` follows the worst path of
-  every endpoint within `synth.timing.window_percent`, slowest first, and merges the colors on each path. The target of the
+- **Along slow paths.** When the leading mapping misses its clocks, `Cover_search::join_critical` takes every net that crosses
+  from the logic of one color to that of another within `synth.timing.window_percent` of the slowest path, and merges the two
+  colors, least slack first. The worst path of an endpoint is not enough to tell which colors belong together. A color beside
+  that path can be almost as slow, and its border would set the clock once the rest of the path is fast. The target of the
   group is `synth.backsynth.cone_target` of the period, as for the regions below.
-- **To save area.** `Cover_search::join_spare` joins colors that no slow path runs through: every path through them is at
-  least one timing window shorter than the slowest one, or than the period when the design meets it. Which ones go together
-  depends on the bits they have in common, over their size ([`color_groups.hpp`](color_groups.hpp)). Colors that read the same
-  signals or the logic of each other need parts of the same functions. The outputs of such a group may use half of the
-  slack they have.
+- **To save area.** `Cover_search::join_spare` joins the colors with the most bits in common, over their size
+  ([`color_groups.hpp`](color_groups.hpp)). Colors that read the same signals or the logic of each other need parts of the
+  same functions. The outputs of such a group may use half of the slack they have. When the design misses its clocks, only
+  colors that no slow path runs through join this way: every path through them is at least one timing window shorter than
+  the slowest one. When it meets them, all colors do, also those on a path with little slack: a border there costs area too.
 
 The next mapping cuts the source with these colors merged (`Cone_plan::groups`):
 
@@ -780,10 +783,15 @@ no usable region binding. The [region regression](cone_selection_smoke.py)
 changes the late inputs without changing the RTL to test a warm decision.
 
 An incremental run maps the base and the last winner only. `synth/cover_choice.json`
-in the workdir records the covers that lost and what each of them reached, with the WNS of the
-winner. When the best one misses that WNS by more than 1%, the covers whose recorded result would beat it
+in the workdir records the covers that lost and what each of them reached, with the delay of the
+winner. When the winner gets more than 0.5% slower than that, the covers whose recorded result would beat it
 now are tried again. All of them are when the logic of more than 10% of the regions changed since the search, or when
 an option, library or constraint changes. Remove the file to force a search.
+
+The same holds for the forms of a region. Its cache row has the choices it had and the form that won. When the logic of
+the region changes and its size stays within 10%, the mapper builds that form alone. An edit often renames a region, because
+the name goes by its registers and the logic behind its outputs. A region without a row under its name follows the row
+that lost its region and shares at least half of the ports.
 
 ### Cells with two outputs
 
@@ -796,6 +804,9 @@ borrow before. Among bindings with the fewest inverters, the
 timer compares pin orders and inverter strengths. Logically interchangeable pins can have different delays.
 The window search also checks neighboring gates that share only some of their inputs when a master supports that
 wiring. The first cell round looks across the whole design for pairs that save area, including those away from late paths.
+A paired master is slower than the gates it replaces, so a path that is late or has just enough time refuses it. After each
+sweep over the cells, and when no path gains anything more, the pairs have another round if the paths have more slack than
+in the last one.
 
 The two functions must end in one region for this. A region of plain logic without colors on its gates keeps its parts
 together, also when they share no more than their inputs. One that holds registers or mapped cells is still split.
@@ -997,8 +1008,10 @@ connections between otherwise reusable definitions also reopen just the
 boundary cells. This expansion stops after one edge. All occurrences of
 a shared definition still take the same decision. A fully matched plan
 needs no sizing sweeps. The timer still recomputes delays on the entire
-design. If a move cannot be replayed or the usual final WNS/TNS check
-fails, the sizer discards the trial and runs the full search.
+design. A move beside an edit can fit no longer, for example because its net
+has more loads now. The sizer then goes on without it and searches that cell
+and the cells on its nets again. If the usual final WNS/TNS check
+fails, it discards the trial and runs the full search.
 
 `--stats` reports full, local and replay-only sizing calls. In the scope line, boundary cells
 count both as reused starting points and as cells open to search.
@@ -1150,11 +1163,23 @@ would map all of them. `bsyn_cache/backsynth/requests` (`Cone_record`) therefore
   `synth.timing.window_percent` of its target. A move that asks for less speed, such as an input that comes earlier, may be
   twice as large, because the cells of the last run still do. The limits of target and price are half the window and twice
   the window.
-- A group whose regions all have the same logic stays joined while a slow path runs through it. When one of them has new
-  logic, the slow paths through any of them join colors again as in a first run. Elsewhere only a slow path through a
-  region with new logic does. A group that saves area stays until its paths are less than half a timing window away from the
+- A group whose regions all have the same logic stays joined while a slow path crosses into, out of or between them. When
+  one of them has new logic, the slow crossings of any of them join colors again as in a first run. Elsewhere only the slow
+  crossings of a region with new logic do. A group that saves area stays until its paths are less than half a timing window away from the
   slow ones. When one of its regions has new logic, its regions join again as in a first run. The record of a group goes by
   its regions and their ports, because the source pins change with every edit.
+
+The mappings of the whole design before the published one only led to it. The record therefore also names that mapping and
+the cover on top of it (`Cone_record::Lead`), with the aims they were made for. The next run maps the design once to name its
+regions, neither sized nor timed, and goes straight to that mapping and then that cover. A region with new logic takes the request of the region it
+replaces, in the form that won there. The run searches from the start instead when
+
+- the options or the text of the SDC changed,
+- a tenth of the regions got new logic since the last search, summed over the runs, or
+- the last run ended more than 1% behind the slack that its search recorded, or on a cover of another kind.
+
+In a design of a few colors every edit is a large part, so only a rerun without an edit takes the short way.
+`--stats` prints `goes on from the last run`. The requests of the mappings that were left out stay in the record.
 
 The [cell rounds](cell_choices.md#after-an-edit) work on the finished netlist, whose sizes an edit moves everywhere. A color
 with the same logic takes back the netlist it ended with, and only the open colors go through the rounds.
@@ -1171,6 +1196,12 @@ budget remains. `calls` reports actual use.
 `--stats` prints work, timer calls, rejected trials, commits, replay counts and
 the optimization timer's before/after WNS, TNS and standard-cell area.
 `-d backseed,backseed-proof,backward-trial` adds individual diagnostics.
+For a seed depth trace, set `LHD_TMP_REGION` to a substring of the region name
+or form and pass `-d region-depth`. Each stage reports the four deepest
+endpoints and any that match `LHD_TMP_PATH`. Set `LHD_TMP_PATH` and pass
+`-d cover-path` to trace critical paths during cover comparisons. These
+developer traces run only when the corresponding mapping work runs.
+
 With `--result-json`, `qor.bsyn.baseline` describes the first cover,
 `qor.bsyn.seed` the input to window search and `qor.bsyn.selected` its
 result. Without a cover comparison, baseline and seed coincide.

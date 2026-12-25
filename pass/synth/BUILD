@@ -340,6 +340,18 @@ cc_test(
 )
 
 cc_test(
+    name = "flat_state_test",
+    srcs = ["flat_state_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":synth",
+        "//graph",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
     name = "arith_test",
     srcs = [
         "arith.hpp",
@@ -428,6 +440,32 @@ cc_test(
 )
 
 # Associative-chain reassociation in the synthesis private copy (reassoc.cpp).
+cc_test(
+    name = "narrow_products_test",
+    srcs = ["narrow_products_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":synth",
+        "//graph",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
+    name = "path_colors_test",
+    srcs = ["path_colors_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":synth",
+        "//graph",
+        "//pass/specialize",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
 cc_test(
     name = "reassoc_test",
     srcs = ["reassoc_test.cpp"],

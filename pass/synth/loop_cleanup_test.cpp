@@ -126,5 +126,63 @@ TEST_P(Parallel_boundary, PreservesDeclaredUpperBitAcrossExtraction) {
 
 INSTANTIATE_TEST_SUITE_P(SourcePort, Parallel_boundary, testing::Bool());
 
+// Expanding a loop inlines the replicas it made in the definition that has the loop. The instances of any other definition
+// stay, also the ones with the node number of a replica.
+TEST(Loop_cleanup, OnlyTheReplicasOfALoopAreInlined) {
+  hhds::GraphLibrary library;
+  auto body_io = library.create_io("body");
+  body_io->add_input("index", 1);
+  body_io->set_bits("index", 2);
+  body_io->add_input("carry", 2);
+  body_io->set_bits("carry", 1);
+  body_io->set_unsign("carry", true);
+  body_io->add_output("next", 3);
+  body_io->set_bits("next", 1);
+  body_io->set_unsign("next", true);
+  auto body = body_io->create_graph();
+  gu::set_sbits(body->get_input_pin("index"), 2);
+  gu::set_ubits(body->get_input_pin("carry"), 1);
+  op(*body, Ntype_op::Not, {body->get_input_pin("carry")}, 1).connect_sink(body->get_output_pin("next"));
+
+  auto looped = top(library, "looped");
+  auto loop = gu::create_typed_node(*looped, Ntype_op::Sub);
+  hhds::Subnode_loop descriptor;
+  descriptor.count = 2;
+  descriptor.index_input = 1;
+  loop.set_subnode(body_io, descriptor);
+  looped->get_input_pin("seed").connect_sink(loop.create_sink_pin(2));
+  auto output = loop.create_driver_pin(3);
+  gu::set_ubits(output, 1);
+  output.connect_sink(loop.create_sink_pin(2));
+  output.connect_sink(looped->get_output_pin("result"));
+
+  auto leaf = top(library, "leaf");
+  op(*leaf, Ntype_op::Not, {leaf->get_input_pin("seed")}, 1).connect_sink(leaf->get_output_pin("result"));
+  auto plain = top(library, "plain");
+  constexpr int kInstances = 16;
+  auto value = plain->get_input_pin("seed");
+  for (int i = 0; i < kInstances; ++i) {
+    auto instance = gu::create_typed_node(*plain, Ntype_op::Sub);
+    instance.set_subnode(leaf->get_io());
+    value.connect_sink(instance.create_sink_pin(2));
+    value = instance.create_driver_pin(3);
+    gu::set_ubits(value, 1);
+  }
+  value.connect_sink(plain->get_output_pin("result"));
+
+  Loop_preparation prepared;
+  ASSERT_TRUE(prepare_loop_bodies({body, looped, leaf, plain}, true, prepared));
+  EXPECT_EQ(prepared.expanded, 1U);
+  const auto instances = [](const hhds::Graph& graph) {
+    int count = 0;
+    for (const auto node : graph.body().nodes()) {
+      count += gu::type_op_of(node) == Ntype_op::Sub;
+    }
+    return count;
+  };
+  EXPECT_EQ(instances(*looped), 0);
+  EXPECT_EQ(instances(*plain), kInstances);
+}
+
 }  // namespace
 }  // namespace livehd::synth

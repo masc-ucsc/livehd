@@ -12,10 +12,8 @@ if [[ -f "$rc" ]]; then
 fi
 
 if [[ ! -f "$rc" || ( -n "$cc" && ! -x "$cc" ) ]]; then
-  # stderr only: callers parse Bazel's stdout. Bazel runs even on failure: with
-  # its own compiler detection, or with the stale file the script complained about.
-  python3 "$(dirname "$0")/configure_toolchain.py" --ensure >&2 ||
-    echo "tools/bazel: compiler selection failed (see above), running Bazel anyway" >&2
+  # Callers parse Bazel's stdout. Stop before building with an untested toolchain.
+  python3 "$(dirname "$0")/configure_toolchain.py" --ensure >&2 || exit 1
 fi
 
 exec "${BAZEL_REAL:?run this through bazelisk or the bazel launcher}" "$@"

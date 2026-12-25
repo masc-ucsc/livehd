@@ -864,17 +864,28 @@ END STRAP
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
                 try:
                     deadline = time.monotonic() + 5
-                    while not sock.exists() and proc.poll() is None and time.monotonic() < deadline:
-                        time.sleep(0.02)
-                    self.assertTrue(sock.exists())
                     for cmd in ("status", "finish"):
                         conn = http.client.HTTPConnection("localhost", timeout=5)
-                        with socket.socket(socket.AF_UNIX) as link:
-                            link.connect(str(sock))
-                            conn.sock = link
-                            conn.request("POST", "/agent", body=json.dumps({"cmd": cmd}))
-                            reply = json.loads(conn.getresponse().read())
-                            self.assertTrue(reply["ok"], reply)
+                        # The socket path exists between bind and listen while the server sets its permissions.
+                        # Retry startup only, before sending any command.
+                        while True:
+                            with socket.socket(socket.AF_UNIX) as link:
+                                link.settimeout(conn.timeout)
+                                try:
+                                    link.connect(str(sock))
+                                except (FileNotFoundError, ConnectionRefusedError):
+                                    if proc.poll() is not None:
+                                        self.fail(f"route agent exited before {cmd}: {proc.stderr.read()}")
+                                    if cmd != "status" or time.monotonic() >= deadline:
+                                        raise
+                                    time.sleep(0.02)
+                                    continue
+                                self.assertTrue(sock.exists())
+                                conn.sock = link
+                                conn.request("POST", "/agent", body=json.dumps({"cmd": cmd}))
+                                reply = json.loads(conn.getresponse().read())
+                                self.assertTrue(reply["ok"], reply)
+                                break
                     stdout, stderr = proc.communicate(timeout=5)
                     self.assertEqual(proc.returncode, 0, stderr)
                     self.assertEqual(json.loads(stdout)["homes"], ["mac", "glue"])

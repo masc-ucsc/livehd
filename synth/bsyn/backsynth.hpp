@@ -82,7 +82,7 @@ struct Stats {
   } boundary;
   unsigned cross_windows = 0, crossed = 0, read_only = 0;
   std::set<std::string, std::less<>> edited;    // the modules with an edit of the search
-  std::set<std::string, std::less<>> crossing;  // the modules that the edits across two colors changed
+  std::map<std::string, uint64_t, std::less<>> crossing;  // the modules that edits across two colors changed -> a digest of the edits
   unsigned rejected = 0, invalid = 0, journaled = 0, matched = 0, fallback = 0;
   size_t anchors = 0;
   unsigned retries = 0, replayed = 0, skipped = 0, stored = 0;

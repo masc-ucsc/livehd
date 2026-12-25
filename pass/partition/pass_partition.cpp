@@ -38,6 +38,7 @@
 #include "hhds/graph.hpp"
 #include "hhds/hash_mix.hpp"
 #include "hhds/node_hash.hpp"
+#include "inherit_colors.hpp"
 #include "inline_sub.hpp"
 #include "io_decls.hpp"
 #include "nest_regions.hpp"
@@ -2422,6 +2423,9 @@ bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds:
       }
       check_admission(admission, "flattened", 0);
       flat_src = flat_holder.get();
+      // Inlining makes glue at each port, and the cell of a body several instances share may have no color of its own. Without
+      // one they would all meet in one region, wherever they are in the design.
+      livehd::graph_util::inherit_colors(*flat_src, nullptr);
     }
     const auto retained_policy = g->get_input_node().attr(livehd::attrs::synth_policy);
     const bool source_reused = retained_policy.has() && livehd::synth_attr::read(retained_policy.get()).contains("_reuse_definition");

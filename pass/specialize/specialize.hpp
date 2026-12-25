@@ -91,12 +91,4 @@ void refold_private_body(const std::shared_ptr<hhds::Graph>& graph, Refold_cost 
 std::shared_ptr<hhds::Graph> clone_definition(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const std::shared_ptr<hhds::Graph>& body,
                                               std::string_view name);
 
-// In a colored graph (synthesis regions), give every node created since
-// `existed` (node debug ids; nullptr = every node) the color of a colored
-// neighbor -- drivers first, then readers, to a fixpoint -- so a rewrite of a
-// colored body (a fold, an expanded loop's cleanup) gains no stray color-0
-// region. A node pass.color left uncolored on purpose is in `existed` and keeps
-// no color. A graph with no colored node is left alone.
-void inherit_colors(hhds::Graph& g, const absl::flat_hash_set<uint64_t>* existed);
-
 }  // namespace livehd::specialize

@@ -4,8 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <string>
-#include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -71,63 +69,19 @@ constexpr int kMaxReassocBits = 4096;
   return true;
 }
 
-// Region identity in the partitioner's terms. A top definition stores flat
-// colors; a virtual-flat coloring (pass.color over the flattened hierarchy)
-// stores a sub-definition's colors per instance path in `hier_color`, which
-// pass/partition/flatten.cpp reads back, so two cells share a region only when
-// they agree on every path. Each cell's hier entries fold into one order-free
-// signature (cells with no entry, such as freshly inlined loop links, are
-// uncolored on every path and agree with each other).
-class Region_keys {
-public:
-  explicit Region_keys(const hhds::Graph& graph) {
-    const auto* store = graph.find_attr_store(livehd::attrs::hier_color);
-    if (store == nullptr) {
-      return;
-    }
-    for (const auto& [key, color] : *store) {
-      auto path = key;
-      path.flat_key = 0;
-      const auto h = hhds::Hier_attr_key_hash{}(path) ^ (static_cast<uint64_t>(static_cast<uint32_t>(color)) * 0x9e3779b97f4a7c15ULL);
-      auto& sig = signature_[key.flat_key];
-      sig.first += mix(h);
-      sig.second += mix(h ^ 0xc2b2ae3d27d4eb4fULL) | 1U;
-    }
-  }
-  [[nodiscard]] bool same_region(const hhds::Node_class& a, const hhds::Node_class& b) const {
-    if (gu::has_color(a) != gu::has_color(b) || gu::color_of(a) != gu::color_of(b)) {
-      return false;
-    }
-    if (signature_.empty()) {
-      return true;
-    }
-    return signature_of(a) == signature_of(b);
-  }
-
-private:
-  absl::flat_hash_map<hhds::Attr_key, std::pair<uint64_t, uint64_t>> signature_;
-
-  [[nodiscard]] static uint64_t mix(uint64_t x) {
-    x ^= x >> 33U;
-    x *= 0xff51afd7ed558ccdULL;
-    x ^= x >> 33U;
-    x *= 0xc4ceb9fe1a85ec53ULL;
-    return x ^ (x >> 33U);
-  }
-  [[nodiscard]] std::pair<uint64_t, uint64_t> signature_of(const hhds::Node_class& node) const {
-    const auto key = hhds::make_node_attr_key(static_cast<uint64_t>(node.get_debug_nid() & ~static_cast<hhds::Nid>(3)));
-    const auto it = signature_.find(key);
-    return it == signature_.end() ? std::pair<uint64_t, uint64_t>{0, 0} : it->second;
-  }
-};
+// The cells of one color are one region. While passes reshape the design a color also stands for the ones a cell has on every
+// instance path (path_colors.hpp).
+[[nodiscard]] bool same_region(const hhds::Node_class& a, const hhds::Node_class& b) {
+  return gu::has_color(a) == gu::has_color(b) && gu::color_of(a) == gu::color_of(b);
+}
 
 // A link that may disappear into its consumer: one consumer edge, into a
 // mergeable cell of the same operator in the same synthesis region.
-[[nodiscard]] bool structurally_absorbable(const hhds::Node_class& node, const hhds::Node_class& consumer, const Region_keys& regions) {
+[[nodiscard]] bool structurally_absorbable(const hhds::Node_class& node, const hhds::Node_class& consumer) {
   if (consumer.is_invalid() || consumer == node || gu::type_op_of(consumer) != gu::type_op_of(node)) {
     return false;
   }
-  return regions.same_region(node, consumer);  // else a region cut
+  return same_region(node, consumer);  // else a region cut
 }
 
 // For every bit b in [width(node), read): does extending `node` (as the
@@ -232,7 +186,7 @@ private:
 class Reassociator {
 public:
   Reassociator(hhds::Graph* graph, Reassoc_stats& stats, Preparation_budget* budget, const Reassoc_scope& scope, Reassoc_trees trees)
-      : graph_(graph), stats_(stats), budget_(budget), scope_(scope), trees_(trees), regions_(*graph) {}
+      : graph_(graph), stats_(stats), budget_(budget), scope_(scope), trees_(trees) {}
 
   bool run() {
     if (!guard_terms()) {
@@ -248,7 +202,7 @@ public:
       }
       hhds::Pin_class sink;
       if (single_consumer(node, sink) && !sink.is_invalid() && in_scope(sink.get_master_node()) && is_mergeable(sink.get_master_node())
-          && structurally_absorbable(node, sink.get_master_node(), regions_)) {
+          && structurally_absorbable(node, sink.get_master_node())) {
         absorbable_.insert(node.get_class_index());
       } else {
         roots.push_back(node);
@@ -273,7 +227,6 @@ private:
   Preparation_budget* budget_;
   const Reassoc_scope& scope_;
   Reassoc_trees trees_;
-  Region_keys regions_;
   absl::flat_hash_set<hhds::Class_index> absorbable_;
   absl::flat_hash_map<hhds::Class_index, bool> mergeable_;
 
@@ -362,7 +315,7 @@ private:
       if (!single_consumer(cell, consumer) || consumer.get_master_node() != mux || consumer.get_port_id() != static_cast<hhds::Port_id>(update)) {
         continue;
       }
-      if (!regions_.same_region(cell, mux)) {
+      if (!same_region(cell, mux)) {
         continue;  // a region cut
       }
       std::vector<hhds::Pin_class> operands;

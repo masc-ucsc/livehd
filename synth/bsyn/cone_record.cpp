@@ -54,7 +54,7 @@ bool near_request(const auto& now, const auto& last, double window, double inver
 }  // namespace
 
 Cone_record::Cone_record(std::string file, std::string_view identity) : file_(std::move(file)) {
-  identity_ = std::format("requests3 {:016x} {:016x}", kBsynSrcSalt, hash_util::fnv1a64(identity));
+  identity_ = std::format("requests4 {:016x} {:016x}", kBsynSrcSalt, hash_util::fnv1a64(identity));
   const auto text = file_.empty() ? std::nullopt : file_utils::read_file(file_);
   const auto end = text ? text->find('\n') : std::string::npos;
   if (end == std::string::npos) {
@@ -68,6 +68,7 @@ Cone_record::Cone_record(std::string file, std::string_view identity) : file_(st
 
 void Cone_record::start(const synth::Backsynth_seeds& first) {
   regions_ = first.regions.size();
+  first_ = first.places;
   for (const auto& [region, seed] : first.regions) {
     if (!seed || !seed->cached_nodes) {
       changed_.insert(region);
@@ -86,20 +87,50 @@ bool Cone_record::move(Clock_aim& aim, std::string_view stage, const timing::fas
   return moved;
 }
 
-std::optional<Cone_record::Joined> Cone_record::joined(std::string_view name) const {
+std::optional<Cone_record::Joined> Cone_record::joined(std::string_view name, const synth::Backsynth_seeds& mapped) const {
   const auto at = last_.mappings.find(name);
   if (at == last_.mappings.end()) {
     return {};
   }
-  Joined out{.groups = {}, .spare = {}, .changed = changed_};
+  std::map<std::pair<std::string_view, int>, std::string_view> holder;  // of each color
+  for (const auto& [region, place] : mapped.places) {
+    holder.emplace(std::pair{std::string_view(place.definition), place.color}, region);
+  }
+  if (mapped.available.rest) {
+    for (const auto& group : mapped.available.rest->groups) {
+      std::string_view region;
+      for (const auto color : group.colors) {
+        if (const auto held = holder.find({group.definition, color}); held != holder.end()) {
+          region = held->second;
+        }
+      }
+      for (const auto color : group.colors) {
+        holder.try_emplace({group.definition, color}, region);
+      }
+    }
+  }
+  const auto now = [&](const std::string& region) {
+    const auto place = first_.find(region);
+    const auto held = place == first_.end() ? holder.end() : holder.find({place->second.definition, place->second.color});
+    return held == holder.end() || held->second.empty() ? region : std::string(held->second);
+  };
+  Joined out;
+  for (const auto& region : changed_) {
+    out.changed.insert(now(region));
+  }
   for (const auto& group : at->second.groups) {
-    (group.spare ? out.spare : out.groups).push_back(group.members);
+    auto& members = (group.spare ? out.spare : out.groups).emplace_back();
+    for (const auto& member : group.members) {
+      members.push_back(now(member));
+    }
+    std::ranges::sort(members);
+    members.erase(std::ranges::unique(members).begin(), members.end());
   }
   return out;
 }
 
-std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view name, std::shared_ptr<const synth::Cone_plan> plan,
-                                                            const synth::Backsynth_seeds& mapped, double window, double inverter_ps) {
+std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view name, std::shared_ptr<const synth::Cone_plan> plan, double window,
+                                                            double inverter_ps) {
   settled_ = {};
   if (file_.empty() || !plan) {
     return plan;
@@ -131,13 +162,16 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view nam
   for (auto& group : rest->groups) {
     Group request{.members = {}, .target = group.target, .price = group.price, .wire_share = group.wire_share, .spare = group.spare, .late = {}, .due = {}};
     std::map<synth::Source_pin, std::pair<std::string, std::string>> ports;
-    for (const auto& [region, place] : mapped.places) {
+    for (const auto& [region, place] : first_) {
       if (place.definition == group.definition && std::ranges::contains(group.colors, place.color)) {
         request.members.push_back(region);
         for (const auto& [port, pin] : place.drivers) {
           ports.try_emplace(pin, region, port);
         }
       }
+    }
+    if (request.members.empty()) {
+      continue;  // there is no region to identify the group on the next run
     }
     const auto by_port = [&](const auto& from, auto& to) {
       for (const auto& [where, units] : from) {
@@ -150,9 +184,16 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view nam
     by_port(group.due, request.due);
     ++settled_.all;
     const auto old = std::ranges::find(last.groups, request.members, &Group::members);
+    // near_late treats a missing input as early. Reuse still needs a pin for every saved time.
+    const auto still_bound = [&](const auto& entry) {
+      const auto& [region, port, bit] = entry.first;
+      const auto place = first_.find(region);
+      return place != first_.end() && place->second.drivers.contains(port);
+    };
     if (old != last.groups.end() && old->spare == request.spare
         && std::ranges::none_of(request.members, [&](const auto& region) { return changed_.contains(region); })
-        && near(request.wire_share, old->wire_share, 2 * static_cast<float>(window)) && near_request(request, *old, window, inverter_ps)) {
+        && near(request.wire_share, old->wire_share, 2 * static_cast<float>(window)) && near_request(request, *old, window, inverter_ps)
+        && std::ranges::all_of(old->late, still_bound)) {
       ++settled_.kept;
       request = *old;
       group.target = old->target;
@@ -162,7 +203,7 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view nam
         to.clear();
         for (const auto& [where, units] : from) {
           const auto& [region, port, bit] = where;
-          to.emplace(std::pair{mapped.places.at(region).drivers.at(port), bit}, units);
+          to.emplace(std::pair{first_.at(region).drivers.at(port), bit}, units);
         }
       };
       by_pin(old->late, group.late);
@@ -172,6 +213,208 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view nam
   }
   next->rest = std::move(rest);
   return next;
+}
+
+std::optional<Cone_record::Lead> Cone_record::lead(std::string_view setting) const {
+  constexpr size_t kEditedShare = 10;  // as for the covers: search again once this fraction (1/N) of the regions changed
+  const auto limit = regions_ / kEditedShare;
+  if (!has_lead(setting) || last_.lead->edited > limit || changed_.size() > limit - last_.lead->edited) {
+    return {};
+  }
+  auto lead = *last_.lead;
+  lead.edited += changed_.size();
+  return lead;
+}
+
+namespace {
+// The region was mapped, not taken from the cache.
+bool is_new(const synth::Backsynth_seeds& mapped, const std::string& region) {
+  const auto seed = mapped.regions.find(region);
+  return seed == mapped.regions.end() || !seed->second || !seed->second->cached_nodes;
+}
+}  // namespace
+
+Cone_record::Mapping Cone_record::renamed(std::string_view name, const synth::Backsynth_seeds& mapped, Names* new_names) const {
+  const auto at = last_.mappings.find(name);
+  if (at == last_.mappings.end()) {
+    return {};
+  }
+  Mapping out = at->second;
+  // The ports each region of the last run had a time for, without the bits.
+  std::map<std::string, std::set<std::string>, std::less<>> gone;
+  const auto port_of = [](const std::string& bit) { return bit.substr(0, bit.rfind('[')); };
+  const auto lost = [&](const std::string& region) -> std::set<std::string>* { return mapped.places.contains(region) ? nullptr : &gone[region]; };
+  for (const auto& [region, choice] : out.regions) {
+    if (auto* ports = lost(region)) {
+      const auto add = [&](const auto& times) {
+        for (const auto& [bit, time] : times) {
+          ports->insert(port_of(bit));
+        }
+      };
+      add(choice.late);
+      add(choice.due);
+      add(choice.spare);
+    }
+  }
+  for (const auto& group : out.groups) {
+    for (const auto& member : group.members) {
+      (void)lost(member);
+    }
+    const auto add = [&](const auto& times) {
+      for (const auto& [where, time] : times) {
+        if (auto* ports = lost(std::get<0>(where))) {
+          ports->insert(std::get<1>(where));
+        }
+      }
+    };
+    add(group.late);
+    add(group.due);
+  }
+  if (gone.empty()) {
+    return out;
+  }
+  std::set<std::string_view> known;
+  for (const auto& [region, choice] : at->second.regions) {
+    known.insert(region);
+  }
+  for (const auto& group : at->second.groups) {
+    known.insert(group.members.begin(), group.members.end());
+  }
+  // The name of a region is its definition and a digest of its registers and outputs.
+  const auto definition = [](std::string_view region) { return region.substr(0, region.rfind("__")); };
+  Names now;
+  for (const auto& [region, place] : mapped.places) {
+    if (known.contains(region) || !is_new(mapped, region)) {
+      continue;
+    }
+    std::string best;
+    size_t shared = 0;
+    for (const auto& [old, ports] : gone) {
+      if (now.contains(old) || definition(old) != definition(region)) {
+        continue;
+      }
+      const auto same = 1 + static_cast<size_t>(std::ranges::count_if(ports, [&](const auto& port) { return place.drivers.contains(port); }));
+      if (same > shared) {
+        shared = same;
+        best = old;
+      }
+    }
+    if (shared) {
+      now.emplace(best, region);
+    }
+  }
+  if (new_names) {
+    *new_names = now;
+  }
+  const auto rename = [&](std::string& region) {
+    if (const auto to = now.find(region); to != now.end()) {
+      region = to->second;
+    }
+    return mapped.places.contains(region);
+  };
+  Mapping next;
+  for (auto& [region, choice] : out.regions) {
+    if (auto to = region; rename(to)) {
+      next.regions.insert_or_assign(std::move(to), std::move(choice));
+    }
+  }
+  for (auto& group : out.groups) {
+    std::erase_if(group.members, [&](auto& member) { return !rename(member); });
+    const auto move = [&](auto& times) {
+      auto old = std::exchange(times, {});
+      for (auto& [where, time] : old) {
+        auto [region, port, bit] = where;
+        if (rename(region) && mapped.places.at(region).drivers.contains(port)) {
+          times.emplace(Port{region, port, bit}, time);
+        }
+      }
+    };
+    move(group.late);
+    move(group.due);
+    if (!group.members.empty()) {
+      std::ranges::sort(group.members);
+      next.groups.push_back(std::move(group));
+    }
+  }
+  return next;
+}
+
+std::shared_ptr<const synth::Cone_plan> Cone_record::repeat(std::string_view name, const synth::Backsynth_seeds& mapped) {
+  auto last = renamed(name, mapped);
+  if (last.regions.empty() && last.groups.empty()) {
+    return {};
+  }
+  auto rest = std::make_shared<synth::Cone_plan>();
+  for (auto& [region, choice] : last.regions) {
+    const auto seed = mapped.regions.find(region);
+    if (choice.form && changed_.contains(region) && seed != mapped.regions.end() && seed->second) {
+      choice.form = seed->second->form;  // the first mapping has just chosen it for the new logic
+    }
+    rest->regions.emplace(region, choice);
+  }
+  for (const auto& old : last.groups) {
+    const auto& first = mapped.places.at(old.members.front());
+    synth::Cone_group group{.definition = first.definition,
+                            .colors = {},
+                            .target = old.target,
+                            .price = old.price,
+                            .wire_share = old.wire_share,
+                            .spare = old.spare,
+                            .late = {},
+                            .due = {}};
+    for (const auto& member : old.members) {
+      if (const auto& place = mapped.places.at(member); place.definition == group.definition) {
+        group.colors.push_back(place.color);
+      }
+    }
+    // As the run that made the group had them: the first one names the joined color, and its number is its place in the design.
+    std::ranges::sort(group.colors);
+    group.colors.erase(std::ranges::unique(group.colors).begin(), group.colors.end());
+    const auto by_pin = [&](const auto& from, auto& to) {
+      for (const auto& [where, units] : from) {
+        const auto& [region, port, bit] = where;
+        const auto& drivers = mapped.places.at(region).drivers;
+        if (const auto pin = drivers.find(port); pin != drivers.end()) {
+          to.emplace(std::pair{pin->second, bit}, units);
+        }
+      }
+    };
+    by_pin(old.late, group.late);
+    by_pin(old.due, group.due);
+    rest->groups.push_back(std::move(group));
+  }
+  now_.mappings.insert_or_assign(std::string(name), std::move(last));
+  auto plan = std::make_shared<synth::Cone_plan>();
+  plan->rest = std::move(rest);
+  plan->register_file = mapped.available.register_file;
+  return plan;
+}
+
+std::shared_ptr<const synth::Cone_plan> Cone_record::repeat_cover(std::string_view name, const synth::Backsynth_seeds& mapped) {
+  Names names;
+  auto last = renamed(name, mapped, &names);
+  if (last.regions.empty()) {
+    return {};
+  }
+  const auto& available = mapped.available;
+  auto plan = std::make_shared<synth::Cone_plan>();
+  plan->cache_directory = available.cache_directory;
+  plan->rest = available.rest;
+  auto forms = last_.lead ? last_.lead->forms : decltype(last_.lead->forms){};
+  for (const auto& [old, region] : names) {
+    if (const auto form = forms.find(old); form != forms.end()) {
+      forms[region] = form->second;
+    }
+  }
+  for (auto& [region, choice] : last.regions) {
+    if (const auto form = forms.find(region); form != forms.end() && is_new(mapped, region)) {
+      choice.form = form->second;  // its other forms lost before the edit
+    }
+    if (available.regions.contains(region)) {
+      plan->regions.emplace(region, std::move(choice));
+    }
+  }
+  return plan->regions.empty() ? nullptr : plan;
 }
 
 std::string Cone_record::print(const Run& run) {
@@ -189,6 +432,20 @@ std::string Cone_record::print(const Run& run) {
     for (const auto& [clock, period] : periods) {
       out << ' ' << std::quoted(clock) << ' ' << std::format("{}", period);
     }
+    out << '\n';
+  }
+  if (run.lead) {
+    const auto& lead = *run.lead;
+    out << "lead " << std::quoted(lead.setting) << ' ' << std::quoted(lead.rest) << ' ' << std::quoted(lead.cover) << ' ' << std::quoted(lead.delay) << ' '
+        << lead.edited;
+    const auto name = [&](const std::string& text) { out << std::quoted(text); };
+    for (const auto* periods : {&lead.at_rest, &lead.at_search, &lead.at_cover}) {
+      out << ' ' << periods->size();
+      for (const auto& [clock, period] : *periods) {
+        out << ' ' << std::quoted(clock) << ' ' << std::format("{}", period);
+      }
+    }
+    times(lead.forms, name);
     out << '\n';
   }
   for (const auto& [name, mapping] : run.mappings) {
@@ -248,6 +505,25 @@ std::optional<Cone_record::Run> Cone_record::parse(const std::string& text) {
         in >> std::quoted(clock);
         in >> periods[clock];
       }
+    } else if (kind == "lead") {
+      auto& lead = run.lead.emplace();
+      in >> std::quoted(lead.setting) >> std::quoted(lead.rest) >> std::quoted(lead.cover) >> std::quoted(lead.delay) >> lead.edited;
+      // The driver uses these names as directory components and reads the measured cover's round suffix.
+      const auto numbered = [](std::string_view value, std::string_view prefix) {
+        return value.starts_with(prefix) && value.find_first_not_of("0123456789", prefix.size()) == std::string_view::npos;
+      };
+      if ((!lead.rest.empty() && lead.rest != "reachable" && lead.rest != "slower" && !numbered(lead.rest, "joined"))
+          || (!lead.cover.empty() && !numbered(lead.cover, "cones_due"))) {
+        return {};
+      }
+      for (auto* periods : {&lead.at_rest, &lead.at_search, &lead.at_cover}) {
+        for (auto n = count(); n && in; --n) {
+          std::string clock;
+          in >> std::quoted(clock);
+          in >> (*periods)[clock];
+        }
+      }
+      times(lead.forms, bit);
     } else if (kind == "mapping") {
       in >> std::quoted(name);
       mapping = &run.mappings[name];
@@ -269,6 +545,9 @@ std::optional<Cone_record::Run> Cone_record::parse(const std::string& text) {
       for (auto n = count(); n && in; --n) {
         in >> std::quoted(group.members.emplace_back());
       }
+      if (group.members.empty()) {
+        return {};
+      }
       in >> group.target >> group.price >> group.wire_share >> group.spare;
       times(group.late, port);
       times(group.due, port);
@@ -282,11 +561,25 @@ std::optional<Cone_record::Run> Cone_record::parse(const std::string& text) {
   return run;
 }
 
+void Cone_record::resumed(const synth::Backsynth_seeds& first) {
+  skipped_.aims = last_.aims;
+  for (const auto& [name, mapping] : last_.mappings) {
+    auto& kept = skipped_.mappings[name] = renamed(name, first);
+    // A region with new logic asks anew.
+    std::erase_if(kept.regions, [&](const auto& region) { return changed_.contains(region.first); });
+    std::erase_if(kept.groups,
+                  [&](const auto& group) { return std::ranges::any_of(group.members, [&](const auto& member) { return changed_.contains(member); }); });
+  }
+}
+
 void Cone_record::save() const {
-  if (file_.empty() || (now_.aims.empty() && now_.mappings.empty())) {
+  if (file_.empty() || (now_.aims.empty() && now_.mappings.empty() && !now_.lead && !last_.lead)) {
     return;
   }
-  const auto body = print(now_);
+  auto run = now_;
+  run.aims.insert(skipped_.aims.begin(), skipped_.aims.end());
+  run.mappings.insert(skipped_.mappings.begin(), skipped_.mappings.end());
+  const auto body = print(run);
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(file_).parent_path(), ec);
   if (!ec) {

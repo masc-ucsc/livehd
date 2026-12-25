@@ -3,6 +3,7 @@
 
 #include <limits>
 #include <map>
+#include <set>
 
 #include "absl/container/flat_hash_map.h"
 #include "backsynth.hpp"
@@ -93,6 +94,10 @@ public:
     bool always;
   };
   absl::flat_hash_map<uint32_t, Crossing> crossings() const;
+  // Net indices are local to one binding. Compare the instance and output pin across edits.
+  using Drivers = std::set<std::pair<std::string, std::string>>;
+  Drivers broken_drivers() const;
+  std::vector<uint32_t> new_fanout_violations(const Drivers& before, hhds::Graph* candidate = nullptr) const;
   void record_loads(Score& score);
   const fast::Report_inputs& in;
   const tmap::Match_library& cells;
@@ -131,8 +136,16 @@ class Cover_search {
   void add_arrivals(Library& library, synth::Cone_plan& plan, const std::map<std::string, const void*, std::less<>>& together = {});
   // The least slack of any cell output in each region.
   std::map<std::string, float, std::less<>> worst_slacks(const synth::Backsynth_seeds& mapped);
+  // From the logic of one region to that of another, on paths within a timing window of the slowest one that miss their clock.
+  // Least slack first.
+  struct Crossing {
+    float slack;
+    const std::string *from, *to;  // names in Backsynth_seeds::places
+  };
+  std::vector<Crossing> critical_crossings(const synth::Backsynth_seeds& mapped);
   // Small colors keep an edit local and let every path choose its forms, but logic that two of them need is built twice. This
-  // joins those with the most in common, except on the slowest paths and where `rest` joined a slow path.
+  // joins those with the most in common, except where `rest` joined a slow path, and on the slowest paths of a design that
+  // misses its clock.
   std::vector<std::vector<std::string>> join_spare(const synth::Backsynth_seeds& mapped, const synth::Cone_plan* rest, size_t limit,
                                                    const std::optional<Cone_record::Joined>& last);
   // Ask for the regions of each group as one, with the times that the design measures around them.
@@ -172,19 +185,18 @@ public:
   // spends the delay the design has to spare around it, and the ones on the critical paths stay fast. `mapped` has the
   // seeds of the baseline.
   std::shared_ptr<const synth::Cone_plan> whole_design(const synth::Backsynth_seeds& mapped);
-  // A plan that maps the regions the slowest paths run through as one, slowest path first, while a group stays within
+  // A plan that maps the regions the slowest paths cross between as one, least slack first, while a group stays within
   // `limit` subject nodes. A group gets the times measured at its ports and `fraction` of the longest period, like
   // clocked(). Away from those paths colors join as in spare_time(), and every other region keeps its request. Null when
   // nothing joins.
-  // With what the `last` run joined, those groups stay. Only a path through a changed region, or through the group of one,
-  // joins others.
+  // With what the `last` run joined, those groups stay. Only a changed region, or one that was in a group with it, joins others.
   std::shared_ptr<const synth::Cone_plan> join_critical(const synth::Backsynth_seeds& mapped, double fraction, size_t limit,
-                                                        const std::optional<Cone_record::Joined>& last = {});
+                                                        const std::optional<Cone_record::Joined>& last = {}, bool again = false);
   float inverter_ps() const { return cells->reference_delay_ps(); }  // the unit of the times in a plan
   // A plan where every region that more time could make smaller may slow each output down by `share` of the slack it has in the
   // baseline. The others keep their form, and what a slow path joined keeps its request. Null when no output can wait. With a
-  // `limit`, the colors with a timing window to spare also join the ones they have the most in common with, up to that many
-  // subject nodes. `last`: as in join_critical.
+  // `limit`, colors also join the ones they have the most in common with, up to that many subject nodes. When the design misses
+  // its clock, only those with a timing window to spare do. `last`: as in join_critical.
   std::shared_ptr<const synth::Cone_plan> spare_time(const synth::Backsynth_seeds& mapped, double share, size_t limit = 0,
                                                      const std::optional<Cone_record::Joined>& last = {});
   // Compare another mapping of the whole design with the baseline, before any trial: area x delay^exponent, with the

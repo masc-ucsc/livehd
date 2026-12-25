@@ -2,15 +2,18 @@
 
 #include "pass_color.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <optional>
 #include <print>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <unordered_set>
+#include <vector>
 
 #include "clock_gate.hpp"
 #include "color_acyclic.hpp"
@@ -26,6 +29,8 @@
 #include "flatten.hpp"
 #include "liberty_dff.hpp"
 #include "node_util.hpp"
+#include "predict_abc_size.hpp"
+#include "shared_definitions.hpp"
 #include "str_tools.hpp"
 #include "synth_groups.hpp"
 #include "synth_policy.hpp"
@@ -289,8 +294,11 @@ void Pass_color::color(Eprp_var& var) {
   }
 
   // Repeated implementations are synthesis units, not physical replicas in
-  // the flat overlap view. Keep their nested definitions too, so every body
-  // is colored and mapped once with its own source annotation scope.
+  // the flat overlap view. Each one is colored and mapped once, over the flat
+  // view of its own body: what it instantiates stays a definition only when it
+  // is worth sharing itself. A reused multiplier holds a compressor cell per
+  // bit, and each of those would otherwise be a region of a few gates that
+  // nothing optimizes with its neighbors.
   std::unordered_map<hhds::Gid, uint64_t> references;
   for (const auto& [gid, graph] : gid2graph) {
     for (auto node : graph->body().nodes()) {
@@ -337,8 +345,9 @@ void Pass_color::color(Eprp_var& var) {
     // A fluid flop keeps its definition whatever its size: lhd lec pairs it with fflop.v instance by instance, and a
     // retry stage dissolved into its parent is no longer one (graph/fflop.hpp).
     const auto fluid = [&](hhds::Gid gid) { return !livehd::fflop::def_family(gid2graph.at(gid)->get_name()).empty(); };
+    const auto worth_sharing = [&](hhds::Gid gid) { return reusable(gid) && (reuse_min_ge == 0 || fluid(gid) || ge_of(gid) >= reuse_min_ge); };
     for (const auto& [gid, count] : references) {
-      if (count > 1 && reusable(gid) && (reuse_min_ge == 0 || fluid(gid) || ge_of(gid) >= reuse_min_ge)) {
+      if (count > 1 && worth_sharing(gid)) {
         reused_bodies.insert(gid);
       }
     }
@@ -354,32 +363,134 @@ void Pass_color::color(Eprp_var& var) {
           continue;
         }
         auto gid = node.get_subnode_gid();
-        if (reusable(gid)) {
+        if (worth_sharing(gid)) {
           reused_bodies.insert(gid);
         }
       }
     }
-    std::vector<hhds::Gid> todo(reused_bodies.begin(), reused_bodies.end());
-    for (size_t i = 0; i < todo.size(); ++i) {
-      for (auto node : gid2graph.at(todo[i])->body().nodes()) {
-        if (livehd::graph_util::type_op_of(node) != Ntype_op::Sub) {
-          continue;
-        }
-        auto gid = node.get_subnode_gid();
-        if (reusable(gid) && reused_bodies.insert(gid).second) {
-          todo.push_back(gid);
+    // `reuse_min_ge=0` keeps them all.
+    constexpr unsigned dissolve_percent = 10;
+    if (reuse_min_ge != 0 && !reused_bodies.empty()) {
+      using livehd::graph_util::sat_add;
+      std::vector<hhds::Gid> gids;
+      for (const auto& [gid, graph] : gid2graph) {
+        gids.push_back(gid);
+      }
+      std::ranges::sort(gids, {}, [&](hhds::Gid gid) { return gid2graph.at(gid)->get_name(); });
+      std::unordered_map<hhds::Gid, uint32_t> index;
+      for (const auto gid : gids) {
+        index.emplace(gid, static_cast<uint32_t>(index.size()));
+      }
+      std::vector<Shared_definition> definitions(gids.size());
+      for (uint32_t i = 0; i < gids.size(); ++i) {
+        auto& def = definitions[i];
+        auto* graph = gid2graph.at(gids[i]);
+        const bool reused = reused_bodies.contains(gids[i]);
+        def.kept = reused || graph == top_g || !references.contains(gids[i]);
+        def.optional = reused && !fluid(gids[i]);
+        for (auto node : graph->body().nodes()) {
+          if (livehd::graph_util::type_op_of(node) == Ntype_op::Sub && index.contains(node.get_subnode_gid())) {
+            const auto loop = node.is_loop_subnode() ? node.subnode_loop() : std::nullopt;
+            def.instances.emplace_back(index.at(node.get_subnode_gid()), loop ? loop->count : 1);
+          } else if (is_partitionable(node) && !livehd::graph_util::is_source_inversion(node)) {
+            const auto op = livehd::graph_util::type_op_of(node);
+            const bool state = op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Fflop;
+            def.size = sat_add(def.size, sat_add(livehd::graph_util::predict_abc_size(node), state ? synthesis_ge_weight(node) : 0));
+          }
         }
       }
+      dissolve_cheap(definitions, dissolve_percent);
+      std::erase_if(reused_bodies, [&](hhds::Gid gid) { return !definitions[index.at(gid)].kept; });
     }
-    for (auto gid : reused_bodies) {
-      auto attr = gid2graph.at(gid)->get_input_node().attr(livehd::attrs::synth_policy);
+    for (const auto& [gid, graph] : gid2graph) {
+      auto attr = graph->get_input_node().attr(livehd::attrs::synth_policy);
       auto p = attr.has() ? livehd::synth_attr::read(attr.get()) : livehd::synth_attr::Policy{};
-      p["_reuse_definition"] = {"true", 0};
-      attr.set(livehd::synth_attr::write(p));
+      const bool reused = reused_bodies.contains(gid);
+      if (reused == p.contains("_reuse_definition")) {
+        continue;
+      }
+      if (reused) {
+        p["_reuse_definition"] = {"true", 0};
+      } else {
+        p.erase("_reuse_definition");  // of an earlier coloring
+      }
+      p.empty() ? attr.del() : attr.set(livehd::synth_attr::write(p));
     }
   }
   auto retained_bodies = loop_bodies;
   retained_bodies.insert(reused_bodies.begin(), reused_bodies.end());
+
+  // How many times each def appears under --top. hier_range walks the structure
+  // tree alone (never node_table), so this is proportional to the hierarchy
+  // size, not the node count. Only --stats reads it -- see Color_stats::report.
+  absl::flat_hash_map<hhds::Gid, uint64_t> inst_cnt;
+  if (stats && top_g != nullptr) {
+    inst_cnt[top_g->get_gid()] = 1;  // the top is instantiated once, by definition
+    for (auto inst : top_g->grouped_hierarchy().instances()) {
+      ++inst_cnt[inst.get_target_gid()];
+    }
+  }
+  const auto add_stats = [&](hhds::Graph* g, const Def_color_sizes& sizes) {
+    if (stats) {
+      const auto it = inst_cnt.find(g->get_gid());
+      stats_acc.add(g->get_name(), sizes, it == inst_cnt.end() ? 1 : it->second);
+    }
+  };
+
+  // Color `root` and every definition it dissolves as one graph, and write the
+  // colors back to their nodes. The top comes first, with a place for `info`.
+  const auto color_flat_view = [&](hhds::Graph* root, hhds::GraphLibrary* lib, std::string* info) {
+    const std::string flat_name = std::string{root->get_name()} + "__color_flat_tmp";
+    livehd::partition::Flat_origin_map origin;
+    auto flat = livehd::partition::flatten_hierarchy(root, lib, flat_name, &origin, false, retained_bodies);
+    if (!flat) {
+      return false;
+    }
+    Def_color_sizes flat_sizes;
+    Color_opts o = opts;
+    o.sizes = stats ? &flat_sizes : nullptr;
+    run_one(alg, flat.get(), o, var);
+
+    if (info != nullptr) {
+      // Colors are only meaningful as the flat coloring, so the descriptor is
+      // built from the FLAT graph (accurate region/instance counts per color)
+      // while it still exists.
+      *info = preserve_seeded_info(flat.get(), build_coloring_info_json(flat.get(), root->get_name(), alg, params_json(alg, var, /*hier_flat=*/true)));
+
+      // Clear before the first write: a def node whose flat clone was dropped
+      // (dead logic the flattener did not reach) must not keep a stale color
+      // from an earlier run, and a stale color is a region membership
+      // downstream.
+      for (const auto& [gid, def] : gid2graph) {
+        (void)gid;
+        def->attr_clear(livehd::attrs::hier_color);
+        for (auto n : def->body().nodes()) {
+          livehd::graph_util::del_color(n);
+        }
+      }
+    }
+    uint64_t written = 0;
+    for (auto fn : flat->body().nodes(hhds::Node_order::forward)) {
+      const auto c = livehd::graph_util::node_color_of(fn);
+      if (c == NO_COLOR) {
+        continue;
+      }
+      auto it = origin.find(fn);
+      if (it == origin.end()) {
+        continue;  // a node the flattener minted itself (never happens today)
+      }
+      it->second.set_color(c);
+      ++written;
+    }
+    lib->delete_graph(flat);
+    lib->delete_graphio(flat_name);
+    add_stats(root, flat_sizes);
+    if (opts.verbose) {
+      std::print(stderr, "[color.hier] {} colored over the FLAT view of its hierarchy: {} occurrence node(s) written\n", root->get_name(), written);
+    }
+    return true;
+  };
+
   bool virtual_flat = false;
   if (alg == "synth" && top_g != nullptr && gid2graph.size() > 1) {
     auto* lib = top_g->get_io() ? top_g->get_io()->get_library() : nullptr;
@@ -394,72 +505,16 @@ void Pass_color::color(Eprp_var& var) {
       lib = nullptr;
     }
     if (lib != nullptr) {
-      const std::string flat_name = std::string{top_g->get_name()} + "__color_flat_tmp";
-      livehd::partition::Flat_origin_map origin;
-      auto flat = livehd::partition::flatten_hierarchy(top_g, lib, flat_name, &origin, false, retained_bodies);
-      if (!flat) {
+      if (!color_flat_view(top_g, lib, &flat_info)) {
         return;  // diag already emitted (recursive hierarchy, replicated Sub, ...)
       }
-      Def_color_sizes flat_sizes;
-      Color_opts o = opts;
-      o.sizes = stats ? &flat_sizes : nullptr;
-      run_one(alg, flat.get(), o, var);
-
-      // Colors are only meaningful as the flat coloring, so the descriptor is
-      // built from the FLAT graph (accurate region/instance counts per color)
-      // while it still exists.
-      flat_info = preserve_seeded_info(flat.get(), build_coloring_info_json(flat.get(), top_g->get_name(), alg, params_json(alg, var, /*hier_flat=*/true)));
-
-      // Write back. Clear first: a def node whose flat clone was dropped (dead
-      // logic the flattener did not reach) must not keep a stale color from an
-      // earlier run, and a stale color is a region membership downstream.
-      for (const auto& [gid, def] : gid2graph) {
-        (void)gid;
-        def->attr_clear(livehd::attrs::hier_color);
-        for (auto n : def->body().nodes()) {
-          livehd::graph_util::del_color(n);
-        }
-      }
-      uint64_t written = 0;
-      for (auto fn : flat->body().nodes(hhds::Node_order::forward)) {
-        const auto c = livehd::graph_util::node_color_of(fn);
-        if (c == NO_COLOR) {
-          continue;
-        }
-        auto it = origin.find(fn);
-        if (it == origin.end()) {
-          continue;  // a node the flattener minted itself (never happens today)
-        }
-        it->second.set_color(c);
-        ++written;
-      }
-      lib->delete_graph(flat);
-      lib->delete_graphio(flat_name);
       virtual_flat = true;
-      if (stats) {
-        stats_acc.add(top_g->get_name(), flat_sizes, 1);
-      }
-      if (opts.verbose) {
-        std::print(stderr, "[color.hier] {} colored over the FLAT view of {} def(s): {} occurrence node(s) written\n", top_g->get_name(), gid2graph.size(),
-                   written);
-      }
     }
   }
 
   // One def at a time: the algorithms are per-def, so `stats` folds each def's
   // outcome into the cross-def aggregate here. Without --stats the sink stays
   // null and apply_coloring skips the tallying entirely.
-  // How many times each def appears under --top. hier_range walks the structure
-  // tree alone (never node_table), so this is proportional to the hierarchy
-  // size, not the node count. Only `flat` reads it -- see Color_stats::report.
-  absl::flat_hash_map<hhds::Gid, uint64_t> inst_cnt;
-  if (stats && top_g != nullptr) {
-    inst_cnt[top_g->get_gid()] = 1;  // the top is instantiated once, by definition
-    for (auto inst : top_g->grouped_hierarchy().instances()) {
-      ++inst_cnt[inst.get_target_gid()];
-    }
-  }
-
   auto color_def = [&](hhds::Graph* g) {
     Def_color_sizes sizes;
     Color_opts o = opts;
@@ -469,17 +524,22 @@ void Pass_color::color(Eprp_var& var) {
     } else {
       run_one(alg, g, o, var);
     }
-    if (stats) {
-      auto it = inst_cnt.find(g->get_gid());
-      stats_acc.add(g->get_name(), sizes, it == inst_cnt.end() ? 1 : it->second);
-    }
+    add_stats(g, sizes);
   };
 
   if (virtual_flat) {
-    // The flat view contains each loop as an opaque node. Its shared body was
-    // not part of that view and still needs its single implementation color.
-    for (auto gid : retained_bodies) {
-      color_def(gid2graph.at(gid));
+    // The flat view contains each loop and each reused definition as an opaque
+    // node. A loop body still needs its single implementation color, and a
+    // reused definition is colored like the top.
+    std::vector<hhds::Gid> bodies(retained_bodies.begin(), retained_bodies.end());
+    std::ranges::sort(bodies);
+    for (auto gid : bodies) {
+      auto* def = gid2graph.at(gid);
+      if (loop_bodies.contains(gid)) {
+        color_def(def);
+      } else if (!color_flat_view(def, top_g->get_io()->get_library(), nullptr)) {
+        return;
+      }
     }
   } else if (top_g != nullptr) {
     // Top-driven hierarchical walk: color the top plus every unique sub-def

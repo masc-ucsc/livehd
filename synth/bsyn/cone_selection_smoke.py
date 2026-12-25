@@ -128,7 +128,7 @@ assert int(tried(log)[0]) < int(first[0]) and tried(log)[1] == first[1], (first,
 for native_wins in (False, True):
     record = json.loads(memo.read_text())
     assert record["lost"] == lost and "native" in lost, record
-    record["wns_ps"] *= 0.5
+    record["delay_ps"] *= 0.5
     if native_wins:
         delay, area = lost["native"][0]
         record["lost"]["native"] = [[0.5 * delay, area]]
