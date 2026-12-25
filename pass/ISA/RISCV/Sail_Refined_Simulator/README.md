@@ -1241,21 +1241,21 @@ The time of a step is now `RV32_Arch_Model`'s own: gdb samples of `count` land i
 the step's instruction (`Fast_Engine.footprint`, which finds the bytes a store writes).
 
 RV64 has the same seven engines; their speed on M0's four loops built for RV64, measured with RV32's six knob
-engines in the same rounds (2026-12-22, the CI's machine, 7 interleaved rounds, census `LIFT_speed.tsv`), is in
-`README_RV64.md` ("Speed"): RV64's engines run at 0.35 to 0.74 times their RV32 counterparts (`fast` 59 to 73 MIPS,
-`fast+block` 130 to 182, Spike 221 to 318), and RV32's in the same rounds:
+engines in the same rounds (2026-12-24, the CI's machine, 7 interleaved rounds, census `LIFT_speed.tsv`), is in
+`README_RV64.md` ("Speed"): RV64's engines run at 0.37 to 0.87 times their RV32 counterparts (`fast` 56 to 66 MIPS,
+`fast+block` 121 to 192, Spike 188 to 267; 0.35 to 0.78 before that day's loops folded to Bare translation, the TLB
+fill's test and the register layout), and RV32's in the same rounds:
 
 | MIPS, RV32, same rounds | count | memcpy | crc | sort |
 |---|---|---|---|---|
-| `fast` | 108.3 | 94.0 | 104.9 | 87.5 |
-| `generated` | 117.5 | 97.5 | 114.1 | 92.0 |
-| `fast+cache` | 154.5 | 119.0 | 139.8 | 106.5 |
-| `generated+cache` | 114.8 | 96.6 | 106.7 | 87.2 |
-| `fast+block` | 351.3 | 253.0 | 346.2 | 197.3 |
-| `generated+block` | 369.8 | 262.9 | 367.2 | 202.3 |
+| `fast` | 92.5 | 80.0 | 87.0 | 72.7 |
+| `generated` | 100.0 | 82.6 | 94.5 | 76.4 |
+| `fast+cache` | 130.9 | 100.6 | 118.6 | 89.6 |
+| `generated+cache` | 95.4 | 81.5 | 89.1 | 72.0 |
+| `fast+block` | 279.2 | 213.6 | 266.0 | 164.2 |
+| `generated+block` | 312.5 | 224.3 | 310.6 | 167.4 |
 
-(The machine was busier than in the tables above, load 30 to 50; RV32's `arch` was not in these rounds: it is timed
-on its own, above.)
+(The machine was busy, load 44 to 64; RV32's `arch` was not in these rounds: it is timed on its own, above.)
 
 ## Milestones
 
