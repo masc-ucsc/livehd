@@ -778,6 +778,72 @@ TEST(SignalRouter, MultiRowTrunkConnectsEveryPinAndSharesSameTrackBranches) {
   limits.work = Work_budget("test", 0);
   EXPECT_TRUE(router.propose_pattern(f.net, limits).work_exhausted);
 }
+TEST(SignalRouter, PatternAndLiftRunWiresPastTheCutAsFarAsItsRulesAsk) {
+  // The pads give 5 along the wire and nothing beside it, the pin much more along it.
+  for (const auto& [name, rule] : std::vector<std::pair<std::string, std::string>>{
+           {   "LEF58_ENCLOSURE",        "ENCLOSURE CUTCLASS square EOL .019 .012 .000 ;"},
+           {"LEF58_EOLENCLOSURE", "EOLENCLOSURE .019 CUTCLASS square LONGEDGEONLY .012 ;"},
+           {   "LEF58_ENCLOSURE",                 "ENCLOSURE CUTCLASS square .000 .012 ;"}
+  }) {
+    SCOPED_TRACE(rule);
+    Fixture f;
+    for (int n = 3; n <= 4; ++n) {
+      const auto layer = "M" + std::to_string(n), lower = "M" + std::to_string(n - 1), cut = "V" + std::to_string(n - 1);
+      f.tech.routing_layers.push_back(layer);
+      f.tech.layers[layer] = f.tech.layers.at("M2");
+      f.tech.layers[layer].direction = n % 2 ? "VERTICAL" : "HORIZONTAL";
+      f.tech.cut_layers[cut] = f.tech.cut_layers.at("V1");
+      const Rect along_x{-.014, -.009, .014, .009}, along_y{-.009, -.014, .009, .014};
+      f.tech.vias["VIA" + std::to_string(n - 1) + std::to_string(n)].shapes = {
+          {lower,  n % 2 ? along_x : along_y},
+          {layer,  n % 2 ? along_y : along_x},
+          {  cut, {-.009, -.009, .009, .009}}
+      };
+    }
+    for (const auto* cut : {"V1", "V2", "V3"}) {
+      f.tech.cut_layers.at(cut).properties = {
+          {"LEF58_CUTCLASS", {"CUTCLASS square WIDTH .018 ;"}},
+          {            name,                           {rule}}
+      };
+    }
+    f.fp.tracks.push_back({"Y", "M4", 1045, 6, 36});
+    f.fp.tracks.push_back({"X", "M3", 1000, 2000, 1});
+    const auto occupancy = routing_occupancy(f.tech, f.fp, 64);
+    const Signal_router router(f.tech, f.fp, occupancy, f.profile());
+    const auto check = [&](const Signal_route_trial& trial, const Floorplan& fp, size_t vias) {
+      ASSERT_TRUE(trial.geometry) << trial.reason;
+      EXPECT_EQ(trial.geometry->vias, vias);
+      auto net = f.net;
+      net.wires.push_back({"FIXED", trial.geometry->paths});
+      EXPECT_TRUE(check_route_connectivity(f.tech, fp, net).connected);
+      const auto shapes = route_geometry(f.tech, fp, net);
+      for (const auto& c : shapes) {
+        if (!f.tech.cut_layers.contains(c.layer)) {
+          continue;
+        }
+        for (const auto& [layer, metal] : f.tech.layers) {
+          const int below = c.layer[1] - '0', level = layer[1] - '0';
+          if (level == 1 || (level != below && level != below + 1)) {
+            continue;  // the pin, or a metal the cut does not touch
+          }
+          const bool h = metal.direction == "HORIZONTAL";
+          const Rect need = h ? Rect{c.rect.xl - 12, c.rect.yl, c.rect.xh + 12, c.rect.yh} : Rect{c.rect.xl, c.rect.yl - 12, c.rect.xh, c.rect.yh + 12};
+          EXPECT_TRUE(std::ranges::any_of(shapes, [&](const auto& s) { return s.layer == layer && s.rect.contains(need); })) << layer << " at " << c.layer;
+        }
+      }
+    };
+    const Shape corridor{
+        "M2", {1000, 1072, 1550, 1090}
+    };
+    const auto aligned = router.propose_aligned(f.net, corridor, f.limits);
+    check(aligned, f.fp, 2);
+    check(router.propose_aligned_layer(f.net, *aligned.geometry, "M4", f.limits), f.fp, 6);
+    f.fp.components[1].place.y += 540;
+    f.fp.tracks.push_back({"Y", "M2", 1585, 6, 36});
+    const auto moved = routing_occupancy(f.tech, f.fp, 64);
+    check(Signal_router(f.tech, f.fp, moved, f.profile()).propose_pattern(f.net, f.limits), f.fp, 4);
+  }
+}
 TEST(SignalRouter, SmallTryRouteUsesBothLShapesButDeclinesZDetours) {
   Fixture f;
   f.tech.routing_layers.push_back("M3");

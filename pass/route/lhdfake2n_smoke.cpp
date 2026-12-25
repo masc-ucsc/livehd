@@ -64,6 +64,7 @@ TEST(LhdFake2n, CutSelectionAndDetailedRoute) {
     const auto stack = rt::derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; });
     ASSERT_EQ(stack.cuts.size(), 5u) << stack.blocked;
     EXPECT_TRUE(stack.notes.empty());
+    EXPECT_TRUE(stack.metal_notes.empty()) << stack.metal_notes.front();
     EXPECT_EQ(stack.cuts[1].via, "hop23_pad");
     const auto& cross = stack.cuts[1].below;
     EXPECT_TRUE(cross.violated({0, 0, 10, 10}, {21, 0, 31, 10}, false));
@@ -73,6 +74,16 @@ TEST(LhdFake2n, CutSelectionAndDetailedRoute) {
     EXPECT_TRUE(stack.cuts[2].below.stack);
     EXPECT_EQ(stack.cuts[2].via, "hop34_bar");
     EXPECT_EQ(stack.cuts[2].cuts, 2);
+    // What the LEF58 rules of M3 and the cut layers ask of wires on tracks 32 apart.
+    const auto& m3 = stack.layers[1];
+    EXPECT_EQ(m3.e2e, 22);            // SAMEMASK table: a track has one mask
+    EXPECT_EQ(m3.cs, 24);             // CORNERSPACING between two line ends ...
+    EXPECT_EQ(m3.pad_end.apart, 16);  // ... and from a line end to the pad of hop23_pad, 2 wider than the wire
+    EXPECT_EQ(m3.pad_pad.apart, 18);
+    EXPECT_EQ(m3.ext, 18);                   // MINLENGTHWITHCUT 36 for a wire 12 wide
+    EXPECT_GE(stack.layers[0].ext, 10);      // EOLENCLOSURE: 5 past a cut 10 long
+    EXPECT_GE(stack.cuts[2].space, 24);      // KEEPOUTZONE between two bars
+    EXPECT_GE(stack.layers.back().ext, 14);  // ENCLOSURETABLE: 9 past the cut of hop56
 
     rt::Frame frame;
     frame.lefs = lefs(profile);

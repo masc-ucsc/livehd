@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <set>
 
 #include "gtest/gtest.h"
 #include "macro_tracks.hpp"
@@ -206,6 +208,150 @@ TEST(RoutingTracks, DefaultPlatformGridPreservesImportedTracksAndMakesSramPinsAc
   EXPECT_EQ((cells.front().place.x + 216 - 9) % 36, 0);
   cells.front().place.status = Ann_place::Status::FIXED;
   EXPECT_NO_THROW(legalize_macro_tracks(tech, fp, cells, 0, 0, true));
+}
+
+// LEF58_PITCH ... FIRSTLASTPITCH: every row has its first and last track 42 DBU from its edges and the others 28 apart.
+TEST(RoutingTracks, TracksOfALayerRepeatInEveryCellRow) {
+  physical::Technology tech;
+  tech.dbu = 1000;
+  tech.routing_layers = {"M2", "M3"};
+  tech.layers["M2"] = {.width = .012, .direction = "HORIZONTAL", .pitch_x = .028, .pitch_y = .028, .first_last_pitch = .042};
+  tech.layers["M3"] = {.width = .012, .direction = "VERTICAL", .pitch_x = .032, .pitch_y = .032, .first_last_pitch = .042};
+  tech.sites = {
+      { "low", {.048, .168, true}},
+      {"high", {.048, .224, true}},
+      { "odd", {.048, .180, true}}
+  };
+  const auto tracks_of = [&](const std::vector<std::pair<std::string, int64_t>>& rows, size_t lattices) {
+    physical::Floorplan fp;
+    fp.dbu = 1000;
+    fp.die = {0, 1000, 5000, 6000};
+    for (const auto& [site, y] : rows) {  // two pieces of the row beside a macro
+      fp.rows.push_back({"", site, 96, y, 10, 48});
+      fp.rows.push_back({"", site, 960, y, 10, 48});
+    }
+    const auto off_rows = apply_default_routing_tracks(tech, fp, true);
+    EXPECT_EQ(off_rows, lattices ? std::vector<std::string>{} : std::vector<std::string>{"M2"});
+    std::vector<int64_t> at;
+    std::set<int64_t> steps;
+    size_t count = 0;
+    for (const auto& t : fp.tracks) {
+      EXPECT_TRUE(t.supported());
+      if (t.layer != "M2" || t.axis != "Y") {
+        EXPECT_EQ(t.step, t.layer == "M2" ? 28 : 32) << t.layer << t.axis;  // the other grids are uniform
+        continue;
+      }
+      ++count;
+      steps.insert(t.step);
+      for (int64_t i = 0; i < t.count; ++i) {
+        at.push_back(t.start + i * t.step);
+      }
+    }
+    EXPECT_EQ(count, lattices ? lattices : 1);
+    EXPECT_EQ(steps.size(), 1u);
+    std::ranges::sort(at);
+    EXPECT_EQ(std::ranges::adjacent_find(at), at.end());
+    EXPECT_GE(at.front(), 1006);
+    EXPECT_LE(at.back(), 5994);
+    return at;
+  };
+  const auto inside = [](const std::vector<int64_t>& at, int64_t low, int64_t high) {
+    std::vector<int64_t> out;
+    std::ranges::copy_if(at, std::back_inserter(out), [&](int64_t y) { return y > low && y < high; });
+    for (auto& y : out) {
+      y -= low;
+    }
+    return out;
+  };
+  const std::vector<int64_t> low{42, 70, 98, 126}, high{42, 70, 98, 126, 154, 182};
+  // Equal rows from 1100 on, one of them missing: the pattern fills the die.
+  auto at = tracks_of(
+      {
+          {"low", 1100},
+          {"low", 1268},
+          {"low", 1604}
+  },
+      4);
+  for (int64_t y = 1100; y + 168 < 6000; y += 168) {
+    EXPECT_EQ(inside(at, y, y + 168), low) << y;
+  }
+  EXPECT_EQ(inside(at, 1000, 1100), (std::vector<int64_t>{2 + 28, 2 + 56}));  // the upper part of a row that starts at 932
+  // Alternating rows of two heights repeat every 392 DBU.
+  std::vector<std::pair<std::string, int64_t>> pairs;
+  for (int64_t y = 1000; y < 5900; y += 392) {
+    pairs.insert(pairs.end(), {
+                                  { "low",       y},
+                                  {"high", y + 168}
+    });
+  }
+  at = tracks_of(pairs, 10);
+  for (int64_t y = 1000; y + 392 < 6000; y += 392) {
+    EXPECT_EQ(inside(at, y, y + 168), low) << y;
+    EXPECT_EQ(inside(at, y + 168, y + 392), high) << y;
+  }
+  // Without a period every position is a lattice of its own: 30 in these rows, 91 in the space above them.
+  at = tracks_of(
+      {
+          { "low", 1000},
+          {"high", 1168},
+          {"high", 1392},
+          { "low", 1616},
+          {"high", 1784},
+          { "low", 2008}
+  },
+      121);
+  EXPECT_EQ(inside(at, 1168, 1392), high);
+  EXPECT_EQ(inside(at, 1392, 1616), high);
+  EXPECT_EQ(inside(at, 1616, 1784), low);
+  EXPECT_EQ(inside(at, 2008 + 168, 2008 + 336), low);
+  // A row of this height has no place for such tracks: a uniform grid, reported.
+  at = tracks_of(
+      {
+          {"odd", 1000},
+          {"odd", 1180}
+  },
+      0);
+  EXPECT_EQ(at[1] - at[0], 28);
+}
+
+TEST(RoutingTracks, RowOffsetReplacesFractionalHalfPitch) {
+  physical::Technology tech;
+  tech.dbu = 1000;
+  tech.routing_layers = {"M2"};
+  tech.layers["M2"] = {.width = .012, .direction = "HORIZONTAL", .pitch_x = .028, .pitch_y = .027, .first_last_pitch = .042};
+  tech.sites["row"] = {.048, .165, true};
+  physical::Floorplan fp;
+  fp.dbu = 1000;
+  fp.die = {0, 0, 480, 330};
+  fp.rows.push_back({"", "row", 0, 0, 10, 48});
+  EXPECT_TRUE(apply_default_routing_tracks(tech, fp, true).empty());
+  const auto y = imported_tracks(fp, "M2", false);
+  ASSERT_EQ(y.patterns.size(), 4u);
+  for (size_t i = 0; i < y.patterns.size(); ++i) {
+    EXPECT_EQ(y.patterns[i].start, 42 + 27 * int64_t(i));
+    EXPECT_EQ(y.patterns[i].step, 165);
+    EXPECT_EQ(y.patterns[i].count, 2);
+  }
+}
+
+// The LEF alone gives the lane example the M2 tracks its DEF lists.
+TEST(RoutingTracks, LefTracksOfTheCellLayerMatchThePlacedExample) {
+  const auto tech = physical::read_lef({"tech/lhdfake2n/mixed/tech.lef", "tech/lhdfake2n/mixed/cells.lef"});
+  auto fp = physical::read_def("tech/lhdfake2n/mixed/lane.def");
+  const auto positions = [&] {
+    std::set<int64_t> at;
+    for (const auto& t : fp.tracks) {
+      for (int64_t i = 0; t.layer == "M2" && t.axis == "Y" && i < t.count; ++i) {
+        at.insert(t.start + i * t.step);
+      }
+    }
+    return at;
+  };
+  const auto listed = positions();
+  ASSERT_EQ(listed.size(), 32u);
+  fp.tracks.clear();
+  EXPECT_TRUE(apply_default_routing_tracks(tech, fp, true).empty());
+  EXPECT_EQ(positions(), listed);
 }
 
 TEST(RoutingTracks, MalformedOrExecutableInputLeavesExistingGridUnchanged) {

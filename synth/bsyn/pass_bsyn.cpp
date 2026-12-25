@@ -159,10 +159,7 @@ void read_cover(Reader& in, const Eprp_var& var, Options& options) {
                 [](auto& v) { return one_of(v, {"rewritten", "mixed", "xag"}); });
   in.flag("prefix", "true", mapping.seed_prefix);
   in.flag("prove", "false", mapping.prove_seed);
-  bool area = false;
-  in.flag("area", "false", area);
   in.flag("peephole", "true", mapping.peephole);
-  mapping.peephole &= mapping.backsynth_seed == "native" || area;  // the backward search needs the cuts before the rewrite
   in.number("cut_limit", "12", mapping.cut_limit, "an integer in [1, 64]", [](uint32_t v) { return v >= 1 && v <= 64; });
   in.number("sharing_fanout", "16", mapping.sharing_fanout, "0 or an integer in [2, 4096]", [](uint32_t v) { return !v || (v >= 2 && v <= 4096); });
   in.number("wire_cost", "0", mapping.wire_cost, "an integer in [0, 100]", [](uint32_t v) { return v <= 100; });
@@ -431,7 +428,6 @@ void Pass_bsyn::setup() {
                        "a chain of one operation read at every stage (a fixed-priority grant) gets one prefix network of the adder "
                        "architecture. false keeps the chain as written",
                        "true");
-  m.add_label_optional("area", "let the peephole shrink a balanced or clean cover too (the backward search then has fewer cuts to start from)", "false");
   m.add_label_optional("prove", "SAT check every mapped region against its blast, on shared inputs and register outputs", "false");
   m.add_label_optional("cut_limit", "priority cuts retained per node (1..64)", "12");
   m.add_label_optional("sharing_fanout", "readers from which a shared cone is mapped as its own boundary: 0 disables, otherwise 2..4096", "16");

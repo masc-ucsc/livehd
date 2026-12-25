@@ -687,7 +687,7 @@ std::unique_ptr<Backseed> mix_topologies(const Backseed& original, xag::Budget& 
 
 std::string Backseed::bindings() const {
   std::ostringstream out;
-  out << "binding2 " << form << ' ' << structure << ' ' << subject_size() << ' ' << cover.size();
+  out << "binding3 " << form << ' ' << tight << ' ' << structure << ' ' << subject_size() << ' ' << cover.size();
   for (size_t i = 0; i < cover.size(); ++i) {
     out << ' ' << cover[i] << ' ' << types.at(i) << ' ' << inputs.at(i).size();
     for (auto lit : inputs[i]) {
@@ -702,8 +702,8 @@ std::unique_ptr<Backseed> Backseed::restore(std::string_view data) {
   auto seed = std::make_unique<Backseed>();
   size_t count = 0;
   std::string tag;
-  if (!(in >> tag >> seed->form >> seed->structure >> seed->cached_nodes >> count) || tag != "binding2" || seed->structure.size() != 16 || !seed->cached_nodes
-      || count > data.size() / 6) {
+  if (!(in >> tag >> seed->form >> seed->tight >> seed->structure >> seed->cached_nodes >> count) || tag != "binding3" || seed->structure.size() != 16
+      || !seed->cached_nodes || count > data.size() / 6) {
     return {};
   }
   for (size_t i = 0; i < count; ++i) {

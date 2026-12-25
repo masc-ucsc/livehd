@@ -2,6 +2,7 @@
 #include "report.hpp"
 
 #include <cmath>
+#include <memory>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -156,5 +157,68 @@ TEST(StarEstimate, TheRegionOfANetIsTwiceItsColorOrTheDesignAtAPort) {
   const double branch = length / 4;
   for (const auto d : delay) {
     EXPECT_FLOAT_EQ(d, .001 * 5 * branch * (pin + .5 * 2 * branch));
+  }
+}
+
+// A sizing trial has to see what the next full evaluation will: the wire to a larger pin is slower, those next to it are not.
+TEST(StarEstimate, AResizedLoadIsTimedAsItsNewEstimate) {
+  const auto library = livehd::liberty::timing::parse(test::library_text(1));
+  const std::vector<const livehd::liberty::timing::Library*> corner{&library};
+  const auto types = Cell_types::build(corner, std::vector<std::string>{"c"});
+  const auto small = types.find("INV"), large = types.find("INV2");
+  for (const bool color : {false, true}) {
+    livehd::physical::Unplaced_wire wire;
+    wire.cap_ff_um = .5;
+    wire.res_ohm_um = 400;
+    wire.reference_area_um2 = wire.reference_liberty_area = 3;
+    wire.fanout_um = {{1, 1}, {4, 2}};  // whatever the size of the cells
+    wire.color = color;
+
+    Netlist nl(types);
+    nl.add_input_port("clk");
+    const auto in = nl.add_input_port("in"), root = nl.add_cell(small);
+    nl.connect(nl.pin(in, 0U), nl.pin(root, "A"));
+    std::vector<uint32_t> loads;
+    for (unsigned i = 0; i < 4; ++i) {
+      loads.push_back(nl.add_cell(small));
+      nl.connect(nl.pin(root, "Y"), nl.pin(loads.back(), "A"));
+    }
+    nl.finalize();
+    wire.regions = Star_estimate(nl, wire).regions();
+    Constraints constraints;
+    constraints.clocks.push_back({"clk", "clk", 1000, 0, 0});
+    const auto timed = [&](Netlist& netlist) {
+      auto engine = std::make_unique<Engine>(netlist, constraints);
+      engine->set_wire(star_wire(netlist, wire));
+      engine->evaluate();
+      return engine;
+    };
+    const auto arrivals = [&](const Engine& engine) {
+      std::vector<float> out;
+      for (uint32_t pin = 0; pin < nl.pins(); ++pin) {
+        out.push_back(engine.arrival(pin, 0, 0));
+        out.push_back(engine.arrival(pin, 0, 1));
+      }
+      return out;
+    };
+
+    auto engine = timed(nl);
+    const auto before = arrivals(*engine);
+    const auto mark = engine->mark();
+    engine->resize_cell(loads[1], large);
+    (void)engine->wns();  // settles the edit
+    const auto edited = arrivals(*engine);
+    const auto wire_part = [&](uint32_t load) { return engine->arrival(nl.pin(load, "A"), 0, 0) - engine->arrival(nl.pin(root, "Y"), 0, 0); };
+    EXPECT_GT(wire_part(loads[1]), 1.2F * wire_part(loads[0]));
+
+    auto copy = nl;
+    const auto fresh = arrivals(*timed(copy));
+    for (size_t i = 0; i < fresh.size(); ++i) {
+      if (std::isfinite(fresh[i]) || std::isfinite(edited[i])) {
+        EXPECT_NEAR(edited[i], fresh[i], 1e-3) << "pin " << i / 2 << " color " << color;
+      }
+    }
+    engine->rollback(mark);
+    EXPECT_EQ(arrivals(*engine), before);
   }
 }

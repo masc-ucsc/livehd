@@ -293,6 +293,8 @@ BUSBITCHARS "[]" ;
 DIVIDERCHAR "/" ;"""
 # Preferred pitch, wire width, sheet resistance (ohms per square).
 METALS = [(24, 12, 6), (28, 12, 5), (32, 12, 5), (48, 24, 3), (48, 24, 3), (56, 24, 2)]
+# Profile mixed: the M2 tracks of a cell row leave the space along its edges to the supplies.
+ROW_TRACKS = range(42, ROW - 41, METALS[1][0])
 
 
 def um(n):
@@ -303,7 +305,7 @@ def rect(*coords):
     return "RECT " + " ".join(map(um, coords)) + " ;"
 
 
-def technology(mixed, row):
+def technology(mixed, row, row_tracks=False):
     lines = [
         LEF,
         """UNITS
@@ -319,6 +321,17 @@ PROPERTYDEFINITIONS
   LAYER LEF58_BOUNDARYOLDBLOCKAGE STRING ;
   LAYER LEF58_AREA STRING ;
   LAYER LEF58_EOLKEEPOUT STRING ;
+  LAYER LEF58_MINLENGTHWITHCUT STRING ;
+  LAYER LEF58_SPACING STRING ;
+  LAYER LEF58_CORNERSPACING STRING ;
+  LAYER LEF58_WIDTHTABLE STRING ;
+  LAYER LEF58_MINWIDTH STRING ;
+  LAYER LEF58_MINSTEP STRING ;
+  LAYER LEF58_EOLENCLOSURE STRING ;
+  LAYER LEF58_KEEPOUTZONE STRING ;
+  LAYER LEF58_ENCLOSURETABLE STRING ;
+  LAYER LEF58_ARRAYSPACING STRING ;
+  LAYER LEF58_PITCH STRING ;
 END PROPERTYDEFINITIONS""",
     ]
     for name in ["reed", "fern"] if mixed else ["reed"]:
@@ -344,6 +357,27 @@ END weave""")
   RESISTANCE RPERSQ {resistance} ;
   CAPACITANCE CPERSQDIST 0.001 ;
   EDGECAPACITANCE 0.000045 ;""")
+        if i == 2 and row_tracks:
+            lines.append(
+                f'  PROPERTY LEF58_PITCH "PITCH {um(pitch)} FIRSTLASTPITCH {um(ROW_TRACKS[0])} ;" ;'
+            )
+        if i == 3:
+            # Wires of neighbouring tracks are on different masks. The reader takes both spellings of MINLENGTHWITHCUT.
+            lines += [
+                "  MASK 2 ;",
+                '  PROPERTY LEF58_SPACINGTABLE "SPACINGTABLE PARALLELRUNLENGTH SAMEMASK 0.000 WIDTH 0.000 0.022 ;" ;',
+                '  PROPERTY LEF58_SPACING "SPACING 0.012 ENDOFLINE 0.014 WITHIN 0.004 ENDTOEND 0.016 ; SPACING 0.014 WRONGDIRECTION ;" ;',
+                '  PROPERTY LEF58_CORNERSPACING "CORNERSPACING CONVEXCORNER CORNERTOCORNER WIDTH 0.000 SPACING 0.024 ;" ;',
+                '  PROPERTY LEF58_MINLENGTHWITHCUT "MINLENGTHWITHCUT 0.036 WIDTH 0.010 0.016 CUTCLASSLIST dot FROMBELOW ;'
+                ' MINLENGHTWITHCUT 0.048 WIDHT 0.018 0.030 CUTCLASSLIST dot bar FROMBELOW ;" ;',
+            ]
+        if i == 6:
+            lines += [
+                '  PROPERTY LEF58_WIDTHTABLE "WIDTHTABLE 0.024 0.048 0.072 ;" ;',
+                '  PROPERTY LEF58_MINWIDTH "MINWIDTH 0.032 WRONGDIRECTION ;" ;',
+                '  PROPERTY LEF58_MINSTEP "MINSTEP 0.010 MAXEDGES 1 ;" ;',
+                '  PROPERTY LEF58_SPACINGTABLE "SPACINGTABLE PARALLELRUNLENGTH 0.000 0.120 WIDTH 0.000 0.014 0.014 WIDTH 0.048 0.018 0.028 ;" ;',
+            ]
         if i == 4:
             lines.append("  MINIMUMCUT 2 WIDTH 0.020 FROMBELOW ;")
         if i == 5:
@@ -369,9 +403,11 @@ END weave""")
             '  PROPERTY LEF58_CUTCLASS "CUTCLASS dot WIDTH 0.010 ;" ;',
         ]
         if i == 1:
-            lines.append(
-                '  PROPERTY LEF58_SPACINGTABLE "SPACINGTABLE PRL 0 MAXXY CUTCLASS dot dot 0.010 0.012 ;" ;'
-            )
+            # More metal toward the ends of cell pins and wires than the landings of hop12 have. The shortest pins just meet it.
+            lines += [
+                '  PROPERTY LEF58_SPACINGTABLE "SPACINGTABLE PRL 0 MAXXY CUTCLASS dot dot 0.010 0.012 ;" ;',
+                '  PROPERTY LEF58_EOLENCLOSURE "EOLENCLOSURE 0.014 CUTCLASS dot 0.005 ;" ;',
+            ]
         elif i == 2:
             lines += [
                 '  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS dot 0.001 0.001 ;" ;',
@@ -383,11 +419,21 @@ END weave""")
                 '  PROPERTY LEF58_CUTCLASS "CUTCLASS bar WIDTH 0.010 LENGTH 0.020 CUTS 2 ORIENT VERTICAL ;" ;',
                 '  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS bar BELOW END 0.002 SIDE 0.001 ;" ;',
                 '  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS bar ABOVE 0.002 0.002 WIDTH 0.024 EXCEPTEXTRACUT 0.014 PRL ;" ;',
+                # Two bars do not fit on neighbouring M3 tracks along one M4 wire.
+                '  PROPERTY LEF58_KEEPOUTZONE "KEEPOUTZONE CUTCLASS bar EXTENSION 0.000 0.024 SPIRALEXTENSION 0.000 ;" ;',
             ]
         elif i == 4:
-            lines.append(
-                '  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS dot EOL 0.026 0.006 0.004 ;" ;'
-            )
+            lines += [
+                '  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS dot EOL 0.026 0.006 0.004 ;" ;',
+                '  PROPERTY LEF58_SPACING "SPACING 0.010 LAYER C3 STACK ;" ;',
+            ]
+        elif i == 5:
+            lines += [
+                '  PROPERTY LEF58_ENCLOSURETABLE "ENCLOSURETABLE CUTCLASS dot WIDTH 0.000 ABOVE 0.009 0.009 0.000 0.000'
+                ' WIDTH 0.040 ABOVE 0.012 0.012 0.004 0.004 ;" ;',
+                '  PROPERTY LEF58_ARRAYSPACING "ARRAYSPACING CUTCLASS dot CUTSPACING 0.010 ARRAYCUTS 3 SPACING 0.024 ;" ;',
+                '  PROPERTY LEF58_SPACING "SPACING 0.012 LAYER C4 ;" ;',
+            ]
         lines.append(f"END C{i}")
     if mixed:
         lines.append("MAXVIASTACK 1 RANGE M1 M3 ;")
@@ -533,9 +579,13 @@ DIEAREA ( 0 0 ) ( 3840 1344 ) ;"""
         )
     for i, (pitch, _, _) in enumerate(METALS, 1):
         axis, length = ("X", 3840) if i % 2 else ("Y", 1344)
-        lines.append(
-            f"TRACKS {axis} {pitch // 2} DO {length // pitch} STEP {pitch} LAYER M{i} ;"
+        starts, step = (
+            (ROW_TRACKS, ROW) if i == 2 and mixed else ([pitch // 2], pitch)
         )
+        lines += [
+            f"TRACKS {axis} {start} DO {length // step} STEP {step} LAYER M{i} ;"
+            for start in starts
+        ]
     cells = lane(mixed)
     lines.append(f"COMPONENTS {len(cells)} ;")
     nets = {}
@@ -562,6 +612,66 @@ DIEAREA ( 0 0 ) ( 3840 1344 ) ;"""
     return "\n".join(lines) + "\n"
 
 
+def supply_grid():
+    """Rails on M1, straps on M5 and M6 and one tap cell. Some M6 straps cross over the via stacks of the rails."""
+    policy = [
+        "NAME lane",
+        "IO M4 M5",
+        "ROUTE M1 M2 C1 M3 C2 M2 M3 M4 M5",
+        "TAP WT 1.2 0",
+        "GRID pg_lane M6 VDD VSS M1",
+        "POWER VDD",
+        "GROUND VSS",
+        "STRIPE M5 0.072 0.120 0.960 0.240",
+        "STRIPE M6 0.072 0.096 1.344 0.036",
+        "CONNECT M1 M5",
+        "CONNECT M5 M6",
+    ]
+    lines = [
+        LEF,
+        "PROPERTYDEFINITIONS",
+        f'  LIBRARY LHD_POLICY STRING "{"; ".join(policy)};" ;',
+        "END PROPERTYDEFINITIONS",
+    ]
+    # Enclosures on both metals, half the cut and the pitch of the cuts.
+    for i, lower, upper, cut, pitch in [
+        (1, (1, 1), (1, 1), (5, 5), (20, 20)),
+        (2, (1, 1), (3, 3), (5, 5), (20, 20)),
+        (3, (1, 1), (2, 2), (5, 10), (20, 30)),
+        (4, (4, 6), (4, 6), (5, 5), (20, 20)),
+        (5, (4, 6), (4, 6), (5, 5), (20, 20)),
+    ]:
+        x, y = cut
+        lines += [
+            f"VIARULE rung{i}{i + 1} GENERATE",
+            f"  LAYER M{i} ;",
+            f"    ENCLOSURE {um(lower[0])} {um(lower[1])} ;",
+            f"  LAYER M{i + 1} ;",
+            f"    ENCLOSURE {um(upper[0])} {um(upper[1])} ;",
+            f"  LAYER C{i} ;",
+            f"    {rect(-x, -y, x, y)}",
+            f"    SPACING {um(pitch[0])} BY {um(pitch[1])} ;",
+            f"END rung{i}{i + 1}",
+        ]
+    lines.append(f"""MACRO WT
+  CLASS CORE WELLTAP ;
+  ORIGIN 0 0 ;
+  SIZE {um(SITE)} BY {um(ROW)} ;
+  SYMMETRY X Y ;
+  SITE reed ;""")
+    for pin, use, y in [("VSS", "GROUND", 0), ("VDD", "POWER", ROW)]:
+        lines.append(f"""  PIN {pin}
+    DIRECTION INOUT ;
+    USE {use} ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER M1 ;
+        {rect(0, y - 6, SITE, y + 6)}
+    END
+  END {pin}""")
+    return "\n".join([*lines, "END WT", "END LIBRARY", ""])
+
+
 def generate(directory, profile, seed=None):
     cells = list(catalog(profile))
     mixed = profile == "mixed"
@@ -574,11 +684,12 @@ def generate(directory, profile, seed=None):
     for filename, body in [
         ("cells.lib", "\n".join([HEADER, *map(liberty, cells), "}", ""])),
         ("cells.v", "\n".join(map(verilog, cells)) + "\n"),
-        ("tech.lef", technology(mixed or profile == "tall", cells[0].pitch)),
+        ("tech.lef", technology(mixed or profile == "tall", cells[0].pitch, mixed)),
         ("cells.lef", "\n".join([LEF, *map(abstract, cells), "END LIBRARY", ""])),
         ("lane.def", floorplan(mixed, cells[0].pitch)),
         ("lane.v", mapped(mixed)),
         ("lane.sdc", "create_clock -period 0.5 [get_ports clk]\n"),
+        *([("grid.lef", supply_grid())] if mixed else []),
     ]:
         if names:
             body = re.sub(r"\b\w+\b", lambda m: names.get(m[0], m[0]), body)

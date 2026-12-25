@@ -30,7 +30,7 @@ def run(*args):
     return proc.stdout
 
 
-def synth(period_ns, topology="rewritten", jobs=4, work=None):
+def synth(period_ns, topology="rewritten", jobs=4, work=None, peephole=None):
     """The trials as (form, area, area of the best before it, kept), the netlist, and the regions mapped."""
     sdc, net, out, trace = root / "two.sdc", root / "net.v", root / "two.json", root / "trace.jsonl"
     sdc.write_text(f"""create_clock -name clk -period {period_ns} [get_ports clk]
@@ -39,7 +39,8 @@ set_output_delay -clock clk 0 [all_outputs]
 """)
     work = work or root / f"{topology}-{period_ns}-{jobs}"
     run("synth", rtl, "--top", "two", "--workdir", work, "--result-json", out, "--emit", f"verilog:{net}",
-        "--emit", f"diagnostics:{trace}", "-d", "region-forms", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
+        "--emit", f"diagnostics:{trace}", "-d", "region-forms,peephole", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
+        *(["--set", f"synth.tmap_peephole={peephole}"] if peephole else []),
         "--set", f"pass.bsyn.topology={topology}", "--set", "synth.backsynth.prove=true", "--set", f"lhd.jobs={jobs}")
     trials = []
     for row in map(json.loads, trace.read_text().splitlines()):
@@ -57,8 +58,9 @@ for period in (10, 0.01):
     trials, net, misses = synth(period)
     forms = {form for form, *_ in trials}
     if period == 10:
-        # All forms meet the budget, so area decides.
-        assert forms == {"ands"} and all(kept == (area < best) for _, area, best, kept in trials), trials
+        # All forms meet the budget, so area decides. None of those that only buy speed is tried.
+        assert {"ands", "ripple", "clean"} <= forms and not {"shallow", "prefix", "sklansky"} & forms, trials
+        assert all(kept == (area < best) for _, area, best, kept in trials), trials
         assert {kept for *_, kept in trials} == {True, False}, trials
     else:
         assert {"ands", "shallow"} <= forms, trials
@@ -72,3 +74,16 @@ for period in (10, 0.01):
     assert synth(period, work=work)[1:] == (net, 0)
     assert synth(period, jobs=1)[1] == net
     assert not {"ands", "shallow"} & {form for form, *_ in synth(period, topology="mixed")[0]}
+
+# Overlapping reductions give the compact trial a different subject. Only that trial uses the optional rewrite.
+rtl.write_text("module two(input clk, input [15:0] a, b, input [7:0] s, output reg [7:0] z);\n"
+               "always @(posedge clk) begin\n"
+               + "".join(f"  z[{i}] <= &a[{i + 7}:0];\n" for i in range(8))
+               + "end\nendmodule\n")
+work = root / "compact"
+for setting in ("true", "false"):
+    trials, net, misses = synth(10, work=work, peephole=setting)
+    assert misses > 0 and any(form == "compact" for form, *_ in trials), (setting, trials, misses)
+    records = map(json.loads, (root / "trace.jsonl").read_text().splitlines())
+    assert any(row["code"] == "peephole" for row in records) == (setting == "true"), setting
+assert synth(10, work=work, peephole="false")[1:] == (net, 0)

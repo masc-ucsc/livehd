@@ -8,6 +8,8 @@
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
+
+#include "routing_geometry.hpp"
 namespace livehd::physical {
 int64_t exact_units(double um, int64_t dbu) {
   const double v = um * dbu;
@@ -118,11 +120,12 @@ std::optional<bool> mapped_via(const Technology& tech, const std::string& cut, d
   }
   return match;
 }
-int64_t min_length_with_cut(const Metal_rules& rules, int64_t dbu, bool upper_landing, std::string_view cut_class) {
+int64_t min_length_with_cut(const Metal_rules& rules, int64_t dbu, bool upper_landing, std::string_view cut_class, std::optional<double> width) {
   double length = 0;
   for (const auto& rule : rules.min_length_with_cut) {
-    // Without a class assignment we cannot prove an exemption.
-    if (rule.upper_landing == upper_landing && (cut_class.empty() || std::ranges::contains(rule.classes, cut_class))) {
+    // Without a class assignment or a width we cannot prove an exemption.
+    const bool sized = !rule.width || !width || (*width >= rule_dbu((*rule.width)[0], dbu) - 1e-6 && *width <= rule_dbu((*rule.width)[1], dbu) + 1e-6);
+    if (sized && rule.upper_landing == upper_landing && (cut_class.empty() || rule.classes.empty() || std::ranges::contains(rule.classes, cut_class))) {
       length = std::max(length, rule.length);
     }
   }
@@ -522,32 +525,389 @@ void compile_enclosures(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
   }
 }
 // LEF58_EOLENCLOSURE: a cut on a wire narrower than eolWidth keeps the overhang toward the ends of the wire,
-// whichever alternative supplies the rest. The supported form is "EOLENCLOSURE eolWidth [ABOVE|BELOW] overhang ;".
+// whichever alternative of LEF58_ENCLOSURE supplies the rest.
 void compile_eol_enclosures(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
+  using Rule = Cut_rule_set::Eol_enclosure;
   const auto* texts = property_texts(cut, "LEF58_EOLENCLOSURE");
   if (!texts) {
     return;
   }
   for (const auto& text : *texts) {
-    const auto w = lef58_tokens(text);
-    for (size_t i = 0; i < w.size();) {
-      if (w[i++] != "EOLENCLOSURE" || i == w.size()) {
-        throw std::invalid_argument("unsupported EOL enclosure syntax");
-      }
-      Cut_rule_set::Eol_enclosure rule;
+    Words in{lef58_tokens(text), 0, "LEF58_EOLENCLOSURE"};
+    while (!in.done()) {
+      in.begin = in.i;
+      in.expect("EOLENCLOSURE");
+      Rule rule;
       // The threshold need not lie on the manufacturing grid; rounding it would change the strict boundary test.
-      rule.eol_width = number(w[i++]) * dbu;
-      if (i < w.size() && (w[i] == "ABOVE" || w[i] == "BELOW")) {
-        rule.side = w[i++] == "ABOVE";
+      rule.eol_width = in.value() * double(dbu);
+      if (in.take("MINEOLWIDTH")) {
+        rule.min_eol_width = in.value() * double(dbu);
       }
-      if (i + 1 >= w.size() || w[i + 1] != ";") {
-        throw std::invalid_argument("unsupported EOL enclosure modifiers");
+      if (in.take("HORIZONTAL")) {
+        rule.edge = Cut_orient::horizontal;
+      } else if (in.take("VERTICAL")) {
+        rule.edge = Cut_orient::vertical;
       }
-      rule.overhang = exact_units(number(w[i]), dbu);
-      i += 2;
+      in.take("EQUALRECTWIDTH");
+      if (in.take("CUTCLASS")) {
+        const auto& name = in.name();
+        const auto cls = std::ranges::find_if(set.classes, [&](const auto& c) { return c.name == name; });
+        if (cls == set.classes.end()) {
+          throw std::invalid_argument("unknown EOL enclosure cut class " + name);
+        }
+        rule.cut_class = int(cls - set.classes.begin());
+      }
+      if (in.take("ABOVE")) {
+        rule.side = 1;
+      } else if (in.take("BELOW")) {
+        rule.side = 0;
+      }
+      if (in.take("LONGEDGEONLY")) {
+        rule.facing = Rule::Cut_edge::long_edge;
+      } else if (in.take("SHORTEDGEONLY")) {
+        rule.facing = Rule::Cut_edge::short_edge;
+      }
+      rule.overhang = exact_units(in.value(), dbu);
+      if (in.number_next()) {
+        in.value();
+      } else if (rule.facing == Rule::Cut_edge::any && in.take("ALLSIDES")) {
+        rule.all_sides = true;
+      } else {
+        if (in.take("PARALLELEDGE")) {
+          in.value();
+          in.expect("EXTENSION");
+          in.value();
+          in.value();
+        }
+        if (in.take("MINLENGTH")) {
+          in.value();
+        }
+      }
+      in.expect(";");
       set.eol_enclosures.push_back(rule);
     }
   }
+}
+// Reads the statements of one property one by one. Text that is not understood does not refuse the layer:
+// unchecked_cut_rules() lists it.
+template <typename Read>
+void each_statement(Cut_rule_set& set, const Cut_layer& cut, const char* property, Read&& read) {
+  const auto* texts = property_texts(cut, property);
+  if (!texts) {
+    return;
+  }
+  for (const auto& text : *texts) {
+    Words in{lef58_tokens(text), 0, property};
+    while (!in.done()) {
+      in.begin = in.i;
+      try {
+        read(in);
+        in.expect(";");
+      } catch (const std::invalid_argument& e) {
+        set.unchecked.insert(e.what());
+        while (!in.done() && !in.take(";")) {
+          ++in.i;
+        }
+      }
+    }
+  }
+}
+int class_index(const Cut_rule_set& set, Words& in) {
+  const auto& name = in.name();
+  const auto found = std::ranges::find(set.classes, name, &Cut_class::name);
+  if (found == set.classes.end()) {
+    --in.i;
+    in.fail("unknown cut class");
+  }
+  return int(found - set.classes.begin());
+}
+// A distance to keep, rounded up to the grid.
+int64_t units_up(double um, int64_t dbu) {
+  const double units = std::ceil(um * double(dbu) - 1e-7);
+  if (!(units >= 0 && units <= std::numeric_limits<int32_t>::max())) {
+    throw std::invalid_argument("LEF58 cut distance out of range");
+  }
+  return int64_t(units);
+}
+// LEF58_SPACING of a cut layer (LEF/DEF 5.8 reference, September 2022): SPACING s [conditions] ;
+// Between cuts of this layer the conditions (net, metal, via, mask, adjacent cuts, parallel edges, area, enclosure) only
+// narrow the pairs that keep s, so s around every cut of the class it names meets the statement. A class binds cuts of
+// that class to each other, and to every cut with TO ALL, SAMEMETALSHAREDEDGE or the ENCLOSURE of PARALLELWITHIN. Two forms
+// ask for more than s: MAXXY measures along x or along y, and EACHCUTS counts the cuts within a distance of its own.
+// With LAYER it is the spacing to a lower cut layer. When a cut class or ORTHOGONALSPACING follows, that layer is a metal,
+// and no check compares cuts with metal beyond the enclosure of the cut and the spacing of the metal.
+void compile_spacing(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
+  static const std::set<std::string_view> conditions{"SAMEMASK",
+                                                     "ADJACENTCUTS",
+                                                     "EXACTALIGNED",
+                                                     "TWOCUTS",
+                                                     "TWOCUTSSPACING",
+                                                     "SAMECUT",
+                                                     "EACHCUTS",
+                                                     "EXCEPTEVENNUMCUT",
+                                                     "EXCEPTSAMEPGNET",
+                                                     "EXCEPTALLWITHIN",
+                                                     "ENCLOSURE",
+                                                     "ABOVE",
+                                                     "BELOW",
+                                                     "METALMASK",
+                                                     "METALWIDTH",
+                                                     "EXCEPTLINEENDGAP",
+                                                     "TO",
+                                                     "ALL",
+                                                     "NOPRL",
+                                                     "HORIZONTAL",
+                                                     "VERTICAL",
+                                                     "SIDEPARALLELOVERLAP",
+                                                     "PARALLELOVERLAP",
+                                                     "EXCEPTSAMENET",
+                                                     "EXCEPTSAMEMETAL",
+                                                     "EXCEPTSAMEMETALOVERLAP",
+                                                     "EXCEPTSAMEVIA",
+                                                     "PARALLELWITHIN",
+                                                     "LONGEDGEONLY",
+                                                     "PARALLEL",
+                                                     "WITHIN",
+                                                     "SAMEMETALSHAREDEDGE",
+                                                     "EXCEPTTWOEDGES",
+                                                     "AREA"};
+  each_statement(set, cut, "LEF58_SPACING", [&](Words& in) {
+    in.expect("SPACING");
+    double distance = in.value(), within = 0;
+    bool centres = false, one_net = false;
+    std::set<std::string_view> seen;
+    Cut_rule_set::Keepout rule;
+    while (!in.done() && !in.peek(";")) {
+      if (in.take("CENTERTOCENTER")) {
+        centres = true;  // cuts whose edges are that far apart have centres farther apart
+      } else if (in.take("SAMENET") || in.take("SAMEMETAL") || in.take("SAMEVIA")) {
+        one_net = true;
+      } else if (in.take("MAXXY")) {
+        distance *= std::numbers::sqrt2;
+      } else if (in.take("CUTCLASS")) {
+        rule.first = rule.second = class_index(set, in);
+      } else if (in.take("LAYER")) {
+        Cut_spacing other;
+        other.other_layer = in.name();
+        if (in.peek("CUTCLASS") || in.peek("ORTHOGONALSPACING")) {
+          set.unchecked.insert("LEF58_SPACING from cut to metal");
+          while (!in.done() && !in.peek(";")) {
+            ++in.i;
+          }
+          return;
+        }
+        other.stack = in.take("STACK");
+        other.center_to_center = centres;
+        other.same_net = one_net;
+        other.distance = double(units_up(distance, dbu)) / double(dbu);
+        set.interlayer_spacing.push_back(std::move(other));
+        return;
+      } else {
+        const auto condition = conditions.find(in.w[in.i]);
+        if (condition == conditions.end()) {
+          in.fail("unknown condition");
+        }
+        seen.insert(*condition);
+        ++in.i;
+        while (in.number_next()) {
+          const double v = in.value(true);
+          within = *condition == "WITHIN" ? std::max(within, v) : within;
+        }
+      }
+    }
+    if (seen.contains("TO") || seen.contains("SAMEMETALSHAREDEDGE") || (seen.contains("PARALLELWITHIN") && seen.contains("ENCLOSURE"))) {
+      rule.second = -1;
+    }
+    rule.distance = units_up(seen.contains("EACHCUTS") ? std::max(distance, within) : distance, dbu);
+    set.keepouts.push_back(rule);
+  });
+}
+// LEF58_KEEPOUTZONE (LEF/DEF 5.8 reference, September 2022), which can stand in for the spacing table of a cut class:
+//   KEEPOUTZONE CUTCLASS c1 [TO c2] [SAMEMASK] [SAMEMETAL | DIFFMETAL] [EXCEPTEXACTALIGNED [SIDE | END] s]
+//     { EXTENSION side forward | ENDEXTENSION side forward SIDEEXTENSION side forward
+//     | HORIZONTALEXTENSION side forward VERTICALEXTENSION side forward } SPIRALEXTENSION e [CORNERONLY] ;
+// Each edge of a c1 cut moved forward and stretched to its sides makes a box that no c2 cut may reach into, and none may
+// come nearer than e. A cut farther away than the diagonal of the largest box is outside all of them.
+void compile_keepout_zones(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
+  each_statement(set, cut, "LEF58_KEEPOUTZONE", [&](Words& in) {
+    in.expect("KEEPOUTZONE");
+    in.expect("CUTCLASS");
+    Cut_rule_set::Keepout rule;
+    rule.first = class_index(set, in);
+    if (in.take("TO")) {
+      rule.second = class_index(set, in);
+    }
+    double reach = 0;
+    bool zone = false;
+    while (!in.done() && !in.peek(";")) {
+      if (in.take("EXCEPTEXACTALIGNED")) {
+        if (!in.take("SIDE")) {
+          in.take("END");
+        }
+        reach = std::max(reach, in.value());
+      } else if (in.take("SPIRALEXTENSION")) {
+        reach = std::max(reach, in.value(true));
+        zone = true;
+      } else if (in.take("EXTENSION") || in.take("ENDEXTENSION") || in.take("SIDEEXTENSION") || in.take("HORIZONTALEXTENSION")
+                 || in.take("VERTICALEXTENSION")) {
+        const double side = in.value(true), forward = in.value(true);
+        reach = std::max(reach, std::hypot(std::max(0., side), std::max(0., forward)));
+        zone = true;
+      } else if (!in.take("SAMEMASK") && !in.take("SAMEMETAL") && !in.take("DIFFMETAL") && !in.take("CORNERONLY")) {
+        in.fail("unknown condition");
+      }
+    }
+    if (!zone) {
+      in.fail("expected an extension");
+    }
+    rule.distance = units_up(reach, dbu);
+    set.keepouts.push_back(rule);
+  });
+}
+// LEF58_ARRAYSPACING (LEF/DEF 5.8 reference, September 2022):
+//   ARRAYSPACING [CUTCLASS c] [PARALLELOVERLAP] [LONGARRAY] [WIDTH w] [WITHIN d ARRAYWIDTH w] CUTSPACING s
+//     {ARRAYCUTS n SPACING a}... ;
+// A via with n by n cuts or more is split into arrays a apart, with s between the cuts of an array. The largest distance
+// between all cuts of the via meets the statement without the split, whatever the width of its metal is.
+void compile_arrays(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
+  each_statement(set, cut, "LEF58_ARRAYSPACING", [&](Words& in) {
+    in.expect("ARRAYSPACING");
+    Cut_rule_set::Array_rule rule;
+    while (!in.done() && !in.peek("CUTSPACING")) {
+      if (in.take("CUTCLASS")) {
+        rule.cut_class = class_index(set, in);
+      } else if (in.take("WIDTH") || in.take("WITHIN") || in.take("ARRAYWIDTH")) {
+        in.value();
+      } else if (!in.take("PARALLELOVERLAP") && !in.take("LONGARRAY")) {
+        in.fail("expected CUTSPACING");
+      }
+    }
+    in.expect("CUTSPACING");
+    double distance = in.value();
+    rule.cuts = std::numeric_limits<int>::max();
+    do {
+      in.expect("ARRAYCUTS");
+      rule.cuts = std::min(rule.cuts, in.count());
+      in.expect("SPACING");
+      distance = std::max(distance, in.value());
+    } while (in.peek("ARRAYCUTS"));
+    rule.distance = units_up(distance, dbu);
+    set.arrays.push_back(rule);
+  });
+}
+// LEF58_ENCLOSURETABLE (LEF/DEF 5.8 reference, September 2022), four overhangs per choice: two past the short edges of the
+// cut and two past the long ones.
+//   ENCLOSURETABLE [CUTCLASS c] [MASK n] [OTHERMASK n] [USEMAXWIDTH | USEMINWIDTH | WITHINFIRSTWIDTH]
+//     [DEFAULT {[ABOVE | BELOW] o1 o2 o3 o4}...]
+//     { WIDTH w {[ABOVE | BELOW] o1 o2 o3 o4 [MINSUM] [MUSTUSE] [MAXLENGTH l | LENGTH l]
+//         [ LAYER trim [OVERLAP n [TRIMLENGTHOUTERMETAL l]] | OTHERWITHINWIDTH w [LAYER m] WITHIN d [OTHERSIDE e]
+//         | LINEENDGAPONLY | ROWBOUNDARY d OTHERSIDE e ] [EXACTZERO] [INCLUDEABUTTED]}...
+//     | OTHERWIDTH w [PARALLEL l WITHIN d] {{ABOVE | BELOW} o1 o2 o3 o4 [MINSUM]}... }... ;
+// A landing meets the table with one choice of its row or of DEFAULT. Unequal overhangs on two opposite sides are met by the
+// larger one on both, which is also the safe reading of MINSUM. The mask of a wire is not known here, so the tables of
+// all masks hold together. Choices for the width of the metal on the other side of the cut and for a wide wire that only
+// touches the landing are listed, not checked.
+void compile_enclosure_tables(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
+  each_statement(set, cut, "LEF58_ENCLOSURETABLE", [&](Words& in) {
+    in.expect("ENCLOSURETABLE");
+    Cut_rule_set::Enclosure_table table;
+    std::set<std::string> unchecked;
+    for (;;) {
+      if (in.take("CUTCLASS")) {
+        table.cut_class = class_index(set, in);
+      } else if (in.take("MASK") || in.take("OTHERMASK")) {
+        in.count();
+      } else if (!in.take("USEMAXWIDTH") && !in.take("USEMINWIDTH") && !in.take("WITHINFIRSTWIDTH")) {
+        break;
+      }
+    }
+    const auto choices = [&](std::optional<double> width, bool other_width) {
+      do {
+        Cut_rule_set::Enclosure_table::Entry e;
+        e.width = width;
+        e.side = in.take("ABOVE") ? 1 : in.take("BELOW") ? 0 : -1;
+        for (auto& overhang : e.overhang) {
+          const double one = in.value(), opposite = in.value();
+          overhang = units_up(std::max(one, opposite), dbu);
+        }
+        for (;;) {
+          if (in.take("MINSUM")) {
+          } else if (in.take("MUSTUSE")) {
+            e.must_use = true;
+          } else if (in.take("LENGTH")) {
+            e.min_length = in.value() * double(dbu);
+          } else if (in.take("MAXLENGTH")) {
+            in.value();
+            e.unproven = true;
+          } else if (in.take("LAYER")) {
+            in.name();
+            if (in.take("OVERLAP")) {
+              in.count();
+            }
+            if (in.take("TRIMLENGTHOUTERMETAL")) {
+              in.value();
+            }
+            e.unproven = true;
+          } else if (in.take("OTHERWITHINWIDTH")) {
+            in.value();
+            if (in.take("LAYER")) {
+              in.name();
+            }
+            in.expect("WITHIN");
+            in.value();
+            if (in.take("OTHERSIDE")) {
+              in.value();
+            }
+            e.unproven = true;
+          } else if (in.take("LINEENDGAPONLY")) {
+            e.unproven = true;
+          } else if (in.take("ROWBOUNDARY")) {
+            in.value();
+            in.expect("OTHERSIDE");
+            in.value();
+            e.unproven = true;
+          } else if (in.take("EXACTZERO")) {
+            e.exact_zero = true;
+          } else if (in.take("INCLUDEABUTTED")) {
+            unchecked.insert("LEF58_ENCLOSURETABLE INCLUDEABUTTED");
+          } else {
+            break;
+          }
+        }
+        if (!other_width) {
+          table.entries.push_back(e);
+        }
+      } while (in.peek("ABOVE") || in.peek("BELOW") || in.number_next());
+    };
+    while (!in.done() && !in.peek(";")) {
+      if (in.take("DEFAULT")) {
+        choices({}, false);
+      } else if (in.take("WIDTH")) {
+        choices(in.value() * double(dbu), false);
+      } else if (in.take("OTHERWIDTH")) {
+        const double width = in.value();
+        if (in.take("PARALLEL")) {
+          in.value(true);
+          in.expect("WITHIN");
+          in.value();
+        }
+        choices(width, true);
+        unchecked.insert("LEF58_ENCLOSURETABLE OTHERWIDTH");
+      } else {
+        in.fail("expected WIDTH");
+      }
+    }
+    set.enclosure_tables.push_back(std::move(table));
+    set.unchecked.merge(unchecked);
+  });
+}
+// LEF58_NOCUTCLASS: NOCUTCLASS c [EXCEPTMULTICUTS] ;
+void compile_banned_classes(Cut_rule_set& set, const Cut_layer& cut) {
+  each_statement(set, cut, "LEF58_NOCUTCLASS", [&](Words& in) {
+    in.expect("NOCUTCLASS");
+    auto& cls = set.classes[size_t(class_index(set, in))];
+    (in.take("EXCEPTMULTICUTS") ? cls.banned_alone : cls.banned) = true;
+  });
 }
 }  // namespace
 std::shared_ptr<const std::vector<Enclosure_with_eol>> compiled_enclosure_with_eol(const Metal_rules& metal, int64_t dbu) {
@@ -631,6 +991,16 @@ int Cut_rule_set::class_of(const std::array<int64_t, 2>& size) const {
     found = illegal_orientation;
   }
   return found;
+}
+int64_t Cut_rule_set::keepout(int a, int b) const {
+  const auto either = [](int named, int cls) { return named < 0 || cls < 0 || named == cls; };
+  int64_t distance = 0;
+  for (const auto& rule : keepouts) {
+    if ((either(rule.first, a) && either(rule.second, b)) || (either(rule.first, b) && either(rule.second, a))) {
+      distance = std::max(distance, rule.distance);
+    }
+  }
+  return distance;
 }
 std::optional<int64_t> Cut_rule_set::lonely_distance(int cut_class) const {
   std::optional<int64_t> distance;
@@ -983,17 +1353,18 @@ void compile_spacing_tables(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu
   }
 }
 std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer& cut, int64_t dbu) {
-  static constexpr std::array<const char*, 5> sources{"LEF58_CUTCLASS", "LEF58_ENCLOSURE", "LEF58_EOLENCLOSURE", "LEF58_MAXSPACING", "LEF58_SPACINGTABLE"};
+  static constexpr std::array sources{"LEF58_CUTCLASS",     "LEF58_ENCLOSURE", "LEF58_EOLENCLOSURE", "LEF58_MAXSPACING",     "LEF58_SPACINGTABLE",
+                                      "LEF58_ARRAYSPACING", "LEF58_SPACING",   "LEF58_KEEPOUTZONE",  "LEF58_ENCLOSURETABLE", "LEF58_NOCUTCLASS"};
   struct Entry {
     int64_t dbu;
-    std::array<std::vector<std::string>, 5> text;
+    std::array<std::vector<std::string>, sources.size()> text;
     std::shared_ptr<const Cut_rule_set> rules;
     std::string error;
   };
   // A technology has a handful of cut layers. The text comparison keeps a layer edited in place (tests do) correct.
   thread_local std::vector<Entry> cache;
   static const std::vector<std::string> none;
-  std::array<const std::vector<std::string>*, 5> text;
+  std::array<const std::vector<std::string>*, sources.size()> text;
   for (size_t i = 0; i < sources.size(); ++i) {
     const auto* found = property_texts(cut, sources[i]);
     text[i] = found ? found : &none;
@@ -1006,15 +1377,18 @@ std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer& cut, int
       return entry.rules;
     }
   }
-  Entry entry{
-      dbu, {*text[0], *text[1], *text[2], *text[3], *text[4]},
-       {},
-       {}
-  };
+  Entry entry;
+  entry.dbu = dbu;
+  std::ranges::transform(text, entry.text.begin(), [](const auto* now) { return *now; });
   auto set = std::make_shared<Cut_rule_set>();
   try {
     compile_classes(*set, cut, dbu);
+    compile_banned_classes(*set, cut);
     compile_max_spacing(*set, cut, dbu);
+    compile_spacing(*set, cut, dbu);
+    compile_keepout_zones(*set, cut, dbu);
+    compile_arrays(*set, cut, dbu);
+    compile_enclosure_tables(*set, cut, dbu);
     try {
       compile_enclosures(*set, cut, dbu);
       compile_eol_enclosures(*set, cut, dbu);
@@ -1150,6 +1524,18 @@ bool Cut_cross_spacing::violated(const Box& a, const Box& b, bool one_net) const
   }
   return gap_x * gap_x + gap_y * gap_y < need * need;
 }
+namespace {
+// The SPACING ... LAYER statements of a cut layer, classic and LEF58.
+std::vector<Cut_spacing> interlayer_spacing(const Cut_layer& cut, int64_t dbu) {
+  std::vector<Cut_spacing> rules;
+  std::ranges::copy_if(cut.qualified_spacing, std::back_inserter(rules), [](const auto& rule) { return !rule.other_layer.empty(); });
+  if (cut.properties.contains("LEF58_SPACING")) {
+    const auto& more = compiled_cut_rules(cut, dbu)->interlayer_spacing;
+    rules.insert(rules.end(), more.begin(), more.end());
+  }
+  return rules;
+}
+}  // namespace
 Cut_cross_spacing cut_cross_spacing(const Cut_layer& cut, const std::string& below_name, const Cut_layer& below, int64_t dbu,
                                     const std::optional<std::array<int64_t, 2>>& cut_size, const std::optional<std::array<int64_t, 2>>& below_size,
                                     std::optional<int64_t> upper_enclosure) {
@@ -1172,7 +1558,7 @@ Cut_cross_spacing cut_cross_spacing(const Cut_layer& cut, const std::string& bel
   };
   bool written_for_one_net = false, every_pair_stacks = true;
   std::optional<Distances> every_pair;  // SPACING ... LAYER without SAMENET
-  for (const auto& rule : cut.qualified_spacing) {
+  for (const auto& rule : interlayer_spacing(cut, dbu)) {
     if (rule.other_layer != below_name || rule.pg_only) {  // PGONLY relaxes supply nets: the stricter rules stay
       continue;
     }
@@ -1258,10 +1644,8 @@ Cut_cross_spacing cut_cross_spacing(const Cut_layer& cut, const std::string& bel
 }
 std::set<std::string> cut_cross_layers(const Cut_layer& cut, int64_t dbu) {
   std::set<std::string> out;
-  for (const auto& rule : cut.qualified_spacing) {
-    if (!rule.other_layer.empty()) {
-      out.insert(rule.other_layer);
-    }
+  for (const auto& rule : interlayer_spacing(cut, dbu)) {
+    out.insert(rule.other_layer);
   }
   if (cut.properties.contains("LEF58_SPACINGTABLE")) {
     const auto rules = compiled_cut_rules(cut, dbu);
@@ -1273,6 +1657,13 @@ std::set<std::string> cut_cross_layers(const Cut_layer& cut, int64_t dbu) {
     }
   }
   return out;
+}
+int64_t interlayer_cut_spacing_bound(const Cut_layer& cut, int64_t dbu) {
+  int64_t bound = 0;
+  for (const auto& rule : interlayer_spacing(cut, dbu)) {
+    bound = std::max(bound, exact_units(rule.distance, dbu));
+  }
+  return bound;
 }
 std::optional<Cut_parallel_window> cut_parallel_window(const Cut_layer& cut, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above) {
   const auto rules = compiled_cut_rules(cut, dbu);
@@ -1291,10 +1682,171 @@ std::optional<Cut_parallel_window> cut_parallel_window(const Cut_layer& cut, int
   }
   return window;
 }
+bool has_eol_side_enclosure(const Cut_layer& cut, int64_t dbu) {
+  const auto rules = compiled_cut_rules(cut, dbu);
+  return std::ranges::any_of(rules->enclosures, [](const auto& r) { return r.form == Cut_enclosure_rule::Form::eol; })
+         || std::ranges::any_of(rules->eol_enclosures, &Cut_rule_set::Eol_enclosure::all_sides);
+}
+bool has_enclosure_rules(const Cut_layer& cut) {
+  return cut.enclosure != decltype(cut.enclosure){} || !cut.qualified_enclosures.empty() || cut.properties.contains("LEF58_ENCLOSURE")
+         || cut.properties.contains("LEF58_EOLENCLOSURE") || cut.properties.contains("LEF58_ENCLOSURETABLE");
+}
+bool concave_corners_fit(const Cut_layer& cut, int64_t dbu, bool above, const Rect& at, std::span<const Rect> metal) {
+  const auto rules = compiled_cut_rules(cut, dbu);
+  const int cls = rules->class_of({std::llround(at.xh - at.xl), std::llround(at.yh - at.yl)});
+  return std::ranges::none_of(rules->enclosures, [&](const auto& r) {
+    if (r.tail != Cut_enclosure_rule::Tail::concave_corners || (r.cut_class >= 0 && r.cut_class != cls) || !(above ? r.above : r.below)) {
+      return false;
+    }
+    // The statement gives both overhangs the same value. A corner of the metal on a side of the window counts, one on a
+    // corner of the window does not.
+    const double reach = double(std::max(r.first, r.second));
+    const Rect window{at.xl - reach, at.yl - reach, at.xh + reach, at.yh + reach};
+    std::set<double> xs, ys;
+    for (const auto& m : metal) {
+      for (const double x : {m.xl, m.xh}) {
+        if (x >= window.xl && x <= window.xh) {
+          xs.insert(x);
+        }
+      }
+      for (const double y : {m.yl, m.yh}) {
+        if (y >= window.yl && y <= window.yh) {
+          ys.insert(y);
+        }
+      }
+    }
+    // Metal has integral coordinates, so a quarter of a unit away is inside one of the four quadrants of a corner.
+    const auto filled
+        = [&](double x, double y) { return std::ranges::any_of(metal, [&](const auto& m) { return x > m.xl && x < m.xh && y > m.yl && y < m.yh; }); };
+    constexpr double d = .25;
+    int corners = 0;
+    for (const double x : xs) {
+      for (const double y : ys) {
+        const bool window_corner = (x == window.xl || x == window.xh) && (y == window.yl || y == window.yh);
+        corners += !window_corner && filled(x - d, y - d) + filled(x + d, y - d) + filled(x - d, y + d) + filled(x + d, y + d) == 3;
+      }
+    }
+    return corners > r.concave_corners;
+  });
+}
+namespace {
+// The properties that a check of the vias reads. MINENCLOSURE is about cells: the reference keeps it out of routing.
+const std::set<std::string_view> checked_cut_properties{
+    "LEF58_ARRAYSPACING", "LEF58_BACKSIDE",   "LEF58_CUTCLASS",     "LEF58_ENCLOSURE",  "LEF58_ENCLOSURETABLE", "LEF58_EOLENCLOSURE",
+    "LEF58_KEEPOUTZONE",  "LEF58_MAXSPACING", "LEF58_MINENCLOSURE", "LEF58_NOCUTCLASS", "LEF58_SPACING",        "LEF58_SPACINGTABLE",
+};
+// The other properties of a cut layer in the LEF/DEF 5.8 reference. LEF58_TYPE and LEF58_REGION are not here: a layer with
+// either is no ordinary via layer.
+const std::set<std::string_view> known_cut_properties{
+    "LEF58_ADJACENTFOURCUTS",  "LEF58_CUTONCENTERLINE",    "LEF58_DIRECTIONALSPACING",
+    "LEF58_ENCLOSUREEDGE",     "LEF58_ENCLOSURETOJOINT",   "LEF58_ENCLOSUREWIDTH",
+    "LEF58_EOLSPACING",        "LEF58_FORBIDDENSPACING",   "LEF58_MANUFACTURINGGRID",
+    "LEF58_NOMETALSPACING",    "LEF58_ONEDARRAY",          "LEF58_OPPOSITEOVERLAPCUTSPACING",
+    "LEF58_ORTHOGONALSPACING", "LEF58_PRLTWOSIDESSPACING", "LEF58_SAMEMETALALIGNEDCUTS",
+    "LEF58_VIACLUSTER",        "LEF58_VIAGROUP",           "LEF58_VIAGROUPOVERRIDESPACING",
+    "LEF58_VIAGROUPSPACING",   "LEF58_VOLTAGESPACING",
+};
+}  // namespace
+bool accepted_cut_property(std::string_view name) { return checked_cut_properties.contains(name) || known_cut_properties.contains(name); }
+std::set<std::string> unchecked_cut_rules(const Cut_layer& cut, int64_t dbu, const std::vector<std::string>& metals) {
+  std::set<std::string> out;
+  for (const auto& [name, texts] : cut.properties) {
+    if (name.starts_with("LEF58_") && !name.starts_with("LEF58_ANTENNA") && !checked_cut_properties.contains(name) && name != "LEF58_TYPE"
+        && name != "LEF58_REGION") {
+      out.insert(name);
+    }
+  }
+  try {
+    const auto rules = compiled_cut_rules(cut, dbu);
+    out.insert(rules->unchecked.begin(), rules->unchecked.end());
+    if (std::ranges::any_of(rules->interlayer_spacing, [&](const auto& r) { return std::ranges::contains(metals, r.other_layer); })) {
+      out.insert("LEF58_SPACING from cut to metal");
+    }
+    if (std::ranges::any_of(rules->enclosures, [](const auto& r) { return r.tail == Cut_enclosure_rule::Tail::other_within_width; })) {
+      out.insert("LEF58_ENCLOSURE OTHERWITHINWIDTH");
+    }
+  } catch (const std::invalid_argument&) {  // the checks that need the classes report it
+  }
+  return out;
+}
+namespace {
+using Enclosure = std::array<int64_t, 2>;
+// Every pair of one entry of each list: for a landing that must meet an alternative of both. An empty list asks nothing.
+std::vector<Enclosure> both(const std::vector<Enclosure>& a, const std::vector<Enclosure>& b) {
+  if (a.empty() || b.empty()) {
+    return a.empty() ? b : a;
+  }
+  std::vector<Enclosure> out;
+  for (const auto& x : a) {
+    for (const auto& y : b) {
+      out.push_back({std::max(x[0], y[0]), std::max(x[1], y[1])});
+    }
+  }
+  return out;
+}
+// The overhangs that meet an enclosure table on this landing; empty when the table asks nothing of it.
+std::vector<Enclosure> table_overhangs(const Cut_rule_set::Enclosure_table& table, const std::array<int64_t, 2>& cut_size, bool above, const Layer& metal,
+                                       const std::array<int64_t, 2>& extent, bool either_orientation) {
+  const double width = double(std::min(extent[0], extent[1])), length = double(std::max(extent[0], extent[1]));
+  const auto here = [&](const auto& e) { return e.side < 0 || (e.side == 1) == above; };
+  std::optional<double> row;
+  for (const auto& e : table.entries) {
+    if (here(e) && e.width && width > *e.width + 1e-6) {
+      row = std::max(row.value_or(0), *e.width);
+    }
+  }
+  std::vector<Enclosure> choices, conditional, always;
+  bool only_one = false;
+  for (const auto& e : table.entries) {
+    if (!here(e) || (e.width && e.width != row)) {
+      continue;
+    }
+    // The short edges of a cut along x are the vertical ones. A square cut takes the overhangs either way: the larger one
+    // along the wire, unless the caller can do both.
+    std::vector<Enclosure> ways{
+        cut_size[0] < cut_size[1] ? Enclosure{e.overhang[1], e.overhang[0]}
+            : e.overhang
+    };
+    if (cut_size[0] == cut_size[1]) {
+      const auto [small, large] = std::minmax(e.overhang[0], e.overhang[1]);
+      ways = {
+          metal.direction == "HORIZONTAL" ? Enclosure{large, small}
+              : Enclosure{small, large}
+      };
+      if (either_orientation && small != large) {
+        ways.push_back({ways[0][1], ways[0][0]});
+      }
+    }
+    // LENGTH is about the whole wire: a landing can only prove that it is long enough.
+    bool met = !e.unproven && length >= e.min_length - 1e-6;
+    if (e.exact_zero) {
+      // The metal ends with the cut on the sides without an overhang.
+      const auto flush = [&](const auto& way) { return (way[0] > 0 || extent[0] == cut_size[0]) && (way[1] > 0 || extent[1] == cut_size[1]); };
+      if (met && std::ranges::any_of(ways, flush)) {
+        std::erase_if(ways, [&](const auto& way) { return !flush(way); });
+      } else {
+        met = false;
+      }
+    }
+    if (e.must_use && met && !only_one) {
+      only_one = true;
+      always.clear();
+      choices = ways;
+    } else if (!only_one) {
+      if (e.must_use) {
+        always = both(always, ways);  // the wire may meet the condition elsewhere
+      } else {
+        auto& list = met ? choices : conditional;
+        list.insert(list.end(), ways.begin(), ways.end());
+      }
+    }
+  }
+  return both(choices.empty() ? conditional : choices, always);
+}
+}  // namespace
 std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above, const Layer& metal,
                                                    const std::array<int64_t, 2>& extent, const Cut_enclosure_query& query) {
   using Rule = Cut_enclosure_rule;
-  using Enclosure = std::array<int64_t, 2>;
   const auto rules = compiled_cut_rules(cut, dbu);
   if (!rules->enclosure_error.empty()) {
     throw std::invalid_argument(rules->enclosure_error);
@@ -1329,37 +1881,72 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
     classics.push_back({classic[1], classic[0]});
   }
   const int64_t width = std::min(extent[0], extent[1]);
-  int64_t toward_end = 0;
-  for (const auto& eol : rules->eol_enclosures) {
-    if ((eol.side < 0 || (eol.side == 1) == above) && double(width) < eol.eol_width) {
-      toward_end = std::max(toward_end, eol.overhang);
-    }
-  }
-  const auto with_eol = [&](std::vector<Enclosure> alternatives) {
-    for (auto& e : alternatives) {
-      for (int axis = 0; axis < 2; ++axis) {
-        if (extent[axis] >= extent[1 - axis]) {  // the wire runs along this axis; a square landing ends both ways
-          e[axis] = std::max(e[axis], toward_end);
-        }
-      }
-    }
-    return alternatives;
-  };
   const int cls = rules->class_of(cut_size);
   if (cls == Cut_rule_set::illegal_orientation) {
     return {};
   }
+  if (cls >= 0 && (rules->classes[cls].banned || (!pdngen && rules->classes[cls].banned_alone))) {
+    return {};
+  }
+  // What the line ends of the landing ask on top of every alternative. The wire ends along its long axis; a square
+  // landing ends both ways.
+  Enclosure at_ends{};
+  const auto toward_ends = [&](const auto& ask) {
+    for (int axis = 0; axis < 2; ++axis) {
+      if (extent[axis] >= extent[1 - axis]) {
+        ask(axis);
+      }
+    }
+  };
+  for (const auto& eol : rules->eol_enclosures) {
+    using Edge = Cut_rule_set::Eol_enclosure::Cut_edge;
+    if ((eol.side >= 0 && (eol.side == 1) != above) || (eol.cut_class >= 0 && eol.cut_class != cls) || double(width) >= eol.eol_width
+        || double(width) < eol.min_eol_width) {
+      continue;
+    }
+    toward_ends([&](int axis) {
+      // A wire along x ends in a vertical edge, which the vertical edges of the cut face.
+      const int64_t facing = cut_size[1 - axis], beside = cut_size[axis];
+      if ((eol.edge != Cut_orient::any && (eol.edge == Cut_orient::vertical) != (axis == 0)) || (eol.facing == Edge::long_edge && facing < beside)
+          || (eol.facing == Edge::short_edge && facing > beside)) {
+        return;
+      }
+      at_ends[axis] = std::max(at_ends[axis], eol.overhang);
+      if (eol.all_sides && !query.eol_end_overhang_only) {
+        at_ends[1 - axis] = std::max(at_ends[1 - axis], eol.overhang);
+      }
+    });
+  }
+  const auto with_tables_and_eol = [&](std::vector<Enclosure> alternatives) {
+    for (const auto& table : rules->enclosure_tables) {
+      if (table.cut_class < 0 || table.cut_class == cls) {
+        const auto wide = both(alternatives, table_overhangs(table, cut_size, above, metal, extent, query.either_orientation));
+        // Of two choices, one with less overhang on both axes stands for the other.
+        alternatives.clear();
+        for (const auto& e : wide) {
+          if (!std::ranges::contains(alternatives, e)
+              && std::ranges::none_of(wide, [&](const auto& less) { return less != e && less[0] <= e[0] && less[1] <= e[1]; })) {
+            alternatives.push_back(e);
+          }
+        }
+      }
+    }
+    for (auto& e : alternatives) {
+      e = {std::max(e[0], at_ends[0]), std::max(e[1], at_ends[1])};
+    }
+    return alternatives;
+  };
   // There is no opposing line end yet. Keep every possible requirement, even
   // when the cut layer has no enclosure statements of its own.
   if (const auto eols = compiled_enclosure_with_eol(metal.rules, dbu)) {
     for (const auto& e : *eols) {
       if (width < e.width && e.matches(above, *rules, cls)) {
-        toward_end = std::max(toward_end, e.enclosure);
+        toward_ends([&](int axis) { at_ends[axis] = std::max(at_ends[axis], e.enclosure); });
       }
     }
   }
   if (rules->enclosures.empty()) {
-    return with_eol(std::move(classics));
+    return with_tables_and_eol(std::move(classics));
   }
   // The overhangs of a statement as (x, y) for this cut and landing.
   const auto overhangs = [&](const Rule& r) {
@@ -1395,7 +1982,6 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
     }
     return Enclosure{x, y};
   };
-  const auto merged = [](const Enclosure& a, const Enclosure& b) { return Enclosure{std::max(a[0], b[0]), std::max(a[1], b[1])}; };
   // The ways round a statement can be met.
   const auto variants = [&](const Rule& r) {
     std::vector<Enclosure> out{overhangs(r)};
@@ -1404,11 +1990,9 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
     }
     return out;
   };
-  const auto unenforced
-      = [](const char* keyword, const Rule& r) { return std::invalid_argument(std::string("LEF58_ENCLOSURE ") + keyword + " is not enforced: " + r.text); };
   // Statements that apply as alternatives (file order), those of the widest WIDTH group the landing reaches, and
   // those that bind whenever their condition holds, which this query cannot rule out.
-  std::vector<const Rule*> ordinary, too_short, required;
+  std::vector<const Rule*> ordinary, too_short, required, maybe_at_end;
   std::vector<const Rule*> wide;
   double wide_width = -1;
   bool eol_only = false;
@@ -1417,13 +2001,11 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
       continue;
     }
     if (r.off_center_line) {
-      throw unenforced("OFFCENTERLINE", r);
-    }
-    if (r.tail == Rule::Tail::concave_corners) {
-      throw unenforced("CONCAVECORNERS", r);
-    }
-    if (r.tail == Rule::Tail::other_within_width) {
-      throw unenforced("OTHERWITHINWIDTH", r);
+      // For a cut beside the centre line of a wire of exactly this width.
+      if (!query.on_center_line && (r.tail != Rule::Tail::width || std::abs(double(width) - r.min_width) < 1e-6)) {
+        required.push_back(&r);
+      }
+      continue;
     }
     if (r.jog_length) {
       continue;  // only for a cut on a wrong-way jog: an extra alternative this query cannot prove
@@ -1444,7 +2026,7 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
       }
       if (!proven) {
         if (r.eol_only) {
-          throw unenforced("EOLONLY with a condition on the end-of-line edge", r);
+          maybe_at_end.push_back(&r);
         }
         continue;  // an alternative whose condition is not proven
       }
@@ -1513,26 +2095,21 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
     }
     return out;
   };
-  // Every pair of one entry of each list: for a landing that must meet an alternative of both.
-  const auto both = [&](const std::vector<Enclosure>& a, const std::vector<Enclosure>& b) {
-    if (a.empty() || b.empty()) {
-      return a.empty() ? b : a;
-    }
-    std::vector<Enclosure> out;
-    for (const auto& x : a) {
-      for (const auto& y : b) {
-        out.push_back(merged(x, y));
-      }
-    }
-    return out;
-  };
   std::vector<const Rule*> plain, at_eol;
   for (const auto* r : ordinary) {
     (r->form == Rule::Form::eol ? at_eol : plain).push_back(r);
   }
   // With EOLONLY a cut at an end-of-line edge may use the EOL statements only, and one away from it the others.
   // The query does not know where along the wire the cut sits.
-  auto narrow = eol_only ? both(alternatives(plain), alternatives(at_eol)) : alternatives(ordinary);
+  auto at_end = alternatives(at_eol);
+  if (at_eol.empty()) {
+    // Any of these can be the one statement that holds at the end.
+    for (const auto* r : maybe_at_end) {
+      at_end = both(at_end, variants(*r));
+      eol_only = true;
+    }
+  }
+  auto narrow = eol_only ? both(alternatives(plain), at_end) : alternatives(ordinary);
   if (wide.empty()) {
     result = std::move(narrow);
   } else {
@@ -1557,12 +2134,32 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
     std::ranges::sort(result);
     result.erase(std::unique(result.begin(), result.end()), result.end());
   }
-  return with_eol(std::move(result));
+  return with_tables_and_eol(std::move(result));
 }
 std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t dbu, const std::map<std::string, std::array<int64_t, 2>>&,
                                                    const std::array<int64_t, 2>& cut_size, bool above, const Layer& metal, const std::array<int64_t, 2>& extent,
                                                    Cut_enclosure_policy policy) {
   return cut_enclosures(cut, dbu, cut_size, above, metal, extent, Cut_enclosure_query{.policy = policy});
+}
+std::optional<int64_t> overhang_along(const Cut_layer& cut, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above, const Layer& metal,
+                                      const std::array<int64_t, 2>& extent, int64_t beside, const Cut_enclosure_query& query) {
+  const int along = metal.direction == "HORIZONTAL" ? 0 : 1;
+  std::optional<int64_t> least;
+  for (const auto& e : cut_enclosures(cut, dbu, cut_size, above, metal, extent, query)) {
+    if (beside >= e[1 - along]) {
+      least = std::min(least.value_or(e[along]), e[along]);
+    }
+  }
+  return least;
+}
+bool cut_enclosed(const Cut_layer& cut, int64_t dbu, bool above, const Layer& layer, const Rect& at, std::span<const Rect> metal,
+                  const Cut_enclosure_query& query) {
+  const double x = (at.xl + at.xh) / 2, y = (at.yl + at.yh) / 2;
+  const std::array<int64_t, 2> size{std::llround(at.xh - at.xl), std::llround(at.yh - at.yl)};
+  const std::array<int64_t, 2> extent{std::llround(pin_width_through(metal, false, x, y)), std::llround(pin_width_through(metal, true, x, y))};
+  return std::ranges::any_of(cut_enclosures(cut, dbu, size, above, layer, extent, query), [&](const auto& e) {
+    return rect_union_covers({at.xl - double(e[0]), at.yl - double(e[1]), at.xh + double(e[0]), at.yh + double(e[1])}, metal);
+  });
 }
 namespace {
 void visit_minimum_cuts(const Technology& tech, const std::string& lower, const std::string& upper, double lower_width, double upper_width,
@@ -1631,7 +2228,7 @@ std::optional<int64_t> unqualified_cut_spacing(const Cut_layer& cut, int64_t dbu
   }
   return int64_t(spacing);
 }
-int64_t conditional_cut_spacing_bound(const Cut_layer& cut, int64_t dbu) {
+int64_t classic_cut_spacing_bound(const Cut_layer& cut, int64_t dbu) {
   int64_t bound = 0;
   if (cut.array_spacing) {
     bound = exact_units(cut.array_spacing->cut_spacing, dbu);
@@ -1651,20 +2248,22 @@ int64_t conditional_cut_spacing_bound(const Cut_layer& cut, int64_t dbu) {
   }
   return bound;
 }
+int64_t conditional_cut_spacing_bound(const Cut_layer& cut, int64_t dbu, int cut_class) {
+  const auto bound = classic_cut_spacing_bound(cut, dbu);
+  if (!cut.properties.contains("LEF58_SPACING") && !cut.properties.contains("LEF58_KEEPOUTZONE")) {
+    return bound;
+  }
+  return std::max(bound, compiled_cut_rules(cut, dbu)->keepout(cut_class));
+}
 int64_t signal_cut_spacing(const Cut_layer& cut, int64_t dbu) {
-  const auto supported = [](const std::string& property) {
-    // LEF58_MAXSPACING is a per-via condition: the via checkers refuse a cut that needs a neighbour.
-    return property == "LEF58_CUTCLASS" || property == "LEF58_SPACINGTABLE" || property == "LEF58_ENCLOSURE" || property == "LEF58_EOLENCLOSURE"
-           || property == "LEF58_MAXSPACING" || property == "LEF58_BACKSIDE";
-  };
   for (const auto& feature : cut.unsupported) {
-    if (!feature.starts_with("PROPERTY ") || !supported(feature.substr(9))) {
-      throw std::invalid_argument("unsupported signal cut rule");
+    if (!feature.starts_with("PROPERTY ") || !accepted_cut_property(std::string_view(feature).substr(9))) {
+      throw std::invalid_argument("unsupported signal cut rule: " + feature);
     }
   }
   for (const auto& [property, values] : cut.properties) {
-    if (!supported(property)) {
-      throw std::invalid_argument("unsupported signal cut property");
+    if (!accepted_cut_property(property)) {
+      throw std::invalid_argument("unsupported signal cut rule: PROPERTY " + property);
     }
   }
   compiled_cut_rules(cut, dbu);  // unsupported class or maximum-spacing text throws here

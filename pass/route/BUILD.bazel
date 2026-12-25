@@ -3,7 +3,7 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 
 filegroup(
     name = "route_tech_srcs",
-    srcs = ["route_tech.cpp", "route_tech.hpp", "row_pin_access.cpp"],
+    srcs = ["route_tech.cpp", "route_tech.hpp", "row_pin_access.cpp", "track_rules.cpp", "track_rules.hpp"],
     visibility = ["//pass/place:__pkg__"],
 )
 
@@ -20,8 +20,8 @@ printf '#pragma once\n#define LHD_ROUTE_ID "%s"\n' "$$h" > $@""",
 # route on one layer stack.
 cc_library(
     name = "route_tech",
-    srcs = ["route_tech.cpp", "row_pin_access.cpp"],
-    hdrs = ["route_tech.hpp"],
+    srcs = ["route_tech.cpp", "row_pin_access.cpp", "track_rules.cpp"],
+    hdrs = ["route_tech.hpp", "track_rules.hpp"],
     visibility = ["//lhd:__pkg__", "//pass/place:__subpackages__", "//tools:__pkg__", "//tools/routefirst:__pkg__"],
     deps = ["//inou/lefdef:inou_lefdef"],
 )
@@ -55,6 +55,12 @@ cc_test(
     srcs = ["route_tech_test.cpp"],
     data = ["//inou/lefdef:test_data"],
     deps = ["//inou/lefdef:test_policy", ":route_tech", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "track_rules_test",
+    srcs = ["track_rules_test.cpp"],
+    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "@googletest//:gtest_main"],
 )
 
 cc_test(

@@ -10,18 +10,18 @@ py_binary(
 [
     genrule(
         name = name,
-        outs = [name + "/" + f for f in ["tech.lef", "cells.lef", "cells.lib", "cells.v", "lane.def", "lane.v", "lane.sdc"]],
+        outs = [name + "/" + f for f in ["tech.lef", "cells.lef", "cells.lib", "cells.v", "lane.def", "lane.v", "lane.sdc"] + extra],
         cmd = "$(execpath :generate) $(RULEDIR)/" + name + " " + args,
         tools = [":generate"],
         visibility = ["//visibility:public"],
     )
-    for name, args in [
-        ("base", "--profile base"),
-        ("mixed", "--profile mixed"),
-        ("renamed", "--profile mixed --seed 19"),
-        ("single", "--profile single"),
-        ("tall", "--profile tall"),
-        ("tracks", "--profile tracks"),
+    for name, args, extra in [
+        ("base", "--profile base", []),
+        ("mixed", "--profile mixed", ["grid.lef"]),
+        ("renamed", "--profile mixed --seed 19", ["grid.lef"]),
+        ("single", "--profile single", []),
+        ("tall", "--profile tall", []),
+        ("tracks", "--profile tracks", []),
     ]
 ]
 
@@ -91,7 +91,7 @@ cc_test(
         data = [":base", ":mixed", ":renamed", ":single", ":tall", ":tracks", "//lhd"],
         deps = [":catalog"] if case == "rows" else [],
     )
-    for case in ["rows", "clocks", "startup", "capacity"]
+    for case in ["rows", "clocks", "startup", "supplies", "capacity"]
 ]
 
 py_library(

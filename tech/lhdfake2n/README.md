@@ -40,6 +40,27 @@ A 24 nm wide pin needs 100 nm of length to meet the conditional minimum area.
 The corner keepout prevents adjacent tracks from holding aligned pin ends.
 Use `--set synth.route.io_layers=M4:M5` to exercise these rules in IO handoff.
 
+The LEF58 rules of the deck make wires and vias differ from the plain defaults on every layer above the pins:
+
+| Layer | Rules | What changes |
+| --- | --- | --- |
+| C1 | EOLENCLOSURE, SPACINGTABLE | Vias on cell pins stay 5 nm away from the ends of the pin and M2 wires go on 5 nm past the cut |
+| M2 | PITCH with FIRSTLASTPITCH, in `mixed` only | Four tracks in every cell row, the first and the last 42 nm from its edges, where the uniform grid of the other profiles has six |
+| C2 | ENCLOSURE with PARALLEL, SPACINGTABLE against C1 | The router uses the padded landing |
+| M3 | MASK 2, SAMEMASK spacing table, SPACING for line ends, CORNERSPACING, MINLENGTHWITHCUT with a width range | Wires with a cut below are 36 nm long. Line ends keep 22 nm on one track and 24 nm to the corners of wires and via pads of the next one |
+| C3 | CUTCLASS, ENCLOSURE, KEEPOUTZONE | Two bar cuts do not fit on neighbouring M3 tracks along one M4 wire |
+| M4, M5 | AREA with an exemption, EOLKEEPOUT, boundary strips and bands | See above |
+| C4 | ENCLOSURE for line ends, SPACING to C3 with STACK | M4 and M5 wires go on 6 nm past the cut. A cut sits on a C3 cut of its net or 10 nm from it |
+| C5 | ENCLOSURETABLE, ARRAYSPACING, SPACING to C4 | M6 wires go on 9 nm past the cut. Power vias of three by three cuts and more spread out and never sit over C4 cuts |
+| M6 | WIDTHTABLE, MINWIDTH, MINSTEP, spacing table by width and run | Width and outline of power straps and vias |
+
+`mixed` and `renamed` also have `grid.lef`, to be read after the other two: a supply grid with rails on M1, straps on M5
+and M6, the via rules for them and a tap cell.
+
+MINLENGTHWITHCUT appears with both spellings that the reader accepts. To try another rule, add it to
+`technology()` in [generate.py](generate.py) and run `bazel run -c opt //tools:lef_coverage -- tech.lef cells.lef`
+on the generated views: it reports which rules are read, enforced and left unchecked, and any pin that can no longer be reached.
+
 ## The sized library
 
 The other profiles have few cells and one strength per gate, so a pass that is
@@ -113,6 +134,9 @@ real capacity independently of the step status.
 - `startup_smoke` maps four initialized bits through each enabled mapper,
   tests a missing startup guarantee, exercises explicit init dropping and
   checks failures for missing physical and timing pins.
+- `supplies_smoke` routes a fanout tree under the supply grid of `mixed` and
+  compares the cuts of the via stacks in the routed DEF with those of the layer
+  below.
 - `capacity_smoke` checks one overflowing edge with no disconnected nets.
   A second pair of runs checks the same planned tree with insertion blocked
   by capacity and with successful insertion and a fresh capacity verdict.

@@ -1,5 +1,6 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-"""The colors along a slow path are mapped as one region when that makes a better design. The netlist is proven and cached."""
+"""Colors are mapped as one region when that makes a better design: those along a slow path, and those with time to spare. The
+netlist is proven and cached."""
 import json
 import os
 from pathlib import Path
@@ -40,15 +41,19 @@ def synth(period_ns, *extra, work):
     groups = [(int(n), colors.split("+")) for n, colors, _ in joined]
     # The joined colors stay as far apart as they were: their wires are shorter than those of one color of that size.
     assert all(0 < float(share) < 1 for *_, share in joined), joined
-    verdicts = {int(n): kept == "kept" for n, kept in re.findall(r"mapping (\d+): area \S+ clock \S+ (kept|refused)", log)}
+    changes = re.findall(r"mapping (\d+): area x(\S+), clock x(\S+), (kept|refused)", log)
+    verdicts = {int(n): kept == "kept" for n, *_, kept in changes}
+    # With time to spare only area counts.
+    assert period_ns < 1 or all((float(area) < 1) == (kept == "kept") for _, area, _, kept in changes), changes
     design, = json.loads(out.read_text())["qor"]["sta"]["designs"]
     misses = json.loads((root / work / "synth/qor.json").read_text())["incremental"]["misses"]
     return groups, verdicts, design, net.read_bytes(), misses
 
 
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
-# Out of reach, and missed by a little: the search works towards another clock in one and not in the other.
-for period in (0.01, 0.18):
+# Out of reach, and missed by a little: the search works towards another clock in one and not in the other. And met with time
+# to spare.
+for period in (0.01, 0.18, 10):
     groups, verdicts, joined, net, misses = synth(period, work=f"join-{period}")
     assert groups and all(len(colors) > 1 and len(set(colors)) == len(colors) for _, colors in groups), groups
     assert {n for n, _ in groups} == {max(verdicts)} and verdicts[max(verdicts)] and misses > 0, (groups, verdicts, misses)
@@ -62,7 +67,5 @@ for period in (0.01, 0.18):
 again = synth(period, work=f"join-{period}")
 assert again[0] == groups and again[3:] == (net, 0), again[:2]
 apart = synth(period, "synth.backsynth.join=0", work="apart")
-assert not apart[0] and apart[3] != net, apart[:2]
-# A clock the design meets needs no other mapping.
-groups, verdicts, design, *_ = synth(10, work="met")
-assert not groups and not verdicts and design["wns"] > 0, (groups, verdicts, design["wns"])
+# By itself every color is mapped for area at once, so there is no other mapping.
+assert not apart[0] and not apart[1] and apart[2]["wns"] > 0 and apart[3] != net, apart[:2]

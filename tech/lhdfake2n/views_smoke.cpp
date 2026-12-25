@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -7,7 +8,11 @@
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/pin_access.hpp"
+#include "inou/lefdef/routing_geometry.hpp"
+#include "inou/lefdef/routing_rules.hpp"
+#include "inou/lefdef/signal_via.hpp"
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/liberty/timing_model.hpp"
 
@@ -42,6 +47,42 @@ TEST(LhdFake2n, MatchingFootprintsAndPins) {
         EXPECT_EQ(p.direction, signal.direction == "input" ? "INPUT" : "OUTPUT");
         EXPECT_EQ(p.use == "CLOCK", signal.clock);
       }
+    }
+  }
+}
+
+// Each fake rule has to reach the checks: a rule that no check reads would test nothing.
+TEST(LhdFake2n, EveryLayerIsUsableAndNoRuleIsLeftUnchecked) {
+  for (const std::string profile : {"base", "single", "sized", "mixed", "renamed", "tall", "tracks"}) {
+    SCOPED_TRACE(profile);
+    const auto tech = ph::read_lef({root + profile + "/tech.lef"});
+    ph::Floorplan fp;
+    fp.dbu = 1000;
+    fp.die = {0, 0, 10000, 10000};
+    const ph::Signal_metal_rules rules(tech, fp);
+    for (const auto& name : tech.routing_layers) {
+      SCOPED_TRACE(name);
+      EXPECT_TRUE(rules.clearance(name)) << rules.property_error(name);
+      EXPECT_TRUE(rules.unchecked(name).empty()) << *rules.unchecked(name).begin();
+    }
+    for (const auto& [name, layer] : tech.cut_layers) {
+      const auto unchecked = ph::unchecked_cut_rules(layer, fp.dbu, tech.routing_layers);
+      EXPECT_TRUE(unchecked.empty()) << name << ": " << *unchecked.begin();
+    }
+    // Between each two metals, a via whose own pads or default wires meet every rule around its cut.
+    for (size_t i = 0; i + 1 < tech.routing_layers.size(); ++i) {
+      const std::array pair{tech.routing_layers[i], tech.routing_layers[i + 1]};
+      const bool found = std::ranges::any_of(tech.vias, [&](const auto& v) {
+        const auto shapes = ph::via_geometry(tech, fp, {v.first});
+        return std::ranges::all_of(pair, [&](const auto& name) {
+          return std::ranges::any_of(shapes, [&](const auto& s) {
+            const bool h = tech.layers.at(name).direction == "HORIZONTAL";
+            const auto pad = h ? s.rect.yh - s.rect.yl : s.rect.xh - s.rect.xl;
+            return s.layer == name && ph::landing_reach(tech, fp.dbu, shapes, name, std::max(pad, tech.layers.at(name).width * double(fp.dbu)));
+          });
+        });
+      });
+      EXPECT_TRUE(found) << pair[0] << " " << pair[1];
     }
   }
 }

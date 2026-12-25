@@ -1407,7 +1407,8 @@ void Mapper::cover() {
     for (const auto root : opt_.critical_roots) {
       root_limits_.push_back(arr_.at(root));
     }
-    const auto wanted = [&](size_t i) { return opt_.required.empty() ? static_cast<float>(opt_.target) : static_cast<float>(opt_.required[i]); };
+    const auto& due = opt_.planned.empty() ? opt_.required : opt_.planned;
+    const auto wanted = [&](size_t i) { return due.empty() ? static_cast<float>(opt_.target) : static_cast<float>(due[i]); };
     float miss = 0;
     for (size_t i = 0; i < g_.outputs.size(); ++i) {
       if (driven(g_.outputs[i])) {
@@ -1661,6 +1662,7 @@ void Mapper::record_timing(Map_result& result, const Cover_wires& wires) const {
   result.stats.depth = timing.depth;
   result.stats.delay = timing.delay;
   result.stats.worst_output = timing.worst_output;
+  result.stats.arrival = timing.arrival;
   size_t late = 0;
   double total = 0;
   result.stats.miss = 0;
@@ -2036,6 +2038,13 @@ Map_result Mapper::run() {
   // the budget at their reference loads is not finished twice: loaded, it misses as well. False when the sizing
   // of the early cover is refused: the mapping is abandoned, as for the last cover.
   std::optional<Map_result> early;
+  const auto planned = [&] {
+    std::vector<double> times;
+    for (const auto out : g_.outputs) {
+      times.push_back(driven(out) ? arr_[out] : 0);
+    }
+    return times;
+  };
   const auto keep_early = [&] {
     if (!opt_.early_cover || protect() || opt_.control || !lib_.timed() || opt_.target <= 0 || !opt_.required.empty()) {
       return true;
@@ -2047,6 +2056,7 @@ Map_result Mapper::run() {
     }
     Map_result r;
     r.stats = result.stats;
+    r.stats.planned = planned();
     emit(r);
     if (opt_.peephole) {
       Peephole_options rewrite;
@@ -2139,6 +2149,7 @@ Map_result Mapper::run() {
       return refused();
     }
   }
+  result.stats.planned = planned();
   emit(result);
   const auto restore = [&] {
     result.netlist = std::move(baseline.netlist);

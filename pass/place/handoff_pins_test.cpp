@@ -254,7 +254,14 @@ LAYER M4 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.1 ; WIDTH 0.02 ; AREA 0.0
     MINLENGTHWITHCUT .200 CUTCLASSLIST dot bar FROMBELOW ;
     MINLENGTHWITHCUT .300 CUTCLASSLIST dot FROMABOVE ;" ;
 END M4
-LAYER M5 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.1 ; WIDTH 0.02 ; AREA 0.002 ; SPACING 0.02 ; END M5
+LAYER M5 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.1 ; WIDTH 0.02 ; AREA 0.002 ; SPACING 0.02 ;
+  PROPERTY LEF58_MINLENGTHWITHCUT "
+    MINLENGHTWITHCUT .200 WIDTH .010 .020
+      CUTCLASSLIST dot FROMBELOW ;
+    MINLENGHTWITHCUT .300 WIDHT .021 .040
+      CUTCLASSLIST dot bar FROMBELOW ;
+  " ;
+END M5
 END LIBRARY
 )";
   const auto tech = ph::read_lef({path.string()});
@@ -338,6 +345,23 @@ END LIBRARY
 
   tech.layers.at("M4").rules.properties["LEF58_SPACING"] = {"SPACING 0.1 UNKNOWN ;"};
   EXPECT_THROW(handoff_pins(tech, fp, "M4", "M5"), std::invalid_argument);
+}
+// A private technology is debugged from the message alone, so one run has to name everything that stands in the way.
+TEST(HandoffPins, OneMessageNamesEveryBlockingRuleOfEveryIoLayer) {
+  auto tech = technology();
+  tech.layers["M4"].rules.properties["LEF58_SPACING"] = {"SPACING .02 SOMEDAY ;"};
+  tech.layers["M4"].rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT ;"};
+  tech.layers["M5"].rules.unsupported.insert("PROPERTY LEF58_SOMEDAY");
+  tech.layers["M5"].direction.clear();
+  try {
+    handoff_pins(tech, floorplan(), {"M4", "M5"});
+    FAIL() << "the rules are not understood";
+  } catch (const std::invalid_argument& e) {
+    const std::string message = e.what();
+    for (const auto* part : {"M4 (", "LEF58_SPACING", "SOMEDAY", "LEF58_EOLKEEPOUT", "M5 (", "PROPERTY LEF58_SOMEDAY", "missing DIRECTION"}) {
+      EXPECT_TRUE(message.contains(part)) << part << " in: " << message;
+    }
+  }
 }
 TEST(HandoffPins, MissingTracksAndUnsupportedRulesFailWithoutChangingInput) {
   auto fp = floorplan();

@@ -617,6 +617,157 @@ TEST(Backsynth, OnlyAChangedRegionJoinsOthersThanTheLastRunDid) {
             (Groups{{1, 2, 3, 4}}));
 }
 
+TEST(Backsynth, ARegionMaySpendMostOfTheTimeTheDesignLeavesIt) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("AND100", 1, 1, {"A", "B"}, {100, 100}, 0, "A&B"));
+  Fixture f(4, text);
+  f.inputs.io_load_ff = 0;
+  const std::vector<std::string> names{"open", "smallest", "one", "other"};
+  for (size_t i = 0; i < names.size(); ++i) {
+    f.color(names[i], "AND100", f.top->get_input_pin("a"), f.top->get_input_pin("b"), false).connect_sink(f.top->get_output_pin(std::format("y{}", i)));
+    f.seeds.places[names[i]] = {.definition = "top", .color = static_cast<int>(i) + 1, .drivers = {}};
+  }
+  for (const auto& [name, form, tight] : {
+           std::tuple{    "open", 3U,  true},
+           {"smallest", 0U, false}
+  }) {
+    auto seed = std::make_unique<Backseed>();
+    seed->form = form;
+    seed->tight = tight;
+    f.seeds.regions.at(name) = std::move(seed);
+  }
+  auto slow = std::make_shared<synth::Cone_plan>();
+  slow->groups.push_back({.definition = "top", .colors = {3, 4}, .target = 200, .price = 1});
+  f.seeds.available.rest = slow;
+  const auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
+  const auto search = [&](int period) {
+    f.inputs.sdc_text = std::format("create_clock -name v -period {}\nset_output_delay -clock v 0 [all_outputs]\n", period);
+    auto lib = std::make_unique<hhds::GraphLibrary>();
+    EXPECT_TRUE(copy_with_callees(*lib, f.library, "top"));
+    return std::make_unique<Cover_search>(std::move(lib), "top", f.inputs, cells, Options{});
+  };
+  auto met = search(400);
+  EXPECT_NEAR(met->initial().worst, 300, 1);
+  EXPECT_TRUE(met->relaxed_setup(.7));
+  EXPECT_FALSE(met->relaxed_setup(.8));
+  const auto plan = met->spare_time(f.seeds, .9);
+  ASSERT_TRUE(plan);
+  EXPECT_TRUE(plan->regions.empty());
+  ASSERT_EQ(plan->rest->regions.size(), 2U) << "what a slow path joined keeps its request";
+  ASSERT_EQ(plan->rest->groups.size(), 1U);
+  EXPECT_EQ(plan->rest->groups.front().colors, (std::vector{3, 4}));
+  const auto& open = plan->rest->regions.at("open");
+  EXPECT_EQ(open.form, 3U);
+  ASSERT_EQ(open.spare.size(), 1U);
+  EXPECT_NEAR(open.spare.at("z"), 270, 9);
+  EXPECT_TRUE(plan->rest->regions.at("smallest").form);
+  EXPECT_TRUE(plan->rest->regions.at("smallest").spare.empty()) << "more time cannot make it smaller";
+
+  EXPECT_FALSE(search(90)->spare_time(f.seeds, .9)) << "no output can wait";
+}
+
+// The clock is out of reach for first -> second. `third` and `fourth` compute with the same word and are much faster.
+TEST(Backsynth, FastColorsJoinBesideTheSlowPath) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("AND300", 1, 1, {"A", "B"}, {300, 300}, 0, "A&B"));
+  Fixture f(3, text);
+  f.inputs.sdc_text = "create_clock -name v -period 200\nset_output_delay -clock v 0 [all_outputs]\n";
+  f.inputs.io_load_ff = 0;
+  const auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+  f.color("second", "AND300", f.color("first", "AND300", a, b, false), b, false).connect_sink(f.top->get_output_pin("y0"));
+  f.color("third", "AND300", a, b, false).connect_sink(f.top->get_output_pin("y1"));
+  f.color("fourth", "AND300", a, b, false).connect_sink(f.top->get_output_pin("y2"));
+  const synth::Source_pin of_first{1, 0}, word{10, 0};
+  f.seeds.places = {
+      { "first", {.definition = "top", .color = 1, .drivers = {{"z", of_first}}, .reads = {{word, 8}}, .writes = {{of_first, 1}}}},
+      {"second",             {.definition = "top", .color = 2, .drivers = {{"x", of_first}}, .reads = {{of_first, 1}}, .writes = {}}},
+      { "third",                                   {.definition = "top", .color = 3, .drivers = {}, .reads = {{word, 8}}, .writes = {}}},
+      {"fourth",                                   {.definition = "top", .color = 4, .drivers = {}, .reads = {{word, 8}}, .writes = {}}}
+  };
+  auto lib = std::make_unique<hhds::GraphLibrary>();
+  ASSERT_TRUE(copy_with_callees(*lib, f.library, "top"));
+  Cover_search search(std::move(lib), "top", f.inputs, std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text)), {});
+  const auto plan = search.join_critical(f.seeds, 0.5, 1000);
+  ASSERT_TRUE(plan);
+  const auto& groups = plan->rest->groups;
+  ASSERT_EQ(groups.size(), 2U);
+  EXPECT_EQ(groups[0].colors, (std::vector{1, 2}));
+  EXPECT_FALSE(groups[0].spare);
+  EXPECT_FLOAT_EQ(groups[0].target, 100) << "the slow path is asked for more";
+  EXPECT_EQ(groups[1].colors, (std::vector{3, 4}));
+  EXPECT_TRUE(groups[1].spare);
+  EXPECT_FLOAT_EQ(groups[1].target, 200);
+}
+
+TEST(Backsynth, ColorsWithTimeToSpareJoinWhatTheyShareTheMostWith) {
+  auto text = tmap::test::sized_library();
+  for (const auto delay : {70, 100, 300}) {
+    text.insert(text.rfind('}'), tmap::test::timed_cell(std::format("AND{}", delay), 1, 1, {"A", "B"}, {double(delay), double(delay)}, 0, "A&B"));
+  }
+  Fixture f(3, text);
+  f.inputs.sdc_text = "create_clock -name v -period 400\nset_output_delay -clock v 0 [all_outputs]\n";
+  f.inputs.io_load_ff = 0;
+  const auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+  const auto sum = f.color("sum", "AND100", a, b, false);
+  f.color("much", "AND100", sum, b, false).connect_sink(f.top->get_output_pin("y0"));
+  f.color("little", "AND100", sum, b, false).connect_sink(f.top->get_output_pin("y1"));
+  // A path that leaves 30 ps: less than one timing window of 40, and more than half of one.
+  f.color("tail", "AND70", f.color("slow", "AND300", a, b, false), b, false).connect_sink(f.top->get_output_pin("y2"));
+  const synth::Source_pin word{1, 0}, flag{1, 1}, of_slow{2, 0};
+  f.seeds.places = {
+      {   "sum", {.definition = "top", .color = 1, .drivers = {}, .reads = {}, .writes = {{word, 16}, {flag, 1}}}},
+      {  "much",              {.definition = "top", .color = 2, .drivers = {}, .reads = {{word, 16}}, .writes = {}}},
+      {"little",               {.definition = "top", .color = 3, .drivers = {}, .reads = {{flag, 1}}, .writes = {}}},
+      {  "slow",           {.definition = "top", .color = 4, .drivers = {}, .reads = {}, .writes = {{of_slow, 16}}}},
+      {  "tail",           {.definition = "top", .color = 5, .drivers = {}, .reads = {{of_slow, 16}}, .writes = {}}}
+  };
+  auto lib = std::make_unique<hhds::GraphLibrary>();
+  ASSERT_TRUE(copy_with_callees(*lib, f.library, "top"));
+  Cover_search search(std::move(lib),
+                      "top",
+                      f.inputs,
+                      std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text)),
+                      {.match_window_percent = 10});
+  using Groups = std::vector<std::vector<int>>;
+  const auto joined = [&](size_t limit, const std::optional<Cone_record::Joined>& last = {}) {
+    Groups groups;
+    const auto plan = search.spare_time(f.seeds, .9, limit, last);
+    EXPECT_TRUE(plan);
+    for (const auto& group : plan->rest->groups) {
+      groups.push_back(group.colors);
+      EXPECT_FLOAT_EQ(group.target, 400);
+      for (const auto& [name, place] : f.seeds.places) {
+        EXPECT_FALSE(std::ranges::contains(group.colors, place.color) && plan->rest->find(name)) << name << " has a request of its own";
+      }
+    }
+    return groups;
+  };
+  // Every region has four nodes.
+  EXPECT_EQ(joined(0), Groups{});
+  EXPECT_EQ(joined(7), Groups{});
+  EXPECT_EQ(joined(8), (Groups{{1, 2}}));
+  EXPECT_EQ(joined(100), (Groups{{1, 2, 3}}));
+
+  // A group of the last run stays while its logic does, and until its paths have less than half a window left.
+  Cone_record::Joined last{.groups = {}, .spare = {{"little", "sum"}, {"slow", "tail"}}, .changed = {}};
+  EXPECT_EQ(joined(7, last), Groups{}) << "a smaller limit also applies to groups from the previous run";
+  EXPECT_EQ(joined(8, last), (Groups{{1, 3}, {4, 5}}));
+  last.changed = {"little", "slow"};
+  EXPECT_EQ(joined(8, last), (Groups{{1, 2}}));
+
+  // What an earlier mapping joined to save area gets the times of today, also when nothing is left to join it with.
+  auto earlier = std::make_shared<synth::Cone_plan>();
+  earlier->groups.push_back({.definition = "top", .colors = {2, 7}, .target = 100, .price = 1, .spare = true});
+  f.seeds.available.rest = earlier;
+  EXPECT_EQ(joined(7), (Groups{{2, 7}}));
+
+  // What it joined along a slow path stays as it is.
+  auto slow = std::make_shared<synth::Cone_plan>();
+  slow->groups.push_back({.definition = "top", .colors = {2, 3}, .target = 400, .price = 1});
+  f.seeds.available.rest = slow;
+  EXPECT_EQ(joined(100), (Groups{{2, 3}}));
+}
+
 TEST(Backsynth, AnotherMappingOfTheDesignWinsByAreaAndDelay) {
   // Name, area and delay. Against the first one the area x delay^2 is 0.91 for the second and 1.13 for the third.
   const std::vector<std::tuple<std::string, double, double>> gates{
@@ -662,6 +813,37 @@ TEST(Backsynth, AnotherMappingOfTheDesignWinsByAreaAndDelay) {
         {"v", 360.F}
     });
     EXPECT_NEAR(search.initial().worst, -40, 1);
+  }
+}
+
+TEST(Backsynth, ADesignThatMeetsItsClockOnlyLosesToASmallerOne) {
+  // Name, area and delay against 400 ps, and whether it takes the place of the first one.
+  const std::vector<std::tuple<std::string, double, double, bool>> gates{
+      {  "ANDbase",    4, 380, false},
+      { "ANDsmall",    3, 398,  true},
+      {  "ANDlate",    3, 403,  true}, // the steps after this one gain more than that
+      { "ANDlater",    3, 420, false},
+      {"ANDslight", 3.98, 403, false}, // but not for nothing
+      {  "ANDfast",  4.5, 300, false}
+  };
+  auto text = tmap::test::sized_library();
+  for (const auto& [name, area, delay, wins] : gates) {
+    text.insert(text.rfind('}'), tmap::test::timed_cell(name, area, 1, {"A", "B"}, {delay, delay}, 0, "A&B"));
+  }
+  const auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
+  const auto design = [&](const std::string& gate, Fixture& f) {
+    f.inputs.sdc_text = "create_clock -name v -period 400\nset_output_delay -clock v 0 [all_outputs]\n";
+    f.inputs.io_load_ff = 0;
+    f.color("region", gate, f.top->get_input_pin("a"), f.top->get_input_pin("b"), false).connect_sink(f.top->get_output_pin("y0"));
+    auto lib = std::make_unique<hhds::GraphLibrary>();
+    EXPECT_TRUE(copy_with_callees(*lib, f.library, "top"));
+    return lib;
+  };
+  Fixture f(1, text);
+  Cover_search search(design("ANDbase", f), "top", f.inputs, cells, {});
+  for (const auto& [name, area, delay, wins] : gates) {
+    Fixture other(1, text);
+    EXPECT_EQ(search.compare(design(name, other)).wins, wins) << name;
   }
 }
 

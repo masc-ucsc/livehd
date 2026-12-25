@@ -564,7 +564,7 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     return labels;
   };
   for (const auto* method : {"pass.bsyn", "pass.abc"}) {
-    EXPECT_EQ(merged({}, method).at("max_fanout"), "32");
+    EXPECT_EQ(merged({}, method).at("max_fanout"), "48");
     EXPECT_EQ(merged({}, method).at("icg_fanout"), "24");
     EXPECT_EQ(merged(
                   {
@@ -1042,7 +1042,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                        "compile.specialize_modules",  "true"},
            {                                  "synth.area_relax",   "100"},
            {                                    "synth.boundary", "false"},
-           {                                  "synth.fanout.max",    "32"},
+           {                                  "synth.fanout.max",    "48"},
            {                            "synth.fanout.reset_max",    "32"},
            {                            "synth.fanout.clock_max",    "24"},
            {                                  "synth.delay_frac",   "0.4"},

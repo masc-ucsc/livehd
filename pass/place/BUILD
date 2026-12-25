@@ -339,8 +339,15 @@ cc_test(
 
 cc_library(
     name = "power_grid",
-    srcs = ["power_grid.cpp", "power_grid_profiles.cpp", "power_grid_vias.cpp", "power_grid_export.cpp", "power_grid_rules.cpp"],
-    hdrs = ["power_grid.hpp", "power_grid_vias.hpp", "power_grid_rules.hpp"],
+    srcs = [
+        "power_grid.cpp",
+        "power_grid_export.cpp",
+        "power_grid_profiles.cpp",
+        "power_grid_rules.cpp",
+        "power_grid_stacks.cpp",
+        "power_grid_vias.cpp",
+    ],
+    hdrs = ["power_grid.hpp", "power_grid_rules.hpp", "power_grid_stacks.hpp", "power_grid_vias.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
     deps = ["//inou/lefdef:index_union_find", "//inou/lefdef:inou_lefdef", "@rapidjson"],
@@ -363,6 +370,13 @@ cc_test(
 cc_test(
     name = "power_grid_vias_test",
     srcs = ["power_grid_vias_test.cpp"],
+    copts = COPTS,
+    deps = [":power_grid", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "power_grid_stacks_test",
+    srcs = ["power_grid_stacks_test.cpp"],
     copts = COPTS,
     deps = [":power_grid", "@googletest//:gtest_main"],
 )
@@ -420,6 +434,8 @@ filegroup(
         "power_grid.hpp",
         "power_grid_profiles.cpp",
         "power_grid_export.cpp",
+        "power_grid_stacks.cpp",
+        "power_grid_stacks.hpp",
         "power_grid_vias.cpp",
         "power_grid_vias.hpp",
         "power_grid_rules.cpp",
@@ -1479,6 +1495,7 @@ cc_test(
     name = "routing_tracks_test",
     size = "small",
     srcs = ["routing_tracks_test.cpp"],
+    data = ["//tech/lhdfake2n:mixed"],
     copts = COPTS,
     deps = ["//inou/lefdef:test_policy", ":place", "@googletest//:gtest_main"],
 )

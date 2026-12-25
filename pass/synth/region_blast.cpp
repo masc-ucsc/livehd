@@ -2143,9 +2143,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
     return out_bits;
   };
-  Product_rows<Lid> products;
-  products.width = built_bits;
-  products.observed = [&](const hhds::Pin_class& pin) { return region_output_pins.contains(pin) || native_wiring.contains(pin.get_master_node()); };
+  Region_view<Lid> view;
+  view.width = built_bits;
+  view.observed = [&](const hhds::Pin_class& pin) { return region_output_pins.contains(pin) || native_wiring.contains(pin.get_master_node()); };
   // A local high slice used solely as a zero test observes one predicate.
   // Refuse every other consumer, including exports and native wiring.
   const auto overflow_test = [&](const hhds::Pin_class& product) -> std::optional<int> {
@@ -2236,7 +2236,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
     }
 
-    blast_comb(n, out_bits, slots, ops, abc_bit, options, rb, region, refuse, refuse_shift_amount, region_output_pins.contains(out_pin), &products);
+    blast_comb(n, out_bits, slots, ops, abc_bit, options, rb, region, refuse, refuse_shift_amount, region_output_pins.contains(out_pin), &view);
     if (op == Ntype_op::Sum) {
       absl::flat_hash_set<hhds::Pin_class> outputs;
       for (const auto& op_pin : n.out_sorted_pins()) {  // the node's driver pins, once each
@@ -2263,6 +2263,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
     return result;
   }
+  result.word_select = view.word_select;
   trace_stage("blast-complete");
 
   // --- sequential: wire each latch's data-in (D) to the folded next-state ---

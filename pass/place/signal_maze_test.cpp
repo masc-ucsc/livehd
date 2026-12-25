@@ -253,7 +253,8 @@ TEST(SignalMaze, IntrinsicWidthFailuresAreCachedOnlyWithinOneRequest) {
     f.tech.layers[layer].rules.properties["LEF58_WIDTHTABLE"] = {"WIDTHTABLE .020 .024 .028 .032 .040 ;"};
   }
   f.tech.cut_layers["cut"].properties["LEF58_CUTCLASS"] = {"CUTCLASS square WIDTH .010 ;"};
-  f.tech.cut_layers["cut"].properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS square EOL .03225 .012 .001 ;"};
+  // A nominal wire has .005 beside the cut, whatever its length.
+  f.tech.cut_layers["cut"].properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS square EOL .03225 .012 .006 ;"};
   ph::Routing_occupancy occupancy(1000);
   const Signal_route_limits limits{0, 700, Work_budget("test", 100000000)};
   const auto wide = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {});
@@ -272,6 +273,86 @@ TEST(SignalMaze, IntrinsicWidthFailuresAreCachedOnlyWithinOneRequest) {
   EXPECT_TRUE(nominal.geometry->nondefault_rules.empty());
   f.check_connected(*nominal.geometry);
   EXPECT_EQ(occupancy.size(), 0u);
+}
+TEST(SignalMaze, NominalWiresRunPastTheCutAsFarAsItsRulesAsk) {
+  using Properties = std::map<std::string, std::string>;
+  for (const auto& [properties, overhang] : std::vector<std::pair<Properties, double>>{
+           {                                                                                          {},  5},
+           {                   {{"LEF58_ENCLOSURE", "ENCLOSURE CUTCLASS square EOL .03225 .012 .001 ;"}}, 12},
+           {                        {{"LEF58_EOLENCLOSURE", "EOLENCLOSURE .021 CUTCLASS square .009 ;"}},  9},
+           {{{"LEF58_ENCLOSURETABLE", "ENCLOSURETABLE CUTCLASS square WIDTH 0.0 .011 .011 .000 .000 ;"}}, 11}
+  }) {
+    SCOPED_TRACE(properties.empty() ? "no rule" : properties.begin()->second);
+    Maze_fixture f;
+    auto& cut = f.tech.cut_layers["cut"];
+    cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS square WIDTH .010 ;"};
+    for (const auto& [name, text] : properties) {
+      cut.properties[name] = {text};
+    }
+    ph::Routing_occupancy occupancy(1000);
+    const Signal_route_limits limits{0, 700, Work_budget("test", 100000000)};
+    const auto route = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {});
+    ASSERT_TRUE(route.geometry) << route.reason;
+    EXPECT_TRUE(route.geometry->nondefault_rules.empty());
+    f.check_connected(*route.geometry);
+    auto metal = f.net;
+    metal.wires.push_back({"ROUTED", route.geometry->paths});
+    const auto shapes = ph::route_geometry(f.tech, f.frame, metal);
+    for (const auto& c : shapes) {
+      if (c.layer != "cut") {
+        continue;
+      }
+      for (const auto& name : f.tech.routing_layers) {
+        const bool h = name == "horizontal";
+        const auto need = h ? ph::Rect{c.rect.xl - overhang, c.rect.yl, c.rect.xh + overhang, c.rect.yh}
+                            : ph::Rect{c.rect.xl, c.rect.yl - overhang, c.rect.xh, c.rect.yh + overhang};
+        EXPECT_TRUE(std::ranges::any_of(shapes, [&](const auto& s) { return s.layer == name && s.rect.contains(need); })) << name;
+      }
+    }
+  }
+}
+TEST(SignalMaze, LandsOnWiderPadsWhereNoWidthOfTheLayerSuitsTheCut) {
+  const Signal_route_limits limits{0, 2000, Work_budget("test", 100000000)};
+  const auto route = [&](const Maze_fixture& f) {
+    ph::Routing_occupancy occupancy(1000);
+    return Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {});
+  };
+  Maze_fixture f;
+  // Sorts before "via", which serves wires of the default width.
+  f.tech.vias["a_wide"].shapes = {
+      {"horizontal", {-.010, -.010, .010, .010}},
+      {  "vertical", {-.013, -.013, .013, .013}},
+      {       "cut", {-.005, -.005, .005, .005}}
+  };
+  const auto plain = route(f);
+  ASSERT_TRUE(plain.geometry) << plain.reason;
+  EXPECT_TRUE(plain.geometry->nondefault_rules.empty());
+  for (const auto& v : route_vias(*plain.geometry)) {
+    EXPECT_EQ(v.via.name, "via");
+  }
+  // A wire of the default width has 5 beside the cut on "vertical", the pad of a_wide has 8.
+  f.tech.cut_layers["cut"].properties = {
+      { "LEF58_CUTCLASS",                {"CUTCLASS square WIDTH .010 ;"}},
+      {"LEF58_ENCLOSURE", {"ENCLOSURE CUTCLASS square ABOVE .008 .008 ;"}}
+  };
+  ASSERT_TRUE(ph::compile_lef58_metal_property(f.tech.layers["vertical"].rules, "LEF58_MINLENGTHWITHCUT",
+                                               "MINLENGTHWITHCUT .060 WIDTH .022 .030 CUTCLASSLIST square FROMBELOW ;"));
+  auto narrow = f;
+  narrow.tech.vias.erase("a_wide");
+  EXPECT_FALSE(route(narrow).geometry);
+  const auto wide = route(f);
+  ASSERT_TRUE(wide.geometry) << wide.reason;
+  EXPECT_FALSE(wide.geometry->nondefault_rules.empty());
+  const auto vias = route_vias(*wide.geometry);
+  ASSERT_FALSE(vias.empty());
+  auto metal = f.net;
+  metal.wires.push_back({"ROUTED", wide.geometry->paths});
+  const auto shapes = ph::route_geometry(f.tech, f.frame, metal, false, &wide.geometry->nondefault_rules);
+  for (const auto& v : vias) {
+    EXPECT_EQ(v.via.name, "a_wide");
+    const ph::Rect need = ph::Rect{-13, -30, 13, 30}.translated(v.x, v.y);
+    EXPECT_TRUE(std::ranges::any_of(shapes, [&](const auto& s) { return s.layer == "vertical" && s.rect.contains(need); })) << v.x << " " << v.y;
+  }
 }
 TEST(SignalMaze, ProposedCutsForceALegalUpperLayerDetour) {
   Maze_fixture f;
@@ -318,6 +399,38 @@ TEST(SignalMaze, ProposedCutsForceALegalUpperLayerDetour) {
   }
   f.check_connected(*result.geometry);
   EXPECT_EQ(occupancy.size(), 1u);
+}
+// The via on the pin stands where the wire starts. The first via to the next layer keeps the distance between the two cut
+// layers to it, instead of ending the search with a route that the last check refuses.
+TEST(SignalMaze, CutsOnNeighboringLayersKeepTheirDistance) {
+  Maze_fixture f;
+  f.tech.routing_layers.insert(f.tech.routing_layers.begin(), "pin");
+  f.tech.layers["pin"] = f.tech.layers.at("vertical");
+  f.tech.cut_layers["contact_cut"] = f.tech.cut_layers.at("cut");
+  f.tech.vias["contact"].shapes = {
+      {        "pin", {-.010, -.010, .010, .010}},
+      { "horizontal", {-.010, -.010, .010, .010}},
+      {"contact_cut", {-.005, -.005, .005, .005}}
+  };
+  const std::vector<Signal_route_via> prior{
+      {{"contact"}, 1000, 1000}
+  };
+  const Signal_route_limits limits{0, 2000, Work_budget("test", 100000000)};
+  const auto nearest = [&] {
+    ph::Routing_occupancy occupancy(1000);
+    const auto route = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {}, prior);
+    EXPECT_TRUE(route.geometry) << route.reason;
+    double gap = std::numeric_limits<double>::infinity();
+    for (const auto& v : route.geometry ? route_vias(*route.geometry) : std::vector<Signal_route_via>{}) {
+      gap = std::min(gap, std::hypot(std::max<int64_t>(0, std::abs(v.x - 1000) - 10), std::max<int64_t>(0, std::abs(v.y - 1000) - 10)));
+    }
+    return gap;
+  };
+  EXPECT_LT(nearest(), 60);
+  f.tech.cut_layers.at("cut").properties["LEF58_SPACING"] = {"SPACING .060 SAMENET LAYER contact_cut ;"};
+  const auto gap = nearest();
+  EXPECT_GE(gap, 60);
+  EXPECT_LT(gap, 200);
 }
 TEST(SignalMaze, AnchorsOutsideTheWindowDoNotShapeTheSearch) {
   // A join with one anchor inside the die and a remote piece outside it gives exactly the result without the remote

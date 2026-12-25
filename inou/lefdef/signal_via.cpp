@@ -27,7 +27,7 @@ Rule_check check_landing_layers(const Technology& tech, const std::array<Shape, 
 // All containment and enclosure arithmetic uses one common coordinate frame.
 template <typename Check_position>
 Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu, std::span<const Shape> shapes, const std::array<Shape, 2>& landings,
-                                            const Check_position& check_position, int64_t* required_pin_length = nullptr) {
+                                            const Check_position& check_position, bool pin_below = false) {
   const auto fail = [](const std::string& message) {
     return Signal_via_intrinsic_check{
         {false, message}
@@ -111,6 +111,8 @@ Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu,
       return fail("signal via cut orientation is illegal for its cut class");
     } else if (cut_class < 0) {
       return fail("signal via does not match a cut class");
+    } else if (cut_rules->classes[cut_class].banned || cut_rules->classes[cut_class].banned_alone) {
+      return fail("NOCUTCLASS forbids the cut class " + cut_rules->classes[cut_class].name);
     }
     // LEF58_MAXSPACING depends on the other cuts of the layout, not on the via: the router counts the vias it leaves
     // alone (Tech_cut::lonely).
@@ -122,11 +124,12 @@ Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu,
       const auto& landing = landings[i];
       const auto layer = std::find(tech.routing_layers.begin(), tech.routing_layers.end(), landing.layer);
       const bool above = layer == std::max(a, b);
+      if (!above && pin_below) {
+        continue;
+      }
       const std::array<int64_t, 2> extent{std::llround(landing.rect.xh - landing.rect.xl), std::llround(landing.rect.yh - landing.rect.yl)};
-      const auto length = min_length_with_cut(tech.layers.at(landing.layer).rules, dbu, above, cls);
-      if (!above && required_pin_length) {
-        *required_pin_length = length;
-      } else if (std::max(extent[0], extent[1]) < length) {
+      const auto& metal = tech.layers.at(landing.layer);
+      if (std::max(extent[0], extent[1]) < min_length_with_cut(metal.rules, dbu, above, cls, extent[metal.direction == "HORIZONTAL"])) {
         return fail("MINLENGTHWITHCUT on " + landing.layer);
       }
       // The other landing proves the exemptions of a PARALLEL enclosure that depend on its overhang.
@@ -170,10 +173,109 @@ std::vector<Cut_layer_pair> cut_layer_pairs(const Technology& tech, const std::s
 namespace {
 Cut_cross_spacing::Box box_of(const Rect& r) { return {std::llround(r.xl), std::llround(r.yl), std::llround(r.xh), std::llround(r.yh)}; }
 }  // namespace
+bool Cut_layer_pair::violated(const Shape& a, const Shape& b, bool one_net) const {
+  return ((a.layer == upper && b.layer == lower) || (a.layer == lower && b.layer == upper)) && spacing.violated(box_of(a.rect), box_of(b.rect), one_net);
+}
+
+double ordinary_spacing(const Layer& layer) {
+  const auto& rules = layer.rules;
+  double spacing = 0;
+  for (const auto& s : rules.spacing) {
+    if (!s.range && !s.eol && !s.wrong_direction && s.distance > 0) {
+      spacing = spacing == 0 ? s.distance : std::min(spacing, s.distance);
+    }
+  }
+  if (const auto* table = rules.plain_parallel(); spacing == 0 && table && !table->spacing.empty() && !table->spacing.front().empty()) {
+    spacing = table->spacing.front().front();
+  }
+  for (const auto& table : rules.two_widths) {
+    if (table.plain()) {
+      spacing = std::max(spacing, table.spacing(layer.width, layer.width, std::numeric_limits<double>::infinity()));
+    }
+  }
+  return spacing;
+}
+Cut_enclosure_query landing_query(const Layer& layer, int64_t dbu, const std::array<int64_t, 2>& other, int64_t beside) {
+  Cut_enclosure_query query;
+  query.other_overhang = other;
+  query.neighbour_clearance = int64_t(std::floor(ordinary_spacing(layer) * double(dbu) + 1e-6)) + beside;
+  query.either_orientation = true;
+  return query;
+}
+namespace {
+// Overhang (x, y) of a rectangle around a cut: the smaller of its two sides.
+std::array<int64_t, 2> overhang_of(const Rect& cut, const Rect& metal) {
+  return {std::llround(std::min(cut.xl - metal.xl, metal.xh - cut.xh)), std::llround(std::min(cut.yl - metal.yl, metal.yh - cut.yh))};
+}
+}  // namespace
+Rule_check landing_fits(const Technology& tech, int64_t dbu, const Placed_cut& at, const std::string& metal_layer, bool above, std::span<const Rect> metal,
+                        std::span<const Rect> others, bool end_overhang_only) {
+  const auto& layer = tech.layers.at(metal_layer);
+  const auto& rule = tech.cut_layers.at(at.layer);
+  const bool horizontal = layer.direction == "HORIZONTAL";
+  const double x = (at.cut.xl + at.cut.xh) / 2, y = (at.cut.yl + at.cut.yh) / 2;
+  if (!meets_cut_length(at.cut, metal, min_length_with_cut(layer.rules, dbu, above, at.cut_class, pin_width_through(metal, horizontal, x, y)))) {
+    return {false, "MINLENGTHWITHCUT on " + metal_layer};
+  }
+  if (!concave_corners_fit(rule, dbu, above, at.cut, metal)) {
+    return {false, "CONCAVECORNERS of " + at.layer + " on " + metal_layer};
+  }
+  auto query = landing_query(layer, dbu, overhang_of(at.cut, at.other_pad), overhang_of(at.cut, at.pad)[horizontal]);
+  query.eol_end_overhang_only = end_overhang_only;
+  const std::array<int64_t, 2> size{std::llround(at.cut.xh - at.cut.xl), std::llround(at.cut.yh - at.cut.yl)};
+  if (const auto window = cut_parallel_window(rule, dbu, size, above)) {
+    const double along = std::max(0., size[!horizontal] / 2. - window->length), across = size[horizontal] / 2. + window->within;
+    const auto seen = (horizontal ? Rect{-along, -across, along, across} : Rect{-across, -along, across, along}).translated(x, y);
+    query.no_neighbour = std::ranges::none_of(others, [&](const auto& other) { return other.overlaps(seen); });
+  }
+  if (!cut_enclosed(rule, dbu, above, layer, at.cut, metal, query)) {
+    return {false, "enclosure of " + at.layer + " by " + metal_layer};
+  }
+  return {true, {}};
+}
+std::optional<int64_t> landing_reach(const Technology& tech, int64_t dbu, std::span<const Shape> via_shapes, const std::string& metal_layer, double width) {
+  const Shape *cut = nullptr, *pad = nullptr, *other = nullptr;
+  for (const auto& s : via_shapes) {
+    (tech.cut_layers.contains(s.layer) ? cut : s.layer == metal_layer ? pad : other) = &s;
+  }
+  if (!cut || !pad || !other || !tech.layers.contains(metal_layer)) {
+    return {};
+  }
+  const auto rank = [&](const Shape& s) { return std::ranges::find(tech.routing_layers, s.layer); };
+  const bool above = rank(*pad) > rank(*other);
+  const auto& layer = tech.layers.at(metal_layer);
+  const auto& rule = tech.cut_layers.at(cut->layer);
+  const int along = layer.direction == "HORIZONTAL" ? 0 : 1, across = 1 - along;
+  const std::array<int64_t, 2> size{std::llround(cut->rect.xh - cut->rect.xl), std::llround(cut->rect.yh - cut->rect.yl)};
+  const auto [lo, hi] = along == 0 ? std::pair{pad->rect.xl, pad->rect.xh} : std::pair{pad->rect.yl, pad->rect.yh};
+  const auto pad_reach = int64_t(std::ceil(std::max(-lo, hi)));
+  // The wire is longer than wide by an amount that is not known here: a LENGTH alternative is not counted on.
+  std::array<int64_t, 2> extent;
+  extent[across] = std::llround(width);
+  extent[along] = std::max(2 * pad_reach, extent[across] + 1);
+  const int64_t beside = (extent[across] - size[across]) / 2;
+  try {
+    auto query = landing_query(layer, dbu, overhang_of(cut->rect, other->rect), beside);
+    query.either_orientation = false;
+    query.on_center_line = true;
+    const auto overhang = overhang_along(rule, dbu, size, above, layer, extent, beside, query);
+    if (!overhang) {
+      return {};
+    }
+    const auto classes = compiled_cut_rules(rule, dbu);
+    const int cls = classes->class_of(size);
+    const auto length = min_length_with_cut(layer.rules, dbu, above, cls < 0 ? std::string_view{} : classes->classes[cls].name, width);
+    const auto reach = std::max({pad_reach, (size[along] + 1) / 2 + *overhang, (length + 1) / 2});
+    const auto grid = manufacturing_grid_dbu(tech, dbu).value_or(1);
+    return (reach + grid - 1) / grid * grid;
+  } catch (const std::invalid_argument&) {
+    return {};  // check_signal_via() reports the text
+  }
+}
 
 Signal_via_intrinsic_check check_signal_via_intrinsics(const Technology& tech, int64_t dbu, std::span<const Shape> via_shapes,
-                                                       const std::array<Shape, 2>& landings, int64_t* required_pin_length) {
-  return check_intrinsics(tech, dbu, via_shapes, landings, [](const Shape&) { return Rule_check{true, {}}; }, required_pin_length);
+                                                       const std::array<Shape, 2>& landings, bool pin_below) {
+  return check_intrinsics(tech, dbu, via_shapes, landings, [](const Shape&) { return Rule_check{true, {}}; }, pin_below);
 }
 
 Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const Signal_metal_rules& rules, const Routing_occupancy& occupancy,
@@ -294,10 +396,8 @@ bool Signal_cut_set::add(const Route_via& via, int64_t x, int64_t y) {
       if (old.layer == cut.layer && violates_cut_spacing(old.rect, cut.rect, spacing->second, tech_.clearance_measure)) {
         return false;
       }
-      for (const auto& pair : pairs->second) {
-        if (old.layer == (pair.upper == cut.layer ? pair.lower : pair.upper) && pair.spacing.violated(box_of(cut.rect), box_of(old.rect), true)) {
-          return false;
-        }
+      if (std::ranges::any_of(pairs->second, [&](const auto& pair) { return pair.violated(cut, old, true); })) {
+        return false;
       }
     }
     cuts_.push_back(cut);

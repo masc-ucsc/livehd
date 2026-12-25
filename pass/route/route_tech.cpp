@@ -4,11 +4,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
 
 #include "inou/lefdef/cut_rules.hpp"
+#include "inou/lefdef/routing_geometry.hpp"
+#include "inou/lefdef/signal_via.hpp"
 #include "inou/lefdef/tech_profile.hpp"
 
 namespace ph = livehd::physical;
@@ -51,23 +54,6 @@ struct Up {
     return int((v + grid - 1) / grid * grid);
   }
 };
-// Ordinary spacing of default-width wires in microns; 0 without a rule.
-double default_spacing(const ph::Layer& layer) {
-  const auto& rules = layer.rules;
-  double spacing = 0;
-  for (const auto& s : rules.spacing) {
-    if (!s.range && !s.eol && !s.wrong_direction && s.distance > 0) {
-      spacing = spacing == 0 ? s.distance : std::min(spacing, s.distance);
-    }
-  }
-  if (spacing == 0 && !rules.parallel.empty() && !rules.parallel.front().spacing.empty() && !rules.parallel.front().spacing.front().empty()) {
-    spacing = rules.parallel.front().spacing.front().front();
-  }
-  for (const auto& table : rules.two_widths) {
-    spacing = std::max(spacing, table.spacing(layer.width, layer.width, std::numeric_limits<double>::infinity()));
-  }
-  return spacing;
-}
 // The LEF58 rules of the cut layer for one via between default-width wires: the class of its cut (ORIENT, CUTS,
 // MAXSPACING) and the enclosure of its landings. All of it is settled here, once per technology: the search and the
 // checks of the router see a via with a longer wire under it, or no via. Returns why the via cannot be used; without
@@ -84,6 +70,9 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
     if (cls < 0 && !rules->classes.empty()) {
       return "the cut of " + c.via + " is in no cut class of " + c.name;
     }
+    if (cls >= 0 && (rules->classes[cls].banned || rules->classes[cls].banned_alone)) {
+      return "NOCUTCLASS of " + c.name + " forbids the cut class " + rules->classes[cls].name + " of " + c.via;
+    }
     if (cls >= 0) {
       c.cuts = rules->classes[cls].cuts;
       c.cut_class = rules->classes[cls].name;
@@ -94,8 +83,9 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
       add_note("LEF58_MAXSPACING wants another cut within " + std::to_string(*lonely) + " DBU of every " + c.via
                + "; vias left alone are counted, not repaired");
     }
-    if (rule.enclosure == decltype(rule.enclosure){} && rule.qualified_enclosures.empty() && rules->enclosures.empty() && rules->eol_enclosures.empty()
-        && rules->enclosure_error.empty() && !tech.layers.at(c.lower).rules.has_landing_rules() && !tech.layers.at(c.upper).rules.has_landing_rules()) {
+    c.lower_wire_fits = !lower_is_pin;  // unless a rule below finds otherwise and the via is not used
+    c.upper_wire_fits = true;
+    if (!ph::has_enclosure_rules(rule) && !tech.layers.at(c.lower).rules.has_landing_rules() && !tech.layers.at(c.upper).rules.has_landing_rules()) {
       return std::nullopt;
     }
     struct Side {
@@ -126,19 +116,22 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
       std::array<int64_t, 2> extent;
       extent[across] = 2 * metal[across];
       extent[along] = std::max(2 * metal[along], extent[across] + 1);
-      ph::Cut_enclosure_query query;
-      query.other_overhang = {other[0] - c.hx, other[1] - c.hy};
-      // Metal of another net keeps the ordinary spacing from this landing.
-      query.neighbour_clearance = int64_t(std::floor(default_spacing(layer) * double(dbu) + 1e-6)) + metal[across] - size[across] / 2;
-      query.either_orientation = true;
-      std::optional<int64_t> reach;
+      const int64_t beside = metal[across] - size[across] / 2;
+      auto query = ph::landing_query(layer, dbu, {other[0] - c.hx, other[1] - c.hy}, beside);
+      query.on_center_line = true;
+      // A pad inside a wire that goes on to both sides has the most corners.
+      const double w = std::llround(layer.width * double(dbu)) / 2, far = 1e6;
+      const std::array<ph::Rect, 2> joined{
+          *s.pad, s.horiz ? ph::Rect{-far,   -w, far,   w}
+             : ph::Rect{  -w, -far,   w, far}
+      };
+      if (!ph::concave_corners_fit(rule, dbu, above == 1, {-double(c.hx), -double(c.hy), double(c.hx), double(c.hy)}, joined)) {
+        return "the " + *s.layer + " wire and pad of " + c.via + " have more corners near the cut than CONCAVECORNERS of " + c.name + " allows";
+      }
+      std::optional<int64_t> overhang;
       const auto fit = [&] {
-        for (const auto& e : ph::cut_enclosures(rule, dbu, size, above == 1, layer, extent, query)) {
-          if (metal[across] - size[across] / 2 >= e[across]) {
-            reach = std::min(reach.value_or(INT32_MAX), size[along] / 2 + e[along]);
-          }
-        }
-        return reach.has_value();
+        overhang = ph::overhang_along(rule, dbu, size, above == 1, layer, extent, beside, query);
+        return overhang.has_value();
       };
       if (!fit()) {
         // A PARALLEL statement binds only a cut with a neighbour wire in its window. When it is the one statement
@@ -154,7 +147,7 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
           }
         }
       }
-      if (!reach) {
+      if (!overhang) {
         // WARNING: this accepts a via that does not meet the rule as written. An EOL statement can ask for more metal beside
         // the cut than a default wire has. The wire can still give the overhang toward its end; the side overhang is waived
         // and reported (Tech_stack::notes, the router's cut_rules_not_enforced), not enforced. Only the EOL form gets this:
@@ -165,22 +158,34 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
         }
         add_note(c.via + " on a default " + *s.layer + " wire has less metal beside the cut than an EOL enclosure of the layer asks");
       }
+      auto reach = size[along] / 2 + *overhang;
       // Reserve a centered wire at search time. A delivered landing can also
       // satisfy the same total length with an asymmetric run through the cut.
-      const auto length = ph::min_length_with_cut(layer.rules, dbu, above, c.cut_class);
+      // The metal at the cut is the wire, or a pad wider than the wire. A WIDTH range can name either of them.
+      const auto length = std::max(ph::min_length_with_cut(layer.rules, dbu, above, c.cut_class, std::llround(layer.width * double(dbu))),
+                                   ph::min_length_with_cut(layer.rules, dbu, above, c.cut_class, 2 * metal[across]));
       if (length > 2 * std::max(metal[0], metal[1])) {
         if (std::llround(layer.width * dbu) < size[across]) {
           return "MINLENGTHWITHCUT needs a wider wire through " + c.via + " on " + *s.layer;
         }
-        reach = std::max(*reach, (length + 1) / 2);
+        reach = std::max(reach, (length + 1) / 2);
       }
-      (above ? c.upper_reach : c.lower_reach) = *reach > metal[along] ? int(*reach) : 0;
+      (above ? c.upper_reach : c.lower_reach) = reach > metal[along] ? int(reach) : 0;
     }
   } catch (const std::invalid_argument& e) {
     return "cut layer " + c.name + " has an unsupported rule: " + e.what();
   }
   return std::nullopt;
 }
+}  // namespace
+bool Tech_cut::enclosed(const ph::Technology& tech, int64_t dbu, bool above, std::span<const ph::Rect> metal, int x, int y, std::span<const ph::Rect> others,
+                        bool end_overhang_only) const {
+  const ph::Rect cut{-double(hx), -double(hy), double(hx), double(hy)};
+  const ph::Placed_cut at{name, cut_class, cut.translated(x, y), (above ? upper_pad : lower_pad).translated(x, y),
+                          (above ? lower_pad : upper_pad).translated(x, y)};
+  return ph::landing_fits(tech, dbu, at, above ? upper : lower, above, metal, others, end_overhang_only).legal;
+}
+namespace {
 void set_cut_spacing(Tech_cut& cut, const ph::Technology& tech, int64_t dbu, Up up) {
   const auto& rule = tech.cut_layers.at(cut.name);
   double space = 0;
@@ -191,7 +196,8 @@ void set_cut_spacing(Tech_cut& cut, const ph::Technology& tech, int64_t dbu, Up 
   int64_t conditional = 0;
   try {
     table = ph::cut_table_spacing(rule, dbu);
-    conditional = ph::conditional_cut_spacing_bound(rule, dbu);
+    const int cls = ph::compiled_cut_rules(rule, dbu)->class_of({2 * int64_t(cut.hx), 2 * int64_t(cut.hy)});
+    conditional = ph::conditional_cut_spacing_bound(rule, dbu, cls);
   } catch (const std::invalid_argument& e) {
     throw std::runtime_error("cut layer " + cut.name + " has an unsupported spacing rule: " + e.what());
   }
@@ -490,6 +496,9 @@ Row_pin_access::Row_pin_access(const ph::Technology& t, std::string_view route_l
   const auto pin = std::ranges::find(order, path.pin_layer);
   select_connected_cuts(path, tech, tech.dbu, has_pitch, size_t(pin - order.begin()), 0, top, 0, true);
   cuts = std::move(path.cuts);
+  if (cuts.empty()) {
+    blocked = std::move(path.blocked);
+  }
   // The chain climbs: drop the vias that land above the top signal metal.
   const auto above = std::ranges::find_if(cuts, [&](const auto& cut) { return size_t(std::ranges::find(order, cut.upper) - order.begin()) >= top; });
   cuts.erase(above, cuts.end());
@@ -500,6 +509,69 @@ Row_pin_access::Row_pin_access(const ph::Technology& t, std::string_view route_l
     set_cut_spacing(cut, tech, tech.dbu, {tech.dbu, ph::manufacturing_grid_dbu(tech, tech.dbu).value_or(1)});
     wires.push_back(cut.upper);
   }
+}
+
+Row_pin_access::Row_pin_access(const ph::Technology& t, std::string_view route_layers, const ph::Floorplan& fp) : Row_pin_access(t, route_layers) {
+  std::array<std::vector<const ph::Track*>, 2> lattices;  // across x and across y
+  for (const auto& track : fp.tracks) {
+    if (const auto layer = tech.layers.find(track.layer); layer != tech.layers.end() && track.supported() && std::ranges::contains(wires, track.layer)) {
+      if (const bool y = layer->second.direction == "HORIZONTAL"; track.axis == (y ? "Y" : "X")) {
+        lattices[y].push_back(&track);
+      }
+    }
+  }
+  if (fp.dbu != tech.dbu || fp.rows.empty() || (lattices[0].empty() && lattices[1].empty())) {
+    return;
+  }
+  const auto seen_from = [&](bool y, int64_t at) {
+    Tracks_seen seen;
+    for (const auto* track : lattices[y]) {
+      seen[track->layer].push_back({((track->start - at) % track->step + track->step) % track->step, track->step});
+    }
+    return seen;
+  };
+  constexpr size_t most = 64;  // tracks and rows without a common period: any position
+  const auto collect = [&](std::set<Tracks_seen>& views, std::vector<Tracks_seen>& out) {
+    out.assign(views.begin(), views.end());
+    if (out.size() > most) {
+      out = {Tracks_seen{}};
+    }
+  };
+  std::set<Tracks_seen> upright, flipped, along;
+  std::set<std::array<int64_t, 3>> spans;
+  for (const auto& row : fp.rows) {
+    (row.orientation == ph::Orientation::FS || row.orientation == ph::Orientation::S ? flipped : upright).insert(seen_from(true, row.y));
+    if (!spans.insert({row.x, row.step, row.count}).second) {
+      continue;
+    }
+    const auto first = seen_from(false, row.x);
+    along.insert(first);
+    for (int64_t i = 1; i < row.count && along.size() <= most; ++i) {
+      auto view = seen_from(false, row.x + i * row.step);
+      if (view == first) {
+        break;  // and so on
+      }
+      along.insert(std::move(view));
+    }
+  }
+  collect(upright, rows);
+  collect(flipped, flipped_rows);
+  collect(along, sites);
+  on_tracks = true;
+}
+
+std::vector<int> Row_pin_access::positions(const Tracks_seen& seen, const std::string& layer, double extent) {
+  std::vector<int> out;
+  if (const auto it = seen.find(layer); it != seen.end()) {
+    for (const auto& [first, step] : it->second) {
+      for (int64_t at = first; at <= extent; at += step) {
+        out.push_back(int(at));
+      }
+    }
+  }
+  std::ranges::sort(out);
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
 }
 
 Capacity_layers derive_capacity_layers(const ph::Technology& tech, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks,
@@ -544,6 +616,25 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
   out.grid = int(ph::manufacturing_grid_dbu(tech, dbu).value_or(1));
   const Up up{dbu, out.grid};
   const auto at = [&](double um) { return int(std::llround(um * double(dbu))); };
+  // What the oracle knows of the layers, without the cells: pairs of wires on neighbouring tracks are tried on it.
+  ph::Technology metals;
+  metals.layers = tech.layers;
+  metals.clearance_measure = tech.clearance_measure;
+  metals.manufacturing_grid = tech.manufacturing_grid;
+  const auto metal_rules = std::make_shared<const ph::Signal_metal_rules>(metals, ph::Floorplan{.dbu = dbu}, true);
+  const auto& oracle = *metal_rules;  // the routed DEF is judged by such a checker
+  const auto wire_grid = [&](const Tech_layer& ly) {
+    const auto masks = tech.layer_masks.find(ly.name);
+    return Wire_grid{.layer = ly.name,
+                     .horiz = ly.horiz,
+                     .width = ly.w,
+                     .pitch = ly.pitch,
+                     .spacing = ly.spacing,
+                     .shortest = ly.minlen,
+                     .grid = out.grid,
+                     .masks = masks == tech.layer_masks.end() ? 1 : masks->second,
+                     .dbu = dbu};
+  };
   for (auto& cut : out.cuts) {
     const auto& name = cut.upper;
     const auto& layer = tech.layers.at(name);
@@ -585,7 +676,7 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
     if (rules.min_width && ly.w < up(*rules.min_width)) {
       throw std::runtime_error("routing layer " + name + " default wire is narrower than MINWIDTH");
     }
-    const double spacing = default_spacing(layer);
+    const double spacing = ph::ordinary_spacing(layer);
     ly.spacing = spacing > 0 ? up(spacing) : ly.w;
     // Ends on one track: the largest of the ordinary spacing, an end-of-line spacing, an end-to-end spacing and the
     // forward reach of an end-of-line keep-out.
@@ -640,9 +731,46 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
     ly.minlen = std::max({ly.w, up(longest), rules.area > 0 ? up(rules.area / layer.width) : 0});
     ly.min_area = int64_t(std::llround(rules.area * double(dbu) * double(dbu)));
     ly.ext = longest > 0 ? up(longest / 2) : 0;  // a via landing alone is a rectangle of at least the minimum size
+    if (const auto why = oracle.unusable(name); !why.empty()) {
+      out.metal_notes.push_back(name + ": " + why + "; its wires keep only the rules read here");
+    } else {
+      // Every other rule of a pair of wires, as distances on the tracks of this layer. Never less than the formulas above.
+      const auto kept = track_rules(oracle, wire_grid(ly));
+      ly.e2e = std::max(ly.e2e, kept.ends);
+      ly.cs = std::max(ly.cs, kept.facing);
+      ly.overlap = kept.overlap;
+      ly.step = kept.step;
+      ly.level = kept.level;
+      for (const auto& rule : kept.broken) {
+        out.metal_notes.push_back(name + ": " + rule);
+      }
+      // The shortest wire of every rule on a length, all longer ones being legal: area, size, step and span tables.
+      const auto area_length = int(std::llround(oracle.minimum_area_length(name, ly.w, ly.w, out.grid)));
+      if (area_length > ly.minlen) {  // LEF58_AREA asks more than the classic AREA
+        ly.min_area = int64_t(area_length) * ly.w;
+      }
+      if (const auto length = oracle.wire_length(name, ly.w, ly.w, out.grid, true)) {
+        const int need = int(std::llround(*length));
+        ly.whole_minlen = need > std::max(ly.minlen, area_length);
+        ly.minlen = std::max(ly.minlen, need);
+      } else {
+        out.metal_notes.push_back(name + ": no wire of the default width meets the rules on its length");
+      }
+      ly.polygon_area = int64_t(std::ceil(oracle.polygon_area(name)));
+      ly.boundary = int(std::ceil(oracle.boundary_strip(name)));
+      for (const auto& [from, to] : oracle.end_bands(name)) {
+        ly.end_bands.emplace_back(int(std::ceil(from)), int(std::ceil(to)));
+      }
+      for (const auto& rule : oracle.unchecked(name)) {
+        out.metal_notes.push_back(name + ": " + rule + " is read but not checked");
+      }
+    }
     // Spacing from wider metal: the largest entry of the width tables, and never less than a wire width more.
     double wide = 0;
     for (const auto& table : rules.parallel) {
+      if (table.wrong_direction) {
+        continue;  // about the ends of wires, not about what lies beside them
+      }
       for (size_t i = 0; i < table.spacing.size(); ++i) {
         double most = 0;
         for (double v : table.spacing[i]) {
@@ -656,6 +784,9 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
     }
     // The track search only knows the wider wire at this point. Bound both indices and every PRL up to that width.
     for (const auto& table : rules.two_widths) {
+      if (table.wrong_direction) {
+        continue;
+      }
       double most = 0;
       for (size_t i = 0; i < table.rows.size(); ++i) {
         for (size_t j = 0; j <= i; ++j) {
@@ -667,8 +798,9 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
     }
     std::sort(ly.width_spacing.begin(), ly.width_spacing.end());
     // One table whose spacing depends on the parallel run: keep it whole (see Tech_layer::prl_len).
-    if (rules.parallel.size() == 1 && rules.parallel.front().lengths.size() > 1) {
-      const auto& table = rules.parallel.front();
+    const auto sideways = std::ranges::count_if(rules.parallel, [](const auto& table) { return !table.wrong_direction; });
+    if (const auto* only = rules.plain_parallel(); only && sideways == 1 && only->lengths.size() > 1) {
+      const auto& table = *only;
       bool whole = table.spacing.size() == table.widths.size();
       for (const auto& row : table.spacing) {
         whole = whole && row.size() == table.lengths.size();
@@ -750,6 +882,87 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
       last_conflict = "the technology has " + std::to_string(out.layers.size()) + " usable routing layer(s) above it";
     }
     throw std::runtime_error("via pads leave fewer than two routing layers above " + out.pin_layer + ": " + last_conflict);
+  }
+  std::erase_if(out.metal_notes, [&](const std::string& note) {  // of the layers left out above
+    return std::ranges::none_of(out.layers, [&](const Tech_layer& ly) { return note.starts_with(ly.name + ":"); });
+  });
+  // A wire with a via pad wider than itself is not a rectangle.
+  for (auto& ly : out.layers) {
+    if (ly.bump <= 0) {
+      continue;
+    }
+    // The rule on the area of such metal holds for every wire: hardly any is without a via.
+    if (ly.polygon_area > ly.min_area) {
+      const int64_t slice = int64_t(ly.w) * out.grid;
+      ly.min_area = ly.polygon_area;
+      ly.minlen = std::max(ly.minlen, int((ly.polygon_area + slice - 1) / slice) * out.grid);
+    }
+    // The steps between a pad and the wire: inside a wire there is no choice, at its end the wire can go on far enough.
+    const auto& rules = tech.layers.at(ly.name).rules;
+    if (rules.min_step.empty()) {
+      continue;
+    }
+    double longest_step = 0;
+    for (const auto& rule : rules.min_step) {
+      longest_step = std::max(longest_step, rule.distance);
+    }
+    const int far = up(longest_step) + 4 * std::max({ly.minlen, ly.ext, ly.pitch});
+    std::vector<const Tech_cut*> vias;  // with a pad on this layer that is no trouble inside a wire
+    const auto legal = [&](const Tech_cut& cut, int past) {
+      const double half = ly.w / 2.;
+      const auto wire = ly.horiz ? ph::Rect{-double(far), -half, double(past), half} : ph::Rect{-half, -double(far), half, double(past)};
+      const auto outline = ph::metal_outlines(std::array{wire, cut.upper == ly.name ? cut.upper_pad : cut.lower_pad});
+      return std::ranges::none_of(outline.contours, [&](const auto& c) { return ph::broken_min_step(rules, dbu, c) != nullptr; });
+    };
+    for (size_t k = 0; k < out.cuts.size(); ++k) {
+      const auto& cut = out.cuts[k];
+      if (cut.upper != ly.name && (k == 0 || cut.lower != ly.name)) {
+        continue;
+      }
+      if (legal(cut, far)) {
+        vias.push_back(&cut);
+      } else {
+        out.metal_notes.push_back(ly.name + ": minimum step between the pad of " + cut.via + " and the wire");
+      }
+    }
+    const auto all_legal = [&](int past) { return std::ranges::all_of(vias, [&](const auto* cut) { return legal(*cut, past); }); };
+    // Ends this far past `ext` are as good as ends far away: every pad is shorter than `ext`.
+    const int last = ly.ext + up(longest_step) + out.grid;
+    int past = last;
+    while (past - out.grid >= ly.ext && all_legal(past - out.grid)) {
+      past -= out.grid;
+    }
+    if (past > ly.ext) {
+      int end = ly.ext;
+      while (!all_legal(end)) {
+        end += out.grid;
+      }
+      ly.ext = end;
+      ly.jut = std::max(0, past - end);
+    }
+  }
+  // The corners of the pads, beside the next track. Everything else about a pad next to a wire is ordinary spacing.
+  for (auto& ly : out.layers) {
+    if (ly.bump <= 0 || !oracle.unusable(ly.name).empty()) {
+      continue;
+    }
+    std::vector<ph::Rect> metal;
+    for (size_t k = 0; k < out.cuts.size(); ++k) {
+      if (out.cuts[k].upper == ly.name) {
+        metal.push_back(out.cuts[k].upper_pad);
+      } else if (k > 0 && out.cuts[k].lower == ly.name) {
+        metal.push_back(out.cuts[k].lower_pad);
+      }
+    }
+    const auto kept = pad_rules(oracle, wire_grid(ly), metal, ly.ext);
+    ly.pad_end = kept.line_end;
+    ly.pad_pad = kept.pad;
+    if (ly.pad_end.any() || ly.pad_pad.any()) {
+      ly.legal = [metal_rules, name = ly.name](const ph::Rect& a, const ph::Rect& b) { return metal_rules->spacing({name, a}, {name, b}).legal; };
+    }
+    for (const auto& rule : kept.broken) {
+      out.metal_notes.push_back(ly.name + ": " + rule);
+    }
   }
   // Inter-layer cut spacing: the rule of a cut layer against the cut layer below it, for the two vias of the stack.
   for (size_t k = 0; k < out.cuts.size(); ++k) {

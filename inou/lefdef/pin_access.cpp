@@ -43,8 +43,9 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
     return fail("unsupported access routing-layer order");
   }
   const auto& cut_rule = tech.cut_layers.at(layers.cut);
-  if (cut_rule.spacing.empty() && cut_rule.qualified_spacing.empty() && !cut_rule.properties.contains("LEF58_SPACINGTABLE") && !cut_rule.array_spacing
-      && cut_rule.orthogonal_spacing.empty()) {
+  if (cut_rule.spacing.empty() && cut_rule.qualified_spacing.empty() && !cut_rule.array_spacing && cut_rule.orthogonal_spacing.empty()
+      && std::ranges::none_of(std::array{"LEF58_SPACINGTABLE", "LEF58_SPACING", "LEF58_KEEPOUTZONE"},
+                              [&](const char* property) { return cut_rule.properties.contains(property); })) {
     return fail("unsupported " + layers.cut + " cut rules");
   }
   int64_t cut_spacing;
@@ -148,6 +149,8 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
       }
     }
   }
+  // The metal around the cut on the pin layer is the pin, which can give more than the pad of the via.
+  const bool judge_pin = has_enclosure_rules(cut_rule) || tech.layers.at(layers.pin).rules.has_landing_rules();
   // Width of the pin through the access point, perpendicular to the lower
   // layer direction. Keep both one-sided slices at a rectangle boundary.
   const auto pin_width = [&](double x, double y) { return pin_width_through(pin, tech.layers.at(layers.pin).direction == "HORIZONTAL", x, y); };
@@ -200,12 +203,6 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
     }
     const auto& escape_rules = tech.layers.at(layers.escape).rules;
     auto length = std::max(upper->rect.xh - upper->rect.xl, std::ceil(escape_rules.area * fp.dbu * fp.dbu / width));
-    if (!escape_rules.min_length_with_cut.empty()) {
-      const auto classes = compiled_cut_rules(cut_rule, fp.dbu);
-      const int cls = classes->class_of({std::llround(cut->rect.xh - cut->rect.xl), std::llround(cut->rect.yh - cut->rect.yl)});
-      const std::string_view cut_class = cls < 0 ? std::string_view{} : classes->classes[cls].name;
-      length = std::max(length, double(min_length_with_cut(escape_rules, fp.dbu, true, cut_class)));
-    }
     for (const auto& size : escape_rules.min_size) {
       // Requiring every minimum-size alternative is conservative.
       length = std::max(length, std::max(size[0], size[1]) * fp.dbu);
@@ -213,16 +210,44 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
     if (!std::isfinite(length) || length <= 0 || length > INT32_MAX) {
       continue;
     }
-    const int64_t half = std::ceil(length / (2 * grid)) * grid;
+    // Without a reach the check below says which rule refuses the via.
+    const auto reach = double(landing_reach(tech, fp.dbu, shapes, layers.escape, width).value_or(0));
+    const int64_t half = std::ceil(std::max(length / 2, reach) / grid) * grid;
     const Shape escape_landing{
         layers.escape, {-double(half), upper->rect.yl, double(half), upper->rect.yh}
     };
-    int64_t pin_length = 0;
-    const auto via_check = check_signal_via_intrinsics(tech, fp.dbu, shapes, {*lower, escape_landing}, &pin_length);
+    const auto via_check = check_signal_via_intrinsics(tech, fp.dbu, shapes, {*lower, escape_landing}, true);
     if (!via_check.check.legal) {
       ++out.rejected[via_check.check.reason];
       continue;
     }
+    const std::array<int64_t, 2> cut_size{std::llround(cut->rect.xh - cut->rect.xl), std::llround(cut->rect.yh - cut->rect.yl)};
+    const auto cut_rules = compiled_cut_rules(cut_rule, fp.dbu);
+    const int cls = cut_rules->class_of(cut_size);
+    const std::string_view cut_class = cls < 0 ? std::string_view{} : cut_rules->classes[cls].name;
+    const auto window = cut_parallel_window(cut_rule, fp.dbu, cut_size, false);
+    // Other metal of the pin layer where it can make a PARALLEL enclosure bind.
+    const auto beside = [&](const Rect& at) {
+      std::vector<Rect> others;
+      const auto add = [&](const Rect& r) {
+        if (!rect_union_covers(r, pin)) {
+          others.push_back(r);
+        }
+      };
+      if (window && occupancy) {
+        occupancy->query_into(hits, layers.pin, at, int64_t(std::ceil(std::max(window->within, -window->length))));
+        for (auto id : hits) {
+          add(occupancy->rect_at(id));
+        }
+      } else if (window) {
+        for (const auto& obstacle : obstacles) {
+          if (obstacle.layer == layers.pin) {
+            add(obstacle.rect);
+          }
+        }
+      }
+      return others;
+    };
     const auto start = int64_t(std::ceil((bounds.xl - lower->rect.xl) / grid)) * grid;
     const auto end = int64_t(std::floor((bounds.xh - lower->rect.xh) / grid)) * grid;
     for (auto y : ys) {
@@ -239,9 +264,12 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
           ++out.rejected["lower landing outside pin union"];
           continue;
         }
-        if (pin_length && !meets_cut_length(cut->rect.translated(x, y), pin, pin_length)) {
-          ++out.rejected["MINLENGTHWITHCUT on " + layers.pin];
-          continue;
+        if (judge_pin) {
+          const Placed_cut placed{layers.cut, cut_class, cut->rect.translated(x, y), lower->rect.translated(x, y), upper->rect.translated(x, y)};
+          if (const auto fits = landing_fits(tech, fp.dbu, placed, layers.pin, false, pin, beside(placed.cut)); !fits.legal) {
+            ++out.rejected[fits.reason];
+            continue;
+          }
         }
         if (has_width_map && !mapped_via(tech, layers.cut, pin_width(x, y) / fp.dbu, width / fp.dbu, false, name).value_or(true)) {
           ++out.rejected["metal width via map"];

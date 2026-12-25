@@ -728,6 +728,30 @@ TEST(Mapper, ProtectSiblingThroughRecoveryAndPeephole) {
   EXPECT_GT(shallow.stats.area, loose.stats.area);
 }
 
+TEST(Mapper, TheCoverCanHaveItsOwnRequiredTimes) {
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'),
+              test::timed_cell("AND3", 50, 1, {"A", "B", "C"}, {20, 20, 20}, 0, "A&B&C") + test::timed_cell("AND2", 1, 1, {"A", "B"}, {30, 30}, 0, "A&B"));
+  const auto lib = test::timed_library_of(text);
+  Subject g;
+  const auto a = g.add_source(), b = g.add_source(), c = g.add_source();
+  g.outputs = {g.add_and(g.add_and(a, b), c)};
+  Map_options o;
+  o.required = {40};
+  const auto fast = map(g, lib, o);
+  EXPECT_EQ(fast.netlist.cells.size(), 1U);
+  EXPECT_EQ(fast.stats.planned, (std::vector<double>{20}));
+  EXPECT_DOUBLE_EQ(fast.stats.miss, 0);
+  // The cells follow the times of the cover. What the netlist misses still counts against the required one.
+  o.planned = {60};
+  const auto small = map(g, lib, o);
+  expect_equivalent(g, small, lib, 7);
+  EXPECT_EQ(small.netlist.cells.size(), 2U);
+  EXPECT_EQ(small.stats.planned, (std::vector<double>{60}));
+  EXPECT_DOUBLE_EQ(small.stats.arrival.at(0), 60);
+  EXPECT_DOUBLE_EQ(small.stats.miss, 20);
+}
+
 TEST(Mapper, ALateOutputKeepsItsOwnMiss) {
   auto text = test::sized_library();
   text.insert(text.rfind('}'),

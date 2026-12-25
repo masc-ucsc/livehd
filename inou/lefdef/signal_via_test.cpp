@@ -97,6 +97,71 @@ TEST(SignalVia, MinimumLengthWithCutUsesLandingAndStackOrder) {
   f.landings[0].rect.yl -= 1;
   EXPECT_TRUE(f.intrinsic().check.legal);
 }
+TEST(SignalVia, MinimumLengthWithCutUsesTheWidthOfTheLanding) {
+  Fixture f;
+  auto& rules = f.tech.layers.at("M3").rules.min_length_with_cut;
+  f.tech.cut_layers["V2"].properties["LEF58_CUTCLASS"] = {"CUTCLASS dot WIDTH .018 ;"};
+  const bool horizontal = f.tech.layers.at("M3").direction == "HORIZONTAL";
+  const auto& r = std::ranges::find(f.landings, "M3", &Shape::layer)->rect;
+  const double width = (horizontal ? r.yh - r.yl : r.xh - r.xl) / f.fp.dbu;
+  rules.push_back({
+      .5, true, {"dot"},
+        std::array<double, 2>{width, width}
+  });
+  EXPECT_EQ(f.intrinsic().check.reason, "MINLENGTHWITHCUT on M3");
+  rules.front().width = {width + .001, 1};
+  EXPECT_TRUE(f.intrinsic().check.legal) << f.intrinsic().check.reason;
+  rules.front().width = {0, width - .001};
+  EXPECT_TRUE(f.intrinsic().check.legal) << f.intrinsic().check.reason;
+}
+TEST(SignalVia, LandingReachIsTheShortestWireTheViaAccepts) {
+  using Properties = std::vector<std::pair<std::string, std::string>>;
+  const std::string enclosure = "LEF58_ENCLOSURE";
+  for (const auto& [rules, metal_rule, below, above] : std::vector<std::tuple<Properties, std::string, std::optional<int>, std::optional<int>>>{
+           {                                                                                                                       {},                                                   "", 14, 14},
+           {                                                                      {{enclosure, "ENCLOSURE CUTCLASS dot .000 .020 ;"}},                                                   "", 29, 29},
+           {                                                                {{enclosure, "ENCLOSURE CUTCLASS dot ABOVE .000 .003 ;"}},                                                   "", 14, 14},
+           {                                                                {{enclosure, "ENCLOSURE CUTCLASS dot BELOW .001 .020 ;"}},                                                   "", {}, 14},
+           {                                                       {{enclosure, "ENCLOSURE CUTCLASS dot ABOVE EOL .019 .030 .000 ;"}},                                                   "", 14, 39},
+           {                                                  {{"LEF58_EOLENCLOSURE", "EOLENCLOSURE .019 CUTCLASS dot BELOW .011 ;"}},                                                   "", 20, 14},
+           {                                         {{"LEF58_EOLENCLOSURE", "EOLENCLOSURE .019 CUTCLASS dot BELOW .011 ALLSIDES ;"}},                                                   "", {}, 14},
+           {{{"LEF58_ENCLOSURETABLE", "ENCLOSURETABLE CUTCLASS dot WIDTH 0.0 ABOVE .017 .017 .000 .000 BELOW .013 .013 .000 .000 ;"}},                                                   "", 22, 26},
+           {                                                                                                                       {}, "MINLENGTHWITHCUT .061 CUTCLASSLIST dot FROMBELOW ;", 14, 31}
+  }) {
+    SCOPED_TRACE((rules.empty() ? std::string{} : rules.front().second) + metal_rule);
+    Fixture f;
+    auto& cut = f.tech.cut_layers.at("V2");
+    cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS dot WIDTH .018 ;"};
+    for (const auto& [name, text] : rules) {
+      cut.properties[name] = {text};
+    }
+    if (!metal_rule.empty()) {
+      ASSERT_TRUE(compile_lef58_metal_property(f.tech.layers.at("M3").rules, "LEF58_MINLENGTHWITHCUT", metal_rule));
+    }
+    const auto shapes = via_geometry(f.tech, f.fp, {"VIA23"});
+    const std::array<std::optional<int>, 2> want{below, above};
+    for (int side = 0; side < 2; ++side) {
+      const std::string layer = side ? "M3" : "M2";
+      const auto reach = landing_reach(f.tech, f.fp.dbu, shapes, layer, 18);
+      EXPECT_EQ(reach.has_value(), want[side].has_value()) << layer;
+      if (!reach || !want[side]) {
+        continue;
+      }
+      EXPECT_EQ(*reach, *want[side]) << layer;
+      // The check of the via agrees: it takes a wire of that reach, over a long other one, and refuses a shorter one.
+      const auto check = [&](double half) {
+        const auto wire = [](bool vertical, double h) { return vertical ? Rect{-9, -h, 9, h} : Rect{-h, -9, h, 9}; };
+        return check_signal_via_intrinsics(f.tech, f.fp.dbu, shapes,
+                                           {
+                                               {{"M2", wire(false, side ? 200 : half)}, {"M3", wire(true, side ? half : 200)}}
+        })
+            .check;
+      };
+      EXPECT_EQ(check(*reach).legal, want[1 - side].has_value()) << layer << ": " << check(*reach).reason;
+      EXPECT_FALSE(check(*reach - 1).legal) << layer;
+    }
+  }
+}
 TEST(SignalVia, RequiresLegalCompleteLandings) {
   Fixture f;
   ASSERT_TRUE(f.check().legal) << f.check().reason;
@@ -265,11 +330,25 @@ TEST(SignalVia, NewCutSetKeepsInterLayerSpacingBetweenProposalCuts) {
 }
 TEST(SignalVia, RejectsUnsupportedCutRulesAndShadowing) {
   Fixture f;
-  f.tech.cut_layers["V2"].properties["LEF58_SPACING"] = {"SPACING 0.018 ;"};
+  f.tech.cut_layers["V2"].properties["LEF58_TYPE"] = {"TYPE TSV ;"};
   EXPECT_FALSE(f.check().legal);
   f.tech.cut_layers["V2"].properties.clear();
   f.fp.vias.push_back({"VIA23", {}, {}});
   EXPECT_FALSE(f.check().legal);
+}
+TEST(SignalVia, SpacingAndClassPropertiesOfTheCutLayerCount) {
+  Fixture f;
+  auto& cut = f.tech.cut_layers["V2"];
+  cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS one WIDTH 0.018 ;"};
+  cut.properties["LEF58_SPACING"] = {"SPACING 0.031 SAMEMASK ;"};
+  cut.properties["LEF58_KEEPOUTZONE"] = {"KEEPOUTZONE CUTCLASS one EXTENSION 0.0 0.044 SPIRALEXTENSION 0.0 ;"};
+  ASSERT_TRUE(f.check().legal) << f.check().reason;
+  EXPECT_EQ(f.intrinsic().cut_spacing, 44);
+  cut.properties.erase("LEF58_KEEPOUTZONE");
+  EXPECT_EQ(f.intrinsic().cut_spacing, 31);
+  cut.properties["LEF58_NOCUTCLASS"] = {"NOCUTCLASS one EXCEPTMULTICUTS ;"};
+  EXPECT_FALSE(f.check().legal);
+  EXPECT_NE(f.check().reason.find("NOCUTCLASS"), std::string::npos) << f.check().reason;
 }
 TEST(SignalVia, RejectsBadTemplatesTracksAndDie) {
   Fixture f;

@@ -135,6 +135,101 @@ TEST(RouteTech, RowPinAccessUsesReachableMetalAndEachRequiredPort) {
   EXPECT_TRUE(access.allows(master, {"Y"}));
 }
 
+// Libraries draw a shape as rectangles over each other. A short side that lies on another rectangle is no line end.
+TEST(RouteTech, RowPinAccessJudgesTheOutlineOfTheCellMetal) {
+  auto tech = staggered_like();
+  // Ends of a pin count on M1. On M2 those of a 14 nm branch do, but not the 18 nm sides of the landing.
+  tech.layers.at("M1").rules.properties = {
+      {"LEF58_EOLKEEPOUT", {"EOLKEEPOUT .020 EXTENSION 0 0 .040 ;"}}
+  };
+  tech.layers.at("M2").rules.properties = {
+      {"LEF58_EOLKEEPOUT", {"EOLKEEPOUT .016 EXTENSION 0 0 .040 ;"}}
+  };
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = .27;
+  // As long as one landing, and its lower end 25 nm from other metal: that is how the cell is, whatever lands on the pin.
+  master.pins["A"].shapes = {
+      {"M1", {.040, .070, .058, .092}}
+  };
+  master.obstructions = {
+      {"M1", {.030, .027, .120, .045}}
+  };
+  const auto refusal = [&] { return livehd::routing::Row_pin_access(tech, {}).refusal(master, {{"A"}}); };
+  EXPECT_EQ(refusal(), "");
+  // Another pin on M2: a bar with a branch to the other side, both 27 nm from the landing of the via.
+  const livehd::physical::Shape branch{
+      "M2", {.090, .074, .150, .088}
+  },
+      bar{"M2", {.090, .027, .120, .243}};
+  master.pins["B"].shapes = {branch, bar};
+  EXPECT_EQ(refusal(), "");
+  // The branch alone ends there, also when the bar belongs to a third pin: only metal of one owner is one shape.
+  master.pins["B"].shapes = {branch};
+  EXPECT_EQ(refusal(), "pin A: VIA12 is too close to other metal of the cell");
+  master.pins["C"].shapes = {bar};
+  EXPECT_EQ(refusal(), "pin A: VIA12 is too close to other metal of the cell");
+}
+
+// Where a via fits on a pin there has to be a track, in some row and at some site of the floorplan.
+TEST(RouteTech, RowPinAccessOnTheTracksOfAFloorplan) {
+  const auto tech = staggered_like();
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = .108;
+  master.height = .270;
+  master.symmetry_x = true;
+  // The M1 landing is 18 x 22: its center can be at y 111 to 129 on A, and at 93 to 97 on B.
+  master.pins["A"].shapes = {
+      {"M1", {.040, .100, .058, .140}}
+  };
+  master.pins["B"].shapes = {
+      {"M1", {.080, .082, .098, .108}}
+  };
+  livehd::physical::Floorplan fp;
+  fp.dbu = tech.dbu;
+  using livehd::physical::Orientation;
+  fp.rows = {
+      {"upright", "", 0,   0, 10, 54,  Orientation::N},
+      {"flipped", "", 0, 270, 10, 54, Orientation::FS}
+  };
+  const auto refusal = [&](std::vector<std::string_view> pins) { return livehd::routing::Row_pin_access(tech, {}, fp).refusal(master, pins); };
+  EXPECT_EQ(refusal({"A", "B"}), "");  // no tracks yet: anywhere
+  // At 95 and 131 from the upright row, and at 149 and 185 from the flipped one, where A has its centers at 141 to 159.
+  fp.tracks = {
+      {"Y", "M2", 23, 60, 36}
+  };
+  EXPECT_EQ(refusal({"A"}), "");
+  EXPECT_EQ(refusal({"B"}), "");
+  EXPECT_EQ(refusal({"A", "B"}), "pin A: no M2 track crosses it");  // each only in the other row
+  fp.rows.pop_back();
+  EXPECT_EQ(refusal({"A"}), "pin A: no M2 track crosses it");
+  EXPECT_EQ(refusal({"B"}), "");
+  // A second lattice of the layer is one more chance.
+  fp.tracks.push_back({"Y", "M2", 117, 1, 5000});
+  EXPECT_EQ(refusal({"A", "B"}), "");
+  fp.tracks.pop_back();
+  // An M3 wire at x 49 enters this pin, which no via fits off its center at y 114. The tracks are there at every second site.
+  master.pins["C"].shapes = {
+      {"M3", {.040, .100, .058, .128}}
+  };
+  fp.tracks.push_back({"X", "M3", 13, 60, 36});
+  EXPECT_EQ(refusal({"C"}), "");
+  fp.rows = {
+      {"odd", "", 54, 0, 10, 108, Orientation::N}
+  };
+  EXPECT_TRUE(refusal({"C"}).starts_with("pin C: ")) << refusal({"C"});
+  // Rows at so many phases of the tracks are no restriction.
+  fp.rows.clear();
+  for (int i = 0; i < 100; ++i) {
+    fp.rows.push_back({"", "", 0, i * 270, 10, 54, Orientation::N});
+  }
+  fp.tracks = {
+      {"Y", "M2", 0, 300, 101}
+  };
+  EXPECT_EQ(refusal({"A", "B"}), "");
+}
+
 TEST(RouteTech, RowPinViaFitsAcrossAbuttingRectanglesAndClearsBothLandingsAndCut) {
   const auto tech = staggered_like();
   livehd::routing::Row_pin_access access(tech, {});
@@ -180,6 +275,111 @@ TEST(RouteTech, RowPinViaFitsAcrossAbuttingRectanglesAndClearsBothLandingsAndCut
   master.symmetry_r90 = true;
   EXPECT_TRUE(access.allows(master, {"B"}));
   EXPECT_FALSE(access.allows(master, {"A", "B"}));
+}
+
+// The landings that derive_tech_stack() accepts are the ones the router makes: a longer wire, or no other wire beside the cut.
+// A cell whose pins need them is accessible.
+TEST(RouteTech, RowPinAccessAcceptsTheLandingsOfTheStack) {
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = 1;
+  master.pins["A"].shapes = {
+      {"M1", {.091, .080, .109, .120}}
+  };  // as wide as the cut of 18, 11 longer at both ends
+  const auto stack_of = [](const Technology& tech) { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
+  const auto refusal = [&](const Technology& tech) { return livehd::routing::Row_pin_access(tech, {}).refusal(master, {{"A"}}); };
+  const auto with_v1 = [](const std::string& text) {
+    auto tech = staggered_like();
+    const bool eol = text.starts_with("EOLENCLOSURE");
+    tech.cut_layers.at("V1").properties["LEF58_CUTCLASS"] = {"CUTCLASS Vx WIDTH .018 ;"};
+    tech.cut_layers.at("V1").properties[eol ? "LEF58_EOLENCLOSURE" : "LEF58_ENCLOSURE"] = {text};
+    return tech;
+  };
+  EXPECT_EQ(refusal(staggered_like()), "");
+  // The M2 wire has to run farther past the cut than the pad of the via.
+  const auto longer = with_v1("EOLENCLOSURE .020 ABOVE .012 ;");
+  EXPECT_EQ(stack_of(longer).cuts.front().upper_reach, 21);
+  EXPECT_EQ(refusal(longer), "");
+  // The full grammar of the line-end rule: only this class, this side and this direction of the line end.
+  const auto longer_class = with_v1("EOLENCLOSURE .020 VERTICAL CUTCLASS Vx ABOVE .012 PARALLELEDGE .040 EXTENSION .010 .020 MINLENGTH .030 ;");
+  EXPECT_EQ(stack_of(longer_class).cuts.front().upper_reach, 21);
+  EXPECT_EQ(refusal(longer_class), "");
+  EXPECT_EQ(stack_of(with_v1("EOLENCLOSURE .020 HORIZONTAL CUTCLASS Vx ABOVE .012 ;")).cuts.front().upper_reach, 0);
+  // On the pin the cut moves away from the ends. Metal beside the cut that no pin has is waived for line ends alone.
+  EXPECT_EQ(refusal(with_v1("EOLENCLOSURE .020 CUTCLASS Vx BELOW .011 ;")), "");
+  EXPECT_EQ(refusal(with_v1("EOLENCLOSURE .020 CUTCLASS Vx BELOW .011 ALLSIDES ;")), "");
+  EXPECT_EQ(refusal(with_v1("EOLENCLOSURE .020 CUTCLASS Vx BELOW .012 ;")), "pin A: V1 asks more M1 around its cut than the pin has");
+  // The M2 wire is too narrow for this one, so the router keeps other M2 wires out of its window.
+  const auto window = with_v1("ENCLOSURE ABOVE .004 .004 PARALLEL 0 WITHIN .040 ;");
+  EXPECT_GT(stack_of(window).cuts.front().upper_keep_across, 0);
+  EXPECT_EQ(refusal(window), "");
+  // An overhang pair may go either way round on a pin: here the longer one lies across the direction of M1.
+  const auto pair = with_v1("ENCLOSURE BELOW .000 .010 ;");
+  EXPECT_EQ(refusal(pair), "");
+  auto turned = pair;
+  turned.layers.at("M1").direction = "HORIZONTAL";
+  EXPECT_EQ(refusal(turned), "");
+  // On the pin layer the other metal of the cell is what can lie in the window.
+  const auto beside = with_v1("ENCLOSURE BELOW .004 .004 PARALLEL 0 WITHIN .040 ;");
+  EXPECT_EQ(refusal(beside), "");
+  master.pins["B"].shapes = {
+      {"M1", {.137, .080, .155, .120}}
+  };
+  EXPECT_EQ(refusal(beside), "pin A: V1 asks more M1 around its cut than the pin has");
+  EXPECT_EQ(refusal(staggered_like()), "");
+}
+// Inner corners of a pin count for CONCAVECORNERS, here where a narrow stub leaves a wide bar.
+TEST(RouteTech, RowPinAccessCountsTheCornersOfThePin) {
+  auto tech = staggered_like();
+  tech.cut_layers.at("V1").properties["LEF58_ENCLOSURE"] = {"ENCLOSURE BELOW .010 .010 CONCAVECORNERS 1 ;"};
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = 1;
+  const auto refusal = [&] { return livehd::routing::Row_pin_access(tech, {}).refusal(master, {{"A"}}); };
+  master.pins["A"].shapes = {
+      {"M1", {.091, .080, .109, .120}}
+  };
+  EXPECT_EQ(refusal(), "");
+  master.pins["A"].shapes = {
+      {"M1", {.080, .080, .120, .102}},
+      {"M1", {.093, .102, .107, .140}}
+  };
+  EXPECT_EQ(refusal(), "pin A: V1 asks more M1 around its cut than the pin has");
+  master.pins["A"].shapes.front().rect.yl = .060;  // room for the cut away from the stub
+  EXPECT_EQ(refusal(), "");
+}
+// A refused cell comes with the reason that the landings nearest to a legal one had.
+TEST(RouteTech, RowPinAccessTellsWhyAPinIsRefused) {
+  const auto tech = staggered_like();
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = 1;
+  const auto refusal = [&](const Technology& t) { return livehd::routing::Row_pin_access(t, {}).refusal(master, {{"A"}}); };
+  EXPECT_EQ(refusal(tech), "it has no pin A");
+  master.pins["A"].shapes = {
+      {"M1", {.091, .080, .109, .120}}
+  };
+  EXPECT_EQ(refusal(tech), "");
+  master.pins["A"].shapes = {
+      {"M1", {.093, .080, .107, .120}}
+  };
+  EXPECT_EQ(refusal(tech), "pin A: the M1 landing of VIA12 does not fit on the metal of the pin");
+  master.pins["A"].shapes = {
+      {"M1", {.091, .080, .109, .120}}
+  };
+  master.obstructions = {
+      {"M1", {.110, .000, .130, .200}}
+  };
+  EXPECT_EQ(refusal(tech), "pin A: VIA12 is too close to other metal of the cell");
+  master.obstructions.clear();
+  auto length = tech;
+  length.layers.at("M1").rules.min_length_with_cut.push_back({.length = .050, .upper_landing = false, .classes = {}});
+  EXPECT_EQ(refusal(length), "pin A: V1 asks more M1 around its cut than the pin has");
+  auto unknown = tech;
+  unknown.cut_layers.at("V1").properties["LEF58_ENCLOSURE"] = {"ENCLOSURE SOMEDAY .004 .004 ;"};
+  const auto why = refusal(unknown);
+  EXPECT_TRUE(why.starts_with("pin A: no layer of the pin can be reached, as cut layer V1 has an unsupported rule")) << why;
+  EXPECT_TRUE(why.contains("SOMEDAY")) << why;
 }
 
 // The numbers the router used to carry as a table, measured with OpenROAD's checker on two-wire layouts, follow from
@@ -502,11 +702,16 @@ TEST(RouteTech, CutEnclosureLengthensTheWireUnderTheViaOrRulesTheViaOut) {
   auto cut = stack();
   EXPECT_EQ(cut.layers.back().name, "M4");
   EXPECT_NE(cut.blocked.find("VIA45"), std::string::npos) << cut.blocked;
-  // So is a via under a statement the router has no model for.
+  // So is a via whose pad gives the wire more inner corners near the cut than the layer allows.
   enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 CONCAVECORNERS 1 ;"};
+  EXPECT_EQ(stack().layers.size(), 7u) << "the pad is as wide as the wire";
+  tech.layers.at("M5").width = .020;
+  EXPECT_EQ(stack().layers.size(), 7u) << "the corners are farther away";
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.011 0.011 CONCAVECORNERS 1 ;"};
   cut = stack();
   EXPECT_EQ(cut.layers.back().name, "M4");
   EXPECT_NE(cut.blocked.find("CONCAVECORNERS"), std::string::npos) << cut.blocked;
+  tech.layers.at("M5").width = .024;
   // staggered states an EOL enclosure its own default via cannot meet beside the cut. The overhang toward the wire end
   // is kept (the pad has it), the rest is reported.
   enclosure.clear();
@@ -521,6 +726,45 @@ TEST(RouteTech, CutEnclosureLengthensTheWireUnderTheViaOrRulesTheViaOut) {
   cut = stack();
   EXPECT_EQ(cut.layers.at(3).ext, 31);
   EXPECT_TRUE(cut.notes.empty());
+}
+
+TEST(RouteTech, CutSpacingPropertiesSetTheSpacingOfTheChosenCut) {
+  auto tech = staggered_like();
+  const auto space = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }).cuts.at(3).space; };
+  auto& cut = tech.cut_layers.at("V4");
+  cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS Vx WIDTH 0.024 ; CUTCLASS Vw WIDTH 0.05 ;"};
+  cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS Vx Vw Vx - - - - Vw - - - - ;"};
+  ASSERT_EQ(space(), 34);
+  cut.properties["LEF58_SPACING"] = {"SPACING 0.04 PARALLELOVERLAP EXCEPTSAMENET ; SPACING 0.02 SAMEMASK ;"};
+  EXPECT_EQ(space(), 40);
+  // The vias here have Vx cuts: a zone between two cuts of the other class does not concern them.
+  cut.properties["LEF58_KEEPOUTZONE"] = {"KEEPOUTZONE CUTCLASS Vw TO Vw EXTENSION 0.0 0.08 SPIRALEXTENSION 0.0 ;"};
+  EXPECT_EQ(space(), 40);
+  cut.properties["LEF58_KEEPOUTZONE"] = {"KEEPOUTZONE CUTCLASS Vw EXTENSION 0.0 0.06 SPIRALEXTENSION 0.0 ;"};
+  EXPECT_EQ(space(), 60);
+  // Nor does the spacing of large arrays.
+  cut.properties["LEF58_ARRAYSPACING"] = {"ARRAYSPACING CUTCLASS Vx CUTSPACING 0.05 ARRAYCUTS 3 SPACING 0.09 ;"};
+  EXPECT_EQ(space(), 60);
+}
+
+TEST(RouteTech, EnclosureTableLengthensTheWireOrRulesTheViaOut) {
+  auto tech = staggered_like();
+  const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
+  auto& cut = tech.cut_layers.at("V4");
+  // A row serves the wires wider than its width: M5 is 24 nm wide.
+  auto& table = cut.properties["LEF58_ENCLOSURETABLE"];
+  table = {"ENCLOSURETABLE CUTCLASS Vx WIDTH 0.0 ABOVE 0.02 0.02 0.0 0.0 WIDTH 0.024 ABOVE 0.04 0.04 0.01 0.01 ;"};
+  EXPECT_EQ(stack().cuts.at(3).upper_reach, 32);
+  table = {"ENCLOSURETABLE CUTCLASS Vx WIDTH 0.0 ABOVE 0.02 0.02 0.0 0.0 WIDTH 0.02 ABOVE 0.04 0.04 0.0 0.0 ;"};
+  EXPECT_EQ(stack().cuts.at(3).upper_reach, 52);
+  // A default wire has no metal beside the cut.
+  table = {"ENCLOSURETABLE CUTCLASS Vx WIDTH 0.0 ABOVE 0.02 0.02 0.01 0.01 ;"};
+  const auto narrow = stack();
+  EXPECT_EQ(narrow.layers.size(), 3u);
+  EXPECT_NE(narrow.blocked.find("narrower than the enclosure V4 requires"), std::string::npos) << narrow.blocked;
+  cut.properties.erase("LEF58_ENCLOSURETABLE");
+  cut.properties["LEF58_NOCUTCLASS"] = {"NOCUTCLASS Vx ;"};
+  EXPECT_NE(stack().blocked.find("NOCUTCLASS of V4 forbids the cut class Vx of VIA45"), std::string::npos) << stack().blocked;
 }
 
 TEST(RouteTech, CutLengthExtendsWireButMustFitFixedPin) {
@@ -543,6 +787,41 @@ TEST(RouteTech, CutLengthExtendsWireButMustFitFixedPin) {
   EXPECT_TRUE(livehd::routing::Row_pin_access(tech, {}).allows(master, {"A"}));
   pin.min_length_with_cut.front().length = .023;
   EXPECT_FALSE(livehd::routing::Row_pin_access(tech, {}).allows(master, {"A"}));
+}
+
+TEST(RouteTech, CutLengthBindsOnlyTheWidthsItNames) {
+  auto tech = staggered_like();
+  tech.cut_layers.at("V1").properties["LEF58_CUTCLASS"] = {"CUTCLASS dot WIDTH .018 ;"};
+  auto& wire = tech.layers.at("M2");
+  auto& rules = wire.rules.min_length_with_cut;
+  const auto reach = [&] {
+    const auto stack = derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; });
+    return stack.cuts.empty() ? -1 : stack.cuts.front().upper_reach;
+  };
+  rules = {
+      {.061, true, {"dot"}, std::array<double, 2>{wire.width, wire.width}},
+      {.081, true, {"dot"}, std::array<double,   2>{wire.width + .010, 1}}
+  };
+  EXPECT_EQ(reach(), 31);
+  rules.back().width = {0, 1};
+  EXPECT_EQ(reach(), 41);
+  rules.erase(rules.begin());
+  rules.front().width = {0, wire.width - .001};
+  EXPECT_EQ(reach(), 0);
+  // The pin under the via is .018 wide and .022 long.
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = 1;
+  master.pins["A"].shapes = {
+      {"M1", {.091, .089, .109, .111}}
+  };
+  auto& pin = tech.layers.at("M1").rules.min_length_with_cut;
+  pin = {
+      {.023, false, {"dot"}, std::array<double, 2>{.018, .018}}
+  };
+  EXPECT_FALSE(livehd::routing::Row_pin_access(tech, {}).allows(master, {"A"}));
+  pin.front().width = {.019, 1};
+  EXPECT_TRUE(livehd::routing::Row_pin_access(tech, {}).allows(master, {"A"}));
 }
 
 TEST(RouteTech, MetalEolEnclosureExtendsOnlyTheMatchingViaEnd) {

@@ -41,9 +41,10 @@ public:
   std::shared_ptr<const synth::Cone_plan> settle(std::string_view name, std::shared_ptr<const synth::Cone_plan> plan, const synth::Backsynth_seeds& mapped,
                                                  double window, double inverter_ps);
 
-  // The regions that the last run joined in the mapping `name`, by group, and the regions whose logic is new since then.
+  // The regions that the last run joined in the mapping `name`, by group: along slow paths, and to save area. Then the regions
+  // whose logic is new since that run.
   struct Joined {
-    std::vector<std::vector<std::string>> groups;
+    std::vector<std::vector<std::string>> groups, spare;
     std::set<std::string, std::less<>> changed;
   };
   // None when the last run did not get to that mapping.
@@ -63,6 +64,7 @@ private:
   struct Group {
     std::vector<std::string> members;
     float target = 0, price = 0, wire_share = 1;
+    bool spare = false;
     std::map<Port, uint32_t> late;
     std::map<Port, int32_t> due;
   };

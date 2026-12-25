@@ -129,6 +129,14 @@ class Cover_search {
   std::shared_ptr<synth::Cone_plan> critical_cones(const synth::Cone_plan& available, bool cleanup);
   // `together`: regions with the same value will be mapped as one, so their outputs only wait for readers elsewhere.
   void add_arrivals(Library& library, synth::Cone_plan& plan, const std::map<std::string, const void*, std::less<>>& together = {});
+  // The least slack of any cell output in each region.
+  std::map<std::string, float, std::less<>> worst_slacks(const synth::Backsynth_seeds& mapped);
+  // Small colors keep an edit local and let every path choose its forms, but logic that two of them need is built twice. This
+  // joins those with the most in common, except on the slowest paths and where `rest` joined a slow path.
+  std::vector<std::vector<std::string>> join_spare(const synth::Backsynth_seeds& mapped, const synth::Cone_plan* rest, size_t limit,
+                                                   const std::optional<Cone_record::Joined>& last);
+  // Ask for the regions of each group as one, with the times that the design measures around them.
+  void join(const synth::Backsynth_seeds& mapped, const std::vector<std::vector<std::string>>& groups, double fraction, bool spare, synth::Cone_plan& rest);
   float longest_period();                             // of the clocks setup is checked against
   float price_of_a_ps(float period, int bits) const;  // in area under area x delay^2, rounded to `bits` binary digits
 
@@ -137,7 +145,8 @@ public:
   Cover_search(const Cover_search&) = delete;
   Cover_search& operator=(const Cover_search&) = delete;
   const Score& initial() const { return timer.initial; }
-  bool relaxed_setup();
+  // Every clock passes with this share of its period to spare.
+  bool relaxed_setup(double window);
   // Call before consider(), while the baseline is bound. Null means that the
   // critical paths could not be attributed to the original partition.
   struct Cone_trials {
@@ -165,14 +174,23 @@ public:
   std::shared_ptr<const synth::Cone_plan> whole_design(const synth::Backsynth_seeds& mapped);
   // A plan that maps the regions the slowest paths run through as one, slowest path first, while a group stays within
   // `limit` subject nodes. A group gets the times measured at its ports and `fraction` of the longest period, like
-  // clocked(), and every other region keeps its request. Null when no failing path crosses regions that can be joined.
+  // clocked(). Away from those paths colors join as in spare_time(), and every other region keeps its request. Null when
+  // nothing joins.
   // With what the `last` run joined, those groups stay. Only a path through a changed region, or through the group of one,
   // joins others.
   std::shared_ptr<const synth::Cone_plan> join_critical(const synth::Backsynth_seeds& mapped, double fraction, size_t limit,
                                                         const std::optional<Cone_record::Joined>& last = {});
   float inverter_ps() const { return cells->reference_delay_ps(); }  // the unit of the times in a plan
+  // A plan where every region that more time could make smaller may slow each output down by `share` of the slack it has in the
+  // baseline. The others keep their form, and what a slow path joined keeps its request. Null when no output can wait. With a
+  // `limit`, the colors with a timing window to spare also join the ones they have the most in common with, up to that many
+  // subject nodes. `last`: as in join_critical.
+  std::shared_ptr<const synth::Cone_plan> spare_time(const synth::Backsynth_seeds& mapped, double share, size_t limit = 0,
+                                                     const std::optional<Cone_record::Joined>& last = {});
   // Compare another mapping of the whole design with the baseline, before any trial: area x delay^exponent, with the
-  // shortest clocks both pass as the delay. The baseline stays. When the other one wins, open a new search on it.
+  // shortest clocks both pass as the delay. A baseline that passes its clocks only loses to a smaller design that does too, or
+  // that is so little late that the steps after this one make up for it.
+  // The baseline stays. When the other one wins, open a new search on it.
   struct Rival {
     bool wins = false;
     double area = 0;    // over the one of the baseline
@@ -211,9 +229,7 @@ public:
     std::string reason;
     bool coverage = false;                  // refused for its endpoint set, which no other plan of the same generator changes
     std::map<std::string, Block> blocks{};  // by the key of the generator's plan
-    double buffer_area = 0;                 // included in area until the tree is realized
     double repair_area = 0;                 // Score::repair_area, not included in area
-    bool outranked = false;
   };
   // The area scale credits a smaller cover with shorter wires, which ranks covers of one design. Wires::nominal also
   // times the candidate with the wires of the base, as the report does, for a cover that mostly gives back area: hold

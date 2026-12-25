@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -22,8 +23,9 @@ std::optional<bool>      mapped_via(const Technology&, const std::string& cut, d
 // Width of a pin through a point, across the preferred direction of its layer (horizontal: the y extent).
 // At a rectangle boundary both one-sided slices count. The width map compares it with its lower-layer range.
 double                   pin_width_through(std::span<const Rect> pin, bool horizontal, double x, double y);
-// Minimum total landing length in DBU. The upper metal sees the cut FROMBELOW.
-int64_t min_length_with_cut(const Metal_rules&, int64_t dbu, bool upper_landing, std::string_view cut_class);
+// Minimum total landing length in DBU. The upper metal sees the cut FROMBELOW. `width` is the metal across the preferred
+// direction at the cut, in DBU. Without it, or without a cut class, the statements for every width or class count.
+int64_t min_length_with_cut(const Metal_rules&, int64_t dbu, bool upper_landing, std::string_view cut_class, std::optional<double> width = {});
 // A straight strip of the requested length must cover the full cut in the same-owner metal union.
 bool meets_cut_length(const Rect& cut, std::span<const Rect> metal, int64_t length);
 // Ordinary cuts may not touch. The technology specifies the corner distance metric.
@@ -50,6 +52,8 @@ struct Cut_class {
   int64_t width = 0, length = 0;
   int cuts = 1;
   Cut_orient orient = Cut_orient::any;
+  // LEF58_NOCUTCLASS: no via of this layer has a cut of the class. With EXCEPTMULTICUTS only a cut alone is refused.
+  bool banned = false, banned_alone = false;
 };
 // One LEF58_ENCLOSURE statement (LEF/DEF 5.8 reference, September 2022):
 //   ENCLOSURE [CUTCLASS c] [ABOVE|BELOW] [MINCORNER]
@@ -108,9 +112,20 @@ struct Cut_rule_set {
   static constexpr int no_class = -1, illegal_orientation = -2;
   std::vector<Cut_class> classes;
   std::vector<Cut_enclosure_rule> enclosures;
-  struct Eol_enclosure {  // LEF58_EOLENCLOSURE eolWidth [ABOVE|BELOW] overhang
-    double eol_width = 0;
-    int side = -1;  // -1 both, 0 below, 1 above
+  // LEF58_EOLENCLOSURE eolWidth [MINEOLWIDTH w] [HORIZONTAL|VERTICAL] [EQUALRECTWIDTH] [CUTCLASS c] [ABOVE|BELOW]
+  //   { {LONGEDGEONLY|SHORTEDGEONLY} overhang
+  //   | overhang [exactOverhang | PARALLELEDGE d EXTENSION b f [MINLENGTH l] | MINLENGTH l | ALLSIDES] } ;
+  // A cut at a line end of min_eol_width up to (not including) eol_width keeps the overhang toward that end. PARALLELEDGE,
+  // MINLENGTH and EQUALRECTWIDTH are conditions on metal that a landing does not show. They are read and taken as met, and
+  // the smaller exact overhang is not used: both can only ask for more metal.
+  struct Eol_enclosure {
+    enum class Cut_edge : uint8_t { any, long_edge, short_edge };
+    double eol_width = 0, min_eol_width = 0;
+    int side = -1;                      // -1 both, 0 below, 1 above
+    int cut_class = -1;                 // -1: every cut
+    Cut_orient edge = Cut_orient::any;  // the direction of the line end
+    Cut_edge facing = Cut_edge::any;    // the edges of a rectangular cut that need the overhang when they face the end
+    bool all_sides = false;
     int64_t overhang = 0;
   };
   std::vector<Eol_enclosure> eol_enclosures;
@@ -119,6 +134,40 @@ struct Cut_rule_set {
     int64_t spacing = 0;
   };
   std::vector<Max_spacing> max_spacing;
+  // LEF58_SPACING and LEF58_KEEPOUTZONE between cuts of this layer: the edge-to-edge distance that meets the statement
+  // whatever its other conditions are. A class of -1 is any cut.
+  struct Keepout {
+    int first = -1, second = -1;
+    int64_t distance = 0;
+  };
+  std::vector<Keepout> keepouts;
+  // The largest of them between cuts of two classes (class_of results). A cut without a class can be of any.
+  int64_t keepout(int a = no_class, int b = no_class) const;
+  std::vector<Cut_spacing> interlayer_spacing;  // LEF58_SPACING ... LAYER to another cut layer, as the classic statement
+  // LEF58_ARRAYSPACING: the cuts of a via with at least this many rows and columns keep the distance. The rule is for
+  // vias with many cuts, so nothing but the power grid asks for it.
+  struct Array_rule {
+    int cut_class = -1, cuts = 0;
+    int64_t distance = 0;
+  };
+  std::vector<Array_rule> arrays;
+  // LEF58_ENCLOSURETABLE: the overhangs a cut can choose from, by the width of the wire. DEFAULT entries have no width and
+  // serve every wire; of the others the last width below that of the wire counts.
+  struct Enclosure_table {
+    struct Entry {
+      std::optional<double> width;
+      int side = -1;                      // -1 both, 0 below, 1 above
+      std::array<int64_t, 2> overhang{};  // past the short edges of the cut, past the long ones; the larger of two sides
+      double min_length = 0;              // LENGTH of the wire
+      bool unproven = false;              // on a condition that a landing does not show
+      bool must_use = false, exact_zero = false;
+    };
+    int cut_class = -1;
+    std::vector<Entry> entries;
+  };
+  std::vector<Enclosure_table> enclosure_tables;
+  // Statements of the properties above that no check covers or that are not understood, for unchecked_cut_rules().
+  std::set<std::string> unchecked;
   // Unsupported LEF58_ENCLOSURE or LEF58_EOLENCLOSURE text. cut_enclosures() throws it; the classes stay usable.
   std::string enclosure_error;
   // LEF58_SPACINGTABLE as one edge-to-edge keepout that holds for every class pair and condition of the tables;
@@ -222,9 +271,11 @@ Cut_cross_spacing cut_cross_spacing(const Cut_layer& cut, const std::string& bel
 std::optional<int64_t> local_cut_spacing(const Cut_rule_set&, const Cut_cross_spacing::Box&, const Cut_cross_spacing::Box&, bool same_net);
 // The layers the inter-layer cut spacing rules of a cut layer name. Throws like cut_cross_spacing().
 std::set<std::string> cut_cross_layers(const Cut_layer&, int64_t dbu);
+// The largest distance of the SPACING ... LAYER statements of a cut layer, for a caller that keeps one distance.
+int64_t interlayer_cut_spacing_bound(const Cut_layer&, int64_t dbu);
 // Whether a cut layer has an inter-layer rule at all: a cheap test before the calls above.
 inline bool has_cut_cross_rules(const Cut_layer& cut) {
-  return cut.properties.contains("LEF58_SPACINGTABLE")
+  return cut.properties.contains("LEF58_SPACINGTABLE") || cut.properties.contains("LEF58_SPACING")
          || std::ranges::any_of(cut.qualified_spacing, [](const auto& rule) { return !rule.other_layer.empty(); });
 }
 // PDNGEN conservatively includes EOL enclosures regardless of eolWidth, and its arrays can hold several cuts.
@@ -239,6 +290,17 @@ struct Cut_parallel_window {
   double within = 0, length = 0;
 };
 std::optional<Cut_parallel_window> cut_parallel_window(const Cut_layer&, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above);
+// Whether a statement of the layer about line ends can ask for metal beside the cut too.
+bool has_eol_side_enclosure(const Cut_layer&, int64_t dbu);
+// Whether a statement of the layer is about the metal around its cuts.
+bool has_enclosure_rules(const Cut_layer&);
+// Whether the metal of one net around a cut has no more concave corners near it than ENCLOSURE ... CONCAVECORNERS allows.
+bool concave_corners_fit(const Cut_layer&, int64_t dbu, bool above, const Rect& cut, std::span<const Rect> metal);
+// The rules of a cut layer that no check of LiveHD evaluates, and those of the spacing and enclosure-table properties
+// that are not understood. The names of the metals tell a spacing to a metal from one to another cut layer.
+std::set<std::string> unchecked_cut_rules(const Cut_layer&, int64_t dbu, const std::vector<std::string>& metals = {});
+// Whether a property leaves the layer usable: it is checked, or it is a rule that unchecked_cut_rules() lists.
+bool accepted_cut_property(std::string_view name);
 // What the caller can prove about the surroundings of a cut. A PARALLEL enclosure binds a cut with a neighbour
 // wire on one side only; without proof it is required together with the ordinary alternatives.
 struct Cut_enclosure_query {
@@ -258,12 +320,21 @@ struct Cut_enclosure_query {
   // Of an EOL statement keep the overhang toward the line end and its opposite side only. For a caller that can
   // lengthen the landing but not widen it: the track router under the default via of a layer.
   bool eol_end_overhang_only = false;
+  // The centre line of the landing wire crosses the cut: no OFFCENTERLINE statement binds.
+  bool on_center_line = false;
 };
+// Whether `metal`, the metal of one net on one side of a cut, gives the cut an enclosure its layer allows there.
+bool cut_enclosed(const Cut_layer&, int64_t dbu, bool above, const Layer&, const Rect& cut, std::span<const Rect> metal, const Cut_enclosure_query& query);
 // Legal minimum overhangs (x, y) of the landing metal around one cut: meeting any entry suffices. Empty when the
 // cut is illegal (its class forbids this orientation). extent is the size of the landing metal through the cut.
-// Throws std::invalid_argument for enclosure text it cannot enforce.
+// CONCAVECORNERS is about the shape of the landing (concave_corners_fit()) and OTHERWITHINWIDTH is listed by
+// unchecked_cut_rules(). Throws std::invalid_argument for enclosure text that is not understood.
 std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer&, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above, const Layer&,
                                                    const std::array<int64_t, 2>& metal_extent, const Cut_enclosure_query& query);
+// The least overhang along the wire over those alternatives, for a landing that overhangs the cut by `beside` across it.
+// No value when that is too little for every one of them.
+std::optional<int64_t> overhang_along(const Cut_layer&, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above, const Layer&,
+                                      const std::array<int64_t, 2>& metal_extent, int64_t beside, const Cut_enclosure_query& query);
 // The same without context; the class map is not used.
 std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer&, int64_t dbu,
                                                    const std::map<std::string, std::array<int64_t, 2>>&,
@@ -286,8 +357,11 @@ bool meets_minimum_cuts(const Technology&, const std::string& lower, const std::
 // with *error set when given, for a negative or non-finite spacing ("invalid cut
 // spacing") or a result beyond the signed 32-bit range ("unrepresentable cut spacing").
 std::optional<int64_t>              unqualified_cut_spacing(const Cut_layer&, int64_t dbu, std::string* error = nullptr);
-// Conservative edge separation for same-layer conditional, array and orthogonal cut rules.
-int64_t                             conditional_cut_spacing_bound(const Cut_layer&, int64_t dbu);
+// Conservative edge separation for the classic conditional, array and orthogonal cut rules of one layer.
+int64_t classic_cut_spacing_bound(const Cut_layer&, int64_t dbu);
+// The same with LEF58_SPACING and LEF58_KEEPOUTZONE. With the class of a cut (class_of()), only the statements that can
+// bind that cut count.
+int64_t conditional_cut_spacing_bound(const Cut_layer&, int64_t dbu, int cut_class = Cut_rule_set::no_class);
 // Maximum ordinary/default-table edge spacing, rejecting unsupported cut features.
 int64_t                             signal_cut_spacing(const Cut_layer&, int64_t dbu);
 }  // namespace livehd::physical

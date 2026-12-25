@@ -22,9 +22,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -97,6 +99,7 @@ template <class Bit>
 struct Add_result {
   std::vector<Bit> sum;
   Bit carry_out;
+  Bit last_carry{};  // into the highest bit
 };
 
 // sum = a ^ b ^ cin ; cout = majority(a,b,cin) = (a&b) | (cin & (a^b)).
@@ -129,6 +132,7 @@ inline Add_result<Bit> rca_add(Ops& ops, const std::vector<Bit>& a, const std::v
     Bit c;
     full_adder(ops, a[i], b[i], carry, s, c);
     r.sum[i] = s;
+    r.last_carry = carry;
     carry = c;
   }
   r.carry_out = carry;
@@ -160,6 +164,7 @@ inline Add_result<Bit> cska_add(Ops& ops, const std::vector<Bit>& a, const std::
       Bit c;
       full_adder(ops, a[i], b[i], carry, s, c);
       r.sum[i] = s;
+      r.last_carry = carry;
       carry = c;
       pall = first ? p : ops.and_(pall, p);
       first = false;
@@ -196,6 +201,7 @@ inline Add_result<Bit> cla_add(Ops& ops, const std::vector<Bit>& a, const std::v
     Bit carry = block_cin;  // carry into the current bit (c_k)
     for (int k = 0; k < n; ++k) {
       r.sum[base + k] = ops.xor_(p[k], carry);
+      r.last_carry = carry;
       // c_{k+1} = g_k | (p_k & g_{k-1}) | ... | (p_k..p_1 & g_0) | (p_k..p_0 & block_cin)
       Bit acc = g[k];
       Bit prodp = p[k];
@@ -246,6 +252,7 @@ inline Add_result<Bit> prefix_add(Ops& ops, const std::vector<Bit>& a, const std
   for (size_t i = 0; i < w; ++i) {
     const auto carry = i == 0 ? cin : ops.or_(g[i - 1], ops.and_(p[i - 1], cin));
     r.sum[i] = ops.xor_(bit_p[i], carry);
+    r.last_carry = carry;
   }
   r.carry_out = ops.or_(g.back(), ops.and_(p.back(), cin));
   return r;
@@ -255,8 +262,10 @@ inline Add_result<Bit> prefix_add(Ops& ops, const std::vector<Bit>& a, const std
 // a sparse down-sweep supplies the remaining prefixes. Unlike prefix_add's
 // all-prefix doubling network, this uses O(W) prefix cells. Fold the dynamic
 // carry-in into bit zero's generate; sums retain the original bit propagates.
+// The earliest long carry, the root of the tree, is the one out of the highest power of two. `root` picks the carry out of that
+// many bits instead: the lowest groups are the incomplete ones then.
 template <class Bit, class Ops>
-inline Add_result<Bit> brent_add(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, Bit cin) {
+inline Add_result<Bit> brent_add(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, Bit cin, size_t root = 0) {
   const size_t w = a.size();
   Add_result<Bit> r;
   r.sum.resize(w);
@@ -271,41 +280,199 @@ inline Add_result<Bit> brent_add(Ops& ops, const std::vector<Bit>& a, const std:
   }
   const auto bit_p = p;
   g[0] = ops.or_(g[0], ops.and_(p[0], cin));
+  const auto empty = root == 0 ? 0 : std::bit_ceil(root) - root;  // places below bit zero
   const auto combine = [&](size_t hi, size_t lo) {
-    g[hi] = ops.or_(g[hi], ops.and_(p[hi], g[lo]));
-    p[hi] = ops.and_(p[hi], p[lo]);
+    if (lo >= empty) {
+      g[hi - empty] = ops.or_(g[hi - empty], ops.and_(p[hi - empty], g[lo - empty]));
+      p[hi - empty] = ops.and_(p[hi - empty], p[lo - empty]);
+    }
   };
+  const auto places = empty + w;
   size_t step = 2;
-  for (; step / 2 < w; step *= 2) {
-    for (size_t i = step - 1; i < w; i += step) {
+  for (; step / 2 < places; step *= 2) {
+    for (size_t i = step - 1; i < places; i += step) {
       combine(i, i - step / 2);
     }
   }
   for (step /= 2; step >= 2; step /= 2) {
-    for (size_t i = 3 * step / 2 - 1; i < w; i += step) {
+    for (size_t i = 3 * step / 2 - 1; i < places; i += step) {
       combine(i, i - step / 2);
     }
   }
   for (size_t i = 0; i < w; ++i) {
-    r.sum[i] = ops.xor_(bit_p[i], i == 0 ? cin : g[i - 1]);
+    r.last_carry = i == 0 ? cin : g[i - 1];
+    r.sum[i] = ops.xor_(bit_p[i], r.last_carry);
   }
   r.carry_out = g.back();
   return r;
 }
 
 // Dispatch on the selected architecture. `a`, `b` equal length; `cin` the
-// incoming carry (one() for the +1 of a two's-complement subtract).
+// incoming carry (one() for the +1 of a two's-complement subtract). `root`: the carry out of that many bits matters most.
 template <class Bit, class Ops>
-inline Add_result<Bit> build_add(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, Bit cin) {
+inline Add_result<Bit> build_add(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, Bit cin, size_t root = 0) {
   switch (kind) {
     case Adder_kind::cska  : return cska_add(ops, a, b, cin, block_size);
     case Adder_kind::cla   : return cla_add(ops, a, b, cin, block_size);
     case Adder_kind::prefix: return prefix_add(ops, a, b, cin);
     case Adder_kind::sklansky: return prefix_add(ops, a, b, cin, true);
-    case Adder_kind::brent : return brent_add(ops, a, b, cin);
+    case Adder_kind::brent : return brent_add(ops, a, b, cin, root);
     case Adder_kind::rca   : break;
   }
   return rca_add(ops, a, b, cin);
+}
+
+// Above the highest bit of its operands a signed sum only repeats its sign. That is the majority of both sign bits and the
+// inverted carry into them, so no carry has to pass them. What compares the sign with the bit below it, as an overflow test
+// does, then waits for one carry and for nothing else.
+template <class Bit, class Ops>
+inline std::vector<Bit> add_rows(Adder_kind kind, int block_size, Ops& ops, std::vector<Bit> a, std::vector<Bit> b, Bit cin) {
+  const auto out_w = a.size();
+  auto width = out_w;
+  if constexpr (requires { a[0] == b[0]; }) {
+    while (width > 1 && a[width - 1] == a[width - 2] && b[width - 1] == b[width - 2]) {
+      --width;
+    }
+  }
+  a.resize(width);
+  b.resize(width);
+  auto r = build_add(kind, block_size, ops, a, b, cin, width < out_w ? width - 1 : 0);
+  if (width < out_w) {
+    const auto x = a.back(), y = b.back();
+    r.sum.resize(out_w, ops.or_(ops.and_(x, y), ops.and_(ops.inv(r.last_carry), ops.xor_(x, y))));
+  }
+  return std::move(r.sum);
+}
+
+// Whether `x - y` keeps y as it is, `~(y + ~x)`, or x, `x + ~y + 1`. With one answer for both orders `x - y`, `y - x` and
+// `x < y` have the same propagate and generate signals and share most of their carry trees. The later signal keeps its value:
+// a difference mostly names the earlier one first, and then needs no carry into the lowest bit. Only numbers order the signals
+// the same way on every run, addresses do not.
+template <class Bit, class Ops>
+inline bool second_leads(Ops& ops, const std::vector<Bit>& x, const std::vector<Bit>& y) {
+  if constexpr (std::is_integral_v<Bit>) {
+    const auto constant = [&](Bit bit) { return bit == ops.zero() || bit == ops.one(); };
+    for (size_t i = 0; i < std::min(x.size(), y.size()); ++i) {
+      if (x[i] != y[i] && !constant(x[i]) && !constant(y[i])) {
+        return x[i] < y[i];
+      }
+    }
+  }
+  return true;
+}
+
+// x - y for rows of one width.
+template <class Bit, class Ops>
+inline std::vector<Bit> subtract_rows(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& x, const std::vector<Bit>& y) {
+  if (second_leads(ops, x, y)) {
+    return bv_invert(ops, add_rows(kind, block_size, ops, y, bv_invert(ops, x), ops.zero()));
+  }
+  return add_rows(kind, block_size, ops, x, bv_invert(ops, y), ops.one());
+}
+
+// Terms of one weight share a column. An adder takes two or three of them, leaves their sum there and puts the carry into
+// the next column. `level` is the depth of a term.
+template <class Bit>
+struct Column_term {
+  Bit bit;
+  uint32_t level;
+};
+template <class Bit>
+using Term_column = std::vector<Column_term<Bit>>;
+
+// Descending depth, stable ties: popping from the back selects the least
+// deep signals in the same order as SN, including carries from the left.
+template <class Bit>
+inline void push_term(Term_column<Bit>& column, Bit bit, uint32_t level) {
+  auto at = std::find_if(column.begin(), column.end(), [level](const auto& t) { return t.level < level; });
+  column.insert(at, {bit, level});
+}
+
+// Leave at most two terms in each of the first `width` columns. A stage works on all columns at once and hands its carries to
+// the next one, so no carry runs along the columns.
+template <class Bit, class Ops>
+inline void reduce_in_stages(Ops& ops, std::vector<Term_column<Bit>>& columns, size_t width) {
+  using Term = Column_term<Bit>;
+  // Plan backwards from two rows. In a stage, count the incoming carries
+  // against the height limit but never feed them to a second compressor.
+  size_t height = 0;
+  for (const auto& column : columns) {
+    height = std::max(height, column.size());
+  }
+  std::vector<size_t> targets;
+  for (size_t h = 2; h < height; h += h / 2) {
+    targets.push_back(h);
+  }
+  for (auto stage = targets.rbegin(); stage != targets.rend(); ++stage) {
+    std::vector<Term_column<Bit>> next(width + 1);
+    for (size_t i = 0; i < width; ++i) {
+      auto& input = columns[i];
+      auto& output = next[i];
+      while (input.size() + output.size() > *stage) {
+        const bool half = input.size() + output.size() == *stage + 1;
+        const auto x = input.back();
+        input.pop_back();
+        const auto y = input.back();
+        input.pop_back();
+        const auto z = half ? Term{ops.zero(), 0} : input.back();
+        if (!half) {
+          input.pop_back();
+        }
+        auto sum = ops.zero(), carry = ops.zero();
+        full_adder(ops, x.bit, y.bit, z.bit, sum, carry);
+        const auto level = std::max(y.level + 1, z.level);
+        push_term(output, sum, level + 1);
+        push_term(next[i + 1], carry, level);
+      }
+      for (const auto& term : input) {
+        push_term(output, term.bit, term.level);
+      }
+    }
+    columns.swap(next);
+  }
+}
+
+// The same with the fewest adders: `add` takes the three shallowest terms of a column, from the first column on, until no
+// column has more than two. Both rows add up to what the columns did, modulo 2^width.
+template <class Bit, class Ops, class Adder>
+inline std::array<std::vector<Bit>, 2> reduce_to_rows(Ops& ops, std::vector<Term_column<Bit>>& columns, size_t width, const Adder& add) {
+  std::vector<Bit> row0(width, ops.zero()), row1(width, ops.zero());
+  for (size_t i = 0; i < width; ++i) {
+    auto& column = columns[i];
+    while (column.size() > 2) {
+      const auto pop = [&]() {
+        auto t = column.back();
+        column.pop_back();
+        return t;
+      };
+      auto x = pop(), y = pop(), z = pop();
+      // Complement all three inputs when a one is present. Complementing
+      // both outputs restores the full-adder identity and exposes constants.
+      bool complement = false;
+      if constexpr (requires { x.bit == ops.one(); }) {
+        complement = x.bit == ops.one() || y.bit == ops.one() || z.bit == ops.one();
+      }
+      if (complement) {
+        x.bit = ops.inv(x.bit);
+        y.bit = ops.inv(y.bit);
+        z.bit = ops.inv(z.bit);
+      }
+      auto [sum, carry] = add(x, y, z);
+      if (complement) {
+        sum.bit = ops.inv(sum.bit);
+        carry.bit = ops.inv(carry.bit);
+      }
+      push_term(column, sum.bit, sum.level);
+      push_term(columns[i + 1], carry.bit, carry.level);
+    }
+    if (!column.empty()) {
+      row0[i] = column[0].bit;
+    }
+    if (column.size() == 2) {
+      row1[i] = column[1].bit;
+    }
+  }
+  return {std::move(row0), std::move(row1)};
 }
 
 // One independently sized operand of an n-input Sum. Subtract operands
@@ -317,8 +484,8 @@ struct Sum_operand {
   bool subtract = false;
 };
 
-// A single modular n-input adder realization. Compress triples without carry
-// propagation, then use the selected architecture for the final two rows.
+// A single modular n-input adder realization. Compress the columns to two rows
+// and add those with the selected architecture.
 // Width extension/truncation belongs here, so callers need not pad every input
 // to the largest source width. Each output realization requests its own width.
 template <class Bit, class Ops>
@@ -326,53 +493,97 @@ inline std::vector<Bit> build_sum(Adder_kind kind, int block_size, Ops& ops, con
   if (out_w <= 0) {
     return {};
   }
-  std::vector<std::vector<Bit>> rows;
-  size_t negatives = 0;
-  for (const auto& operand : operands) {
-    Bit fill = operand.is_signed && !operand.bits.empty() ? operand.bits.back() : ops.zero();
-    std::vector<Bit> row(out_w);
-    for (int i = 0; i < out_w; ++i) {
-      Bit bit = static_cast<size_t>(i) < operand.bits.size() ? operand.bits[i] : fill;
-      row[i] = operand.subtract ? ops.inv(bit) : bit;
-    }
-    negatives += operand.subtract;
-    rows.push_back(std::move(row));
-  }
+  const auto negatives = std::ranges::count_if(operands, &Sum_operand<Bit>::subtract);
   // The common binary subtract needs only a carry-in, not a third row.
-  if (rows.size() <= 2 && negatives <= 1) {
-    while (rows.size() < 2) {
-      rows.emplace_back(out_w, ops.zero());
+  if (operands.size() <= 2 && negatives <= 1) {
+    std::vector<std::vector<Bit>> added, subtracted;
+    for (const auto& operand : operands) {
+      auto row = operand.bits;
+      row.resize(out_w, operand.is_signed && !operand.bits.empty() ? operand.bits.back() : ops.zero());
+      (operand.subtract ? subtracted : added).push_back(std::move(row));
     }
-    return build_add(kind, block_size, ops, rows[0], rows[1], negatives ? ops.one() : ops.zero()).sum;
-  }
-  if (negatives) {
-    std::vector<Bit> correction(out_w, ops.zero());
-    for (int i = 0; i < out_w && negatives; ++i, negatives >>= 1) {
-      correction[i] = (negatives & 1) ? ops.one() : ops.zero();
+    while (added.size() + subtracted.size() < 2) {
+      added.emplace_back(out_w, ops.zero());
     }
-    rows.push_back(std::move(correction));
+    return subtracted.empty() ? add_rows(kind, block_size, ops, added[0], added[1], ops.zero()) : subtract_rows(kind, block_size, ops, added[0], subtracted[0]);
   }
-  while (rows.size() > 2) {
-    std::vector<std::vector<Bit>> next;
-    size_t i = 0;
-    for (; i + 2 < rows.size(); i += 3) {
-      std::vector<Bit> sum(out_w), carry(out_w, ops.zero());
-      for (int bit = 0; bit < out_w; ++bit) {
-        Bit cout;
-        full_adder(ops, rows[i][bit], rows[i + 1][bit], rows[i + 2][bit], sum[bit], cout);
-        if (bit + 1 < out_w) {
-          carry[bit + 1] = cout;
+  std::vector<Term_column<Bit>> columns(out_w + 1);
+  std::vector<bool> ones(out_w);  // the constant part of the sum
+  const auto add_constant = [&](int at, bool minus) {
+    for (; at < out_w; ++at) {
+      ones[at] = !ones[at];
+      if (ones[at] != minus) {
+        break;  // no carry or borrow is left
+      }
+    }
+  };
+  for (const auto& operand : operands) {
+    const int bits = static_cast<int>(operand.bits.size());
+    for (int i = 0; i < (operand.is_signed && bits > 0 ? out_w : std::min(bits, out_w)); ++i) {
+      auto bit = operand.bits[std::min(i, bits - 1)];
+      if constexpr (requires { bit == ops.zero(); }) {
+        if (bit == ops.zero()) {
+          continue;
+        }
+        if (bit == ops.one()) {
+          add_constant(i, operand.subtract);
+          continue;
         }
       }
-      next.push_back(std::move(sum));
-      next.push_back(std::move(carry));
+      if (operand.subtract) {  // -b = (1 - b) - 1
+        bit = ops.inv(bit);
+        add_constant(i, true);
+      }
+      push_term(columns[i], bit, 0);
     }
-    for (; i < rows.size(); ++i) {
-      next.push_back(std::move(rows[i]));
-    }
-    rows = std::move(next);
   }
-  return build_add(kind, block_size, ops, rows[0], rows[1], ops.zero()).sum;
+  // A ripple carry stands for the smallest circuit.
+  const bool smallest = kind == Adder_kind::rca;
+  if (smallest && negatives > 0 && negatives < std::ssize(operands) && std::find(ones.begin() + 1, ones.end(), true) != ones.end()) {
+    // The inverted bits of a narrow operand leave a constant one in every column above it. Adding up on its own what has to be
+    // subtracted takes as many full adders and no constants.
+    const auto total = [&](bool subtract) {
+      std::vector<Sum_operand<Bit>> parts;
+      for (const auto& operand : operands) {
+        if (operand.subtract == subtract) {
+          parts.push_back({operand.bits, operand.is_signed, false});
+        }
+      }
+      if (parts.size() > 1) {
+        parts = {{build_sum(kind, block_size, ops, parts, out_w), false, false}};
+      }
+      parts.front().subtract = subtract;
+      return parts.front();
+    };
+    std::vector<Sum_operand<Bit>> both{total(false)};
+    both.push_back(total(true));
+    return build_sum(kind, block_size, ops, both, out_w);
+  }
+  // The final adder takes one more term of the first column.
+  auto carry_in = ops.zero();
+  if (ones[0]) {
+    carry_in = ops.one();
+    ones[0] = false;
+  } else if (columns[0].size() > std::max<size_t>(2, columns[1].size())) {
+    carry_in = columns[0].back().bit;
+    columns[0].pop_back();
+  }
+  for (int i = 0; i < out_w; ++i) {
+    if (ones[i]) {
+      push_term(columns[i], ops.one(), 0);
+    }
+  }
+  if (!smallest) {
+    reduce_in_stages(ops, columns, out_w);
+  }
+  using Term = Column_term<Bit>;
+  const auto [row0, row1] = reduce_to_rows(ops, columns, out_w, [&](const Term& x, const Term& y, const Term& z) {
+    const auto level = std::max(y.level + 1, z.level);
+    std::pair<Term, Term> out{{ops.zero(), level + 1}, {ops.zero(), level}};
+    full_adder(ops, x.bit, y.bit, z.bit, out.first.bit, out.second.bit);
+    return out;
+  });
+  return add_rows(kind, block_size, ops, row0, row1, carry_in);
 }
 
 // Restoring division. Operands have equal width; their signedness is
@@ -432,47 +643,53 @@ inline std::vector<Bit> build_rem(Adder_kind kind, int block_size, Ops& ops, con
   return build_div(kind, block_size, ops, a, b, a_signed, b_signed, true);
 }
 
-// a < b via a balanced comparison tree for prefix, otherwise the chosen
-// subtractor: d = a + ~b + 1. Unsigned: a<b iff the
-// subtract borrows (no carry-out). Signed: callers pass operands extended by
-// one guard bit so a-b cannot overflow W bits, hence the sign bit d[W-1] is the
-// comparison result (mixed sign works: an unsigned operand zero-extends into a
-// non-negative signed value).
+// a < b: the carry out of the difference of a and b. For prefix a balanced tree finds that one carry and no other. Signed
+// callers may repeat the sign in a guard bit, and an unsigned operand among signed ones has a zero there.
 template <class Bit, class Ops>
-inline Bit build_lt(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, bool is_unsigned) {
-  if (kind == Adder_kind::prefix) {
-    // Compare high groups before low groups. Equality propagates the lower
-    // group's result; signed order reverses only the sign-bit ordering.
-    // No unobserved difference bits are constructed.
-    struct Group {
-      Bit less, equal;
-    };
-    std::vector<Group> level;
-    level.reserve(a.size());
-    for (size_t i = 0; i < a.size(); ++i) {
-      const bool sign = !is_unsigned && i + 1 == a.size();
-      level.push_back({sign ? ops.and_(a[i], ops.inv(b[i])) : ops.and_(ops.inv(a[i]), b[i]), ops.inv(ops.xor_(a[i], b[i]))});
-    }
-    while (level.size() > 1) {
-      std::vector<Group> next;
-      next.reserve((level.size() + 1) / 2);
-      for (size_t i = 0; i < level.size(); i += 2) {
-        if (i + 1 == level.size()) {
-          next.push_back(level[i]);
-        } else {
-          const auto lo = level[i], hi = level[i + 1];
-          next.push_back({ops.or_(hi.less, ops.and_(hi.equal, lo.less)), ops.and_(hi.equal, lo.equal)});
-        }
+inline Bit build_lt(Adder_kind kind, int block_size, Ops& ops, std::vector<Bit> a, std::vector<Bit> b, bool is_unsigned) {
+  if (a.empty()) {
+    return ops.zero();
+  }
+  const bool b_leads = second_leads(ops, a, b);
+  if (!is_unsigned) {
+    // Signed numbers have the order of unsigned ones with the sign bits inverted, so only the top bit has other signals.
+    if constexpr (requires { a[0] == b[0]; }) {
+      while (a.size() > 1 && a.back() == a[a.size() - 2] && b.back() == b[b.size() - 2]) {
+        a.pop_back();
+        b.pop_back();
       }
-      level = std::move(next);
     }
-    return level.empty() ? ops.zero() : level.front().less;
+    a.back() = ops.inv(a.back());
+    b.back() = ops.inv(b.back());
   }
-  auto diff = build_add(kind, block_size, ops, a, bv_invert(ops, b), ops.one());
-  if (is_unsigned) {
-    return ops.inv(diff.carry_out);
+  const auto& lead = b_leads ? b : a;
+  const auto other = bv_invert(ops, b_leads ? a : b);
+  if (kind != Adder_kind::prefix) {
+    const auto carry = build_add(kind, block_size, ops, lead, other, b_leads ? ops.zero() : ops.one()).carry_out;
+    return b_leads ? carry : ops.inv(carry);
   }
-  return diff.sum[a.size() - 1];
+  struct Group {
+    Bit greater, equal;
+  };
+  std::vector<Group> level;
+  level.reserve(lead.size());
+  for (size_t i = 0; i < lead.size(); ++i) {
+    level.push_back({ops.and_(lead[i], other[i]), ops.xor_(lead[i], other[i])});
+  }
+  while (level.size() > 1) {
+    std::vector<Group> next;
+    next.reserve((level.size() + 1) / 2);
+    for (size_t i = 0; i < level.size(); i += 2) {
+      if (i + 1 == level.size()) {
+        next.push_back(level[i]);
+      } else {
+        const auto lo = level[i], hi = level[i + 1];
+        next.push_back({ops.or_(hi.greater, ops.and_(hi.equal, lo.greater)), ops.and_(hi.equal, lo.equal)});
+      }
+    }
+    level = std::move(next);
+  }
+  return b_leads ? level.front().greater : ops.inv(ops.or_(level.front().greater, level.front().equal));
 }
 
 // Logical left shift `a << amount`, result truncated to `out_w` bits (out_w is
@@ -630,18 +847,7 @@ inline std::array<std::vector<Bit>, 2> matrix_rows(Mult_kind kind, Ops& ops, std
     b.push_back(ops.zero());
   }
   const size_t aw = a.size(), bw = b.size(), exact = aw + bw, width = out_w ? out_w : exact;
-  struct Term {
-    Bit bit;
-    uint32_t level;
-  };
-  using Column = std::vector<Term>;
-  std::vector<Column> columns(width + 1);
-  // Descending depth, stable ties: popping from the back selects the least
-  // deep signals in the same order as SN, including carries from the left.
-  const auto push = [](Column& column, Bit bit, uint32_t level) {
-    auto at = std::find_if(column.begin(), column.end(), [level](const Term& t) { return t.level < level; });
-    column.insert(at, {bit, level});
-  };
+  std::vector<Term_column<Bit>> columns(width + 1);
   // `squared`: a and b are the same value, so pp(i,j) == pp(j,i). The pair is
   // 2*pp(i,j) = pp(i,j) one column higher: place each off-diagonal term once.
   // Baugh-Wooley inverts both copies identically, so the matrix constants below
@@ -656,103 +862,34 @@ inline std::array<std::vector<Bit>, 2> matrix_rows(Mult_kind kind, Ops& ops, std
       if (signed_matrix && ((i + 1 == aw) != (j + 1 == bw))) {
         pp = ops.inv(pp);
       }
-      push(columns[column], pp, 0);
+      push_term(columns[column], pp, 0);
     }
   }
   if (signed_matrix) {
     // The inverted terms are off by 2^(aw-1) + 2^(bw-1) - 2^(exact-1): the last one is a run of ones up to the top.
     for (const auto column : {aw - 1, bw - 1}) {
       if (column < width) {
-        push(columns[column], ops.one(), 0);
+        push_term(columns[column], ops.one(), 0);
       }
     }
     for (size_t column = exact - 1; column < width; ++column) {
-      push(columns[column], ops.one(), 0);
+      push_term(columns[column], ops.one(), 0);
     }
   }
   if (kind == Mult_kind::dadda) {
-    // Plan backwards from two rows. In a stage, count the incoming carries
-    // against the height limit but never feed them to a second compressor.
-    size_t height = 0;
-    for (const auto& column : columns) {
-      height = std::max(height, column.size());
-    }
-    std::vector<size_t> targets;
-    for (size_t h = 2; h < height; h += h / 2) {
-      targets.push_back(h);
-    }
-    for (auto stage = targets.rbegin(); stage != targets.rend(); ++stage) {
-      std::vector<Column> next(width + 1);
-      for (size_t i = 0; i < width; ++i) {
-        auto& input = columns[i];
-        auto& output = next[i];
-        while (input.size() + output.size() > *stage) {
-          const bool half = input.size() + output.size() == *stage + 1;
-          const auto x = input.back();
-          input.pop_back();
-          const auto y = input.back();
-          input.pop_back();
-          const auto z = half ? Term{ops.zero(), 0} : input.back();
-          if (!half) {
-            input.pop_back();
-          }
-          auto sum = ops.zero(), carry = ops.zero();
-          full_adder(ops, x.bit, y.bit, z.bit, sum, carry);
-          const auto level = std::max(y.level + 1, z.level);
-          push(output, sum, level + 1);
-          push(next[i + 1], carry, level);
-        }
-        for (const auto& term : input) {
-          push(output, term.bit, term.level);
-        }
-      }
-      columns.swap(next);
-    }
+    reduce_in_stages(ops, columns, width);
   }
-  std::vector<Bit> row0(width, ops.zero()), row1(width, ops.zero());
-  for (size_t i = 0; i < width; ++i) {
-    auto& column = columns[i];
-    while (column.size() > 2) {
-      const auto pop = [&]() {
-        auto t = column.back();
-        column.pop_back();
-        return t;
-      };
-      auto x = pop(), y = pop(), z = pop();
-      const auto level = std::max({x.level, y.level, z.level});
-      // Complement all three inputs when a one is present. Complementing
-      // both outputs restores the full-adder identity and exposes constants.
-      bool complement = false;
-      if constexpr (requires { x.bit == ops.one(); }) {
-        complement = x.bit == ops.one() || y.bit == ops.one() || z.bit == ops.one();
-      }
-      if (complement) {
-        x.bit = ops.inv(x.bit);
-        y.bit = ops.inv(y.bit);
-        z.bit = ops.inv(z.bit);
-      }
-      const auto ab = ops.and_(x.bit, y.bit);
-      const auto nab = ops.and_(ops.inv(x.bit), ops.inv(y.bit));
-      const auto parity = ops.and_(ops.inv(ab), ops.inv(nab));
-      const auto pc = ops.and_(parity, z.bit);
-      const auto npc = ops.and_(ops.inv(parity), ops.inv(z.bit));
-      auto sum = ops.and_(ops.inv(pc), ops.inv(npc));
-      auto carry = ops.or_(ab, pc);
-      if (complement) {
-        sum = ops.inv(sum);
-        carry = ops.inv(carry);
-      }
-      push(column, sum, level + 2);
-      push(columns[i + 1], carry, level + 1);
-    }
-    if (!column.empty()) {
-      row0[i] = column[0].bit;
-    }
-    if (column.size() == 2) {
-      row1[i] = column[1].bit;
-    }
-  }
-  return {std::move(row0), std::move(row1)};
+  using Term = Column_term<Bit>;
+  return reduce_to_rows(ops, columns, width, [&](const Term& x, const Term& y, const Term& z) {
+    const auto level = std::max({x.level, y.level, z.level});
+    const auto ab = ops.and_(x.bit, y.bit);
+    const auto nab = ops.and_(ops.inv(x.bit), ops.inv(y.bit));
+    const auto parity = ops.and_(ops.inv(ab), ops.inv(nab));
+    const auto pc = ops.and_(parity, z.bit);
+    const auto npc = ops.and_(ops.inv(parity), ops.inv(z.bit));
+    const auto sum = ops.and_(ops.inv(pc), ops.inv(npc));
+    return std::pair<Term, Term>{{sum, level + 2}, {ops.or_(ab, pc), level + 1}};
+  });
 }
 
 // For an unsigned product tested against 2^cut, any partial product in

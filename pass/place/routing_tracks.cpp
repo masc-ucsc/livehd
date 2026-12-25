@@ -209,44 +209,108 @@ Track_pattern lef_track_pattern(const physical::Technology& tech, const physical
 }
 
 namespace {
+void append_axis(const physical::Technology& tech, const physical::Floorplan& fp, const std::string& layer, bool x, int64_t offset, int64_t pitch,
+                 std::vector<physical::Track>& tracks) {
+  const double half_width = tech.layers.at(layer).width * tech.dbu / 2;
+  const double lo = x ? fp.die.xl : fp.die.yl, hi = x ? fp.die.xh : fp.die.yh;
+  // Keep the full wire inside the die, preserving the requested phase.
+  const double skip = std::max(0.0, std::ceil((half_width - offset) / pitch));
+  const double first = lo + offset + skip * pitch;
+  const double count = std::floor((hi - half_width - first) / pitch) + 1;
+  if (!std::isfinite(first) || !std::isfinite(count) || count < 1 || count > std::numeric_limits<int32_t>::max() || std::abs(first - std::round(first)) > 1e-7
+      || std::abs(first) > double(std::numeric_limits<int64_t>::max() / 4)) {
+    throw std::invalid_argument("track grid does not fit the die or DBU range on layer " + layer);
+  }
+  tracks.push_back({x ? "X" : "Y", layer, std::llround(first), std::llround(count), pitch});
+}
 void append_grid(const physical::Technology& tech, const physical::Floorplan& fp, const std::string& layer, int64_t x_offset, int64_t x_pitch, int64_t y_offset,
                  int64_t y_pitch, std::vector<physical::Track>& tracks) {
-  const double half_width = tech.layers.at(layer).width * tech.dbu / 2;
-  for (bool x : {true, false}) {
-    const auto pitch = x ? x_pitch : y_pitch;
-    const auto offset = x ? x_offset : y_offset;
-    const double lo = x ? fp.die.xl : fp.die.yl, hi = x ? fp.die.xh : fp.die.yh;
-    // Keep the full wire inside the die, preserving the requested phase.
-    const double skip = std::max(0.0, std::ceil((half_width - offset) / pitch));
-    const double first = lo + offset + skip * pitch;
-    const double count = std::floor((hi - half_width - first) / pitch) + 1;
-    if (!std::isfinite(first) || !std::isfinite(count) || count < 1 || count > std::numeric_limits<int32_t>::max() || std::abs(first - std::round(first)) > 1e-7
-        || std::abs(first) > double(std::numeric_limits<int64_t>::max() / 4)) {
-      throw std::invalid_argument("track grid does not fit the die or DBU range on layer " + layer);
+  append_axis(tech, fp, layer, true, x_offset, x_pitch, tracks);
+  append_axis(tech, fp, layer, false, y_offset, y_pitch, tracks);
+}
+
+// The positions of the tracks that repeat in every cell row: `first` from its lower and upper edge and `pitch` apart between
+// them. Space without rows continues the row below it, or the lowest one. Empty when no row is as high as such tracks ask.
+std::vector<int64_t> row_tracks(const physical::Technology& tech, const physical::Floorplan& fp, int64_t first, int64_t pitch, double half_width) {
+  std::map<int64_t, int64_t> rows;  // height by lower edge
+  for (const auto& row : fp.rows) {
+    const auto site = tech.sites.find(row.site);
+    const int64_t height = site == tech.sites.end() ? 0 : std::llround(site->second.height * fp.dbu);
+    if (height >= 2 * first && (height - 2 * first) % pitch == 0) {
+      const auto it = rows.emplace(row.y, height).first;
+      it->second = std::min(it->second, height);
     }
-    tracks.push_back({x ? "X" : "Y", layer, std::llround(first), std::llround(count), pitch});
+  }
+  std::vector<int64_t> found;
+  const auto stack = [&](int64_t low, int64_t height, double limit) {  // rows of one height from `low` on, tracks up to the limit
+    for (; low + first <= limit; low += height) {
+      for (int64_t at = low + first; at <= low + height - first && at <= limit; at += pitch) {
+        if (at >= fp.die.yl + half_width) {
+          found.push_back(at);
+        }
+      }
+    }
+  };
+  for (auto row = rows.begin(); row != rows.end();) {
+    const auto [low, height] = *row;
+    if (row == rows.begin()) {
+      stack(low - height * std::max<int64_t>(0, std::ceil((low - fp.die.yl) / height)), height, low - first);
+    }
+    do {  // a row that starts inside this one has the same tracks or none
+      ++row;
+    } while (row != rows.end() && row->first < low + height);
+    stack(low, height, row == rows.end() ? fp.die.yh - half_width : row->first - first);
+  }
+  return found;
+}
+// Sorted track positions as lattices of one step, the period in which they repeat: users add up the densities of lattices of
+// equal step. Without a period each position is a lattice of its own.
+void append_lattices(const std::string& layer, const std::vector<int64_t>& at, std::vector<physical::Track>& tracks) {
+  constexpr size_t longest = 256;
+  const auto repeats = [&](size_t period) {
+    for (size_t i = period; i < at.size(); ++i) {
+      if (at[i] - at[i - period] != at[period] - at[0]) {
+        return false;
+      }
+    }
+    return true;
+  };
+  size_t period = 1;
+  while (period <= longest && 2 * period <= at.size() && !repeats(period)) {
+    ++period;
+  }
+  int64_t step = at.back() - at.front() + 1;
+  if (period <= longest && 2 * period <= at.size()) {
+    step = at[period] - at[0];
+  } else {
+    period = at.size();
+  }
+  for (size_t i = 0; i < period; ++i) {
+    tracks.push_back({"Y", layer, at[i], int64_t((at.size() - i + period - 1) / period), step});
   }
 }
 }  // namespace
 
-void apply_default_routing_tracks(const physical::Technology& tech, physical::Floorplan& fp, bool lef_grid) {
+std::vector<std::string> apply_default_routing_tracks(const physical::Technology& tech, physical::Floorplan& fp, bool lef_grid) {
+  std::vector<std::string> off_rows;
   if (!fp.tracks.empty()) {
-    return;
+    return off_rows;
   }
   const auto* profile = tech.policy.get();
   if (fp.dbu <= 0 || fp.dbu != tech.dbu || fp.die.xh <= fp.die.xl || fp.die.yh <= fp.die.yl) {
     if (!profile || profile->routing_grids.empty()) {
-      return;
+      return off_rows;
     }
     throw std::invalid_argument("routing tracks require a finite die with matching technology DBU");
   }
   if ((!profile || profile->routing_grids.empty()) && !lef_grid) {
-    return;
+    return off_rows;
   }
   if (!profile || profile->routing_grids.empty()) {
     // No registered platform: the grid is what the technology LEF states, as OpenROAD's make_tracks does without a
     // tracks file. Each routing layer gets a lattice on both axes at its PITCH from its OFFSET (half a pitch when the
-    // LEF has none). A layer whose pitch is not a whole number of database units is left out.
+    // LEF has none), or tracks at fixed places of every cell row. A layer whose pitch is not a whole number of database
+    // units is left out.
     std::vector<physical::Track> tracks;
     for (const auto& name : tech.routing_layers) {
       const auto found = tech.layers.find(name);
@@ -259,14 +323,32 @@ void apply_default_routing_tracks(const physical::Technology& tech, physical::Fl
       }
       const auto whole = [&](double um) { return std::abs(um * fp.dbu - std::llround(um * fp.dbu)) < 1e-7; };
       const double ox = layer.has_offset ? layer.offset_x : layer.pitch_x / 2, oy = layer.has_offset ? layer.offset_y : layer.pitch_y / 2;
-      if (!whole(layer.pitch_x) || !whole(layer.pitch_y) || !whole(ox) || !whole(oy)) {
+      const auto px = std::llround(layer.pitch_x * fp.dbu), py = std::llround(layer.pitch_y * fp.dbu);
+      if (!whole(layer.pitch_x) || !whole(layer.pitch_y) || px <= 0 || py <= 0) {
         continue;
       }
-      append_grid(tech, fp, name, std::llround(ox * fp.dbu), std::llround(layer.pitch_x * fp.dbu), std::llround(oy * fp.dbu),
-                  std::llround(layer.pitch_y * fp.dbu), tracks);
+      const bool follow_rows = layer.first_last_pitch > 0 && layer.direction == "HORIZONTAL";
+      const auto first = std::llround(layer.first_last_pitch * fp.dbu);
+      if (follow_rows && first > 0 && whole(layer.first_last_pitch)) {
+        // The row edges set the Y offset. An odd pitch can put the unused half-pitch offset between database units.
+        const auto rows = row_tracks(tech, fp, first, py, layer.width * fp.dbu / 2);
+        if (!rows.empty()) {
+          if (whole(ox)) {
+            append_axis(tech, fp, name, true, std::llround(ox * fp.dbu), px, tracks);
+          }
+          append_lattices(name, rows, tracks);
+          continue;
+        }
+      }
+      if (whole(ox) && whole(oy)) {
+        if (follow_rows) {
+          off_rows.push_back(name);
+        }
+        append_grid(tech, fp, name, std::llround(ox * fp.dbu), px, std::llround(oy * fp.dbu), py, tracks);
+      }
     }
     fp.tracks = std::move(tracks);
-    return;
+    return off_rows;
   }
   const auto dbu = [&](double um) {
     const auto n = std::llround(um * fp.dbu);
@@ -282,6 +364,7 @@ void apply_default_routing_tracks(const physical::Technology& tech, physical::Fl
     }
   }
   fp.tracks = std::move(tracks);
+  return off_rows;
 }
 
 void apply_routing_tracks(const physical::Technology& tech, physical::Floorplan& fp, std::string_view input) {

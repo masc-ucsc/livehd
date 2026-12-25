@@ -12,8 +12,13 @@
 
 #include "arith.hpp"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
+#include <cstdlib>
+#include <map>
+#include <ranges>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -614,6 +619,206 @@ TEST(abc_arith, nary_sum_mixed_width_signed_subtract) {
           EXPECT_EQ(from_bits(build_sum(kind, 4, ops, operands, out_w)), expected & mask) << "width=" << out_w << " operands=" << count;
         }
       }
+    }
+  }
+}
+
+// Synthesis builds its networks like this: a signal is twice its gate plus one when inverted, constants fold and equal gates are
+// one gate. Every signal carries 64 random patterns.
+struct Network {
+  using Bits = std::vector<uint32_t>;
+  std::map<std::array<uint32_t, 3>, uint32_t> hashed;
+  std::vector<uint64_t> patterns{0};  // of the constant zero, then of every input and gate
+  std::vector<int> depths{0};
+  uint64_t state = 5489;
+
+  uint64_t random() {
+    state ^= state << 13U;
+    state ^= state >> 7U;
+    state ^= state << 17U;
+    return state;
+  }
+  uint32_t add(uint64_t pattern, int depth) {
+    patterns.push_back(pattern);
+    depths.push_back(depth);
+    return static_cast<uint32_t>(2 * (patterns.size() - 1));
+  }
+  uint64_t pattern(uint32_t bit) const { return patterns[bit / 2] ^ (0 - uint64_t{bit % 2}); }
+  uint32_t gate(uint32_t kind, uint32_t a, uint32_t b) {
+    const auto [at, added] = hashed.try_emplace({kind, std::min(a, b), std::max(a, b)});
+    if (added) {
+      at->second = add(kind == 0 ? pattern(a) & pattern(b) : pattern(a) ^ pattern(b), 1 + std::max(depths[a / 2], depths[b / 2]));
+    }
+    return at->second;
+  }
+  uint32_t zero() { return 0; }
+  uint32_t one() { return 1; }
+  uint32_t inv(uint32_t a) { return a ^ 1U; }
+  uint32_t and_(uint32_t a, uint32_t b) {
+    if (std::min(a, b) < 2) {
+      return std::min(a, b) == 0 ? 0 : std::max(a, b);
+    }
+    return a / 2 == b / 2 ? (a == b ? a : 0) : gate(0, a, b);
+  }
+  uint32_t or_(uint32_t a, uint32_t b) { return inv(and_(inv(a), inv(b))); }
+  uint32_t xor_(uint32_t a, uint32_t b) {
+    if (std::min(a, b) < 2 || a / 2 == b / 2) {
+      return std::min(a, b) < 2 ? std::max(a, b) ^ std::min(a, b) : a ^ b;
+    }
+    return gate(1, a & ~1U, b & ~1U) ^ ((a ^ b) & 1U);
+  }
+
+  Bits signals(int width) {
+    Bits bits(width);
+    for (auto& bit : bits) {
+      bit = add(random(), 0);
+    }
+    return bits;
+  }
+  uint64_t value(const Bits& bits, int at) const {
+    uint64_t result = 0;
+    for (size_t i = 0; i < bits.size(); ++i) {
+      result |= (pattern(bits[i]) >> at & 1U) << i;
+    }
+    return result;
+  }
+  int64_t signed_value(const Bits& bits, int at) const {
+    return static_cast<int64_t>(value(bits, at) << (64 - bits.size())) >> (64 - bits.size());
+  }
+  int depth(uint32_t bit) const { return depths[bit / 2]; }
+  int depth(const Bits& bits) const {
+    return std::ranges::max(bits | std::views::transform([&](uint32_t bit) { return depth(bit); }));
+  }
+  int gates() const { return static_cast<int>(hashed.size()); }
+};
+
+TEST(abc_arith, nary_sum_of_signals_and_constants) {
+  Network random;
+  for (const auto kind : kKinds) {
+    for (int trial = 0; trial < 400; ++trial) {
+      Network ops{.state = random.random()};
+      const int out_w = 1 + static_cast<int>(ops.random() % 40);
+      std::vector<Sum_operand<uint32_t>> operands(ops.random() % 9);
+      for (auto& operand : operands) {
+        operand = {ops.signals(static_cast<int>(ops.random() % 44)), (ops.random() & 1U) != 0, (ops.random() & 1U) != 0};
+        for (auto& bit : operand.bits) {
+          if (ops.random() % 8 == 0) {
+            bit = static_cast<uint32_t>(ops.random() & 1U);
+          }
+        }
+      }
+      const auto sum = build_sum(kind, 4, ops, operands, out_w);
+      ASSERT_EQ(sum.size(), static_cast<size_t>(out_w));
+      for (int at = 0; at < 64; ++at) {
+        uint64_t expected = 0;
+        for (const auto& operand : operands) {
+          if (!operand.bits.empty()) {
+            const auto value = operand.is_signed ? static_cast<uint64_t>(ops.signed_value(operand.bits, at)) : ops.value(operand.bits, at);
+            expected += operand.subtract ? -value : value;
+          }
+        }
+        ASSERT_EQ(ops.value(sum, at), expected & ((uint64_t{1} << out_w) - 1)) << "operands=" << operands.size() << " width=" << out_w;
+      }
+    }
+  }
+}
+
+TEST(abc_arith, nary_sum_pays_only_for_the_columns_an_operand_reaches) {
+  constexpr int width = 32;
+  Network inputs;
+  const auto a = inputs.signals(width), b = inputs.signals(width), bit = inputs.signals(1), narrow = inputs.signals(8);
+  struct Cost {
+    int gates, depth;
+  };
+  const auto sum_of = [&](Adder_kind kind, const std::vector<Sum_operand<uint32_t>>& operands, int out_w) {
+    auto ops = inputs;
+    const auto sum = build_sum(kind, 4, ops, operands, out_w);
+    return Cost{ops.gates(), ops.depth(sum)};
+  };
+  for (const auto kind : kKinds) {
+    // One more bit is the carry into the adder, also when it is subtracted.
+    auto ops = inputs;
+    const auto carry = ops.depth(build_add(kind, 4, ops, a, b, bit[0]).sum);
+    for (const bool subtract : {false, true}) {
+      const auto sum = sum_of(kind, {{a, false, false}, {b, false, subtract}, {bit, false, subtract}}, width);
+      EXPECT_EQ(sum.gates, ops.gates());
+      EXPECT_EQ(sum.depth, carry);
+    }
+  }
+  // Counting n ones takes n - popcount(n) full adders of five gates.
+  std::vector<Sum_operand<uint32_t>> ones;
+  for (int i = 0; i < 31; ++i) {
+    ones.push_back({inputs.signals(1), false, false});
+  }
+  EXPECT_EQ(sum_of(Adder_kind::rca, ones, 5).gates, 26 * 5);
+  // Above a narrow third operand the smallest circuit has a full adder and what a carry or a borrow takes: three gates at most.
+  const std::vector<Sum_operand<uint32_t>> two{{a, false, false}, {b, false, false}};
+  for (const bool subtract : {false, true}) {
+    EXPECT_LE(sum_of(Adder_kind::rca, {two[0], two[1], {narrow, false, subtract}}, width).gates, 5 * (width + 8) + 3 * (width - 8));
+    // In a fast one no carry runs along the operands before the final adder.
+    for (const bool is_signed : {false, true}) {
+      const auto three = sum_of(Adder_kind::prefix, {two[0], two[1], {narrow, is_signed, subtract}}, width);
+      EXPECT_LE(three.depth, sum_of(Adder_kind::prefix, two, width).depth + 4);
+    }
+  }
+}
+
+TEST(abc_arith, signed_sum_takes_its_sign_from_the_carry_into_the_top_bits) {
+  for (const auto kind : kKinds) {
+    for (const int width : {2, 3, 9, 31, 32, 33, 40}) {
+      Network inputs;
+      const auto a = inputs.signals(width), b = inputs.signals(width);
+      auto wrapped = inputs, ops = inputs;
+      const auto low = build_sum(kind, 4, wrapped, std::vector<Sum_operand<uint32_t>>{{a, false, false}, {b, false, false}}, width);
+      const auto sum = build_sum(kind, 4, ops, std::vector<Sum_operand<uint32_t>>{{a, true, false}, {b, true, false}}, width + 3);
+      for (int at = 0; at < 64; ++at) {
+        ASSERT_EQ(ops.signed_value(sum, at), ops.signed_value(a, at) + ops.signed_value(b, at)) << "width=" << width;
+      }
+      // However many copies of the sign follow, they are one signal. It costs three gates, and up to three tree nodes where
+      // another carry becomes the root of the tree.
+      EXPECT_EQ(sum[width], sum[width + 1]);
+      EXPECT_EQ(sum[width], sum[width + 2]);
+      EXPECT_LE(ops.gates(), wrapped.gates() + (kind == Adder_kind::brent ? 12 : 3)) << "width=" << width;
+      EXPECT_LE(ops.depth(sum), wrapped.depth(low) + 2) << "width=" << width;
+      if (kind == Adder_kind::brent) {
+        // The carry into the top bit is the root of the tree: two gates per level, one below them and two for the sign.
+        EXPECT_LE(ops.depth(sum[width]), 2 * std::bit_width(static_cast<unsigned>(width) - 2) + 3) << "width=" << width;
+      }
+    }
+  }
+}
+
+TEST(abc_arith, both_differences_and_their_comparison_share_their_carries) {
+  for (const auto kind : kKinds) {
+    for (const int width : {1, 5, 16, 32, 37}) {
+      Network inputs;
+      const auto a = inputs.signals(width), b = inputs.signals(width);
+      const auto difference = [&](Network& ops, const Network::Bits& x, const Network::Bits& y) {
+        return build_sum(kind, 4, ops, std::vector<Sum_operand<uint32_t>>{{x, false, false}, {y, false, true}}, width);
+      };
+      auto one = inputs, other = inputs, all = inputs;
+      difference(one, a, b);
+      difference(other, b, a);
+      const auto forward = difference(all, a, b), backward = difference(all, b, a);
+      const auto both = all.gates();
+      const auto less = build_lt(kind, 4, all, a, b, true), greater = build_lt(kind, 4, all, b, a, true);
+      const auto unsigned_gates = all.gates();
+      const auto signed_less = build_lt(kind, 4, all, a, b, false), signed_greater = build_lt(kind, 4, all, b, a, false);
+      const auto mask = (uint64_t{1} << width) - 1;
+      for (int at = 0; at < 64; ++at) {
+        const auto x = all.value(a, at), y = all.value(b, at);
+        ASSERT_EQ(all.value(forward, at), (x - y) & mask);
+        ASSERT_EQ(all.value(backward, at), (y - x) & mask);
+        ASSERT_EQ(all.pattern(less) >> at & 1U, x < y ? 1U : 0U);
+        ASSERT_EQ(all.pattern(greater) >> at & 1U, x > y ? 1U : 0U);
+        ASSERT_EQ(all.pattern(signed_less) >> at & 1U, all.signed_value(a, at) < all.signed_value(b, at) ? 1U : 0U);
+        ASSERT_EQ(all.pattern(signed_greater) >> at & 1U, all.signed_value(a, at) > all.signed_value(b, at) ? 1U : 0U);
+      }
+      // The second difference finds the propagate and generate signals of the first one.
+      // The comparisons are carries of the differences. The signed ones have another top bit.
+      EXPECT_LE(both, one.gates() + other.gates() - 2 * width + 1) << "width=" << width;
+      EXPECT_LE(unsigned_gates, both + 7) << "width=" << width;
+      EXPECT_LE(all.gates(), unsigned_gates + 7) << "width=" << width;
     }
   }
 }

@@ -592,6 +592,7 @@ Dead_space_limits dead_space_limits(const View& v, const ph::Technology& tech, c
 bool apply_row_orientation(Cell& c, const ph::Technology& tech, Orientation row);                                                         // place.cpp
 void capture(View& v, const ph::Technology& tech, bool full);                                                                             // place.cpp
 std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, ph::Floorplan& fp);                                       // place_io.cpp
+void warn_pins_off_tracks(const View&, const ph::Technology&, std::string_view route_layers);                                             // place_io.cpp
 std::vector<Io_slot> available_io_slots(const View&, const ph::Technology&, const Options&);
 void assign_io(View& v, const ph::Technology& tech, const Options& options, bool preserve_seed_order = false);                            // place_io.cpp
 Net_wire_rc placement_wire_rc(const View& view, const dp::Design& design, const ph::Technology& tech, const Options& options);            // place_rc.cpp

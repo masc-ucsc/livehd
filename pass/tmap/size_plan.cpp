@@ -58,7 +58,8 @@ uint64_t timing_key(const Report_inputs& in, const Design_size_options& options)
 
 Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_model& wire, const Report_inputs& in, const Design_size_options& options,
                      bool replay) {
-  if (options.size_passing_path || !options.realized_cells.empty() || options.history.empty() || options.admit || options.setup_guard >= 0 || groups.empty()) {
+  if (options.realized || options.size_passing_path || !options.realized_cells.empty() || options.history.empty() || options.admit || options.setup_guard >= 0
+      || groups.empty()) {
     return;
   }
   path = options.history;

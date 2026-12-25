@@ -49,12 +49,15 @@ assert early["recipe"] == "smallest" and 750 < early["window_ps"] <= 760, plan
 
 # The first generated adder misses. Its automatic replacement meets setup
 # inside the window, so fastest deserves a trial even with positive slack.
-rtl.write_text("""module m(input clk, input [31:0] a,b, output reg [31:0] y);
+# The select of all sum bits needs a fanout tree.
+rtl.write_text("""module m(input clk, s, input [31:0] a,b, output reg [31:0] y);
   reg [31:0] ar,br;
+  reg sr;
   always @(posedge clk) begin
     ar <= a;
     br <= b;
-    y <= ar + br;
+    sr <= s;
+    y <= (ar + br) & {32{sr}};
   end
 endmodule
 """)
@@ -71,7 +74,8 @@ def registered(name, *settings):
 
 
 defer = "synth.place.virtual_buffers.realize=false"
-auto, log = registered("near", defer)
+cap = "synth.fanout.max=16"
+auto, log = registered("near", defer, cap)
 slack = float(re.search(r"ware2 _g_add_\S+ slack_ps=([\d.]+)", log)[1])
 assert 0 < slack < 35 and "backward cover ware3 " in log, log[-1500:]
 _, narrow = registered("narrow", defer, "synth.timing.window_percent=1")
@@ -81,7 +85,7 @@ assert "backward cover ware2 " in narrow and "backward cover ware3 " not in narr
 decision, = (s for s in auto["recipe"] if s.startswith("synth.ware.auto "))
 assert "kept=generated" in decision, decision
 # The tree estimate describes the netlist before the cell rounds.
-native, _ = registered("native", "synth.ware.direct=false", "synth.backsynth.cell_work=0")
+native, _ = registered("native", "synth.ware.direct=false", "synth.backsynth.cell_work=0", cap)
 built, = (s for s in native["recipe"] if s.startswith("synth.fanout.realized "))
 count, estimate = map(int, re.search(r"buffers=(\d+).*estimated: buffers=(\d+)", built).groups())
 score = native["qor"]["bsyn"]["selected"]

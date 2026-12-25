@@ -1,7 +1,9 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "clock_aim.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace livehd::bsyn {
 
@@ -35,6 +37,27 @@ bool Clock_aim::move(const timing::fast::Clock_reaches& reached, double fraction
     }
   }
   return moved;
+}
+
+double period_ratio(const timing::fast::Clock_reaches& before, const timing::fast::Clock_reaches& after) {
+  double ratio = 0;
+  bool timed = false;
+  for (const auto& [name, clock] : after) {
+    const auto at = before.find(name);
+    if (at == before.end()) {
+      continue;
+    }
+    timed = true;
+    const double was = std::max(at->second.shortest_ps, clock.requested_ps), is = std::max(clock.shortest_ps, clock.requested_ps);
+    if (was > 0 && (is > was || was > clock.requested_ps)) {
+      ratio = std::max(ratio, is / was);
+    }
+  }
+  return timed && ratio == 0 ? 1 : ratio;  // 1: both pass every clock
+}
+
+bool worth(double area, double period, double exponent) {
+  return std::isfinite(exponent) ? std::log(area) + exponent * std::log(period) < 0 : std::pair{period, area} < std::pair{1., 1.};
 }
 
 }  // namespace livehd::bsyn

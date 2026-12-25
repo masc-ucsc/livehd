@@ -223,17 +223,19 @@ int64_t channel_dbu(double microns, const ph::Technology& tech) {
 double layer_min_spacing(const ph::Layer& layer) {
   double best = std::numeric_limits<double>::infinity();
   for (const auto& rule : layer.rules.spacing) {
-    if (!rule.range && !rule.eol && rule.distance > 0) {
+    if (!rule.range && !rule.eol && !rule.wrong_direction && rule.distance > 0) {
       best = std::min(best, rule.distance);
     }
   }
   for (const auto& table : layer.rules.parallel) {
-    if (!table.spacing.empty() && !table.spacing.front().empty() && table.spacing.front().front() > 0) {
+    if (table.plain() && !table.spacing.empty() && !table.spacing.front().empty() && table.spacing.front().front() > 0) {
       best = std::min(best, table.spacing.front().front());
     }
   }
   for (const auto& table : layer.rules.two_widths) {
-    best = std::min(best, table.spacing(layer.width, layer.width, 0));
+    if (table.plain()) {
+      best = std::min(best, table.spacing(layer.width, layer.width, 0));
+    }
   }
   return std::isfinite(best) ? best : 0;
 }
@@ -297,10 +299,12 @@ std::pair<int64_t, int64_t> macro_metal_channel(const ph::Technology& tech, cons
           }
         }
         for (const auto& table : rules.two_widths) {
-          spacing = std::max(spacing, table.spacing(rule.microns, found->second.width, std::numeric_limits<double>::infinity()));
+          if (!table.wrong_direction) {
+            spacing = std::max(spacing, table.spacing(rule.microns, found->second.width, std::numeric_limits<double>::infinity()));
+          }
         }
         for (const auto& table : rules.parallel) {
-          for (size_t i = 0; i < table.widths.size() && i < table.spacing.size(); ++i) {
+          for (size_t i = 0; !table.wrong_direction && i < table.widths.size() && i < table.spacing.size(); ++i) {
             if (table.widths[i] <= rule.microns && !table.spacing[i].empty()) {
               spacing = std::max(spacing, *std::max_element(table.spacing[i].begin(), table.spacing[i].end()));
             }
@@ -6419,7 +6423,14 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     if (!options.tracks_file.empty()) {
       apply_routing_tracks(tech, frame, file_text(options.tracks_file));
     } else {
-      apply_default_routing_tracks(tech, frame, options.route_handoff || !options.io_layers.empty());
+      for (const auto& layer : apply_default_routing_tracks(tech, frame, options.route_handoff || !options.io_layers.empty())) {
+        const auto& rule = tech.layers.at(layer);
+        livehd::diag::warn("pass.place", "row-tracks", "unsupported")
+            .msg(
+                "the tracks of {} should repeat in every cell row (LEF58_PITCH {} FIRSTLASTPITCH {}), but no row has the height for them; using a uniform grid",
+                layer, rule.pitch_y, rule.first_last_pitch)
+            .emit();
+      }
     }
   };
   const bool generated_rows = options.floorplan.empty() && (!previous || cached_reference);
@@ -6504,6 +6515,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       probe.dbu = tech.dbu;
       for (;;) {
         probe.die = {0, 0, double(columns * sw + 2 * origin_x), double(rows * rh + 2 * origin_y)};
+        probe.rows = {
+            {"", site_name, origin_x, origin_y, columns, sw}
+        };
         probe.tracks.clear();
         install_tracks(probe);
         const auto slots = io_track_slots(tech, probe, banks, std::min(sw, rh), !options.io_layers.empty()).size();
@@ -6879,6 +6893,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     automatic_options->restart_seed = std::move(seed);
   }
   install_tracks(v.fp);
+  // Once for a netlist: timing seeds, later stages and edits place the same cells again.
+  if (options.route_handoff && !options.timing_seed && !options.retain_placement && !options.previous
+      && (!options.restart_seed || !options.seed_file.empty())) {
+    warn_pins_off_tracks(v, tech, options.legroute_options.route_layers);
+  }
   align_memory_proxy_pins(tech, v.fp);
   // Pin alignment determines the generated LEF contents. Use those exact
   // bytes for the later routed handoff.

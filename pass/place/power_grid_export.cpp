@@ -5,6 +5,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -16,6 +17,7 @@
 #include "inou/lefdef/routing_occupancy.hpp"
 #include "inou/lefdef/routing_rules.hpp"
 #include "power_grid.hpp"
+#include "power_grid_stacks.hpp"
 #include "power_grid_vias.hpp"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -195,9 +197,45 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
       }
     }
   }
+  // The landing between two vias of a stack is metal of its own, which the pads alone can leave too small: run it along its
+  // layer as far as the minimum area, the other rules on its size and MINLENGTHWITHCUT ask for that width.
+  std::optional<ph::Signal_metal_rules> landing_rules;
+  std::map<std::tuple<std::string, double, double>, double> landing_growth;  // by layer, width and length
+  const auto grid_step = double(ph::manufacturing_grid_dbu(tech, out.dbu).value_or(1));
+  const auto whole_landing = [&](const std::string& layer, ph::Rect rect) {
+    const bool h = tech.layers.at(layer).direction == "HORIZONTAL";
+    double &lo = h ? rect.xl : rect.yl, &hi = h ? rect.xh : rect.yh;
+    const double width = h ? rect.yh - rect.yl : rect.xh - rect.xl, length = hi - lo;
+    const auto [growth, added] = landing_growth.try_emplace({layer, width, length}, 0);
+    if (added) {
+      if (!landing_rules) {
+        landing_rules.emplace(tech, out);
+      }
+      double want = length;
+      if (const auto [narrow, wide] = std::minmax(width, length);
+          landing_rules->property_error(layer).empty() && landing_rules->wire_length(layer, narrow, wide, 1) != wide) {
+        want = landing_rules->wire_length(layer, width, length, grid_step).value_or(length);
+      }
+      for (const bool upper : {false, true}) {
+        want = std::max(want, double(ph::min_length_with_cut(tech.layers.at(layer).rules, out.dbu, upper, {}, width)));
+      }
+      growth->second = std::ceil((want - length) / grid_step) * grid_step;
+    }
+    const double more = growth->second;
+    if (more == 0) {
+      return rect;
+    }
+    // As much on both sides, unless the die ends there.
+    const double die_lo = h ? out.die.xl : out.die.yl, die_hi = h ? out.die.xh : out.die.yh;
+    const double before = std::max(std::min(std::floor(more / 2 / grid_step) * grid_step, lo - die_lo), more - (die_hi - hi));
+    lo -= before;
+    hi += more - before;
+    return rect;
+  };
   using CacheKey = std::tuple<std::string, std::string, std::array<int64_t, 2>, std::array<int64_t, 2>, bool, bool, bool, bool>;
   std::map<CacheKey, Pg_via_array> cache;
   std::set<CacheKey> no_fit;
+  Pg_spaced_stacks spaced(tech, out.dbu);
   std::map<std::string, std::vector<ph::Shape>> pads;
   std::map<std::string, std::string> definitions;
   std::vector<std::optional<ph::Rect>> attached(plan.metal.size());
@@ -262,28 +300,52 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
         if (overlap.empty()) {
           continue;
         }
-        const auto x = std::llround((overlap.xl + overlap.xh) / 2), y = std::llround((overlap.yl + overlap.yh) / 2);
-        const auto centered_size = [&](const ph::Rect& rect) {
-          return std::array<int64_t, 2>{std::llround(2 * std::min(x - rect.xl, rect.xh - x)), std::llround(2 * std::min(y - rect.yl, rect.yh - y))};
-        };
-        std::vector<std::array<int64_t, 2>> available{macro_connection ? centered_size(a.rect) : size(a.rect)};
-        for (size_t k = 1; k < steps; ++k) {
-          auto dims = size(overlap);
-          const auto& minimum = landing[*(lower + k)];
-          for (int axis = 0; axis < 2; ++axis) {
-            dims[axis] = std::max(dims[axis], minimum[axis]);
+        // The centre of the vias: the middle of the crossing, unless the cuts of the net around it ask for another place.
+        auto x = std::llround((overlap.xl + overlap.xh) / 2), y = std::llround((overlap.yl + overlap.yh) / 2);
+        // The vias of the stack from the bottom up, for a centre this far from the middle.
+        const auto requests = [&](std::array<int64_t, 2> shift) {
+          const auto room = [&](std::array<int64_t, 2> dims) { return std::array{dims[0] - 2 * std::abs(shift[0]), dims[1] - 2 * std::abs(shift[1])}; };
+          const auto strap = [&](const ph::Rect& rect) {
+            const std::array<int64_t, 2> centered{std::llround(2 * std::min(x - rect.xl, rect.xh - x)), std::llround(2 * std::min(y - rect.yl, rect.yh - y))};
+            return room(macro_connection ? centered : size(rect));
+          };
+          std::vector<std::array<int64_t, 2>> available{strap(a.rect)};
+          for (size_t k = 1; k < steps; ++k) {
+            auto dims = room(size(overlap));
+            const auto& minimum = landing[*(lower + k)];
+            for (int axis = 0; axis < 2; ++axis) {
+              dims[axis] = std::max(dims[axis], minimum[axis]);
+            }
+            available.push_back(dims);
           }
-          available.push_back(dims);
-        }
-        available.push_back(macro_connection ? centered_size(b.rect) : size(b.rect));
+          available.push_back(strap(b.rect));
+          std::vector<Pg_via_request> vias;
+          for (size_t k = 0; k < steps; ++k) {
+            vias.push_back({*(lower + k), *(lower + k + 1), available[k], available[k + 1], k != 0, k + 1 != steps});
+            vias.back().lower_fixed = macro_connection && k == 0;
+          }
+          return vias;
+        };
         std::map<std::string, std::vector<ph::Rect>> stack_pads;
         std::vector<const Pg_via_array*> arrays;
+        if (spaced.needed()) {
+          std::array<int64_t, 2> centre{x, y};
+          try {
+            for (const auto& via : spaced.place(a.net, overlap, centre, requests)) {
+              arrays.push_back(&via);
+            }
+          } catch (const Pg_via_no_fit& e) {
+            if (!tolerant) {
+              throw Pg_via_no_fit(std::format("{} at ({} {}) of {}", e.what(), x, y, a.net));
+            }
+          }
+          x = centre[0];
+          y = centre[1];
+        }
         // Preflight the complete stack before publishing any via or pad. A
         // grazing macro-pin crossing may be unusable while other crossings
         // connect that same terminal. Unsupported rules still fail explicitly.
-        for (size_t k = 0; k < steps; ++k) {
-          Pg_via_request req{*(lower + k), *(lower + k + 1), available[k], available[k + 1], k != 0, k + 1 != steps};
-          req.lower_fixed = macro_connection && k == 0;
+        for (const auto& req : spaced.needed() ? std::vector<Pg_via_request>{} : requests({})) {
           const CacheKey key{req.lower, req.upper, req.lower_size, req.upper_size, req.lower_internal, req.upper_internal, req.lower_fixed, req.upper_fixed};
           if (tolerant && no_fit.contains(key)) {
             break;
@@ -364,6 +426,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
           for (const auto& shape : shapes) {
             rect = rect.hull(shape);
           }
+          rect = whole_landing(layer, rect);
           if (std::none_of(shapes.begin(), shapes.end(), [&](const auto& shape) { return shape.contains(rect); })) {
             patches.push_back({a.net, layer, rect, false});
           }
@@ -475,7 +538,7 @@ std::map<std::string, uint64_t> count_channel_tracks(const ph::Technology& tech,
   std::set<std::string> channel_layers;
   for (const auto& channel : channels) {
     if (!rules.clearance(channel.layer)) {
-      throw std::invalid_argument("unsupported channel track rules on " + channel.layer);
+      throw std::invalid_argument("unsupported channel track rules on " + channel.layer + ": " + rules.unusable(channel.layer));
     }
     channel_layers.insert(channel.layer);
   }
@@ -581,7 +644,7 @@ Pg_profile reserve_power_grid_channels(const ph::Technology& tech, const ph::Flo
     }
     const auto reach = rules.clearance(metal.layer);
     if (!reach) {
-      throw std::invalid_argument("unsupported signal reservation rules on " + metal.layer);
+      throw std::invalid_argument("unsupported signal reservation rules on " + metal.layer + ": " + rules.unusable(metal.layer));
     }
     bool conflict = false;
     for (const auto id : signals.query(metal.layer, metal.rect, *reach)) {
@@ -737,7 +800,7 @@ ph::Floorplan make_power_grid(const ph::Technology& tech, const ph::Floorplan& i
       const auto cut = tech.cut_layers.find(shape.layer);
       const auto reach = cut == tech.cut_layers.end() ? rules.clearance(shape.layer) : std::optional<int64_t>{ph::signal_cut_spacing(cut->second, out.dbu)};
       if (!reach) {
-        throw std::invalid_argument("unsupported retained signal/PG spacing on " + shape.layer);
+        throw std::invalid_argument("unsupported retained signal/PG spacing on " + shape.layer + ": " + rules.unusable(shape.layer));
       }
       for (const auto id : supply.query(shape.layer, shape.rect, *reach)) {
         const auto& obstacle = supply.at(id);

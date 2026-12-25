@@ -45,6 +45,8 @@ struct Blast_options {
   arith::Mult_kind multiplier = arith::Mult_kind::array;
   bool auto_product_test = false;
   bool reverse_barrel = false;
+  // Decode the number a tree of Muxes picks a word by once for all bits, and OR the gated words.
+  bool decoded_muxes = false;
   // Flops cross as latches (register mapping); false keeps every flop a native
   // boundary.
   bool map_register = true;
@@ -202,13 +204,16 @@ public:
   }
 };
 
-// Products kept as two rows up to the only sum that reads them, which then needs no adder for the product itself.
+// What the operators of a region know of each other.
 template <class Bit>
-struct Product_rows {
-  absl::flat_hash_map<hhds::Pin_class, std::array<std::vector<Bit>, 2>> rows;  // by the output of the product
+struct Region_view {
   // The bits the region builds of a node, and whether a pin is seen beyond the readers in the graph.
   std::function<int(const hhds::Node_class&)> width;
   std::function<bool(const hhds::Pin_class&)> observed;
+  // Products kept as two rows up to the only sum that reads them, which then needs no adder for the product itself. By the
+  // output of the product.
+  absl::flat_hash_map<hhds::Pin_class, std::array<std::vector<Bit>, 2>> rows;
+  bool word_select = false;  // Muxes pick a word by its number: Blast_options::decoded_muxes makes a difference
 
   // The product behind `pin`, through slices that start at bit zero. Null when it has its own adder.
   auto find(hhds::Pin_class pin) {
@@ -228,7 +233,7 @@ struct Product_rows {
 template <class Ops, class ReadBit, class Slots, class Refuse, class RefuseShift>
 void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops, const ReadBit& abc_bit, const Blast_options& defaults,
                 const livehd::partition::Region_body& rb, const absl::flat_hash_set<hhds::Node_class>& region, const Refuse& refuse,
-                const RefuseShift& refuse_shift_amount, bool preserve_output = false, Product_rows<decltype(ops.zero())>* pending_rows = nullptr) {
+                const RefuseShift& refuse_shift_amount, bool preserve_output = false, Region_view<decltype(ops.zero())>* view = nullptr) {
   // Resolve optional choices from the original options: copying disengaged
   // optional payloads before value_or triggers GCC's uninitialized analysis.
   auto sum_adder = defaults.sum_adder.value_or(defaults.adder);
@@ -432,100 +437,156 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       slots[b] = products.empty() ? abc_const0() : products.front();
     }
   } else if (op == Ntype_op::Mux) {
-    hhds::Pin_class sel;
-    absl::btree_map<int, hhds::Pin_class> data;  // pid-1 (value) -> driver; ordered so the OR-tree fed to ABC is deterministic
-    int max_v = -1;
-    for (const auto& in_pin : n.inp_sorted_pins()) {
-      const auto in_drv = in_pin.get_driver_pin();
-      auto pid = in_pin.get_port_id();
-      if (pid == 0) {
-        sel = in_drv;
-      } else {
-        data[static_cast<int>(pid) - 1] = in_drv;
-        max_v = std::max(max_v, static_cast<int>(pid) - 1);
+    struct Inputs {
+      hhds::Pin_class sel;
+      absl::btree_map<int, hhds::Pin_class> data;  // pid-1 (value) -> driver; ordered so the OR-tree is deterministic
+      bool two_arms() const { return data.size() == 2 && data.contains(0) && data.contains(1); }
+    };
+    const auto inputs_of = [](const hhds::Node_class& mux) {
+      Inputs in;
+      for (const auto& in_pin : mux.inp_sorted_pins()) {
+        if (const auto pid = in_pin.get_port_id(); pid == 0) {
+          in.sel = in_pin.get_driver_pin();
+        } else {
+          in.data[static_cast<int>(pid) - 1] = in_pin.get_driver_pin();
+        }
       }
-    }
-    int sel_bits = gu::bits_of(sel);
-    if (sel_bits == 0) {
-      sel_bits = 1;
-    }
+      return in;
+    };
+    // The AND or OR of all bits, balanced: a serial chain would make selection logic as deep as the mux has arms.
+    const auto reduce = [&](std::vector<Bit> level, char kind) {
+      while (level.size() > 1) {
+        std::vector<Bit> next;
+        next.reserve((level.size() + 1) / 2);
+        for (size_t i = 0; i < level.size(); i += 2) {
+          next.push_back(i + 1 < level.size() ? abc_bin(level[i], level[i + 1], kind) : level[i]);
+        }
+        level = std::move(next);
+      }
+      return level.empty() ? abc_const_bit(kind == '&') : level.front();
+    };
     // A two-arm Mux is a condition, as in cgen's `if (sel)`: a wide
     // predicate such as `a & 0x80` selects the true arm when ANY bit is set.
     // Comparing that selector to the integer 1 drops both arms for 0x80.
-    std::optional<Bit> condition;
-    if (op == Ntype_op::Mux && data.size() == 2 && data.contains(0) && data.contains(1)) {
+    const auto condition_of = [&](const hhds::Pin_class& sel) {
       if (sel.is_const() && !gu::const_of(sel).has_unknowns()) {
-        condition = abc_const_bit(!gu::const_of(sel).is_known_zero());
-      } else {
-        std::vector<Bit> level;
-        for (int sb = 0; sb < sel_bits; ++sb) {
-          level.push_back(abc_bit(sel, sb));
+        return abc_const_bit(!gu::const_of(sel).is_known_zero());
+      }
+      std::vector<Bit> bits;
+      for (int sb = 0; sb < std::max(1, static_cast<int>(gu::bits_of(sel))); ++sb) {
+        bits.push_back(abc_bit(sel, sb));
+      }
+      return reduce(std::move(bits), '|');
+    };
+    // What the Mux selects while each of these bits has the value beside it. An arm that no selector value reaches is not
+    // listed: it may be a syntactic self-hold or an invalid one that refers to itself, so its data must not be demanded.
+    using When = std::vector<std::pair<Bit, bool>>;
+    std::vector<std::pair<hhds::Pin_class, When>> arms;
+    const auto in = inputs_of(n);
+    if (in.two_arms()) {
+      const auto condition = condition_of(in.sel);
+      // The Mux that reads `pin`, when that is all that sees it and both have two arms.
+      const auto next_in_tree = [&](const hhds::Pin_class& pin) -> hhds::Node_class {
+        const auto two_arms = [&](const hhds::Pin_class& out) {
+          const auto mux = out.get_master_node();
+          return gu::type_op_of(mux) == Ntype_op::Mux && region.contains(mux) && gu::bits_of(out) == gu::bits_of(out_pin) && inputs_of(mux).two_arms();
+        };
+        if (pin.is_const() || view->observed(pin) || !two_arms(pin)) {
+          return {};
         }
-        while (level.size() > 1) {
-          std::vector<Bit> next;
-          for (size_t i = 0; i < level.size(); i += 2) {
-            next.push_back(i + 1 < level.size() ? abc_bin(level[i], level[i + 1], '|') : level[i]);
+        hhds::Node_class reader;
+        for (const auto& e : pin.out_edges()) {
+          if (!reader.is_invalid() || e.sink.get_port_id() == 0) {
+            return {};
           }
-          level = std::move(next);
+          reader = e.sink.get_master_node();
         }
-        condition = level.front();
+        return !reader.is_invalid() && two_arms(reader.create_driver_pin(0)) ? reader : hhds::Node_class{};
+      };
+      if (view && next_in_tree(out_pin).is_invalid()) {
+        // The last Mux of a tree. As many conditions as the number of an arm has bits: they are that number.
+        absl::flat_hash_set<Bit> number;
+        When when;
+        // A priority chain can be arbitrarily deep. Stop before recursion and copies of the path dominate the blast.
+        constexpr size_t kMaxDecodeDepth = sizeof(size_t) * CHAR_BIT;
+        bool too_deep = false;
+        const auto gather = [&](auto& self, const Inputs& mux, Bit bit) -> void {
+          if (when.size() == kMaxDecodeDepth) {
+            too_deep = true;
+            return;
+          }
+          const bool constant = bit == abc_const0() || bit == abc_const1();
+          if (!constant) {
+            number.insert(bit);
+          }
+          for (const bool value : {false, true}) {
+            if (too_deep) {
+              return;
+            }
+            if (constant && value != (bit == abc_const1())) {
+              continue;
+            }
+            const auto& pin = mux.data.at(value);
+            when.emplace_back(bit, value);
+            if (next_in_tree(pin).is_invalid()) {
+              arms.emplace_back(pin, when);
+            } else {
+              const auto below = inputs_of(pin.get_master_node());
+              self(self, below, condition_of(below.sel));
+            }
+            when.pop_back();
+          }
+        };
+        gather(gather, in, condition);
+        const bool word_select = !too_deep && arms.size() >= 4 && number.size() <= static_cast<size_t>(std::bit_width(arms.size() - 1));
+        view->word_select |= word_select;
+        if (!word_select || !opts_.decoded_muxes) {
+          arms.clear();
+        }
+      }
+      if (arms.empty()) {
+        for (int b = 0; b < out_bits; ++b) {
+          slots[b] = condition == abc_const0()   ? abc_bit(in.data.at(0), b)
+                     : condition == abc_const1() ? abc_bit(in.data.at(1), b)
+                                                 : abc_mux(condition, abc_bit(in.data.at(1), b), abc_bit(in.data.at(0), b));
+        }
+        return;
+      }
+    } else {
+      for (const auto& [v, drv] : in.data) {
+        When when;
+        auto index = static_cast<unsigned>(v);
+        for (int sb = 0; sb < std::max(1, static_cast<int>(gu::bits_of(in.sel))); ++sb) {
+          // Arm numbers are zero-extended to the selector width.
+          when.emplace_back(abc_bit(in.sel, sb), (index & 1U) != 0);
+          index >>= 1;
+        }
+        arms.emplace_back(drv, std::move(when));
       }
     }
+    std::vector<std::optional<Bit>> hits(arms.size());  // all conditions of an arm hold
     for (int b = 0; b < out_bits; ++b) {
-      if (condition) {
-        // Do not demand an unreachable arm: it may be a syntactic self-hold.
-        slots[b] = *condition == abc_const0()   ? abc_bit(data.at(0), b)
-                   : *condition == abc_const1() ? abc_bit(data.at(1), b)
-                                                : abc_mux(*condition, abc_bit(data.at(1), b), abc_bit(data.at(0), b));
-        continue;
-      }
       std::vector<Bit> products;
-      products.reserve(data.size());
-      for (const auto& [v, drv] : data) {
-        Bit hit{};  // selector matches value v
-        std::vector<Bit> literals;
-        literals.reserve(sel_bits);
-        for (int sb = 0; sb < sel_bits; ++sb) {
-          Bit sbit = abc_bit(sel, sb);
-          Bit lit = ((v >> sb) & 1) ? sbit : abc_not(sbit);
-          literals.push_back(lit);
-        }
-        while (literals.size() > 1) {
-          std::vector<Bit> next;
-          next.reserve((literals.size() + 1) / 2);
-          for (size_t i = 0; i < literals.size(); i += 2) {
-            next.push_back(i + 1 < literals.size() ? abc_bin(literals[i], literals[i + 1], '&') : literals[i]);
+      products.reserve(arms.size());
+      for (size_t i = 0; i < arms.size(); ++i) {
+        if (!hits[i]) {
+          std::vector<Bit> literals;
+          for (const auto& [bit, value] : arms[i].second) {
+            literals.push_back(value ? bit : abc_not(bit));
           }
-          literals = std::move(next);
+          hits[i] = reduce(std::move(literals), '&');
         }
-        hit = literals.empty() ? abc_const_bit(true) : literals.front();
-        // A constant-only selector can guard a syntactic self-reference
-        // (generated RTL uses this for an invalid/X arm).  Form the guard
-        // first: an unreachable arm must not recursively demand its data.
-        if (hit == abc_const0()) {
-          continue;
+        if (*hits[i] != abc_const0()) {
+          const auto term = abc_bit(arms[i].first, b);
+          products.push_back(abc_bin(term, *hits[i], '&'));
         }
-        Bit term = abc_bit(drv, b);  // data_v[b]
-        Bit prod = abc_bin(term, hit, '&');
-        products.push_back(prod);
       }
-      // Like n-ary logic above, keep the mux cover logarithmic. A serial
-      // product-term OR chain made selection logic scale linearly with the
-      // number of arms before ABC could optimize it.
-      while (products.size() > 1) {
-        std::vector<Bit> next;
-        next.reserve((products.size() + 1) / 2);
-        for (size_t i = 0; i < products.size(); i += 2) {
-          next.push_back(i + 1 < products.size() ? abc_bin(products[i], products[i + 1], '|') : products[i]);
-        }
-        products = std::move(next);
-      }
-      slots[b] = products.empty() ? abc_const_bit(false) : products.front();
+      slots[b] = reduce(std::move(products), '|');
     }
   } else if (op == Ntype_op::Get_mask) {
     // out[j] = a[positions[j]] where positions = mask-selected source bits.
     auto a_drv = gu::get_driver_of_sink_name(n, "a");
-    if (pending_rows && pending_rows->find(a_drv) != pending_rows->rows.end()) {
+    if (view && view->find(a_drv) != view->rows.end()) {
       return;  // the sum behind it reads the rows
     }
     const auto m_drv = livehd::graph_util::bit_range(n);
@@ -569,12 +630,12 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     std::vector<arith::Sum_operand<Bit>> operands;
     for (const auto& in_pin : n.inp_sorted_pins()) {
       const auto in_drv = in_pin.get_driver_pin();
-      if (pending_rows) {
-        if (auto product = pending_rows->find(in_drv); product != pending_rows->rows.end()) {
+      if (view) {
+        if (auto product = view->find(in_drv); product != view->rows.end()) {
           for (auto& row : product->second) {
             operands.push_back({std::move(row), false, Ntype::sink_bank(op, in_pin.get_port_id()) == 1});
           }
-          pending_rows->rows.erase(product);
+          view->rows.erase(product);
           continue;
         }
       }
@@ -1065,7 +1126,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         const bool squared = ds.size() == 2 && ds[0] == ds[1];
         // The only sum that reads the product can add its two rows instead. The sum must not see beyond the bits that
         // reach it unchanged, unless they are the whole product.
-        if (pending_rows && opts_.multiplier == arith::Mult_kind::dadda && !preserve_output && ds.size() == 2 && !ds[0].is_const() && !ds[1].is_const()
+        if (view && opts_.multiplier == arith::Mult_kind::dadda && !preserve_output && ds.size() == 2 && !ds[0].is_const() && !ds[1].is_const()
             && !policy_attribute.has()) {
           const auto only_reader = [&](const hhds::Pin_class& pin) {
             hhds::Pin_class reader;
@@ -1075,7 +1136,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
               }
               reader = e.sink;
             }
-            return pending_rows->observed(pin) ? hhds::Pin_class{} : reader;
+            return view->observed(pin) ? hhds::Pin_class{} : reader;
           };
           int known = out_w;
           auto reader = only_reader(out_pin);
@@ -1093,15 +1154,15 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
             reader = only_reader(bits);
           }
           if (!reader.is_invalid() && gu::type_op_of(reader.get_master_node()) == Ntype_op::Sum) {
-            const int need = pending_rows->width(reader.get_master_node());
+            const int need = view->width(reader.get_master_node());
             bool rhs_signed = false;
             auto rhs = factor(ds[1], rhs_signed);
             const bool signed_product = acc_signed || rhs_signed;
             const auto exact = static_cast<int>(acc.size() + rhs.size()) + (acc_signed != rhs_signed);
             const bool whole = same_value && !sliced && exact <= known && signed_product != gu::is_unsign(out_pin);
             if (need <= known || whole) {
-              pending_rows->rows.emplace(out_pin, arith::matrix_rows(opts_.multiplier, ops, std::move(acc), std::move(rhs), acc_signed, rhs_signed, squared,
-                                                                     static_cast<size_t>(need)));
+              view->rows.emplace(out_pin, arith::matrix_rows(opts_.multiplier, ops, std::move(acc), std::move(rhs), acc_signed, rhs_signed, squared,
+                                                             static_cast<size_t>(need)));
               return;
             }
           }

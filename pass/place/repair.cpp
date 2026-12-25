@@ -4,6 +4,7 @@
 #include <fnmatch.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <chrono>
@@ -2033,6 +2034,28 @@ Physical_size global_buffer_plan_size(const gcell::Buffer_assignments& plans, co
   return size;
 }
 
+// Why the identity buffers of the library cannot be used, for the message that says none is left.
+static std::string refused_buffers(const Options& options, const physical::Technology& tech) {
+  constexpr size_t most = 6;
+  const routing::Row_pin_access access(tech, options.legroute_options.route_layers);
+  std::string text;
+  size_t buffers = 0;
+  for (const auto& cell : options.technology().cells.combinational) {
+    if (cell.inputs.size() != 1 || !identity(cell) || ++buffers > most) {
+      continue;
+    }
+    const auto macro = tech.macros.find(cell.name);
+    std::string why = cell.physical_barrier                  ? "a physical barrier"
+                      : matches_dont_use(cell.name, options) ? "dont_use"
+                      : macro == tech.macros.end()           ? "no LEF master"
+                      : !macro->second.klass.starts_with("CORE")
+                          ? "not of the LEF class CORE"
+                          : access.refusal(macro->second, std::array<std::string_view, 2>{cell.inputs.front(), cell.output});
+    text += "; " + cell.name + ": " + (why.empty() ? "no rows for it, or it drives fewer than two pins" : why);
+  }
+  return text + (buffers > most ? "; and " + std::to_string(buffers - most) + " more" : "");
+}
+
 static auto owner_limits(const Options& options, hhds::Graph& graph) {
   using Limits = std::map<std::string, unsigned, std::less<>>;
   std::shared_ptr<Limits> limits;
@@ -2060,7 +2083,7 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
     }
   }
   if (!best) {
-    throw std::runtime_error("no characterized identity buffer for global buffer planning");
+    throw std::runtime_error("no characterized identity buffer for global buffer planning" + refused_buffers(options, tech));
   }
   const auto [r, c] = wire_rc(options, tech);
   const unsigned cap = std::max(2u, options.virtual_buffer_fanout);

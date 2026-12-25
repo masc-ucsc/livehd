@@ -97,8 +97,12 @@ std::optional<Region_opts_map> parse_region_opts(std::string_view json, std::str
 struct Region_qor {
   // Against the time each output is due (Driver_options::due_outputs): the worst miss and the mean over the late ones, in ps.
   float miss = 0, mean_miss = 0;
+  // With Driver_options::spare_outputs: the latest time of each output of the subject in any other form, first in the cover, which
+  // works at reference loads, and then with its loads. The mapping that sets them misses none.
+  std::vector<std::pair<float, float>> limits;
   size_t word_saved = 0;                             // gates a factored seed has less than this one
-  std::function<void()> publish;                     // hands what the backend keeps of this mapping to the design, once it is the chosen one
+  bool tight = true;                                 // with more time the region could get smaller
+  std::function<void(Region_qor&)> publish;          // hands what the backend keeps of this mapping to the design, once it is the chosen one
   std::shared_ptr<const std::string> evidence;       // stored with the cache row, see Driver_options::evidence_valid
   std::string module;                                // region module name (<top>__c<color>)
   int color = 0;

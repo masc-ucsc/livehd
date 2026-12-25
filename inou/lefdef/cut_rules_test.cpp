@@ -306,19 +306,409 @@ TEST(CutRules, EndOfLineQualifiers) {
                            100, 20
   }),
             (Enclosures{{20, 0}}));
+  // With EOLONLY such a statement can be the one that counts, so the cut meets it and the others too.
+  cut = cut_layer("ENCLOSURE CUTCLASS VA 0.004 0.004 ; ENCLOSURE CUTCLASS VA EOL 0.03 MINLENGTH 0.1 EOLONLY 0.012 0.0 ;");
+  EXPECT_EQ(enclosures(cut, square, false, "HORIZONTAL",
+                       {
+                           100, 20
+  }),
+            (Enclosures{{12, 4}}));
+  EXPECT_EQ(enclosures(cut, square, false, "HORIZONTAL",
+                       {
+                           100, 40
+  }),
+            (Enclosures{{4, 4}}));
 }
 
-TEST(CutRules, StatementsWithoutAModelFailOnlyWhereTheyApply) {
-  auto cut = cut_layer(
-      "ENCLOSURE CUTCLASS VA ABOVE 0.02 0.02 CONCAVECORNERS 1 ; ENCLOSURE CUTCLASS VA BELOW 0.01 0.0 ;"
-      "ENCLOSURE CUTCLASS VB OFFCENTERLINE END 0.01 SIDE 0.0 WIDTH 0.06 ;");
-  EXPECT_EQ(enclosures(cut, square, false, "HORIZONTAL",
+// LEF58_EOLENCLOSURE asks for metal toward the end of a narrow wire, on top of the ordinary enclosures.
+TEST(CutRules, EolEnclosureBindsTheClassTheDirectionAndTheEdgeItNames) {
+  const auto with = [](const char* text) {
+    auto cut = cut_layer("ENCLOSURE CUTCLASS VA 0.002 0.001 ; ENCLOSURE CUTCLASS VB END 0.002 SIDE 0.001 ;");
+    cut.properties["LEF58_EOLENCLOSURE"] = {text};
+    return cut;
+  };
+  const auto along_x
+      = [&](const char* text, const std::array<int64_t, 2>& size = square) { return enclosures(with(text), size, true, "HORIZONTAL", {100, 24}); };
+  const auto along_y = [&](const char* text, const std::array<int64_t, 2>& size = square) { return enclosures(with(text), size, true, "VERTICAL", {24, 100}); };
+  EXPECT_EQ(along_x("EOLENCLOSURE 0.03 CUTCLASS VA ABOVE 0.012 ;"), (Enclosures{
+                                                                        {12, 1}
+  }));
+  EXPECT_EQ(along_y("EOLENCLOSURE 0.03 CUTCLASS VA ABOVE 0.012 ;"), (Enclosures{
+                                                                        {1, 12}
+  }));
+  for (const char* other :
+       {"EOLENCLOSURE 0.03 CUTCLASS VB ABOVE 0.012 ;", "EOLENCLOSURE 0.03 CUTCLASS VA BELOW 0.012 ;", "EOLENCLOSURE 0.024 CUTCLASS VA 0.012 ;",
+        "EOLENCLOSURE 0.03 MINEOLWIDTH 0.025 CUTCLASS VA 0.012 ;", "EOLENCLOSURE 0.03 HORIZONTAL CUTCLASS VA 0.012 ;"}) {
+    EXPECT_EQ(along_x(other), (Enclosures{
+                                  {2, 1}
+    }))
+        << other;
+  }
+  // A wire along x ends in a vertical edge, one along y in a horizontal edge.
+  EXPECT_EQ(along_x("EOLENCLOSURE 0.03 VERTICAL CUTCLASS VA 0.012 ;"), (Enclosures{
+                                                                           {12, 1}
+  }));
+  EXPECT_EQ(along_y("EOLENCLOSURE 0.03 HORIZONTAL CUTCLASS VA 0.012 ;"), (Enclosures{
+                                                                             {1, 12}
+  }));
+  // Conditions on metal that a landing does not show are taken as met, and the exact overhang is not used.
+  for (const char* conditional :
+       {"EOLENCLOSURE 0.03 MINEOLWIDTH 0.024 EQUALRECTWIDTH CUTCLASS VA 0.012 ;", "EOLENCLOSURE 0.03 CUTCLASS VA 0.012 0.000 ;",
+        "EOLENCLOSURE 0.03 CUTCLASS VA 0.012 PARALLELEDGE 0.05 EXTENSION 0.01 0.02 MINLENGTH 0.03 ;",
+        "EOLENCLOSURE 0.03 CUTCLASS VA 0.012 PARALLELEDGE 0.05 EXTENSION 0.01 0.02 ;", "EOLENCLOSURE 0.03 CUTCLASS VA 0.012 MINLENGTH 0.03 ;"}) {
+    EXPECT_EQ(along_x(conditional), (Enclosures{
+                                        {12, 1}
+    }))
+        << conditional;
+  }
+  EXPECT_EQ(along_x("EOLENCLOSURE 0.03 CUTCLASS VA 0.012 ALLSIDES ;"), (Enclosures{
+                                                                           {12, 12}
+  }));
+  // The long edges of the bar lie along x, so its short edges face the ends of a wire along x.
+  EXPECT_EQ(along_x("EOLENCLOSURE 0.03 CUTCLASS VB SHORTEDGEONLY 0.012 ;", bar), (Enclosures{
+                                                                                     {12, 1}
+  }));
+  EXPECT_EQ(along_x("EOLENCLOSURE 0.03 CUTCLASS VB LONGEDGEONLY 0.012 ;", bar), (Enclosures{
+                                                                                    {2, 1}
+  }));
+  EXPECT_EQ(along_y("EOLENCLOSURE 0.03 CUTCLASS VB LONGEDGEONLY 0.012 ;", bar), (Enclosures{
+                                                                                    {2, 12}
+  }));
+  EXPECT_EQ(along_y("EOLENCLOSURE 0.03 CUTCLASS VB LONGEDGEONLY 0.012 PARALLELEDGE 0.05 EXTENSION 0.01 0.02 MINLENGTH 0.03 ;", bar), (Enclosures{
+                                                                                                                                         {2, 12}
+  }));
+  // A square landing ends both ways.
+  EXPECT_EQ(enclosures(with("EOLENCLOSURE 0.03 CUTCLASS VA 0.012 ;"), square, true, "HORIZONTAL",
+                       {
+                           24, 24
+  }),
+            (Enclosures{{12, 12}}));
+  for (const char* bad : {"EOLENCLOSURE ;", "EOLENCLOSURE 0.03 ;", "EOLENCLOSURE 0.03 CUTCLASS VC 0.012 ;", "EOLENCLOSURE 0.03 0.012 SOMEDAY ;",
+                          "EOLENCLOSURE 0.03 0.012 PARALLELEDGE 0.05 ;", "EOLENCLOSURE 0.03 LONGEDGEONLY 0.012 ALLSIDES ;", "EOLENCLOSURE 0.03 0.012"}) {
+    EXPECT_THROW(along_x(bad), std::invalid_argument) << bad;
+  }
+}
+
+// CONCAVECORNERS counts the inner corners of the metal in a window around the cut.
+TEST(CutRules, ConcaveCornersAreCountedOnTheShapeOfTheLanding) {
+  const auto cut = cut_layer("ENCLOSURE CUTCLASS VA ABOVE 0.02 0.02 CONCAVECORNERS 1 ;");
+  EXPECT_EQ(enclosures(cut, square, true, "VERTICAL",
+                       {
+                           20, 500
+  }),
+            (Enclosures{{0, 0}}));
+  // The window reaches 30 from the centre of the cut.
+  const auto fit = [&](std::vector<Rect> metal, bool above = true) { return concave_corners_fit(cut, dbu, above, {-10, -10, 10, 10}, metal); };
+  EXPECT_TRUE(fit({
+      {-10, -200, 10, 200}
+  }));
+  EXPECT_TRUE(fit({
+      {-10, -200, 10,   0},
+      {-10,    0, 10, 200}
+  }));  // abutting pieces have no corner
+  EXPECT_TRUE(fit({
+      {-10, -200,  10, 10},
+      {-10,  -10, 200, 10}
+  }));  // an L has one
+  EXPECT_FALSE(fit({
+      { -10, -200,  10, 10},
+      {-200,  -10, 200, 10}
+  }));  // a T has two
+  EXPECT_TRUE(fit(
+      {
+          { -10, -200,  10, 10},
+          {-200,  -10, 200, 10}
+  },
+      false));
+  const Rect wide{-12, -28, 12, 28}, wire{-10, -200, 10, 200};
+  EXPECT_FALSE(fit({wide, wire}));  // four corners at (+-10, +-28)
+  EXPECT_TRUE(fit({
+      {-12, -31, 12, 31},
+      wire
+  }));  // they lie outside the window
+  EXPECT_FALSE(fit({
+      {-12, -30, 12, 30},
+      wire
+  }));  // on a side of the window
+  EXPECT_TRUE(fit({
+      {-40,  -30, 40, 200},
+      {-30, -200, 30,   0}
+  }));                                                       // on its corners
+  EXPECT_TRUE(concave_corners_fit(cut, dbu, true, {-20, -10, 20, 10}, std::vector<Rect>{wide, wire}));  // another class
+}
+
+TEST(CutRules, RulesWithoutACheckAreListed) {
+  auto cut = cut_layer("ENCLOSURE CUTCLASS VA ABOVE 0.02 0.02 OTHERWITHINWIDTH 0.05 WITHIN 0.03 OTHERSIDE 0.01 ; ENCLOSURE CUTCLASS VA ABOVE 0.01 0.0 ;");
+  EXPECT_EQ(enclosures(cut, square, true, "VERTICAL",
+                       {
+                           20, 500
+  }),
+            (Enclosures{{0, 10}}));
+  EXPECT_EQ(unchecked_cut_rules(cut, dbu), (std::set<std::string>{"LEF58_ENCLOSURE OTHERWITHINWIDTH"}));
+  cut = cut_layer("ENCLOSURE CUTCLASS VA ABOVE 0.02 0.02 ;");
+  EXPECT_TRUE(unchecked_cut_rules(cut, dbu).empty());
+  cut.properties["LEF58_ENCLOSUREEDGE"] = {"ENCLOSUREEDGE CUTCLASS VA ABOVE 0.004 WIDTH 0.02 ;"};
+  cut.properties["LEF58_ANTENNADIFFGATEPWL"] = {"ANTENNADIFFGATEPWL ( ( 0 1 ) ( 1 2 ) ) ;"};
+  cut.properties["LEF58_TYPE"] = {"TYPE TSV ;"};
+  EXPECT_EQ(unchecked_cut_rules(cut, dbu), (std::set<std::string>{"LEF58_ENCLOSUREEDGE"}));
+}
+
+TEST(CutRules, SpacingPropertyKeepsTheCutsOfTheLayerApart) {
+  // The conditions only narrow the pairs a statement binds, so its distance between all cuts meets it.
+  Cut_layer cut;
+  cut.spacing = {0.02};
+  cut.properties["LEF58_CUTCLASS"] = {classes};
+  const auto apart = [&](const char* text) {
+    cut.properties["LEF58_SPACING"] = {text};
+    EXPECT_TRUE(unchecked_cut_rules(cut, dbu).empty()) << text;
+    return signal_cut_spacing(cut, dbu);
+  };
+  EXPECT_EQ(apart("SPACING 0.01 SAMEMASK ;"), 20);  // the spacing of the layer is larger
+  EXPECT_EQ(apart("SPACING 0.03 CENTERTOCENTER SAMENET ;"), 30);
+  EXPECT_EQ(apart("SPACING 0.03 SAMEMETAL ; SPACING 0.04 PARALLELOVERLAP EXCEPTSAMEMETALOVERLAP ;"), 40);
+  EXPECT_EQ(apart("SPACING 0.035 ADJACENTCUTS 3 EXACTALIGNED 4 WITHIN 0.04 0.05 EXCEPTSAMEPGNET EXCEPTALLWITHIN 0.03 ENCLOSURE ABOVE 0.01"
+                  " METALMASK 1 METALWIDTH 0.02 EXCEPTLINEENDGAP CUTCLASS VA TO ALL NOPRL HORIZONTAL SAMEMASK ;"),
+            35);
+  EXPECT_EQ(apart("SPACING 0.03 PARALLELWITHIN 0.05 EXCEPTSAMENET CUTCLASS VB ENCLOSURE 0.01 ABOVE PARALLEL -0.02 WITHIN 0.04 ;"), 30);
+  EXPECT_EQ(apart("SPACING 0.03 SAMEMETALSHAREDEDGE 0.06 ABOVE CUTCLASS VA EXCEPTTWOEDGES EXCEPTSAMEVIA 2 ;"), 30);
+  EXPECT_EQ(apart("SPACING 0.0305 AREA 0.0004 ;"), 31);
+  // MAXXY holds along x or along y: a corner distance of the same length does not give it.
+  EXPECT_EQ(apart("SPACING 0.03 MAXXY ;"), 43);
+  // EACHCUTS counts the neighbours within a distance of its own.
+  EXPECT_EQ(apart("SPACING 0.03 ADJACENTCUTS 3 EACHCUTS 2 EXCEPTEVENNUMCUT WITHIN 0.045 ;"), 45);
+  // A statement for one class does not bind a cut of another.
+  cut.properties["LEF58_SPACING"] = {"SPACING 0.05 PARALLELWITHIN 0.01 CUTCLASS VB ; SPACING 0.03 SAMEMASK ;"};
+  EXPECT_EQ(conditional_cut_spacing_bound(cut, dbu, 0), 30);
+  EXPECT_EQ(conditional_cut_spacing_bound(cut, dbu, 1), 50);
+  EXPECT_EQ(conditional_cut_spacing_bound(cut, dbu), 50);
+  for (const char* to_all : {"SPACING 0.05 ADJACENTCUTS 2 WITHIN 0.06 CUTCLASS VB TO ALL ;", "SPACING 0.05 SAMEMETALSHAREDEDGE 0.06 CUTCLASS VB ;",
+                             "SPACING 0.05 PARALLELWITHIN 0.01 CUTCLASS VB ENCLOSURE 0.01 BELOW PARALLEL 0.01 WITHIN 0.02 ;"}) {
+    cut.properties["LEF58_SPACING"] = {to_all};
+    EXPECT_EQ(compiled_cut_rules(cut, dbu)->keepout(0, 1), 50) << to_all;
+    EXPECT_EQ(compiled_cut_rules(cut, dbu)->keepout(0, 0), 0) << to_all;
+  }
+}
+
+TEST(CutRules, SpacingPropertyWithALayerReachesTheCutsBelow) {
+  Cut_layer cut, below;
+  cut.properties["LEF58_CUTCLASS"] = {classes};
+  cut.properties["LEF58_SPACING"] = {"SPACING 0.03 LAYER V1 ; SPACING 0.02 SAMENET LAYER V1 STACK ; SPACING 0.01 CENTERTOCENTER LAYER V0 ;"};
+  ASSERT_TRUE(has_cut_cross_rules(cut));
+  EXPECT_EQ(cut_cross_layers(cut, dbu), (std::set<std::string>{"V0", "V1"}));
+  const auto rule = cut_cross_spacing(cut, "V1", below, dbu);
+  ASSERT_TRUE(rule.other_nets && rule.same_net);
+  EXPECT_EQ(rule.other_nets->apart, 30);
+  EXPECT_EQ(rule.same_net->apart, 20);
+  EXPECT_TRUE(rule.stack);
+  EXPECT_TRUE(cut_cross_spacing(cut, "V0", below, dbu).other_nets->centres);
+  EXPECT_EQ(interlayer_cut_spacing_bound(cut, dbu), 30);
+  EXPECT_EQ(signal_cut_spacing(cut, dbu), 0);
+  EXPECT_TRUE(unchecked_cut_rules(cut, dbu, {"M1", "M2"}).empty());
+  // A layer that turns out to be a metal, or a class after the layer: from cut to metal, which nothing checks.
+  const std::set<std::string> to_metal{"LEF58_SPACING from cut to metal"};
+  EXPECT_EQ(unchecked_cut_rules(cut, dbu, {"M1", "V0"}), to_metal);
+  cut.properties["LEF58_SPACING"]
+      = {"SPACING 0.03 LAYER M2 CUTCLASS VA SHORTEDGEONLY PRL 0.01 ; SPACING 0.02 LAYER M2 CUTCLASS VA CONCAVECORNER WIDTH 0.05 ENCLOSURE 0.01"
+         " EDGELENGTH 0.03 ; SPACING 0.03 LAYER M1 ORTHOGONALSPACING 0.02 ;"};
+  EXPECT_EQ(unchecked_cut_rules(cut, dbu), to_metal);
+  EXPECT_TRUE(cut_cross_layers(cut, dbu).empty());
+  EXPECT_EQ(signal_cut_spacing(cut, dbu), 0);
+}
+
+TEST(CutRules, KeepoutZonesStandInForTheSpacingTableOfAClass) {
+  Cut_layer cut;
+  cut.properties["LEF58_CUTCLASS"] = {classes};
+  // Outside the diagonal of its boxes a cut is outside the zone. A box can be narrower than its edge.
+  cut.properties["LEF58_KEEPOUTZONE"]
+      = {"KEEPOUTZONE CUTCLASS VA TO VA SAMEMASK EXTENSION 0.03 0.04 SPIRALEXTENSION 0.02 CORNERONLY ;"
+         "KEEPOUTZONE CUTCLASS VB TO VB DIFFMETAL EXCEPTEXACTALIGNED SIDE 0.01 ENDEXTENSION -0.005 0.07 SIDEEXTENSION 0.0 0.03 SPIRALEXTENSION 0.06 ;"};
+  auto rules = compiled_cut_rules(cut, dbu);
+  EXPECT_EQ(rules->keepout(0, 0), 50);
+  EXPECT_EQ(rules->keepout(1, 1), 70);
+  EXPECT_EQ(rules->keepout(0, 1), 0);
+  EXPECT_EQ(rules->keepout(0), 50);
+  EXPECT_EQ(rules->keepout(), 70);
+  EXPECT_EQ(signal_cut_spacing(cut, dbu), 70);
+  // Without TO the zone keeps every cut out.
+  cut.properties["LEF58_KEEPOUTZONE"] = {"KEEPOUTZONE CUTCLASS VB HORIZONTALEXTENSION 0.0 0.02 VERTICALEXTENSION 0.0 0.05 SPIRALEXTENSION 0.0 ;"};
+  rules = compiled_cut_rules(cut, dbu);
+  EXPECT_EQ(rules->keepout(0, 1), 50);
+  EXPECT_EQ(rules->keepout(1, 0), 50);
+  EXPECT_EQ(rules->keepout(0, 0), 0);
+  EXPECT_TRUE(unchecked_cut_rules(cut, dbu).empty());
+}
+
+TEST(CutRules, ArraySpacingIsLeftToViasWithManyCuts) {
+  Cut_layer cut;
+  cut.spacing = {0.02};
+  cut.properties["LEF58_CUTCLASS"] = {classes};
+  cut.properties["LEF58_ARRAYSPACING"]
+      = {"ARRAYSPACING CUTCLASS VA PARALLELOVERLAP LONGARRAY WIDTH 0.5 CUTSPACING 0.03 ARRAYCUTS 4 SPACING 0.05 ARRAYCUTS 3 SPACING 0.06 ;"
+         "ARRAYSPACING CUTCLASS VB WITHIN 0.2 ARRAYWIDTH 0.06 CUTSPACING 0.05 ARRAYCUTS 3 SPACING 0.05 ;"};
+  const auto rules = compiled_cut_rules(cut, dbu);
+  ASSERT_EQ(rules->arrays.size(), 2u);
+  EXPECT_EQ(rules->arrays[0].cut_class, 0);
+  EXPECT_EQ(rules->arrays[0].cuts, 3);
+  EXPECT_EQ(rules->arrays[0].distance, 60);
+  EXPECT_EQ(rules->arrays[1].distance, 50);
+  EXPECT_EQ(signal_cut_spacing(cut, dbu), 20);
+  EXPECT_TRUE(unchecked_cut_rules(cut, dbu).empty());
+}
+
+TEST(CutRules, EnclosureTableOffersTheChoicesOfItsRow) {
+  Cut_layer cut;
+  cut.properties["LEF58_CUTCLASS"] = {classes};
+  const auto of = [&](const char* text, const std::array<int64_t, 2>& size, bool above, std::array<int64_t, 2> extent) {
+    cut.properties["LEF58_ENCLOSURETABLE"] = {text};
+    return enclosures(cut, size, above, "HORIZONTAL", extent);
+  };
+  // The example of the reference: DEFAULT serves every wire, a row the wires wider than its width.
+  const char* table
+      = "ENCLOSURETABLE DEFAULT 0.01 0.01 0.02 0.02 WIDTH 0.1 0.015 0.015 0.015 0.015"
+        " WIDTH 0.2 0.015 0.016 0.017 0.018 0.025 0.03 0.0 0.0 WIDTH 0.3 0.019 0.019 0.019 0.019 ;";
+  EXPECT_EQ(of(table, square, true,
+               {
+                   500, 100
+  }),
+            (Enclosures{{20, 10}}));
+  EXPECT_EQ(of(table, square, true,
+               {
+                   500, 101
+  }),
+            (Enclosures{{20, 10}, {15, 15}}));
+  EXPECT_EQ(of(table, square, true,
+               {
+                   500, 250
+  }),
+            (Enclosures{{20, 10}, {18, 16}, {30, 0}}));
+  EXPECT_EQ(of(table, square, true,
+               {
+                   500, 400
+  }),
+            (Enclosures{{20, 10}, {19, 19}}));
+  // The first two overhangs belong to the short edges of a rectangular cut, whatever the direction of the wire.
+  table = "ENCLOSURETABLE CUTCLASS VB USEMINWIDTH WIDTH 0.0 ABOVE 0.02 0.02 0.005 0.005 BELOW 0.03 0.03 0.0 0.0 ;";
+  EXPECT_EQ(of(table, bar, true,
+               {
+                   60, 500
+  }),
+            (Enclosures{{20, 5}}));
+  EXPECT_EQ(of(table, bar, false,
+               {
+                   60, 500
+  }),
+            (Enclosures{{30, 0}}));
+  EXPECT_EQ(of(table, square, true,
+               {
+                   60, 500
+  }),
+            (Enclosures{{0, 0}}));
+  // MUSTUSE replaces the other choices where its condition holds. A landing shorter than LENGTH may lie on a longer wire. The
+  // neighbour of the last choice is not known, so nothing relies on it.
+  table
+      = "ENCLOSURETABLE WIDTH 0.0 BELOW 0.09 0.09 0.0 0.0 WIDTH 0.0 BELOW 0.12 0.12 0.0 0.0 MUSTUSE LENGTH 0.5"
+        " WIDTH 0.0 BELOW 0.06 0.06 0.0 0.0 OTHERWITHINWIDTH 0.039 WITHIN 0.008 ;";
+  EXPECT_EQ(of(table, square, false,
+               {
+                   600, 20
+  }),
+            (Enclosures{{120, 0}}));
+  EXPECT_EQ(of(table, square, false,
+               {
+                   300, 20
+  }),
+            (Enclosures{{120, 0}}));
+  EXPECT_EQ(of(table, square, true,
+               {
+                   300, 20
+  }),
+            (Enclosures{{0, 0}}));
+  // EXACTZERO: the metal ends with the cut where the overhang is zero.
+  table = "ENCLOSURETABLE WIDTH 0.0 0.0 0.0 0.030 0.030 EXACTZERO 0.015 0.015 0.015 0.015 ;";
+  EXPECT_EQ(of(table, square, true,
+               {
+                   500, 20
+  }),
+            (Enclosures{{30, 0}, {15, 15}}));
+  EXPECT_EQ(of(table, square, true,
+               {
+                   500, 60
+  }),
+            (Enclosures{{15, 15}}));
+  // The mask of a wire is not known, and the ordinary statements hold too.
+  table = "ENCLOSURETABLE MASK 1 WIDTH 0.0 0.02 0.02 0.0 0.0 ; ENCLOSURETABLE MASK 2 WIDTH 0.0 0.01 0.01 0.005 0.005 MINSUM ;";
+  EXPECT_EQ(of(table, square, true,
+               {
+                   500, 40
+  }),
+            (Enclosures{{20, 5}}));
+  cut.properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS VA ABOVE 0.025 0.0 ;"};
+  EXPECT_EQ(of(table, square, true,
+               {
+                   500, 40
+  }),
+            (Enclosures{{25, 5}}));
+  EXPECT_TRUE(unchecked_cut_rules(cut, dbu).empty());
+  cut.properties["LEF58_ENCLOSURETABLE"]
+      = {"ENCLOSURETABLE WIDTH 0.0 0.02 0.02 0.0 0.0 WIDTH 0.1 0.03 0.03 0.0 0.0 INCLUDEABUTTED OTHERWIDTH 0.05 PARALLEL -0.01 WITHIN 0.04"
+         " ABOVE 0.03 0.03 0.0 0.0 ;"};
+  EXPECT_EQ(unchecked_cut_rules(cut, dbu), (std::set<std::string>{"LEF58_ENCLOSURETABLE INCLUDEABUTTED", "LEF58_ENCLOSURETABLE OTHERWIDTH"}));
+}
+
+TEST(CutRules, NoCutClassLeavesTheClassWithoutALegalLanding) {
+  auto cut = cut_layer("ENCLOSURE 0.01 0.0 ;");
+  cut.properties["LEF58_NOCUTCLASS"] = {"NOCUTCLASS VB ; NOCUTCLASS VA EXCEPTMULTICUTS ;"};
+  EXPECT_TRUE(enclosures(cut, bar, true, "HORIZONTAL", {500, 60}).empty());
+  EXPECT_TRUE(enclosures(cut, square, true, "HORIZONTAL", {500, 60}).empty());
+  EXPECT_FALSE(enclosures(cut, square, true, "HORIZONTAL", {500, 60}, {.policy = Cut_enclosure_policy::pdngen}).empty()) << "an array may use it";
+  EXPECT_TRUE(enclosures(cut, bar, true, "HORIZONTAL", {500, 60}, {.policy = Cut_enclosure_policy::pdngen}).empty());
+}
+
+TEST(CutRules, SpacingAndTableTextThatIsNotUnderstoodIsListed) {
+  // The rest of the property holds, and the layer stays usable.
+  Cut_layer cut;
+  cut.properties["LEF58_CUTCLASS"] = {classes};
+  cut.properties["LEF58_SPACING"] = {"SPACING 0.03 SAMEMASK SOMETHING 3 ; SPACING 0.025 SAMEMASK ;"};
+  cut.properties["LEF58_KEEPOUTZONE"] = {"KEEPOUTZONE CUTCLASS VC EXTENSION 0.01 0.02 SPIRALEXTENSION 0.0 ;"};
+  cut.properties["LEF58_ENCLOSURETABLE"] = {"ENCLOSURETABLE WIDTH 0.0 0.01 0.01 0.02 ;"};
+  EXPECT_EQ(signal_cut_spacing(cut, dbu), 25);
+  EXPECT_EQ(enclosures(cut, square, true, "HORIZONTAL",
                        {
                            500, 20
   }),
+            (Enclosures{{0, 0}}));
+  EXPECT_EQ(unchecked_cut_rules(cut, dbu),
+            (std::set<std::string>{"unsupported LEF58_SPACING syntax (unknown condition at 'SOMETHING'): SPACING 0.03 SAMEMASK SOMETHING 3",
+                                   "unsupported LEF58_KEEPOUTZONE syntax (unknown cut class at 'VC'): KEEPOUTZONE CUTCLASS VC EXTENSION 0.01 0.02"
+                                   " SPIRALEXTENSION 0.0",
+                                   "unsupported LEF58_ENCLOSURETABLE syntax (expected a number at ';'): ENCLOSURETABLE WIDTH 0.0 0.01 0.01 0.02"}));
+  // A property that the LEF 5.8 reference does not have still refuses the layer.
+  cut = {};
+  cut.properties["LEF58_VOLTAGESPACING"] = {"VOLTAGESPACING 0.5 0.03 ;"};
+  EXPECT_EQ(signal_cut_spacing(cut, dbu), 0);
+  cut.properties["LEF58_NOSUCHRULE"] = {"NOSUCHRULE 1 ;"};
+  EXPECT_THROW(signal_cut_spacing(cut, dbu), std::invalid_argument);
+}
+
+TEST(CutRules, StatementsBindOnlyWhereTheyApply) {
+  // OFFCENTERLINE is about a cut beside the centre line of a wire of exactly that width.
+  auto cut = cut_layer("ENCLOSURE CUTCLASS VB OFFCENTERLINE END 0.01 SIDE 0.0 WIDTH 0.06 ;");
+  EXPECT_EQ(enclosures(cut, bar, false, "HORIZONTAL",
+                       {
+                           500, 20
+  }),
+            (Enclosures{{0, 0}}));
+  EXPECT_EQ(enclosures(cut, bar, false, "HORIZONTAL",
+                       {
+                           500, 60
+  }),
             (Enclosures{{10, 0}}));
-  EXPECT_THROW(enclosures(cut, square, true, "VERTICAL", {20, 500}), std::invalid_argument);
-  EXPECT_THROW(enclosures(cut, bar, false, "HORIZONTAL", {500, 20}), std::invalid_argument);
+  EXPECT_EQ(cut_enclosures(cut, dbu, bar, false, metal("HORIZONTAL"),
+                           {
+                               500, 60
+  },
+                           {.on_center_line = true}),
+            (Enclosures{{0, 0}}));
   // Statements whose condition the reader keeps but that only add an alternative do not fail.
   cut = cut_layer(
       "ENCLOSURE CUTCLASS VA MINCORNER 0.02 0.0 ; ENCLOSURE CUTCLASS VA 0.0 0.0 JOGLENGTHONLY 0.1 INCLUDELSHAPE ;"

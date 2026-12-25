@@ -67,6 +67,29 @@ TEST(ViaChecks, CutLengthUsesContinuousMetalThroughTheWholeCut) {
       "x");  // vertical run
   EXPECT_TRUE(v.check().empty());
 }
+TEST(ViaChecks, CutLengthDependsOnTheMetalWidthAtTheCut) {
+  auto t = stack();
+  ASSERT_TRUE(compile_lef58_metal_property(t.layers.at("B").rules, "LEF58_MINLENGTHWITHCUT",
+                                           "MINLENGTHWITHCUT .060 WIDTH .024 .032 CUTCLASSLIST P FROMBELOW ;"
+                                           "MINLENGTHWITHCUT .100 WIDTH .033 .050 CUTCLASSLIST P FROMBELOW ;"));
+  // B runs along x. The pad is 32 wide and the wire makes the metal at the cut `width` wide.
+  const auto run = [&](double width, double length) {
+    Via_checks v(t, 1000, 32, {});
+    v.via(contact("A", "B"), {0, 0}, "x");
+    v.add(
+        {
+            "B", {-4, 12 - width / 2, length - 4, 12 + width / 2}
+    },
+        "x");
+    return v.check().size();
+  };
+  EXPECT_EQ(run(32, 59), 1u);
+  EXPECT_EQ(run(32, 60), 0u);
+  EXPECT_EQ(run(34, 99), 1u);
+  EXPECT_EQ(run(34, 100), 0u);
+  EXPECT_EQ(run(50, 99), 1u);  // both ends of a range belong to it
+  EXPECT_EQ(run(52, 50), 0u);  // wider than every range
+}
 TEST(ViaChecks, EnclosureWithEolUsesExposedEndsAndActualGap) {
   auto t = stack();
   auto& property = t.layers.at("B").rules.properties["LEF58_ENCLOSUREWITHEOL"];
@@ -235,6 +258,100 @@ TEST(ViaChecks, CrossLayerSpacingUsesBothCutSizesAndActualUpperLanding) {
   EXPECT_EQ(findings.front().kind, "cut-layer-spacing");
 }
 
+TEST(ViaChecks, ConcaveCornersCountOnTheJoinedMetalOfTheNet) {
+  auto t = stack();
+  t.cut_layers.at("AB").properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS P ABOVE 0.010 0.010 CONCAVECORNERS 1 ;"};
+  // Pads reach from -4 to 28 on both axes around the cut from 0 to 24.
+  const auto run = [&](std::vector<Rect> wires, const char* net = "x") {
+    Via_checks v(t, 1000, 32, {});
+    EXPECT_TRUE(v.needs_metal());
+    v.via(contact("A", "B"), {0, 0}, "x");
+    for (const auto& r : wires) {
+      v.add({"B", r}, net);
+    }
+    return v.check();
+  };
+  EXPECT_TRUE(run({
+                      {28, -4, 80, 28}
+  })
+                  .empty());
+  EXPECT_TRUE(run({
+                      {28, -4, 80, 20}
+  })
+                  .empty())
+      << "one corner";
+  const auto findings = run({
+      {28, 4, 80, 20}
+  });
+  ASSERT_EQ(findings.size(), 1u);
+  EXPECT_EQ(findings.front().kind, "concave-corners");
+  EXPECT_EQ(findings.front().layer, "B");
+  EXPECT_TRUE(run(
+                  {
+                      {28, 4, 80, 20}
+  },
+                  "y")
+                  .empty())
+      << "metal of another net";
+}
+TEST(ViaChecks, PinsGiveTheCutsOfSignalNetsTheirEnclosure) {
+  auto t = stack();
+  t.cut_layers.at("AB").properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS P BELOW 0.010 0.0 ; ENCLOSURE CUTCLASS P ABOVE 0.020 0.020 ;"};
+  // A via whose pads end with its cut, on a pin of `net` in two parts that meet over the cut.
+  const auto run = [&](const std::string& pin_layer, double top, const std::string& net, bool signal = true, int64_t* sides = nullptr) {
+    Via_checks v(t, 1000, 32, {}, pin_layer);
+    EXPECT_FALSE(v.needs_metal());
+    EXPECT_EQ(v.needs_metal("A"), pin_layer == "A");
+    v.via(contact("A", "B", 24, 0), {0, 0}, "x", signal);
+    v.add(
+        {
+            "A", {0, -10, 24, 12}
+    },
+        net);
+    v.add(
+        {
+            "A", {0, 12, 24, top}
+    },
+        net);
+    return v.check(sides);
+  };
+  EXPECT_TRUE(run("A", 34, "x").empty());
+  const auto findings = run("A", 33, "x");
+  ASSERT_EQ(findings.size(), 1u);
+  EXPECT_EQ(findings.front().kind, "enclosure");
+  EXPECT_EQ(findings.front().layer, "AB");
+  EXPECT_EQ(findings.front().nets, "x");
+  EXPECT_EQ(run("A", 34, "y").size(), 1u);  // metal of another net
+  EXPECT_TRUE(run("A", 33, "x", false).empty());
+  EXPECT_TRUE(run("", 33, "x").empty());
+  EXPECT_TRUE(run("B", 33, "x").empty());
+  // The part of a line-end enclosure beside the cut is counted, the part toward the end is held.
+  t.cut_layers.at("AB").properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS P BELOW EOL 0.030 0.010 0.004 ;"};
+  int64_t sides = 0;
+  EXPECT_TRUE(run("A", 34, "x", true, &sides).empty());
+  EXPECT_EQ(sides, 1);
+  EXPECT_EQ(run("A", 33, "x", true, &sides).size(), 1u);
+  EXPECT_EQ(sides, 1);
+}
+TEST(ViaChecks, KeepoutZonesBindTheClassesTheyName) {
+  auto t = stack();
+  t.cut_layers.at("AB").properties["LEF58_KEEPOUTZONE"] = {"KEEPOUTZONE CUTCLASS Q TO P EXTENSION 0.0 0.050 SPIRALEXTENSION 0.0 ;"};
+  t.cut_layers.at("AB").properties["LEF58_SPACING"] = {"SPACING 0.030 SAMEMASK ;"};
+  // Cuts of this width and of the next one, `gap` apart along x.
+  const auto run = [&](double width, double next, double gap) {
+    Via_checks v(t, 1000, 32, {});
+    v.via(contact("A", "B", width), {0, 0}, "x");
+    v.via(contact("A", "B", next), {int64_t(width + gap), 0}, "y");
+    return v.check();
+  };
+  EXPECT_TRUE(run(24, 24, 30).empty());
+  EXPECT_EQ(run(24, 24, 29).size(), 1u);
+  EXPECT_TRUE(run(36, 36, 30).empty());
+  EXPECT_TRUE(run(24, 36, 50).empty());
+  const auto findings = run(36, 24, 49);
+  ASSERT_EQ(findings.size(), 1u);
+  EXPECT_EQ(findings.front().kind, "cut-spacing");
+}
 TEST(ViaChecks, ParallelWindowCanBeSatisfiedByJoinedWireOrOppositePad) {
   auto t = stack();
   t.cut_layers.at("AB").properties["LEF58_ENCLOSURE"]

@@ -139,10 +139,14 @@ TEST(Backseed, BindingsKeepTheFormOfTheRegion) {
   seed.structure = "0123456789abcdef";
   seed.cached_nodes = 3;
   seed.form = 37;
-  const auto back = Backseed::restore(seed.bindings());
-  ASSERT_TRUE(back);
-  EXPECT_EQ(back->form, 37U);
-  EXPECT_EQ(back->structure, seed.structure);
+  for (const bool tight : {true, false}) {
+    seed.tight = tight;
+    const auto back = Backseed::restore(seed.bindings());
+    ASSERT_TRUE(back);
+    EXPECT_EQ(back->form, 37U);
+    EXPECT_EQ(back->tight, tight);
+    EXPECT_EQ(back->structure, seed.structure);
+  }
   EXPECT_FALSE(Backseed::restore("binding1 0123456789abcdef 3 0"));
 }
 

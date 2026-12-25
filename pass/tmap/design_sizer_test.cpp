@@ -83,6 +83,16 @@ std::string cell_of(hhds::Graph& g, std::string_view prefix) {
   }
   return "?";
 }
+double area_of(hhds::Graph& g, const tmap::Match_library& cells) {
+  double sum = 0;
+  for (auto node : g.body().nodes()) {
+    const auto io = node.get_subnode_io();
+    for (uint32_t id = 0; io && id < cells.size(); ++id) {
+      sum += cells.gate(id).name == io->get_name() ? cells.gate(id).area : 0;
+    }
+  }
+  return sum;
+}
 }  // namespace
 
 TEST(DesignSizer, SizingOrderMatchesIndexedTargets) {
@@ -743,7 +753,7 @@ TEST(DesignSizer, BypassingTheLastLoadRetiresTheTreeCell) {
 }
 
 TEST(DesignSizer, ComposeInputPhasesAndSizeEachRemainingDriver) {
-  Design d(2000);
+  Design d(95);  // the slack of 7 ps is inside the guard band
   d.inputs.io_load_ff = 5;
   auto top = d.library.create_io("top");
   top->add_input("a", 1);
@@ -1053,7 +1063,7 @@ TEST(DesignSizer, ReopenOnlyTheFirstCellAcrossAChangedBoundary) {
 
 TEST(DesignSizer, PassingPathSizingRespectsSelectionCeiling) {
   for (const bool enabled : {false, true}) {
-    Design d(1000);
+    Design d(450);  // the path takes 424 ps, so the slack is inside the guard band
     d.inputs.critical_targets->max_cell_percent = enabled ? 100 : 0;
     const auto graph = d.chain("INVx1", "INVx1");
     const auto stats
@@ -1065,7 +1075,7 @@ TEST(DesignSizer, PassingPathSizingRespectsSelectionCeiling) {
 }
 
 TEST(DesignSizer, TiedPassingOutputsImproveTogether) {
-  Design d(1000);
+  Design d(430);  // 410 ps
   const auto top = d.library.create_io("top");
   top->add_input("a", 1);
   top->add_output("y", 2);
@@ -1082,9 +1092,10 @@ TEST(DesignSizer, TiedPassingOutputsImproveTogether) {
   EXPECT_EQ(cell_of(*graph, "z_"), "INVx4");
 }
 
-TEST(DesignSizer, KeepFastOutputIsolationWhenSetupAlreadyPasses) {
-  for (const bool area : {false, true}) {
-    Design d(200, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
+TEST(DesignSizer, FastOutputIsolationStaysWhereThePathNeedsIt) {
+  // The path takes 58 ps alone and 21 ps with the output isolated. With time to spare a stronger inverter does it for less.
+  for (const auto& [period, area, stays] : {std::tuple{23, false, true}, std::tuple{62, false, false}, std::tuple{200, true, false}}) {
+    Design d(period, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
     d.inputs.io_load_ff = 12;
     d.inputs.sdc_text += "set_output_delay -clock v 0 [all_outputs]\n";
     const auto io = d.library.create_io("top");
@@ -1101,10 +1112,46 @@ TEST(DesignSizer, KeepFastOutputIsolationWhenSetupAlreadyPasses) {
       const auto sized
           = tmap::size_design(d.library, "top", d.inputs, d.cells,
                               {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = 16, .realized_cells = built.realized_cells, .size_passing_path = true});
-      EXPECT_GT(sized.wns_before_ps, 0);
-      EXPECT_GE(sized.wns_after_ps, sized.wns_before_ps);
-      EXPECT_TRUE(has(*graph, "xf"));
+      EXPECT_EQ(has(*graph, "xf"), stays);
+      EXPECT_GE(sized.wns_after_ps, stays ? sized.wns_before_ps : 0.1f * period);
+      EXPECT_LE(sized.area_after, sized.area_before);
     }
+  }
+}
+
+TEST(DesignSizer, ADesignWithTimeToSpareRecoversArea) {
+  for (const auto& [period, faster] : {std::pair{200, true}, std::pair{1000, false}}) {
+    Design d(period);
+    d.inputs.io_load_ff = 40;
+    const auto graph = d.chain("INVx2", "INVx1");  // 12 and 170 ps
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16, .setup_guard = 0, .size_passing_path = true});
+    EXPECT_GT(stats.wns_before_ps, 0);
+    EXPECT_EQ(stats.wns_after_ps > stats.wns_before_ps, faster);
+    EXPECT_EQ(stats.area_after < stats.area_before, !faster);
+    EXPECT_EQ(cell_of(*graph, "g0_"), faster ? "INVx4" : "INVx1");
+    EXPECT_EQ(cell_of(*graph, "g1_"), faster ? "INVx4" : "INVx1");
+  }
+}
+
+TEST(DesignSizer, ReportsTheReachOfTheClocks) {
+  // Asked for 1 ps, and sized for a period it either meets or misses.
+  using Reach = tmap::Design_size_options::Reach;
+  const auto reached = [](float period_ps, Reach measure) {
+    Design d(1);
+    d.chain("INVx1", "INVx1");
+    d.inputs.setup_periods["v"] = period_ps;
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 0, .measure_clocks = measure});
+    EXPECT_EQ(sized.wns_after_ps >= 0, period_ps == 2000);
+    return sized.clocks;
+  };
+  for (const auto period : {200.F, 2000.F}) {
+    EXPECT_TRUE(reached(period, Reach::none).empty());
+    EXPECT_EQ(reached(period, Reach::met).empty(), period == 200);
+    const auto clocks = reached(period, Reach::always);
+    ASSERT_TRUE(clocks.contains("v"));
+    EXPECT_FLOAT_EQ(clocks.at("v").requested_ps, 1);
+    EXPECT_GT(clocks.at("v").shortest_ps, 200);
+    EXPECT_LT(clocks.at("v").shortest_ps, 2000);
   }
 }
 
@@ -1292,6 +1339,7 @@ TEST(DesignSizer, RealizationCombinesDriverSizingAndBypassBeforeAnySweep) {
         = tmap::size_design(d.library, "top", d.inputs, d.cells,
                             {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = cap, .cross_boundary = cross, .realized_cells = built.realized_cells});
     EXPECT_EQ(sized.sweeps, 0u);
+    EXPECT_DOUBLE_EQ(sized.area_after, area_of(*graph, d.cells));
     EXPECT_EQ(timing::fast::Synth_timing(*graph, d.inputs).engine().report().capacitance_violations, 0u);
     EXPECT_EQ(tmap::check_design_fanout(*graph, d.inputs, d.cells, cap, {.color_edges = true}).over, 0u);
     if (scenario == "load" || scenario == "liberty" || (cross && !protected_net)) {

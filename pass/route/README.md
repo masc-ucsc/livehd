@@ -35,8 +35,9 @@ Under `<workdir>/synth/route/`, check these files in order.
    can retain a reason from a previous attempt.
 3. `findings.tsv` records missing wires (`no-wires`), disconnected wires
    (`open`), and placement or geometry violations in the written DEF.
-   Inspect the final recheck after any hold or sizing repair. The initial
-   search counters in `stats.json` precede those repairs.
+   `inou/lefdef/README.md` lists the LEF58 rules with the names of their
+   findings. Inspect the final recheck after any hold or sizing repair. The
+   initial search counters in `stats.json` precede those repairs.
 4. `rc_fallback.tsv` lists nets where timing used a placement estimate.
    Check setup, hold, clock gating and asynchronous paths separately on
    the delivered design. A same-edge minimum period can miss a limiting

@@ -831,7 +831,7 @@ struct Mapper {
   std::string_view cache_dir;      // <workdir>/<cache_dir>: its incremental region cache
 };
 inline constexpr std::string_view kDefaultSynthMapper = "bsyn";
-inline constexpr std::string_view kDefaultFanoutMax = "32";
+inline constexpr std::string_view kDefaultFanoutMax = "48";
 inline constexpr std::string_view kDefaultFanoutResetMax = "32";
 inline constexpr std::string_view kDefaultFanoutClockMax = "24";
 inline constexpr std::string_view kDefaultClockGateMinBits = "4";
@@ -2336,8 +2336,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "reachable|requested: the clock an unplaced search works towards while the requested one is out of reach. reachable: "
      "synth.timing.window_percent below the shortest period the design passes, moving on as it gets faster. requested: always the one of the SDC"},
     {"backsynth.join", kDefaultBsynJoin, Synth_set_option::Kind::integer,
-     "map the colors along the slowest paths as one region, up to this many subject nodes, when that makes a better design (0 = every "
-     "color by itself)"},
+     "map several colors as one region of up to this many subject nodes when that makes a better design: those along the slowest paths, "
+     "and those with time to spare that share the most logic (0 = every color by itself)"},
     {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|upstream"},
     {"backsynth.def", "", Synth_set_option::Kind::file, "optional prior placement DEF for backward timing, requires synth.lef"},
     {"backsynth.calls", "110", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},

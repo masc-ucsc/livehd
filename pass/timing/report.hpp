@@ -35,6 +35,8 @@ public:
   // Unplaced_wire::regions for a later estimate that must not see the area of an edit. Empty without the color model.
   [[nodiscard]] std::shared_ptr<const physical::Region_areas> regions() const { return estimate_.regions; }
   double length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks);
+  // Wire_model::branch_exponent of these estimates.
+  [[nodiscard]] float branch_exponent() const { return estimate_.color ? .5F : 1.F; }
   // cap_ff: one value per corner. delay_ps: [sink][corner], also the slew.
   void net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> delay_ps);
 

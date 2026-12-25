@@ -3,6 +3,7 @@
 #include <functional>
 #include <span>
 
+#include "metal_properties.hpp"
 #include "physical.hpp"
 
 namespace livehd::physical {
@@ -13,14 +14,13 @@ struct Rule_check {
 // Half-length of the shortest grid-centered wire of this width (at least a
 // square) that meets the minimum area, rounded up to the manufacturing grid.
 inline double min_area_half_length(double width, double area, double grid) {
-  return std::ceil(std::max(width, area / width) / (2 * grid)) * grid;
+  // An area in square microns times the square of the units is rarely the exact product it stands for.
+  return std::ceil(std::max(width, area / width) / (2 * grid) - 1e-9) * grid;
 }
 // Rectangular metal primitives for the signal-routing oracle. Coordinates are
 // integer DEF DBU. These checks do not certify a net: connectivity, vias, track
 // access and the union of touching same-net shapes are separate obligations.
 // Unsupported rules fail closed, including extension properties not yet modeled.
-// Compile LEF58 statements that feed the same native rule model as classic LEF.
-bool       compile_lef58_metal_property(Metal_rules&, const std::string& name, const std::string& value);
 Rule_check check_metal_rectangle(const Technology&, int64_t dbu, const Shape&);
 // Check spacing between two different-net metal rectangles on the same layer.
 // Rules conditional on context use a conservative upper bound when checking
@@ -37,6 +37,7 @@ std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double 
 struct Rect_edge {
   bool vertical, positive;
   double coordinate, lo, hi;
+  bool step = false;  // ends in an inner corner of the metal: the edge beside a wire that goes on, not a line end
 };
 std::vector<Rect_edge> exposed_edges(const std::string& layer, std::span<const Shape> shapes, const Rect* query = nullptr);
 // Exact geometric coverage for an explicit contour context. Query and all
@@ -44,6 +45,19 @@ std::vector<Rect_edge> exposed_edges(const std::string& layer, std::span<const S
 // empty context fails. Other layers are ignored. This does not prove ownership,
 // manufacturing rules or electrical connectivity.
 Rule_check check_metal_union_context(const Shape& query, std::span<const Shape> context);
+// One closed outline of merged metal: the length of every edge in order, and whether the corner after it is convex.
+struct Contour {
+  std::vector<double> length;
+  std::vector<bool> convex;
+};
+// The outlines of the union of rectangles, holes included, and its area. Metal has to be integral DEF DBU.
+struct Outlines {
+  std::vector<Contour> contours;
+  double area = 0;
+};
+Outlines metal_outlines(std::span<const Rect> metal);
+// The minimum-step rule that an outline breaks, or nullptr. Lengths are in DEF DBU.
+const Min_step* broken_min_step(const Metal_rules&, int64_t dbu, const Contour&);
 // Compiles the supported LEF58 forms once. EOL/keepout checks are
 // directional and corner checks require facing convex corners. Parallel-edge
 // trigger conditions are conservatively assumed active, as are keepout conditions
@@ -51,60 +65,46 @@ Rule_check check_metal_union_context(const Shape& query, std::span<const Shape> 
 // never modified. Explicit DEF tracks are required for RIGHTWAYONGRIDONLY and
 // FIRSTLASTPITCH; there is no uniform-pitch fallback for multi-pattern grids.
 class Signal_metal_rules {
-  struct Eol_rule {
-    double width, spacing, within, end_to_end;
-  };
-  struct Eol_keepout {
-    double min_width, width, backward, side, forward;
-    bool corner_only;
-    std::optional<bool> vertical_edge;
-    std::optional<std::array<double, 2>> except_within;
-    std::optional<bool> except_from_front;  // exempt neighbors entering through the front (true) or back edge
-    std::optional<double> exact_aligned;    // replaces the extensions between aligned ends of equal width
-  };
-  // Rectangular AREA tests, in DBU. An edge range applies to the longest edge.
-  struct Area_rule {
-    double area = 0, min_edge = 0;
-    std::optional<double> except_width, except_edge, rect_width;
-    std::vector<std::array<double, 2>> except_sizes;
-    std::optional<std::array<double, 2>> except_step;
-  };
-  struct Extension {
-    std::vector<Eol_rule> eol;
-    std::vector<Eol_keepout> keepouts;
-    std::vector<Area_rule> areas;
-    double boundary = 0;
-    std::vector<std::pair<double, double>> end_bands;
-    std::vector<double> corner_spacing;
-    double query_radius = 0;
-    double lateral = 0;  // largest across-track extent of any parsed extension rule
-    std::vector<double> widths;
-    std::vector<Track> tracks;
-    bool right_way = false, explicit_tracks = false;
-    std::string error;
-    void parse_area(const std::string& text, int64_t dbu);
-    void parse_boundary(const std::string& key, const std::string& text, int64_t dbu);
-    void parse_keepout(const std::string& text, const std::string& direction);
-  };
   std::map<std::string, int64_t>   obstruction_clearance_;
   Technology                       rules_;
   Rect                             die_;
   int64_t                          dbu_;
-  std::map<std::string, Extension> extensions_;
-  Rule_check                       spacing_context(const Shape&, const Shape&, std::span<const Shape>, std::span<const Shape>,
-                                                   const std::function<bool(const Rect&)>&) const;
+  std::map<std::string, Metal_extension> extensions_;
+  // What the broad-phase queries answer for a layer, or why they cannot.
+  struct Query {
+    std::string unusable;
+    int64_t clearance = 0, lateral = 0;
+  };
+  std::map<std::string, Query> queries_;
+  Query query_of(const std::string& layer) const;
+  Rule_check spacing_context(const Shape&, const Shape&, std::span<const Shape>, std::span<const Shape>, const std::function<bool(const Rect&)>&,
+                             bool steps_are_ends = true) const;
 
 public:
-  Signal_metal_rules(const Technology&, const Floorplan&);
+  // Distances between two database units round up. OpenROAD's checker rounds to the nearest unit, so a keepout written to
+  // reach a fraction of a unit past the next wire does not bind that wire there; `nearest_windows` reads keepouts like that.
+  Signal_metal_rules(const Technology&, const Floorplan&, bool nearest_windows = false);
   Rule_check             rectangle(const Shape&) const;
+  // Every rule of the layer that cannot be read, separated by "; ". Empty when all of them are.
   const std::string& property_error(const std::string& layer) const { return extensions_.at(layer).error; }
-  // Shortest rectangle at least as long as requested, rounded to a multiple
+  // Why clearance() has no answer for a layer; empty when it has one.
+  std::string unusable(const std::string& layer) const;
+  // Rules of the layer that are understood but not verified by any check here.
+  const std::set<std::string>& unchecked(const std::string& layer) const { return extensions_.at(layer).unchecked; }
+  // Shortest rectangle at least as long as requested that meets the minimum area, rounded to a multiple
   // of quantum. All arguments and the result are in DBU.
   double minimum_area_length(const std::string& layer, double width, double length, double quantum) const;
+  // The same for every rule on the length of a wire along the preferred direction: area, size, step and span. With
+  // `longer`, all longer multiples of quantum are legal too. nullopt when no length of this width is legal.
+  std::optional<double> wire_length(const std::string& layer, double width, double length, double quantum, bool longer = false) const;
   // First possible grid-aligned wire end at this distance or farther from the die edge.
   double boundary_inset(const std::string& layer, double distance, double grid) const;
   // Width in DBU of each blocked strip parallel to the preferred direction.
   double boundary_strip(const std::string& layer) const { return extensions_.at(layer).boundary; }
+  // Distances from the die edge across the preferred direction, from the first up to the second, where no wire end may lie.
+  const std::vector<std::pair<double, double>>& end_bands(const std::string& layer) const { return extensions_.at(layer).end_bands; }
+  // Minimum area in DBU squared of metal that is not a rectangle (AREA ... EXCEPTRECTANGLE); 0 without such a rule.
+  double polygon_area(const std::string& layer) const { return extensions_.at(layer).polygon_area; }
   // Finite preferred-width candidates in DEF DBU, ascending. Uses the LEF58
   // width table when present, otherwise nominal width. Every placed rectangle
   // still requires rectangle()/spacing() validation.
@@ -116,8 +116,10 @@ public:
   // Only directional LEF58 EOL/keepout edges use the exposed union contour;
   // ordinary/PRL spacing and conservative corner checks are unchanged. Empty
   // context retains the rectangular check. This grants no connectivity rights.
-  Rule_check             spacing_with_union(const Shape&, const Shape&, std::span<const Shape> source_union = {},
-                                            std::span<const Shape> target_union = {}) const;
+  // LEF calls every short edge a line end. Without `steps_are_ends` one of a union needs two outer corners for that, as in
+  // DRC tools: the short edge of a via pad beside its wire is none.
+  Rule_check spacing_with_union(const Shape&, const Shape&, std::span<const Shape> source_union = {}, std::span<const Shape> target_union = {},
+                                bool steps_are_ends = true) const;
   // Existing-source metal has no independent EOL at an interior via-pad edge.
   // The caller must prove the source is contained in its original pin metal
   // and that every supplied target footprint was also already present. Each

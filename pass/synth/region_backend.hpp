@@ -36,6 +36,10 @@ struct Region_form {
   static constexpr uint32_t word = 1, clean = 2, split_late = 4, reverse_barrel = 8, prefix = 16, sklansky = 32;
   // Of rewritten logic: only its ANDs, without the original structure as a choice, and ANDs that make no output deeper.
   static constexpr uint32_t ands = 64, shallow = 128;
+  // The small ones: ripple carries, and logic that shares its reductions even where that makes it deeper.
+  static constexpr uint32_t ripple = 256, compact = 512;
+  // Words are selected by one signal each instead of by the bits of their number.
+  static constexpr uint32_t decoded = 1024;
 };
 
 // The options the region pipeline itself reads. A backend adds its own.
@@ -150,10 +154,14 @@ struct Driver_options {
   bool word_seed = false;
   // The backend rewrites the logic. Every region then also tries Region_form::ands, and one with a price tries shallow.
   bool rewritten_forms = false;
+  // What a region with time left may give it up for: the small forms, and the other order of a shifter's stages.
+  bool compact_form = false, ripple_form = false, reverse_form = false;
   std::map<std::string, uint32_t, std::less<>> late_inputs;  // Cone_choice::late of the region
   float late_target = 0;  // Cone_choice::target of the region
   std::map<std::string, int32_t, std::less<>> due_outputs;  // Cone_choice::due of the region
   float wire_share = 1;                                     // Cone_group::wire_share of the region
+  std::map<std::string, float, std::less<>> spare_outputs;  // Cone_choice::spare of the region
+  std::vector<std::pair<float, float>> limits;              // Region_qor::limits of the settled form, for the forms after it
   float form_price = 0;                                     // Cone_choice::price of the region
   bool clean_form = false;                                  // Only the balanced seed may try full cleanup.
   bool adder_forms = false, barrel_forms = false;            // the arithmetic choices it may try

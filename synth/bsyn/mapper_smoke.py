@@ -58,7 +58,6 @@ def check_register_names():
 config = root / "direct.toml"
 config.write_text("""[pass.bsyn]
 topology = "xag"
-area = true
 prefix = false
 
 [synth.backsynth]
@@ -69,7 +68,7 @@ run("pass", "bsyn", f"lg:{root}/ref", "--top", "alu", "--config", config,
     "--set", f"synth.liberty={lib}",
     "--workdir", root / "direct", "--emit-dir", f"lg:{root}/direct-lg", "--result-json", root / "direct.json")
 direct = json.loads((root / "direct.json").read_text())["recipe"]
-for setting in ("seed:balanced", "topology:xag", "area:true", "prefix:false", "prove:true"):
+for setting in ("seed:balanced", "topology:xag", "prefix:false", "prove:true"):
     assert any(setting in step.split() for step in direct), direct
 
 # An output library does not grant ownership of a report beside it.

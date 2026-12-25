@@ -7,6 +7,7 @@
 #include <fstream>
 
 #include "gtest/gtest.h"
+#include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
 #include "inou/lefdef/routing_rules.hpp"
 #include "power_grid.hpp"
@@ -134,6 +135,154 @@ TEST(PowerGridExport, EmitsConnectedLayerPairsWithoutMovingComponents) {
   const auto file = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "native_grid.def";
   ph::write_def(output, file.string());
   EXPECT_NO_THROW(ph::verify_def_roundtrip(output, ph::read_def(file.string())));
+}
+TEST(PowerGridExport, LandingsInsideAStackMeetTheSizeRulesOfTheirLayer) {
+  auto t = technology();
+  t.routing_layers = {"M1", "M2", "M3"};
+  t.layers["M3"].direction = "VERTICAL";
+  t.manufacturing_grid = .001;
+  for (auto& [name, layer] : t.layers) {
+    layer.width = .018;
+    layer.rules.loaded = true;
+  }
+  t.cut_layers["V2"].spacing = {.018};
+  t.via_rules["M3_M2"] = t.via_rules.at("M2_M1");
+  t.via_rules["M3_M2"].layers = {
+      {"M2", "", std::array{.002, 0.}},
+      {"M3", "", std::array{0., .002}},
+      {"V2", "", {}, {}, std::array{.036, .036}, ph::Rect{-.009, -.009, .009, .009}}
+  };
+  auto p = profile(t);
+  p.pin_layer = "M3";
+  p.stripes = {
+      {"M3", .036, .1, .6, .3}
+  };
+  p.connect = {{{"M1", "M3"}}};
+  p.followpin_layers = {"M1"};
+  // The M2 metal of every stack, which no strap or rail covers.
+  const auto landings = [&](const ph::Floorplan& input) {
+    std::set<std::pair<double, double>> sizes;
+    const auto output = make_power_grid(t, input, p);
+    for (const auto& net : output.special_nets) {
+      std::map<std::pair<double, double>, ph::Rect> at;
+      for (const auto& shape : ph::route_geometry(t, output, net, true)) {
+        EXPECT_TRUE(output.die.contains(shape.rect));
+        if (shape.layer != "M2") {
+          continue;
+        }
+        const auto center = std::find_if(at.begin(), at.end(), [&](const auto& a) { return a.second.overlaps(shape.rect); });
+        if (center == at.end()) {
+          at.emplace(std::pair{shape.rect.xl, shape.rect.yl}, shape.rect);
+        } else {
+          center->second = center->second.hull(shape.rect);
+        }
+      }
+      for (const auto& [corner, r] : at) {
+        sizes.emplace(r.xh - r.xl, r.yh - r.yl);
+      }
+    }
+    return sizes;
+  };
+  const auto pads = landings(frame());
+  ASSERT_EQ(pads.size(), 1u);
+  const auto [length, width] = *pads.begin();
+  ASSERT_EQ(width, 18);
+  ASSERT_LT(length, 50);
+  auto& rules = t.layers.at("M2").rules;
+  rules.area = .0018;
+  EXPECT_EQ(landings(frame()), (std::set<std::pair<double, double>>{
+                                   {100, 18}
+  }));
+  rules.area = 0;
+  rules.properties["LEF58_AREA"] = {"AREA .00144 EXCEPTMINWIDTH .02 ;"};
+  EXPECT_EQ(landings(frame()), (std::set<std::pair<double, double>>{
+                                   {80, 18}
+  }));
+  ASSERT_TRUE(ph::compile_lef58_metal_property(rules, "LEF58_MINLENGTHWITHCUT", "MINLENGTHWITHCUT .09 WIDTH .018 .02 CUTCLASSLIST dot FROMBELOW ;"));
+  EXPECT_EQ(landings(frame()), (std::set<std::pair<double, double>>{
+                                   {90, 18}
+  }));
+}
+TEST(PowerGridExport, CutsOfOneSupplyKeepTheSpacingBetweenTheirLayers) {
+  auto t = technology();
+  t.routing_layers = {"M1", "M2", "M3", "M4"};
+  t.manufacturing_grid = .001;
+  for (const auto& [lower, upper, cut, width] : std::vector<std::tuple<std::string, std::string, std::string, double>>{
+           {"M2", "M3", "V2", .016},
+           {"M3", "M4", "V3", .024}
+  }) {
+    const double half = width / 2;
+    t.cut_layers[cut].spacing = {.020};
+    t.via_rules[upper + "_" + lower] = {
+        true,
+        true,
+        {{lower, "", std::array{0., 0.}},
+          {upper, "", std::array{0., 0.}},
+          {cut, "", {}, {}, std::array{width + .020, width + .020}, ph::Rect{-half, -half, half, half}}}
+    };
+  }
+  t.layers["M3"].direction = "VERTICAL";
+  t.layers["M4"].direction = "HORIZONTAL";
+  for (auto& [name, layer] : t.layers) {
+    layer.width = .018;
+    layer.rules.loaded = true;
+  }
+  auto p = profile(t);
+  p.pin_layer = "M4";
+  // The straps of M3 cross rails full of cuts, and those of M4 pass over or beside the rails.
+  p.stripes = {
+      {"M3", .098,  .1, .6, .3},
+      {"M4", .110, .05, .6, .3}
+  };
+  p.followpin_layers = {"M1", "M2"};
+  p.connect = {{{"M1", "M2"}}, {{"M2", "M3"}}, {{"M3", "M4"}}};
+  // The cuts of each layer, and how many pairs of cuts of one net and two layers break the rules of `judge`.
+  const auto check = [&](const ph::Technology& tech, const ph::Technology& judge) {
+    const auto output = make_power_grid(tech, frame(), p);
+    std::map<std::string, size_t> cuts;
+    size_t broken = 0;
+    for (const auto& net : output.special_nets) {
+      std::map<std::string, std::vector<ph::Rect>> at;
+      for (const auto& shape : ph::route_geometry(tech, output, net, true)) {
+        if (tech.cut_layers.contains(shape.layer)) {
+          at[shape.layer].push_back(shape.rect);
+          ++cuts[shape.layer];
+        }
+      }
+      for (const auto& [upper, lower] : std::map<std::string, std::string>{
+               {"V2", "V1"},
+               {"V3", "V2"}
+      }) {
+        const auto rule = ph::cut_cross_spacing(judge.cut_layers.at(upper), lower, judge.cut_layers.at(lower), 1000);
+        const auto box = [](const ph::Rect& r) { return ph::Cut_cross_spacing::Box{int64_t(r.xl), int64_t(r.yl), int64_t(r.xh), int64_t(r.yh)}; };
+        for (const auto& a : at[upper]) {
+          for (const auto& b : at[lower]) {
+            broken += std::abs(a.xl - b.xl) < 200 && std::abs(a.yl - b.yl) < 200 && rule.violated(box(a), box(b), true);
+          }
+        }
+      }
+    }
+    return std::pair{cuts, broken};
+  };
+  auto ruled = t;
+  ruled.cut_layers["V2"].properties["LEF58_SPACING"] = {"SPACING .006 LAYER V1 STACK ;"};
+  ruled.cut_layers["V3"].properties["LEF58_SPACING"] = {"SPACING .012 LAYER V2 STACK ;"};
+  const auto [most, wrong] = check(t, ruled);
+  EXPECT_GT(wrong, 10);
+  const auto [cuts, broken] = check(ruled, ruled);
+  EXPECT_EQ(broken, 0);
+  EXPECT_EQ(cuts.at("V1"), most.at("V1"));
+  EXPECT_GT(cuts.at("V2"), most.at("V2") / 4);
+  EXPECT_GT(cuts.at("V3"), most.at("V3") / 4);
+  // Never over each other: the rails have no place for a cut above theirs.
+  ruled.cut_layers["V2"].properties["LEF58_SPACING"] = {"SPACING .006 LAYER V1 ;"};
+  try {
+    check(ruled, ruled);
+    FAIL();
+  } catch (const std::invalid_argument& e) {
+    EXPECT_NE(std::string(e.what()).find("V2 to V1"), std::string::npos) << e.what();
+    EXPECT_NE(std::string(e.what()).find(" of V"), std::string::npos) << e.what();
+  }
 }
 // A pinless soft block (CLASS BLOCK SOFT) stays PLACED through final placement as an area of cells: the export, like
 // plan_power_grid, passes over it instead of requiring macro PG pins.

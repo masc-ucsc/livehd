@@ -3,6 +3,7 @@
 #include "physical.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,7 @@
 #include <limits>
 
 #include "cell_edge_rules.hpp"
+#include "core/diag.hpp"
 #include "cut_rules.hpp"
 #include "gtest/gtest.h"
 #include "lef_writer.hpp"
@@ -134,6 +136,25 @@ END LIBRARY
   }));
   std::filesystem::resize_file(path, std::filesystem::file_size(path) - 5);
   EXPECT_THROW(read_lef({path.string()}), std::runtime_error);
+}
+TEST(Physical, AFileTheReaderRefusesSaysWhereAndWhy) {
+  const auto reason = [](const char* name, const std::string& text) -> std::string {
+    const auto path = std::filesystem::path(testing::TempDir()) / name;
+    std::ofstream(path) << text;
+    try {
+      path.extension() == ".lef" ? void(read_lef({path.string()})) : void(read_def(path.string()));
+    } catch (const std::runtime_error& e) {
+      return e.what();
+    }
+    return {};
+  };
+  const auto lef = reason("refused.lef", "VERSION 5.8 ;\nLAYER M1\n  TYPE ROUTING ;\n  DIRECTION SIDEWAYS ;\nEND M1\nEND LIBRARY\n");
+  EXPECT_NE(lef.find("LEF read failed"), std::string::npos) << lef;
+  EXPECT_NE(lef.find("line 4, on token SIDEWAYS"), std::string::npos) << lef;
+  const auto def = reason("refused.def", "VERSION 5.8 ;\nDESIGN top ;\nUNITS DISTANCE SIDEWAYS 1000 ;\nEND DESIGN\n");
+  EXPECT_NE(def.find("DEF read failed"), std::string::npos) << def;
+  EXPECT_NE(def.find("line 3"), std::string::npos) << def;
+  EXPECT_EQ(lef.find('\n'), std::string::npos);
 }
 TEST(Physical, LibraryEdgeTableChecksExactGapsAndDefaultBoundarySegments) {
   const auto path = std::filesystem::path(testing::TempDir()) / "edge_types.lef";
@@ -658,6 +679,54 @@ TEST(Physical, PolygonPiecesContinueAcrossForeignLevelsAndLongDiagonalsUseTaller
   }
   EXPECT_DOUBLE_EQ(top, 5);
 }
+TEST(Physical, Lef57NamesCountAndRulesWithoutACheckAreListedOnce) {
+  const auto path = std::filesystem::path(testing::TempDir()) / "lef57_names.lef";
+  std::ofstream(path) << R"(VERSION 5.8 ;
+UNITS DATABASE MICRONS 1000 ; END UNITS
+PROPERTYDEFINITIONS
+  LAYER LEF57_MINSTEP STRING ;
+  LAYER LEF57_CUTCLASS STRING ;
+  LAYER LEF57_SPACING STRING ;
+  LAYER LEF58_SPACING STRING ;
+  LAYER LEF58_ENCLOSUREEDGE STRING ;
+  LAYER LEF57_ANTENNACUMROUTINGPLUSCUT STRING ;
+END PROPERTYDEFINITIONS
+LAYER M1 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.04 ; WIDTH 0.02 ; SPACING 0.02 ; SPACING 0.02 SAMENET ;
+  PROPERTY LEF57_MINSTEP "MINSTEP 0.011 MAXEDGES 1 ;" ;
+END M1
+LAYER V1 TYPE CUT ; WIDTH 0.02 ; SPACING 0.02 ;
+  PROPERTY LEF57_CUTCLASS "CUTCLASS one WIDTH 0.02 ;" ;
+  PROPERTY LEF57_SPACING "SPACING 0.034 SAMEMASK ;" ;
+  PROPERTY LEF58_ENCLOSUREEDGE "ENCLOSUREEDGE CUTCLASS one ABOVE 0.004 WIDTH 0.02 PARALLEL 0.03 WITHIN 0.02 ;" ;
+END V1
+LAYER M2 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.04 ; WIDTH 0.02 ; SPACING 0.02 ; END M2
+LAYER V2 TYPE CUT ; WIDTH 0.02 ; SPACING 0.02 ;
+  PROPERTY LEF58_SPACING "SPACING 0.028 SAMEMASK ;" ;
+  PROPERTY LEF57_SPACING "SPACING 0.050 SAMEMASK ;" ;
+END V2
+LAYER M3 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.04 ; WIDTH 0.02 ; SPACING 0.02 ; END M3
+END LIBRARY
+)";
+  auto& sink = livehd::diag::sink();
+  sink.clear();
+  const auto tech = read_lef({path.string()});
+  ASSERT_EQ(tech.layers.at("M1").rules.min_step.size(), 1u);
+  EXPECT_DOUBLE_EQ(tech.layers.at("M1").rules.min_step[0].distance, .011);
+  EXPECT_EQ(cut_classes(tech.cut_layers.at("V1"), 1000).at("one"), (std::array<int64_t, 2>{20, 20}));
+  EXPECT_EQ(conditional_cut_spacing_bound(tech.cut_layers.at("V1"), 1000), 34);
+  EXPECT_EQ(conditional_cut_spacing_bound(tech.cut_layers.at("V2"), 1000), 28) << "the LEF58 name goes first";
+  std::vector<std::string> lists;
+  for (const auto& record : sink.records()) {
+    if (record.code == "layer-rule-unchecked") {
+      lists.push_back(record.message);
+    }
+  }
+  sink.clear();
+  ASSERT_EQ(lists.size(), 1u);
+  EXPECT_NE(lists[0].find("LEF58_ENCLOSUREEDGE on V1"), std::string::npos) << lists[0];
+  EXPECT_NE(lists[0].find("SPACING SAMENET on M1"), std::string::npos) << lists[0];
+  EXPECT_EQ(lists[0].find("V2"), std::string::npos) << lists[0];
+}
 TEST(Physical, PlainMinimumCutIsModeledAndCountsCutsFromItsSide) {
   const auto path = std::filesystem::path(testing::TempDir()) / "minimum_cut.lef";
   std::ofstream(path) << R"(VERSION 5.7 ;
@@ -674,7 +743,10 @@ END LIBRARY
 )";
   const auto tech = read_lef({path.string()});
   EXPECT_TRUE(tech.layers.at("M2").rules.unsupported.empty());
-  EXPECT_EQ(tech.layers.at("M3").rules.unsupported, (std::set<std::string>{"MINIMUMCUT WITHIN/LENGTH"}));
+  // LENGTH WITHIN is about thin wires joined to a wide one: named, not counted as a rule of the wide wire itself.
+  EXPECT_TRUE(tech.layers.at("M3").rules.unsupported.empty());
+  EXPECT_EQ(tech.layers.at("M3").rules.unchecked, (std::set<std::string>{"MINIMUMCUT LENGTH WITHIN"}));
+  EXPECT_EQ(minimum_cuts(tech, "M2", "M3", 2.2, 2.2), 1);
   // A preferred enclosure is advice: the cut layer stays usable and its minimum enclosure is the rule.
   EXPECT_TRUE(tech.cut_layers.at("V1").unsupported.empty());
   EXPECT_EQ(tech.cut_layers.at("V1").enclosure[0], (std::array<double, 2>{0, .05}));
@@ -718,11 +790,42 @@ END LIBRARY
   EXPECT_TRUE(bad.minimum_cut.empty());
   EXPECT_FALSE(Signal_metal_rules(tech, Floorplan{}).clearance("M3"));
   for (const auto* text : {"MINIMUMCUT 0 WIDTH .01 ;", "MINIMUMCUT 1.5 WIDTH .01 ;", "MINIMUMCUT 2147483648 WIDTH .01 ;", "MINIMUMCUT 2 WIDTH -1 ;",
-                           "MINIMUMCUT 2 WIDTH .01", "MINIMUMCUT 2 WIDTH .01 LENGTH .05 WITHIN .02 ;"}) {
+                           "MINIMUMCUT 2 WIDTH .01", "MINIMUMCUT 2 WIDTH .01 LENGTH .05 ;"}) {
     Metal_rules rejected;
     EXPECT_FALSE(compile_lef58_metal_property(rejected, "LEF58_MINIMUMCUT", text)) << text;
     EXPECT_TRUE(rejected.minimum_cut.empty());
   }
+}
+TEST(Physical, Lef58PitchReplacesTheClassicOneAndTiesTracksToRows) {
+  const auto path = std::filesystem::path(testing::TempDir()) / "pitch_58.lef";
+  std::ofstream(path) << R"(VERSION 5.8 ;
+PROPERTYDEFINITIONS
+  LAYER LEF58_PITCH STRING ;
+END PROPERTYDEFINITIONS
+LAYER M1 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.030 ; WIDTH 0.02 ; SPACING 0.02 ;
+  PROPERTY LEF58_PITCH "PITCH 0.040 0.044 ;" ;
+END M1
+LAYER M2 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.050 0.040 ; WIDTH 0.02 ; SPACING 0.02 ;
+  PROPERTY LEF58_PITCH "PITCH 0.040 FIRSTLASTPITCH 0.052 ;" ;
+END M2
+LAYER M3 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.060 ; WIDTH 0.02 ; SPACING 0.02 ;
+  PROPERTY LEF58_PITCH "PITCH 0.040 FIRSTLASTPITCH ;" ;
+END M3
+END LIBRARY
+)";
+  const auto tech = read_lef({path.string()});
+  const auto pitches = [&](const std::string& name) {
+    const auto& layer = tech.layers.at(name);
+    return std::array{layer.pitch_x, layer.pitch_y, layer.first_last_pitch};
+  };
+  EXPECT_EQ(pitches("M1"), (std::array{.040, .044, 0.}));
+  EXPECT_EQ(pitches("M2"), (std::array{.040, .040, .052}));
+  // Text that is not understood leaves the classic pitch, and the layer unusable with the reason.
+  EXPECT_EQ(pitches("M3"), (std::array{.060, .060, 0.}));
+  const Signal_metal_rules rules(tech, Floorplan{});
+  EXPECT_TRUE(rules.clearance("M2"));
+  EXPECT_FALSE(rules.clearance("M3"));
+  EXPECT_TRUE(rules.unusable("M3").contains("LEF58_PITCH")) << rules.unusable("M3");
 }
 TEST(Physical, PolygonExtensionsOutsideCellRemainBlocked) {
   const auto path = routing_lef();
@@ -1008,7 +1111,10 @@ TEST(Physical, LefMetalRulesRetainConditionsAndUnknownExtensions) {
   EXPECT_EQ(r.min_step[0].max_edges, 2);
   EXPECT_EQ(r.properties.at("LEF58_RECTONLY"), (std::vector<std::string>{"RECTONLY ;"}));
   EXPECT_TRUE(r.unsupported.contains("PROPERTY LEF58_RECTONLY"));
-  EXPECT_TRUE(tech.layers.at("M1").rules.unsupported.contains("qualified SPACING"));
+  // The spacing inside one net is not a spacing between nets.
+  EXPECT_EQ(tech.layers.at("M1").rules.spacing.size(), 1u);
+  EXPECT_TRUE(tech.layers.at("M1").rules.unsupported.empty());
+  EXPECT_EQ(tech.layers.at("M1").rules.unchecked, (std::set<std::string>{"SPACING SAMENET"}));
   EXPECT_FALSE(Layer{}.rules.loaded);
 }
 TEST(Physical, Sky130GeometryAndRc) {

@@ -13,7 +13,7 @@ mapped = ["synth.input_mapped=true", "compile.slang.liberty_cells=true"]
 legal = ["synth.place.legalize=true", "synth.place.buffer_cleanup=false"]
 
 
-def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None, verilog=None):
+def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None, grid=False, verilog=None):
     lib = tech / profile
     work = root / label
     report = root / (label + ".json")
@@ -41,7 +41,7 @@ def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None,
     for option in [
         f"synth.liberty={lib}/cells.lib",
         "synth.rcx_rules=",
-        f"synth.lef={lib}/tech.lef,{cells}",
+        f"synth.lef={lib}/tech.lef,{cells}" + (f",{lib}/grid.lef" if grid else ""),
         f"synth.sdc={lib}/lane.sdc",
         "synth.place=true",
         *settings,
@@ -175,6 +175,48 @@ def mixed_tracks():
     check_sites("tracks", Path(detailed["routed_def"]).read_text(), expected)
 
 
+def row_tracks():
+    # The LEF of this profile asks for the same four M2 tracks in every cell row. They reach all pins and carry all M2 wires.
+    rtl = (tech / "mixed/lane.v").read_text()
+    result, layout = run("row_tracks", "mixed", rtl, mapped + legal + ["synth.route=true"])
+    detailed = result["qor"]["place"]["route"]
+    assert detailed["complete"] and not detailed["findings"] and not detailed["unrouted"], detailed
+    low = min(int(y) for y in re.findall(r"^ROW \S+ \w+ \d+ (\d+) ", layout, re.MULTILINE))
+    wires = re.findall(r" M2 \( \S+ (\d+)[^)]*\) \( \S+ (\S+)", Path(detailed["routed_def"]).read_text())
+    along = {(int(y) - low) % 168 for y, to in wires if to in ("*", y)}
+    assert along and along <= {42, 70, 98, 126}, along
+    assert "pin-off-tracks" not in (root / "row_tracks.diag").read_text()
+
+
+def missed_pins():
+    # M2 tracks on the row boundaries miss the short pins of two cells. The LEF puts them right, a wrong track file does not.
+    rtl = (
+        "module adders(input clk, input [2:0] a, output [3:0] q);\nwire [3:0] d;\n"
+        "FA u0(.A(a[0]),.B(a[1]),.C(a[2]),.S(d[0]),.CO(d[1]));\nHA u1(.A(a[0]),.B(a[1]),.S(d[2]),.CO(d[3]));\n"
+        + "".join(f"FD r{i}(.D(d[{i}]),.K(clk),.Q(q[{i}]));\n" for i in range(4))
+        + "endmodule\n"
+    )
+    tracks = root / "tracks.tcl"
+    tracks.write_text(
+        "".join(
+            f"make_tracks {layer} -x_offset {pitch / 2:.3f} -x_pitch {pitch} -y_offset {pitch if layer == 'M2' else pitch / 2:.3f} -y_pitch {pitch}\n"
+            for layer, pitch in [("M1", 0.024), ("M2", 0.028), ("M3", 0.032), ("M4", 0.048), ("M5", 0.048), ("M6", 0.056)]
+        )
+    )
+    for label, settings, missed in [
+        ("on_tracks", [], []),
+        ("off_tracks", [f"synth.place.tracks={tracks}"], ["2 of 12 nets", "FA on 1 nets, pin S: ", "HA on 1 nets, pin A: no M2 track"]),
+    ]:
+        run(label, "base", rtl, mapped + settings, checkpoint=True)
+        messages = [
+            d["message"]
+            for d in map(json.loads, (root / f"{label}.diag").read_text().splitlines())
+            if d["code"] == "pin-off-tracks"
+        ]
+        assert len(messages) == bool(missed), (label, messages)
+        assert all(text in m for text in missed for m in messages), messages
+
+
 def late_buffers():
     from dataclasses import replace
     from tech.lhdfake2n.generate import LEF, abstract, catalog
@@ -204,6 +246,8 @@ def late_buffers():
 
 def rows():
     mixed_tracks()
+    row_tracks()
+    missed_pins()
     late_buffers()
     for profile in ("mixed", "renamed"):
         # Put the tall buffer on the clock, where data buffer removal cannot bypass it.
@@ -376,6 +420,51 @@ def startup():
     )
 
 
+def supplies():
+    # The rails on M1 reach the M5 straps through four cuts, and some M6 straps cross M5 right beside such a stack.
+    settings = [
+        "synth.route=true",
+        "synth.fanout.max=4",
+        "synth.place.growth=1",
+        "synth.place.utilization=0.30",
+        "synth.place.legroute.plan.dense=false",
+        "synth.place.legroute.plan.tile_rounds=1",
+    ]
+    result, _ = run("supplies", "mixed", tree(fan=True), mapped + legal + settings, grid=True)
+    detailed = result["qor"]["place"]["route"]
+    assert detailed["complete"] and not detailed["findings"] and not detailed["unrouted"], detailed
+    layout = Path(detailed["routed_def"]).read_text()
+    arrays = {}
+    for via, width, height, cut, dx, dy, rows, columns in re.findall(
+        r"^- (\S+) \+ VIARULE \S+ \+ CUTSIZE (\d+) (\d+) \+ LAYERS \S+ (\S+) \S+ \+ CUTSPACING (\d+) (\d+) [^;]*\+ ROWCOL (\d+) (\d+)",
+        layout,
+        re.MULTILINE,
+    ):
+        size = int(width), int(height)
+        counts = int(columns), int(rows)
+        pitch = size[0] + int(dx), size[1] + int(dy)
+        low = [-((n - 1) * p + s) // 2 for n, p, s in zip(counts, pitch, size)]
+        arrays[via] = cut, size, [(low[0] + i * pitch[0], low[1] + j * pitch[1]) for i in range(counts[0]) for j in range(counts[1])]
+    # A cut of C4 lies on one of C3 or 10 nm from it. A cut of C5 keeps 12 nm to those of C4.
+    for upper, lower, space, stacks in [("C4", "C3", 10, True), ("C5", "C4", 12, False)]:
+        on = near = 0
+        for net in layout.split("\nSPECIALNETS")[1].split("END SPECIALNETS")[0].split("\n- ")[1:]:
+            boxes = {upper: [], lower: []}
+            for x, y, via in re.findall(r"\( (\d+) (\d+) \) (\S+)", net):
+                cut, (width, height), corners = arrays.get(via, ("", (0, 0), []))
+                if cut in boxes:
+                    boxes[cut] += [(int(x) + a, int(y) + b, int(x) + a + width, int(y) + b + height) for a, b in corners]
+            for a in boxes[upper]:
+                for b in boxes[lower]:
+                    apart = sum(max(0, a[i] - b[i + 2], b[i] - a[i + 2]) ** 2 for i in (0, 1)) ** 0.5
+                    if apart >= space:
+                        near += apart < 2 * space
+                        continue
+                    assert stacks and all(a[i] >= b[i] and a[i + 2] <= b[i + 2] for i in (0, 1)), (upper, a, b)
+                    on += 1
+        assert near and (on or not stacks), (upper, on, near)
+
+
 def capacity():
     # Keep exactly one constant logical. The estimate must say what is missing.
     lef = re.sub(
@@ -481,6 +570,6 @@ def capacity():
                 assert verdict["overflow_edges"] == 1, route
 
 
-{"rows": rows, "clocks": clocks, "startup": startup, "capacity": capacity}[
+{"rows": rows, "clocks": clocks, "startup": startup, "supplies": supplies, "capacity": capacity}[
     sys.argv[1]
 ]()

@@ -1178,6 +1178,51 @@ TEST(DesignFanout, SharedMacroBusBitCrossesOneBoundaryBelowCap) {
   EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).buffers, 0u);
 }
 
+TEST(DesignFanout, AFlatColorSharesOneEntryAcrossItsReadsOfABusBit) {
+  // Three loads of another color in the same module read a bit of a bus, each through its own extract. No input port tells
+  // that it is one bit.
+  Design d;
+  auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  io->add_input("b", 2);
+  auto graph = io->create_graph();
+  auto source = d.cell(*graph, "INVx1", "source");
+  gu::set_color(source, 1);
+  graph->get_input_pin("a").connect_sink(source.create_sink_pin("A"));
+  auto cat = gu::create_typed_node(*graph, Ntype_op::Concat);
+  graph->get_input_pin("b").connect_sink(gu::setup_sink_pid(cat, 0));
+  gu::create_const(*graph, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(cat, 1));
+  source.create_driver_pin("Y").connect_sink(gu::setup_sink_pid(cat, 2));
+  gu::create_const(*graph, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(cat, 3));
+  auto bus = cat.create_driver_pin(0);
+  gu::set_ubits(bus, 2);
+  std::vector<hhds::Pin_class> loads;
+  for (int i = 0; i < 3; ++i) {
+    const auto name = std::format("y{}", i);
+    io->add_output(name, static_cast<hhds::Port_id>(i + 3));
+    auto bit = gu::create_get_mask(*graph, bus, 0).create_driver_pin(0);
+    gu::set_ubits(bit, 1);
+    auto load = d.cell(*graph, "INVx1", std::format("load{}", i));
+    gu::set_color(load, 2);
+    loads.push_back(load.create_sink_pin("A"));
+    bit.connect_sink(loads.back());
+    load.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+  }
+  const tmap::Design_fanout_options policy{.timing = false, .color_edges = true};
+  const auto before = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy);
+  ASSERT_NE(before.error.find("multiple loads"), std::string::npos) << before.error;
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).buffers, 1u);
+  const auto after = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy);
+  EXPECT_TRUE(after.error.empty()) << after.error;
+  EXPECT_EQ(after.unresolved, 0u);
+  const auto entry = loads.front().get_driver_pin();
+  for (const auto& load : loads) {
+    EXPECT_EQ(load.get_driver_pin(), entry);
+  }
+  EXPECT_EQ(gu::node_color_of(entry.get_master_node()), 2);  // the buffer belongs to the color it feeds
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).buffers, 0u);
+}
+
 TEST(DesignFanout, RepeatedFlopBitCountsAllPhysicalReadersByColor) {
   // Four groups of 25 readers give one scalar flop 100 loads at cap 12. The eight-bit case
   // repeats Q through a bus to four consumers and checks a 3+1 color split.

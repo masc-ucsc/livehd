@@ -291,11 +291,15 @@ struct Metal_spacing {
   std::optional<std::array<double, 2>> range;
   std::optional<Eol_spacing>           eol;
   std::optional<Wrong_direction_spacing> wrong_direction{};
+  std::optional<std::array<double, 2>> other_range{};  // RANGE ... RANGE: the widths of the second wire
 };
 struct Parallel_spacing {
   std::vector<double>              widths, lengths;
   std::vector<std::vector<double>> spacing;  // indexed by width, then parallel run length
   bool                             same_mask = false, wrong_direction = false;
+  std::optional<double> except_end{};                                 // EXCEPTEOL: off for wire ends shorter than this
+  std::vector<std::optional<std::array<double, 2>>> except_within{};  // per width row: gaps from low up to high are legal
+  bool plain() const { return !same_mask && !wrong_direction; }       // holds for every pair of parallel wires
 };
 // Both wires select their own row using width and parallel run length.
 struct Two_widths_spacing {
@@ -304,6 +308,10 @@ struct Two_widths_spacing {
     std::vector<double> spacing;
   };
   std::vector<Row> rows;
+  bool same_mask = false, wrong_direction = false;
+  int mask = 0;  // of the only mask the table is about; 0 for every mask
+  std::optional<double> except_end{};
+  bool plain() const { return !same_mask && !wrong_direction && mask == 0; }
   double           spacing(double a, double b, double run) const {
     const auto index = [&](double width) {
       for (size_t i = rows.size(); i-- > 1;) {
@@ -322,6 +330,11 @@ struct Min_step {
   std::optional<double> length_sum, adjacent_length, between_length;
   std::optional<int>    max_edges;
   bool                  same_corners = false;
+  // LEF58: conditions on the edges beside a short one.
+  std::optional<double> other_adjacent_length{}, between_end{};
+  std::optional<double> adjacent_end{}, except_end_neighbor{}, min_end_neighbor{};  // NOADJACENTEOL and its conditions
+  std::string adjacent_corner{};
+  bool except_rectangle = false, concave_ends = false, mixed_corners = false;
 };
 struct Minimum_cut {
   int                                      cuts;
@@ -335,12 +348,13 @@ struct Minimum_cut {
 struct Min_length_with_cut {
   double length;       // microns of continuous metal through the cut
   bool upper_landing;  // FROMBELOW
-  std::vector<std::string> classes;
+  std::vector<std::string> classes;              // every cut when empty
+  std::optional<std::array<double, 2>> width{};  // microns across the wire at the cut, both ends included; every width when absent
 };
 struct Metal_rules {
   bool                                            loaded = false;  // false for synthetic layers without a technology rule model
   double                                          area   = 0;
-  std::optional<double>                                 min_width, max_width, wrong_way_min_width;
+  std::optional<double> min_width, max_width, wrong_way_min_width, wrong_way_max_width{}, wrong_way_width{};
   std::vector<Metal_spacing>                      spacing;
   std::vector<Parallel_spacing>                   parallel;
   std::vector<Two_widths_spacing>                       two_widths{};
@@ -356,7 +370,15 @@ struct Metal_rules {
   std::map<std::string, std::vector<std::string>> properties;
   std::set<std::string>                           unsupported;
   std::map<std::string, std::vector<std::string>>       modeled_properties{};
+  std::set<std::string> unchecked{};  // rules that are understood but not verified
+  // The narrowest wire against the preferred direction: the stated minimum, else the default width of such wires.
+  std::optional<double> narrowest_wrong_way() const { return wrong_way_min_width ? wrong_way_min_width : wrong_way_width; }
   bool has_landing_rules() const { return !min_length_with_cut.empty() || properties.contains("LEF58_ENCLOSUREWITHEOL"); }
+  // The first run-length table that holds for every pair of parallel wires (no mask or wrong-direction condition).
+  const Parallel_spacing* plain_parallel() const {
+    const auto it = std::ranges::find_if(parallel, &Parallel_spacing::plain);
+    return it == parallel.end() ? nullptr : &*it;
+  }
 };
 struct Layer {
   double      width = 0, resistance = 0, capacitance = 0, edge_cap = 0;
@@ -364,6 +386,7 @@ struct Layer {
   double      pitch_x = 0, pitch_y = 0;
   double      offset_x = 0, offset_y = 0;
   bool        has_offset = false;
+  double first_last_pitch = 0;  // when positive, tracks repeat in every cell row: the first and last this far from its edges
   Metal_rules rules{};
   std::optional<double> thickness{}, wire_extension{};
 };

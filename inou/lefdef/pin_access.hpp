@@ -26,7 +26,8 @@ struct Pin_access_result {
 // routing/PG metal and cuts in global DEF DBU. The caller owns that occupancy
 // query; this function must not be used with an incomplete neighbourhood.
 // No new pin metal is allowed: the lower landing must be covered by this pin's
-// existing LEF rectangle union. Candidate X positions are pin-layer track
+// existing LEF rectangle union. That union, not the pad of the via, has to meet
+// the enclosure rules of the cut. Candidate X positions are pin-layer track
 // crossings and manufacturing-grid-snapped pin-rectangle centers; Y positions
 // are escape-layer tracks. The escape is checked as new metal. Complete
 // net connectivity and final route timing/capacity are separate obligations.

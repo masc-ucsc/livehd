@@ -132,8 +132,8 @@ bool beside(const Cut_enclosure_rule& rule, const Rect& cut, bool horizontal, st
 }
 }  // namespace
 
-Via_checks::Via_checks(const Technology& t, int64_t units, int64_t bucket, std::map<std::string, int64_t> defaults)
-    : tech(t), dbu(units), cuts(bucket), metal(bucket), spacing(std::move(defaults)) {
+Via_checks::Via_checks(const Technology& t, int64_t units, int64_t bucket, std::map<std::string, int64_t> defaults, std::string pins)
+    : tech(t), dbu(units), cuts(bucket), metal(bucket), spacing(std::move(defaults)), pin_layer(std::move(pins)) {
   for (const auto& [name, layer] : tech.layers) {
     watches_metal |= !layer.rules.min_length_with_cut.empty();
     if (auto rules = compiled_enclosure_with_eol(layer.rules, dbu)) {
@@ -146,7 +146,7 @@ Via_checks::Via_checks(const Technology& t, int64_t units, int64_t bucket, std::
       const auto it = layer.properties.find(key);
       return it != layer.properties.end() && std::ranges::any_of(it->second, [&](const auto& s) { return s.find(word) != std::string::npos; });
     };
-    if (has("LEF58_ENCLOSURE", "PARALLEL") || has("LEF58_SPACINGTABLE", "EXCEPTENCLOSURE")) {
+    if (has("LEF58_ENCLOSURE", "PARALLEL") || has("LEF58_ENCLOSURE", "CONCAVECORNERS") || has("LEF58_SPACINGTABLE", "EXCEPTENCLOSURE")) {
       watches_metal = true;
     }
   }
@@ -154,7 +154,7 @@ Via_checks::Via_checks(const Technology& t, int64_t units, int64_t bucket, std::
 
 void Via_checks::add(const Shape& shape, const std::string& owner) {
   const bool cut = tech.cut_layers.contains(shape.layer);
-  if (!cut && (!watches_metal || !tech.layers.contains(shape.layer))) {
+  if (!cut && (!needs_metal(shape.layer) || !tech.layers.contains(shape.layer))) {
     return;
   }
   // Placed LEF rectangles are in floating point microns before conversion to DBU.
@@ -168,13 +168,13 @@ void Via_checks::add(const Shape& shape, const std::string& owner) {
       reach = std::max(reach, int64_t(std::ceil(shape.obstruction_rule.spacing_dbu(dbu))));
     }
     by_layer[shape.layer].push_back(cuts.insert({shape.layer, *r, shape.obstruction_rule}, owner));
-    landings.push_back({tech.routing_layers.size(), 0, false});
+    landings.push_back({tech.routing_layers.size(), 0, false, false});
   } else {
     metal.insert({shape.layer, *r}, owner);
   }
 }
 
-void Via_checks::via(std::span<const Shape> shapes, const Route_point& at, const std::string& owner) {
+void Via_checks::via(std::span<const Shape> shapes, const Route_point& at, const std::string& owner, bool signal) {
   const auto& order = tech.routing_layers;
   const size_t first = landings.size();
   size_t lo = order.size(), hi = 0;
@@ -184,16 +184,16 @@ void Via_checks::via(std::span<const Shape> shapes, const Route_point& at, const
       lo = std::min(lo, index);
       hi = std::max(hi, index);
     }
-    if (index == order.size() || watches_metal) {
+    if (index == order.size() || needs_metal(s.layer)) {
       add({s.layer, s.rect.translated(at.x, at.y)}, owner);
     }
   }
   for (size_t i = first; i < landings.size(); ++i) {
-    landings[i] = {lo, hi, landings.size() - first == 1};
+    landings[i] = {lo, hi, landings.size() - first == 1, signal};
   }
 }
 
-std::vector<Via_checks::Finding> Via_checks::check() const {
+std::vector<Via_checks::Finding> Via_checks::check(int64_t* side_overhangs) const {
   std::vector<Finding> found;
   const auto& order = tech.routing_layers;
   const auto report = [&](const char* kind, size_t a, size_t b) {
@@ -201,6 +201,49 @@ std::vector<Via_checks::Finding> Via_checks::check() const {
     found.push_back({kind, cuts.layer_at(a), a == b ? label(a) : label(a) + " " + label(b), cuts.rect_at(a).hull(cuts.rect_at(b))});
   };
   std::vector<size_t> nearby;
+  // The metal of the net of a cut that comes this near to it.
+  const auto own_metal = [&](size_t i, const std::string& layer, int64_t reach) {
+    std::vector<Rect> own;
+    for (size_t j : metal.query(layer, cuts.rect_at(i), reach)) {
+      if (metal.net_at(j) == cuts.net_at(i)) {
+        own.push_back(metal.rect_at(j));
+      }
+    }
+    return own;
+  };
+  // The pin a cut lands on, with whatever else of its net touches it.
+  const auto pin_metal = [&](size_t i) {
+    std::vector<Rect> own;
+    Rect box = cuts.rect_at(i);
+    for (size_t before = SIZE_MAX; own.size() != before;) {
+      before = own.size();
+      own.clear();
+      for (size_t j : metal.query(pin_layer, box, 0)) {
+        if (metal.net_at(j) == cuts.net_at(i)) {
+          own.push_back(metal.rect_at(j));
+        }
+      }
+      for (const auto& r : own) {
+        box = box.hull(r);
+      }
+    }
+    return own;
+  };
+  const auto check_pin = [&](size_t i, const Cut_layer& layer) {
+    const auto own = pin_metal(i);
+    // PARALLEL statements are checked against the real neighbours below.
+    Cut_enclosure_query query{.no_neighbour = true, .either_orientation = true};
+    const auto enclosed = [&] { return cut_enclosed(layer, dbu, false, tech.layers.at(pin_layer), cuts.rect_at(i), own, query); };
+    if (enclosed()) {
+      return;
+    }
+    query.eol_end_overhang_only = true;
+    if (!has_eol_side_enclosure(layer, dbu) || !enclosed()) {
+      report("enclosure", i, i);
+    } else if (side_overhangs) {
+      ++*side_overhangs;
+    }
+  };
   // Enclosure is tested against the union of the net's pads, wire and pin metal.
   const auto covered = [&](size_t i, size_t layer, double x, double y) {
     const Rect r = cuts.rect_at(i);
@@ -274,12 +317,23 @@ std::vector<Via_checks::Finding> Via_checks::check() const {
     if (!rules->enclosure_error.empty() && layer.properties.contains("LEF58_ENCLOSURE") && watches_metal) {
       throw std::invalid_argument(name + ": " + rules->enclosure_error);
     }
-    const auto base = std::max(*plain, conditional_cut_spacing_bound(layer, dbu));
+    const auto base = std::max(*plain, classic_cut_spacing_bound(layer, dbu));
     const auto radius = std::max(base, cut_table_spacing(layer, dbu).value_or(0));
     const auto bound = spacing.contains(name) ? std::max(radius, spacing.at(name)) : radius;
-    const auto search = obstruction_reach.contains(name) ? std::max(bound, obstruction_reach.at(name)) : bound;
+    const auto widest = std::max(bound, rules->keepout());
+    const auto search = obstruction_reach.contains(name) ? std::max(widest, obstruction_reach.at(name)) : widest;
+    int64_t corners = 0;  // how far from a cut CONCAVECORNERS looks
+    for (const auto& rule : rules->enclosures) {
+      if (rule.tail == Cut_enclosure_rule::Tail::concave_corners) {
+        corners = std::max({corners, rule.first, rule.second, int64_t{1}});
+      }
+    }
+    const bool encloses = !pin_layer.empty() && has_enclosure_rules(layer);
     for (auto i : ids) {
       const auto a = cuts.rect_at(i);
+      if (encloses && landings[i].signal && landings[i].lower < order.size() && order[landings[i].lower] == pin_layer) {
+        check_pin(i, layer);
+      }
       if (watches_metal && landings[i].lower < order.size() && !rules->enclosures.empty()) {
         check_parallel(i, *rules);
       }
@@ -289,14 +343,14 @@ std::vector<Via_checks::Finding> Via_checks::check() const {
         bool short_eol = false;
         for (bool above : {false, true}) {
           const auto& landing = order[above ? landings[i].upper : landings[i].lower];
-          const auto length = min_length_with_cut(tech.layers.at(landing).rules, dbu, above, cut_class);
-          if (length) {
-            std::vector<Rect> own;
-            for (size_t j : metal.query(landing, a, length)) {
-              if (metal.net_at(j) == cuts.net_at(i)) {
-                own.push_back(metal.rect_at(j));
-              }
-            }
+          const auto& wire = tech.layers.at(landing);
+          if (corners > 0 && !concave_corners_fit(layer, dbu, above, a, own_metal(i, landing, corners))) {
+            found.push_back({"concave-corners", landing, cuts.net_at(i), a});
+          }
+          if (const auto reach = min_length_with_cut(wire.rules, dbu, above, cut_class)) {
+            const auto own = own_metal(i, landing, reach);
+            const auto width = pin_width_through(own, wire.direction == "HORIZONTAL", (a.xl + a.xh) / 2, (a.yl + a.yh) / 2);
+            const auto length = min_length_with_cut(wire.rules, dbu, above, cut_class, width > 0 ? std::optional(width) : std::nullopt);
             if (!meets_cut_length(a, own, length)) {
               found.push_back({"min-length-with-cut", landing, cuts.net_at(i), a});
             }
@@ -321,7 +375,9 @@ std::vector<Via_checks::Finding> Via_checks::check() const {
         }
         const auto exact = local_cut_spacing(*rules, box(a), box(b), same);
         const auto obs = cuts.obstruction_rule_at(cuts.net_at(i).empty() ? i : j);
-        const double need = obs.has_spacing() ? obs.spacing_dbu(dbu) : exact ? std::max(base, *exact) : bound;
+        const auto cuts_need = std::max(exact ? std::max(base, *exact) : bound,
+                                        rules->keepouts.empty() ? 0 : rules->keepout(rules->class_of(extent(a)), rules->class_of(extent(b))));
+        const double need = obs.has_spacing() ? obs.spacing_dbu(dbu) : double(cuts_need);
         if (spacing_conflict(a, b, need, tech.clearance_measure)) {
           report("cut-spacing", i, j);
         }

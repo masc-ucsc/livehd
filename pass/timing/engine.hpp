@@ -169,6 +169,9 @@ struct Wire_model {
       sink_delay_ps; // [pin * corners + corner], on the sink pins of a net
   std::vector<float>
       sink_slew_ps; // same; added to the driver slew in quadrature
+  // Estimated nets: each of the n loads is behind a branch with 1 / n^branch_exponent of the metal, so resizing a load
+  // changes the delay of its branch. Zero when the delays come from placed pins and their owner updates them.
+  float branch_exponent = 0;
   // Virtual buffer trees (placement, synth.place.virtual_buffers): a net whose
   // driver stands for a synthesis fanout tree that placement has not rebuilt
   // yet. When the direct net would break the driver's Liberty limits (the same
@@ -573,6 +576,7 @@ public:
   void end_edits();
   // The same cell with another type of the same interface (Netlist::retype), at
   // the engine's corners.
+  // The branch to a resized load follows its capacitance (Wire_model::branch_exponent).
   void resize_cell(uint32_t cell, uint32_t type, bool allow_unary_flip = false);
   // Replace the wire of a net: its capacitance per corner, and for each listed
   // sink pin its delay and slew per corner ([pin][corner]). Sinks not listed
@@ -801,6 +805,7 @@ private:
   std::vector<Clock_edge> clock_early_, clock_late_;
   void compute_loads();
   bool compute_net_load(uint32_t net);
+  void resize_branch(uint32_t net, uint32_t pin, uint32_t from, uint32_t to);
   void seed_late();
   void forward_late();
   void seed_endpoints(bool rebased, bool refresh = false);

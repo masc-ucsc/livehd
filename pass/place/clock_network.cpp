@@ -2,6 +2,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
@@ -606,9 +607,8 @@ std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const libe
       reject("incompatible rows for site " + master->second.site);
       continue;
     }
-    if (!master->second.pins.contains(cell.inputs.front()) || !master->second.pins.contains(cell.output)
-        || !access.allows(master->second, {cell.inputs.front(), cell.output})) {
-      reject("missing or inaccessible LEF pins");
+    if (const auto why = access.refusal(master->second, std::array<std::string_view, 2>{cell.inputs.front(), cell.output}); !why.empty()) {
+      reject("inaccessible LEF pins, " + why);
       continue;
     }
     const auto model = timing.cells.find(cell.name);

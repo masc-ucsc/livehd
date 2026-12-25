@@ -22,6 +22,9 @@ struct Candidate {
   std::array<int64_t, 4> enc{};
   std::optional<std::array<double, 2>> lower_width, upper_width;
   bool generated = false;
+  // LEF58_ARRAYSPACING: a via with this many rows and columns keeps this distance between all its cuts.
+  int array_cuts = 0;
+  int64_t array_distance = 0;
 };
 std::array<int64_t, 2> enclosure(const ph::Via_rule_layer& layer, const ph::Layer& metal, int64_t dbu) {
   const auto e = layer.enclosure.value_or(std::array<double, 2>{0, 0});
@@ -51,30 +54,26 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
     const auto& cut = tech.cut_layers.at(c.cut);
     const auto classes = cut_classes(cut, dbu);
     auto table = cut_table_spacing(cut, dbu);
-    int64_t spacing = ph::conditional_cut_spacing_bound(cut, dbu);
+    const auto rules = ph::compiled_cut_rules(cut, dbu);
+    const int cut_class = rules->class_of(c.size);
+    int64_t spacing = ph::conditional_cut_spacing_bound(cut, dbu, cut_class);
+    for (const auto& rule : rules->arrays) {
+      if (rule.cut_class < 0 || cut_class < 0 || rule.cut_class == cut_class) {
+        c.array_cuts = c.array_distance > 0 ? std::min(c.array_cuts, rule.cuts) : rule.cuts;
+        c.array_distance = std::max(c.array_distance, rule.distance);
+      }
+    }
     for (double s : cut.spacing) {
       spacing = std::max(spacing, exact_units(s, dbu));
     }
     for (const auto& feature : cut.unsupported) {
-      if (feature != "PROPERTY LEF58_CUTCLASS" && feature != "PROPERTY LEF58_SPACINGTABLE" && feature != "PROPERTY LEF58_ENCLOSURE"
-          && feature != "PROPERTY LEF58_EOLENCLOSURE" && feature != "PROPERTY LEF58_MAXSPACING" && feature != "ENCLOSURE") {
+      if (feature != "ENCLOSURE" && !(feature.starts_with("PROPERTY ") && ph::accepted_cut_property(std::string_view(feature).substr(9)))) {
         throw std::invalid_argument("unsupported PG cut layer rule: " + feature);
-      }
-    }
-    // Arrays of one supply sit over each other where three straps cross, and nothing here places them by the cuts
-    // of the layer below: a rule that binds cuts of one net across two cut layers is refused. A rule for cuts of
-    // different nets is left to the spacing of the straps (the arrays of two supplies are not compared).
-    if (ph::has_cut_cross_rules(cut)) {
-      for (const auto& other : ph::cut_cross_layers(cut, dbu)) {
-        const auto below = tech.cut_layers.find(other);
-        if (below == tech.cut_layers.end() || ph::cut_cross_spacing(cut, other, below->second, dbu).same_net) {
-          throw std::invalid_argument("unsupported PG cut layer rule: inter-layer cut spacing against " + other + " for cuts of one net");
-        }
       }
     }
     if (table) {
       // A class holds a cut in either orientation unless its ORIENT says otherwise.
-      if (ph::compiled_cut_rules(cut, dbu)->class_of(c.size) < 0) {
+      if (cut_class < 0) {
         return {};
       }
       spacing = std::max(spacing, *table);
@@ -84,6 +83,9 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
     }
     if (c.pitch[0] < c.size[0] || c.pitch[1] < c.size[1] || c.pitch[0] == 0 || c.pitch[1] == 0) {
       throw std::invalid_argument("PG via has no supported cut pitch");
+    }
+    for (int axis = 0; axis < 2; ++axis) {
+      c.pitch[axis] = std::max(c.pitch[axis], req.least_pitch[axis]);
     }
     const auto lower = cut_enclosures(cut, dbu, classes, c.size, false, tech.layers.at(req.lower), req.lower_size, ph::Cut_enclosure_policy::pdngen);
     const auto upper = cut_enclosures(cut, dbu, classes, c.size, true, tech.layers.at(req.upper), req.upper_size, ph::Cut_enclosure_policy::pdngen);
@@ -103,7 +105,11 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
     }
     return best;
   }
-  std::array<int64_t, 2> count{};
+  std::array<int64_t, 2> count{}, room{};
+  const auto fitting = [&](int axis, int64_t pitch) {
+    const int64_t all = 1 + (room[axis] - c.size[axis]) / pitch;
+    return req.most_cuts[axis] > 0 ? std::min(all, req.most_cuts[axis]) : all;
+  };
   for (int axis = 0; axis < 2; ++axis) {
     const auto own = std::min(req.lower_size[axis] - 2 * c.enc[axis], req.upper_size[axis] - 2 * c.enc[axis + 2]);
     auto available = own;
@@ -120,7 +126,32 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
     if (available < c.size[axis]) {
       return {};
     }
-    count[axis] = mapped ? 1 : 1 + (available - c.size[axis]) / c.pitch[axis];
+    room[axis] = available;
+    count[axis] = mapped ? 1 : fitting(axis, c.pitch[axis]);
+  }
+  if (c.array_cuts > 0 && std::min(count[0], count[1]) >= c.array_cuts) {
+    // An array with fewer rows or columns than that has no such distance. Take the choice with more cuts.
+    std::array<int64_t, 2> apart{}, pitch{};
+    for (int axis = 0; axis < 2; ++axis) {
+      pitch[axis] = std::max(c.pitch[axis], c.size[axis] + c.array_distance);
+      apart[axis] = fitting(axis, pitch[axis]);
+    }
+    auto narrow = count;
+    narrow[count[0] > count[1]] = c.array_cuts - 1;
+    if (narrow[0] * narrow[1] > apart[0] * apart[1]) {
+      count = narrow;
+    } else {
+      count = apart;
+      c.pitch = pitch;
+    }
+  }
+  // An array lies around its origin, where one of an odd size has no place on the DBU grid: the next wider pitch has one.
+  for (int axis = 0; axis < 2; ++axis) {
+    if (c.size[axis] % 2 == 0 && (count[axis] - 1) * c.pitch[axis] % 2 != 0) {
+      const auto grid = ph::manufacturing_grid_dbu(tech, dbu).value_or(1);
+      c.pitch[axis] += grid % 2 != 0 ? grid : 1;
+      count[axis] = std::min(count[axis], fitting(axis, c.pitch[axis]));
+    }
   }
   if (count[0] > 1000000 || count[1] > 1000000 / count[0]) {
     throw std::invalid_argument("oversized PG via array");
@@ -136,6 +167,9 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
       return {};
     }
     if (cut_class >= 0) {
+      if (rules->classes[cut_class].banned || (rules->classes[cut_class].banned_alone && count[0] * count[1] == 1)) {
+        return {};
+      }
       array.cuts_per_site = rules->classes[cut_class].cuts;
       array.cut_class = rules->classes[cut_class].name;
     }
@@ -146,8 +180,12 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
       }
     }
   }
-  if (std::ranges::max(req.lower_size) < ph::min_length_with_cut(tech.layers.at(req.lower).rules, dbu, false, array.cut_class)
-      || std::ranges::max(req.upper_size) < ph::min_length_with_cut(tech.layers.at(req.upper).rules, dbu, true, array.cut_class)) {
+  const auto runs_through = [&](const std::string& layer, const std::array<int64_t, 2>& size, bool upper) {
+    const auto [width, length] = std::minmax(size[0], size[1]);
+    return length >= ph::min_length_with_cut(tech.layers.at(layer).rules, dbu, upper, array.cut_class, double(width));
+  };
+  // The landing between two vias of a stack gets its length from the grid.
+  if ((!req.lower_internal && !runs_through(req.lower, req.lower_size, false)) || (!req.upper_internal && !runs_through(req.upper, req.upper_size, true))) {
     return {};
   }
   // MINIMUMCUT: a strap wider than the rule width takes at least that many cuts, or no via at this crossing.
@@ -171,6 +209,8 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
   out.layers = {req.lower, c.cut, req.upper};
   out.rows = count[1];
   out.columns = count[0];
+  out.cut_size = c.size;
+  out.cut_pitch = c.pitch;
   out.via.name = "LHD_PG_" + c.name + "_" + std::to_string(count[1]) + "_" + std::to_string(count[0]);
   for (auto v : c.pitch) {
     out.via.name += "_" + std::to_string(v);

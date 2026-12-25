@@ -17,6 +17,21 @@
 
 namespace livehd::placement {
 namespace ph = physical;
+namespace {
+// How far a wire of `layer` runs past a via to `other` both ways for the one of these vias that asks least; 0 without one.
+double least_via_reach(const ph::Technology& tech, const ph::Floorplan& frame, const std::string& layer, const std::string& other, double width) {
+  std::optional<int64_t> least;
+  for (const auto& [name, via] : tech.vias) {
+    const auto joins = [&](const std::string& metal) { return std::ranges::any_of(via.shapes, [&](const auto& s) { return s.layer == metal; }); };
+    if (via.unsupported.empty() && via.shapes.size() == 3 && joins(layer) && joins(other)) {
+      if (const auto reach = ph::landing_reach(tech, frame.dbu, ph::via_geometry(tech, frame, {name}), layer, width)) {
+        least = std::min(least.value_or(*reach), *reach);
+      }
+    }
+  }
+  return double(least.value_or(0));
+}
+}  // namespace
 void apply_signal_route_rules(ph::Floorplan& frame, const Signal_route_geometry& geometry) {
   for (const auto& [name, widths] : geometry.nondefault_rules) {
     const auto existing = frame.nondefault_rules.find(name);
@@ -563,7 +578,7 @@ Signal_route_trial Signal_router::propose_aligned_layer(const ph::Net& net, cons
       return out;
     }
     if (!rules_.clearance(*layer)) {
-      return stage.fail("unsupported lift rules");
+      return stage.fail("unsupported lift rules on " + *layer + ": " + rules_.unusable(*layer));
     }
     const auto& definition = tech_.layers.at(*layer);
     const auto nominal = ph::wire_width_dbu(definition, frame_.dbu);
@@ -577,6 +592,12 @@ Signal_route_trial Signal_router::propose_aligned_layer(const ph::Net& net, cons
     double half = ph::min_area_half_length(width, area, grid);
     for (const auto& size : definition.rules.min_size) {
       half = std::max(half, std::ceil(std::max(size[0], size[1]) * frame_.dbu / (2 * grid)) * grid);
+    }
+    if (layer != start) {
+      half = std::max(half, least_via_reach(tech_, frame_, *layer, *std::prev(layer), width));
+    }
+    if (layer != end) {
+      half = std::max(half, least_via_reach(tech_, frame_, *layer, *std::next(layer), width));
     }
     for (size_t i = 0; i < 2; ++i) {
       const auto& point = trial.endpoints[i];
@@ -695,7 +716,7 @@ Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph:
   const auto layer = tech_.layers.find(corridor.layer);
   const auto clearance = rules_.clearance(corridor.layer);
   if (layer == tech_.layers.end() || !clearance) {
-    return stage.fail("unsupported straight-route layer");
+    return stage.fail("unsupported straight-route layer " + corridor.layer + ": " + rules_.unusable(corridor.layer));
   }
   const bool horizontal = layer->second.direction == "HORIZONTAL";
   if (!horizontal && layer->second.direction != "VERTICAL") {
@@ -814,7 +835,8 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
   }
   const auto clearance = rules_.clearance(profile_.access.escape);
   if (!clearance || !tech_.layers.contains(profile_.access.escape) || !tech_.cut_layers.contains(profile_.access.cut)) {
-    return stage.fail("unsupported " + profile_.access.escape + "/" + profile_.access.cut + " rules");
+    const auto reason = rules_.unusable(profile_.access.escape);
+    return stage.fail("unsupported " + profile_.access.escape + "/" + profile_.access.cut + " rules" + (reason.empty() ? "" : ": " + reason));
   }
   if (tech_.layers.at(profile_.access.escape).direction != "HORIZONTAL") {
     return stage.fail(profile_.access.escape + " span requires a horizontal layer");
@@ -1037,7 +1059,8 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
     return stage.fail("pattern layers excluded by routing profile");
   }
   if (!rules_.clearance(profile_.access.escape) || !rules_.clearance(profile_.branch_layer)) {
-    return stage.fail("unsupported " + profile_.access.escape + "/" + profile_.branch_layer + " rules");
+    const auto& layer = rules_.clearance(profile_.access.escape) ? profile_.branch_layer : profile_.access.escape;
+    return stage.fail("unsupported rules on " + layer + ": " + rules_.unusable(layer));
   }
   if (tech_.layers.at(profile_.access.escape).direction != "HORIZONTAL" || tech_.layers.at(profile_.branch_layer).direction != "VERTICAL") {
     return stage.fail(profile_.access.escape + "/" + profile_.branch_layer + " pattern requires horizontal/vertical layers");
@@ -1136,6 +1159,12 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
     if (!m2 || !m3 || !cut || m2->rect.yl != -width2 / 2 || m2->rect.yh != width2 / 2 || m3->rect.xl != -width3 / 2 || m3->rect.xh != width3 / 2) {
       continue;
     }
+    // How far the branches and the trunk run past the via for the rules around its cut.
+    const auto reach2 = ph::landing_reach(tech_, frame_.dbu, shapes, profile_.access.escape, width2);
+    const auto reach3 = ph::landing_reach(tech_, frame_.dbu, shapes, profile_.branch_layer, width3);
+    if (!reach2 || !reach3) {
+      continue;
+    }
     // Iterative access combinations keep stack usage independent of fanout.
     // One branch per escape-layer track avoids overlapping same-net rectangles and
     // duplicate branch-via cuts when several endpoints share that track.
@@ -1172,7 +1201,7 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
           ++out.patterns_examined;
           auto landings = branches;
           ph::Shape trunk{
-              profile_.branch_layer, {x - width3 / 2, branches.begin()->first + m3->rect.yl, x + width3 / 2, branches.rbegin()->first + m3->rect.yh}
+              profile_.branch_layer, {x - width3 / 2, double(branches.begin()->first - *reach3), x + width3 / 2, double(branches.rbegin()->first + *reach3)}
           };
           if (domain_ && !signal_domain_wire(*domain_, tech_, frame_, trunk)) {
             continue;
@@ -1182,8 +1211,8 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
             if (stage.expired()) {
               return out;
             }
-            landing.rect.xl = std::min(landing.rect.xl, x + m2->rect.xl);
-            landing.rect.xh = std::max(landing.rect.xh, x + m2->rect.xh);
+            landing.rect.xl = std::min(landing.rect.xl, double(x - *reach2));
+            landing.rect.xh = std::max(landing.rect.xh, double(x + *reach2));
             if (domain_ && !signal_domain_wire(*domain_, tech_, frame_, landing)) {
               legal = false;
               break;

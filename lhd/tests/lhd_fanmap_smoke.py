@@ -306,10 +306,10 @@ for mixed in (False, True):
 
 # Realize all three distributions in one export. The primary clock stops at the ICG.
 source = root / "clockenable.sv"
-source.write_text("""module clockenable(input clk, rst_n, en, share, input [39:0] d, output reg [39:0] q);
+source.write_text("""module clockenable(input clk, rst_n, en, share, input [59:0] d, output reg [59:0] q);
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) q <= 0;
-    else if (en) q <= d ^ {40{share}};
+    else if (en) q <= d ^ {60{share}};
   end
 endmodule
 """)
@@ -321,8 +321,8 @@ subprocess.run(["lhd/lhd", "synth", str(source), "--top", "clockenable", "--work
 audit = json.loads((work / "synth/fanout.json").read_text())
 assert audit["checked"]["over"] == audit["unresolved"] == 0, audit["checked"]
 assert [(n["role"], n["limit"], n["budget"], n["loads"]) for n in audit["nets"] if n["driver"] == "clk"] == [("clock", 0, 24, 1)]
-assert [(n["limit"], n["loads"]) for n in audit["nets"] if n["kind"] == "icg"] == [(24, 2)]
-for role, limit in [("data", 32), ("reset", 32), ("clock", 24)]:
+assert [(n["limit"], n["loads"]) for n in audit["nets"] if n["kind"] == "icg"] == [(24, 3)]
+for role, limit in [("data", 48), ("reset", 32), ("clock", 24)]:
     stages = [n for n in audit["nets"] if n["kind"] == "buffer" and n["role"] == role]
     assert stages and all(n["limit"] == limit and n["loads"] <= limit for n in stages), (role, stages)
 

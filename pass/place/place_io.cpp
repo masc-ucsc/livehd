@@ -157,6 +157,74 @@ std::vector<Io_bank> io_banks(const ph::Technology& tech, const Options& options
   return banks;
 }
 
+// A pin without a legal landing on the routing tracks leaves its net open wherever the cell goes. Name it before placing.
+void warn_pins_off_tracks(const View& v, const ph::Technology& tech, std::string_view route_layers) {
+  const routing::Row_pin_access access(tech, route_layers, v.fp);
+  struct Off_pin {
+    std::string why;
+    size_t nets = 0;
+  };
+  std::map<std::string, std::map<std::string, Off_pin>> off;  // by cell type and pin
+  absl::flat_hash_map<Name, const std::string*> types;        // of the instances concerned
+  for (const auto& cell : v.cells) {
+    const auto& type = cell.macro.str();
+    const auto [entry, added] = off.try_emplace(type);
+    if (const auto& macro = tech.macros.at(type); added && macro.klass.starts_with("CORE")) {
+      for (const auto& [name, pin] : macro.pins) {
+        if (auto why = pin.use == "POWER" || pin.use == "GROUND" ? std::string{} : access.refusal(macro, {{name}}); !why.empty()) {
+          entry->second[name].why = std::move(why);
+        }
+      }
+    }
+    if (!entry->second.empty()) {
+      types.emplace(cell.name, &entry->first);
+    }
+  }
+  if (types.empty()) {
+    return;
+  }
+  size_t nets = 0;
+  const auto count = [&](const Endpoint& e) {
+    if (const auto type = types.find(e.instance); type != types.end()) {
+      auto& pins = off.at(*type->second);
+      if (const auto pin = pins.find(e.pin.str()); pin != pins.end()) {
+        ++pin->second.nets;
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const auto& [driver, sinks] : v.nets) {
+    bool open = !sinks.empty() && count(driver);
+    for (const auto& sink : sinks) {
+      open |= count(sink);
+    }
+    nets += open;
+  }
+  std::vector<std::pair<size_t, std::string>> worst;
+  for (const auto& [type, pins] : off) {
+    for (const auto& [name, pin] : pins) {
+      if (pin.nets) {
+        worst.emplace_back(pin.nets, std::format("{} on {} nets, {}", type, pin.nets, pin.why));
+      }
+    }
+  }
+  if (worst.empty()) {
+    return;
+  }
+  std::ranges::sort(worst, [](const auto& a, const auto& b) { return std::tie(b.first, a.second) < std::tie(a.first, b.second); });
+  constexpr size_t shown = 3;
+  std::string list;
+  for (const auto& [n, text] : worst | std::views::take(shown)) {
+    list += (list.empty() ? "" : "; ") + text;
+  }
+  livehd::diag::warn("pass.place", "pin-off-tracks", "unsupported")
+      .msg("{} of {} nets have a pin that no via or wire on the routing tracks reaches legally; they will stay open or break a rule: {}{}", nets, v.nets.size(),
+           list, worst.size() > shown ? std::format("; and {} more pins", worst.size() - shown) : "")
+      .hint("check the tracks of the technology (synth.place.tracks) and the named rule")
+      .emit();
+}
+
 std::vector<Io_slot> available_io_slots(const View& v, const ph::Technology& tech, const Options& options) {
   const auto& l = v.design.layout;
   const double pitch = std::min(l.site_width, l.row_height);

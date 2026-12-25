@@ -13,11 +13,14 @@ namespace ph = physical;
 double pg_layer_spacing(const ph::Layer& layer, double width) {
   double best = 0;
   for (const auto& rule : layer.rules.spacing) {
-    if (!rule.range && !rule.eol) {
+    if (!rule.range && !rule.eol && !rule.wrong_direction) {
       best = std::max(best, rule.distance);
     }
   }
   for (const auto& table : layer.rules.parallel) {
+    if (table.wrong_direction) {
+      continue;
+    }
     size_t row = 0;
     for (size_t i = 0; i < table.widths.size() && i < table.spacing.size(); ++i) {
       if (table.widths[i] <= width + 1e-9) {
@@ -29,7 +32,9 @@ double pg_layer_spacing(const ph::Layer& layer, double width) {
     }
   }
   for (const auto& table : layer.rules.two_widths) {
-    best = std::max(best, table.spacing(width, width, std::numeric_limits<double>::infinity()));
+    if (!table.wrong_direction) {
+      best = std::max(best, table.spacing(width, width, std::numeric_limits<double>::infinity()));
+    }
   }
   return best;
 }

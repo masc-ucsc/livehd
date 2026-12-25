@@ -247,8 +247,13 @@ TEST(PowerGridVias, EolEnclosureKeepsTheOverhangTowardTheEndsOfANarrowWire) {
   EXPECT_EQ(above(3000, 1000), one(250, 250));
   EXPECT_EQ(above(3000, 2500), one(120, 250));
   EXPECT_EQ(ph::signal_cut_spacing(cut, 1000), 260);
+  // The class has to be one of the layer.
   cut.properties["LEF58_EOLENCLOSURE"] = {"EOLENCLOSURE 0.34 CUTCLASS VA 0.06 ;"};
   EXPECT_THROW(below(300, 600), std::invalid_argument);
+  cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS VA WIDTH 0.26 ; CUTCLASS VB WIDTH 0.30 ;"};
+  EXPECT_EQ(below(300, 600), one(60, 60));
+  cut.properties["LEF58_EOLENCLOSURE"] = {"EOLENCLOSURE 0.34 CUTCLASS VB 0.06 ;"};
+  EXPECT_EQ(below(300, 600), one(60, 0));
 }
 TEST(PowerGridVias, MinimumCutRefusesACrossingWithTooFewCuts) {
   auto t = technology();
@@ -284,6 +289,12 @@ TEST(PowerGridVias, CutLengthChecksTheStrapOfTheMatchingClassAndSide) {
   };
   EXPECT_NO_THROW(make_pg_via(t, 1000, crossing));
   crossing.upper_size[1] -= 1;
+  EXPECT_THROW(make_pg_via(t, 1000, crossing), Pg_via_no_fit);
+  for (auto& rule : metal.min_length_with_cut) {
+    rule.width = {.121, 1};  // the strap is .120 wide
+  }
+  EXPECT_NO_THROW(make_pg_via(t, 1000, crossing));
+  metal.min_length_with_cut.front().width = {.1, .12};
   EXPECT_THROW(make_pg_via(t, 1000, crossing), Pg_via_no_fit);
 }
 TEST(PowerGridVias, Lef58MinimumCutCountsOnlyCloseCutsOfTheCandidateClass) {
@@ -328,7 +339,7 @@ TEST(PowerGridVias, FixedMacroContactKeepsMinimumEnclosureAndFitsCrossing) {
   }),
                std::invalid_argument);
 }
-TEST(PowerGridVias, InterLayerCutSpacingForTheCutsOfOneNetIsRefused) {
+TEST(PowerGridVias, InterLayerCutSpacingIsLeftToTheStack) {
   auto t = technology();
   const auto via = [&] {
     return make_pg_via(t, 1000,
@@ -338,18 +349,106 @@ TEST(PowerGridVias, InterLayerCutSpacingForTheCutsOfOneNetIsRefused) {
                              true, false
     });
   };
-  EXPECT_NO_THROW(via());
-  // Against the cuts of other nets on the layer below: nothing the array of one supply has to keep.
+  const auto alone = via();
   auto& tables = t.cut_layers["V4"].properties["LEF58_SPACINGTABLE"];
-  tables.push_back("SPACINGTABLE LAYER V3 CUTCLASS cut cut 0.04 0.05 ;");
-  EXPECT_NO_THROW(via());
-  // The arrays of a supply are not placed by the cuts under them: a rule for the cuts of one net has no model.
-  tables.back() = "SPACINGTABLE SAMENET LAYER V3 NOSTACK CUTCLASS cut cut 0.04 0.05 ;";
-  EXPECT_THROW(via(), std::invalid_argument);
-  tables.pop_back();
-  EXPECT_NO_THROW(via());
-  t.cut_layers["V4"].qualified_spacing.push_back(ph::Cut_spacing{.distance = .04, .other_layer = "V3"});
-  EXPECT_THROW(via(), std::invalid_argument);
+  for (const std::string rule : {"SPACINGTABLE LAYER V3 CUTCLASS cut cut 0.04 0.05 ;", "SPACINGTABLE SAMENET LAYER V3 NOSTACK CUTCLASS cut cut 0.04 0.05 ;"}) {
+    tables.push_back(rule);
+    EXPECT_EQ(via().via, alone.via) << rule;
+    tables.pop_back();
+  }
+}
+TEST(PowerGridVias, AnArrayOfOddSizeTakesTheNextPitch) {
+  auto t = technology();
+  // The cuts of this via are 24 nm wide and keep 11 nm to both ends of the lower metal. An array has its centre on the DBU grid.
+  const auto array = [&](double spacing, int64_t width) {
+    t.cut_layers["V4"].properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT " + std::to_string(spacing) + " CUTCLASS cut cut - - ;"};
+    return make_pg_via(t, 1000,
+                       {
+                           "M4", "M5", {width + 22,  24},
+                             {width + 22, 100},
+                             true, true
+    });
+  };
+  EXPECT_EQ(array(.034, 82).columns, 2);
+  EXPECT_EQ(array(.034, 82).cut_pitch[0], 58);
+  EXPECT_EQ(array(.033, 82).columns, 2);
+  EXPECT_EQ(array(.033, 82).cut_pitch[0], 58);
+  EXPECT_EQ(array(.033, 138).columns, 3);  // of even size as it is
+  EXPECT_EQ(array(.033, 138).cut_pitch[0], 57);
+  EXPECT_EQ(array(.033, 81).columns, 1);  // no room for the wider one
+}
+TEST(PowerGridVias, ArraySpacingBindsArraysOfThatManyRowsAndColumns) {
+  auto t = technology();
+  // The cuts of this via are 24 nm wide and 34 nm apart.
+  const auto array = [&](int64_t width, int64_t height) {
+    return make_pg_via(t, 1000,
+                       {
+                           "M4", "M5", {width, height},
+                             {width, height},
+                             true, true
+    });
+  };
+  ASSERT_EQ(array(500, 500).rows, 8);
+  ASSERT_EQ(array(500, 500).columns, 8);
+  t.cut_layers["V4"].properties["LEF58_ARRAYSPACING"] = {"ARRAYSPACING CUTCLASS cut LONGARRAY CUTSPACING .034 ARRAYCUTS 3 SPACING .1 ;"};
+  t.cut_layers["V4"].unsupported.insert("PROPERTY LEF58_ARRAYSPACING");
+  const auto wide = array(500, 500);
+  EXPECT_EQ(wide.rows, 4);
+  EXPECT_EQ(wide.columns, 4);
+  std::vector<double> starts;
+  for (const auto& shape : geometry(t, wide)) {
+    if (shape.layer == "V4" && std::ranges::find(starts, shape.rect.xl) == starts.end()) {
+      starts.push_back(shape.rect.xl);
+    }
+  }
+  std::ranges::sort(starts);
+  ASSERT_EQ(starts.size(), 4u);
+  EXPECT_EQ(starts[1] - starts[0], 124);
+  // Two rows are no array of three by three.
+  EXPECT_EQ(array(500, 140).rows, 2);
+  EXPECT_EQ(array(500, 140).columns, 8);
+  // Four by four cuts fit here without the rule. Two rows of four are more than two by two cuts that far apart.
+  EXPECT_EQ(array(500, 270).rows * array(500, 270).columns, 16);
+  EXPECT_EQ(array(270, 270).rows * array(270, 270).columns, 8);
+  EXPECT_EQ(std::min(array(270, 270).rows, array(270, 270).columns), 2);
+  // One row is no array of two by two.
+  t.cut_layers["V4"].properties["LEF58_ARRAYSPACING"] = {"ARRAYSPACING CUTCLASS cut CUTSPACING .034 ARRAYCUTS 2 SPACING .1 ;"};
+  EXPECT_EQ(array(500, 140).rows, 1);
+  EXPECT_EQ(array(500, 140).columns, 8);
+}
+TEST(PowerGridVias, ReadsTheOtherCutPropertiesOfTheReference) {
+  auto t = technology();
+  auto& cut = t.cut_layers["V4"];
+  const auto columns = [&](int64_t height = 140) {
+    return make_pg_via(t, 1000,
+                       {
+                           "M4", "M5", {500, height},
+                             {500, height},
+                             true, true
+    })
+        .columns;
+  };
+  const auto with = [&](const char* name, const char* text) {
+    cut.properties[name] = {text};
+    cut.unsupported.insert(std::string("PROPERTY ") + name);
+  };
+  ASSERT_EQ(columns(), 8);
+  with("LEF58_SPACING", "SPACING 0.05 SAMEMETAL ;");
+  EXPECT_EQ(columns(), 7);
+  with("LEF58_KEEPOUTZONE", "KEEPOUTZONE CUTCLASS cut EXTENSION 0.0 0.08 SPIRALEXTENSION 0.0 ;");
+  EXPECT_EQ(columns(), 5);
+  with("LEF58_VOLTAGESPACING", "VOLTAGESPACING 0.5 0.03 ;");  // listed by the import
+  EXPECT_EQ(columns(), 5);
+  with("LEF58_NOCUTCLASS", "NOCUTCLASS cut EXCEPTMULTICUTS ;");
+  EXPECT_EQ(columns(), 5);
+  with("LEF58_NOCUTCLASS", "NOCUTCLASS cut ;");
+  EXPECT_THROW(columns(), std::invalid_argument);
+  cut.properties.erase("LEF58_NOCUTCLASS");
+  with("LEF58_ENCLOSURETABLE", "ENCLOSURETABLE WIDTH 0.0 0.1 0.1 0.0 0.0 ;");
+  EXPECT_EQ(columns(500), 3);  // 300 of the 500 units are left between the ends of M4
+  // A layer that is no ordinary via layer, or a rule nothing is known about.
+  with("LEF58_TYPE", "TYPE MIMCAP ;");
+  EXPECT_THROW(columns(), std::invalid_argument);
 }
 TEST(PowerGridVias, RejectsUnsupportedTableAndUnbuildableRequests) {
   auto t = technology();

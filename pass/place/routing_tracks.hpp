@@ -13,8 +13,9 @@ namespace livehd::placement {
 void apply_routing_tracks(const physical::Technology&, physical::Floorplan&, std::string_view);
 // With no explicit/imported grid, populate a recognized platform's reference patterns for layers present in the LEF.
 // The platform profile's grid; with `lef_grid` (routing flows) a technology without a profile gets the grid its LEF
-// states instead of none.
-void apply_default_routing_tracks(const physical::Technology&, physical::Floorplan&, bool lef_grid = false);
+// states instead of none. Returns the layers whose tracks should follow the cell rows (LEF58_PITCH ... FIRSTLASTPITCH)
+// but have a uniform grid, because no row of the floorplan has the height for it.
+std::vector<std::string> apply_default_routing_tracks(const physical::Technology&, physical::Floorplan&, bool lef_grid = false);
 // One routing-track lattice in DBU: start + i*step for i in [0, count).
 struct Track_pattern {
   int64_t start = 0, step = 0, count = 0;

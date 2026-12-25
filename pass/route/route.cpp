@@ -38,6 +38,7 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "absl/container/inlined_vector.h"
@@ -170,13 +171,25 @@ struct Layer {
   std::string name;
   bool horiz = false;
   int w = 0, e2e = 0, cs = 0, minlen = 0, ext = 0, pitch = 0, wide_clear = 0;
+  int overlap = 1, step = 0;  // line ends on neighbouring tracks (Tech_layer)
+  bool level = true;
   int spacing = 0;  // between default-width wires
   // The shortest piece that carries a via down, or a via up: the pad of the via counts toward the minimum area, so
   // such a piece may be shorter than a bare wire.
   int minlen_dn = 0, minlen_up = 0;
   int die_lo = INT32_MIN / 2, die_hi = INT32_MAX / 2;  // the die along the wires
   int64_t min_area = 0;
+  int64_t polygon_area = 0;                    // Tech_layer::polygon_area
+  bool whole_minlen = false;                   // Tech_layer::whole_minlen
+  int jut = 0;                                 // Tech_layer::jut
+  std::vector<std::pair<int, int>> end_bands;  // Tech_layer::end_bands
+  // R2 between line ends on neighbouring tracks: `gap` apart and facing each other (negative: past each other) ...
+  bool facing_ok(int64_t gap) const { return gap >= cs || gap <= -overlap; }
+  // ... or pointing the same way, one `apart` farther than the other.
+  bool step_ok(int64_t apart) const { return apart == 0 ? level : std::abs(apart) >= step; }
   int bump = 0;  // how far the widest via pad sticks out beside a wire of this layer
+  livehd::routing::Pad_gap pad_end, pad_pad;                    // such pads against line ends and pads of the next track (Tech_layer)
+  std::function<bool(const ph::Rect&, const ph::Rect&)> legal;  // ... and against fixed metal; may be empty
   // When a via pad extends into the spacing of a neighbouring track, the via needs that track clear over the pad's width.
   bool wide_pad = false;
   // Some via on this layer is legal only without a neighbour wire beside its cut (Tech_cut::keeps_neighbours_away).
@@ -279,6 +292,12 @@ struct Router {
   ph::Technology tech;
   ph::Floorplan fp;
   std::optional<ph::Signal_metal_rules> row_pin_rules;
+  // What a landing of the pin via has to have around its cut: all that the LEF asks; all but the overhang beside the cut of an
+  // enclosure about line ends, waived as for a wire of default width; or no more than its own pad.
+  enum class Pin_landing { legal, end_overhang, covered };
+  // The answers of the first two, by the place of the via in the cell: cells repeat, and so do the tracks over them.
+  using Landing_answers = std::array<std::unordered_map<uint64_t, bool>, 2>;
+  std::map<std::tuple<livehd::Name, livehd::Name, size_t, ph::Orientation>, Landing_answers> landing_answers;
   std::vector<Layer> L;       // routed layers, bottom up
   std::vector<Cut_layer> CL;  // CL[k] joins L[k-1] (the pin layer for k == 0) and L[k]
   // Technology, read from the LEF and the frame (route_tech.hpp). Nothing below names a layer, a via or a size.
@@ -734,6 +753,8 @@ struct Router {
   std::vector<std::unordered_map<uint64_t, Cut_bin>> pads;           // per routed layer; unused where bump is 0
   static constexpr int provisional = -9;                             // owner of the vias of a path while it is being committed
   static constexpr int row_rail = -3;                                // owner of the supply rails of the rows: legal beside the metal of any cell
+  static constexpr int frame_wire = -2;                              // owner of the wires that are in the frame already: supply and nets routed before
+  static bool is_wire(int owner) { return owner >= 0 || owner == frame_wire; }
   static bool is_cell_owner(int owner) { return owner <= -10 && owner > -100000000; }
   // The pad of a via of cut layer k at (x, y) on routed layer l, which is k (above the cut) or k - 1 (below it).
   Cut pad_rect(int k, int l, int x, int y, int net) const {
@@ -772,6 +793,9 @@ struct Router {
           }
         }
       }
+      if (!pad_corners_clear(l, p, L[l].horiz ? y : x)) {
+        return L[l].name + " pad beside a line end or a pad on the next track";
+      }
     }
     return "nothing";
   }
@@ -794,7 +818,7 @@ struct Router {
   }
   bool pads_clear(int k, int x, int y, int net) const {
     for (int l : {k, k - 1}) {
-      if (l >= 0 && L[l].bump > 0 && !rect_clear(l, pad_rect(k, l, x, y, net), net)) {
+      if (l >= 0 && L[l].bump > 0 && (!rect_clear(l, pad_rect(k, l, x, y, net), net) || !pad_corners_clear(l, pad_rect(k, l, x, y, net), L[l].horiz ? y : x))) {
         return false;
       }
       if (l >= 0 && l < int(L.size()) && L[l].wide_pad && !pad_clear_of_wires(l, pad_rect(k, l, x, y, net), net, L[l].horiz ? y : x)) {
@@ -802,6 +826,62 @@ struct Router {
       }
     }
     return true;
+  }
+  // The pads of vias on track u that stick out beside its wire and reach into [from, to] along it: their owner and extent.
+  template <typename Visit>
+  void pads_on_track(int l, int u, int from, int to, const Visit& visit) const {
+    const auto& ly = L[l];
+    const int lo = ly.tc[u] - ly.w / 2, hi = ly.tc[u] + ly.w / 2;
+    for (int a = from / bucket; a <= to / bucket; ++a) {
+      for (int b = lo / bucket; b <= hi / bucket; ++b) {
+        const auto it = pads[l].find(ly.horiz ? bkey(a, b) : bkey(b, a));
+        if (it == pads[l].end()) {
+          continue;
+        }
+        for (const auto& o : it->second) {
+          const auto [plo, phi, alo, ahi] = ly.horiz ? std::array{o.yl, o.yh, o.xl, o.xh} : std::array{o.xl, o.xh, o.yl, o.yh};
+          if ((is_wire(o.net) || o.net == provisional) && plo <= lo && phi >= hi && phi - plo > ly.w && alo <= to && ahi >= from) {
+            visit(o.net, alo, ahi);
+          }
+        }
+      }
+    }
+  }
+  // A via pad p, wider than its wire on the track at `centre`, against the line ends and the pads on the tracks beside it, and
+  // against the corners of fixed metal. The spacing between their sides is checked elsewhere.
+  bool pad_corners_clear(int l, const Cut& p, int centre) const {
+    const auto& ly = L[l];
+    if (!ly.legal || (ly.horiz ? p.yh - p.yl : p.xh - p.xl) <= ly.w) {
+      return true;
+    }
+    const auto [alo, ahi] = ly.horiz ? std::array{p.xl, p.xh} : std::array{p.yl, p.yh};
+    const int t = find(ly.tc, centre);
+    bool clear = true;
+    for (const int u : {t - 1, t + 1}) {
+      if (t < 0 || !adjacent(l, t, u)) {
+        continue;
+      }
+      const auto& segs = ly.tr[u].s;
+      auto it = std::lower_bound(segs.begin(), segs.end(), alo - ly.pad_end.apart, [](const Seg& seg, int lo) { return seg.hi < lo; });
+      for (; clear && it != segs.end() && it->lo <= ahi + ly.pad_end.apart; ++it) {
+        clear = !is_wire(it->net) || skipped(it->net) || ly.pad_end.ok(alo, ahi, it->lo, it->hi);
+      }
+      pads_on_track(l, u, alo - ly.pad_pad.apart, ahi + ly.pad_pad.apart,
+                    [&](int net, int olo, int ohi) { clear = clear && (skipped(net) || ly.pad_pad.ok(alo, ahi, olo, ohi)); });
+    }
+    const int reach = std::max(ly.pad_end.apart, ly.pad_pad.apart);
+    const ph::Rect pad{double(p.xl), double(p.yl), double(p.xh), double(p.yh)};
+    for (int bx = (p.xl - reach) / bucket; clear && bx <= (p.xh + reach) / bucket; ++bx) {
+      for (int by = (p.yl - reach) / bucket; clear && by <= (p.yh + reach) / bucket; ++by) {
+        if (const auto it = pads[l].find(bkey(bx, by)); it != pads[l].end()) {
+          clear = std::ranges::all_of(it->second, [&](const Cut& o) {
+            const bool diagonal = (o.xl > p.xh || o.xh < p.xl) && (o.yl > p.yh || o.yh < p.yl);
+            return o.net >= 0 || o.net == provisional || is_keep(o.net) || !diagonal || ly.legal(pad, {double(o.xl), double(o.yl), double(o.xh), double(o.yh)});
+          });
+        }
+      }
+    }
+    return clear;
   }
   // A pad on a wide_pad layer against the wires of other nets, fixed metal and supply on the tracks beside it. The pad
   // is wide metal: it keeps the spacing the width table gives for its width. Only the via's own track (centre) is left
@@ -1030,6 +1110,17 @@ struct Router {
       const int on_track = phi - plo == ly.w ? find(ly.tc, (plo + phi) / 2) : -1;
       if (on_track >= 0 && plo == ly.tc[on_track] - ly.w / 2) {
         block(int(l), on_track, alo, ahi, net);
+        return;
+      }
+      // A via pad of a wire in the frame is like the pads of this run: a part of the wire on its track, whose end is the
+      // one the metal has. Wires and pads on the tracks beside it keep their distance by the rules for pads.
+      const int centre = net == frame_wire && phi - plo <= ly.w + 2 * ly.bump ? find(ly.tc, (plo + phi) / 2) : -1;
+      if (centre >= 0 && plo + phi == 2 * ly.tc[centre]) {
+        if (ly.bump > 0) {
+          pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), net}, true);
+        }
+        const int past = wide ? std::max(0, clear - ly.e2e) : 0;  // R1 adds the end-to-end spacing
+        block(int(l), centre, alo - past, ahi + past, net);
         return;
       }
       // Ends near an off-track corner violate the corner spacing. Where via pads are wider than the wire, the shape
@@ -1315,10 +1406,11 @@ struct Router {
             continue;
           }
           for (const auto& sg : ly.tr[u].s) {
-            if (sg.net < 0 || skipped(sg.net)) {
+            if (!is_wire(sg.net) || skipped(sg.net)) {
               continue;
             }
-            if ((sg.lo >= ahi && sg.lo - ahi < ly.cs) || (sg.hi <= alo && alo - sg.hi < ly.cs)) {
+            if (!ly.facing_ok(int64_t(sg.lo) - ahi) || !ly.facing_ok(int64_t(alo) - sg.hi)
+                || (sg.lo < ahi && sg.hi > alo && (!ly.step_ok(int64_t(sg.hi) - ahi) || !ly.step_ok(int64_t(sg.lo) - alo)))) {
               return false;
             }
           }
@@ -1592,6 +1684,7 @@ struct Router {
       }
     }
     row_pin_rules.reset();
+    landing_answers.clear();
     site_obstacles();
     // The stack and its limits come from the technology LEF (route_tech.hpp); the tracks from the frame.
     auto stack = livehd::routing::derive_tech_stack(
@@ -1611,6 +1704,11 @@ struct Router {
     // vias stay in use because dropping them would end the stack below that layer. Sign-off DRC has to cover these; see
     // apply_cut_rules in route_tech.cpp.
     stat["cut_rules_not_enforced"] = int64_t(stack.notes.size());
+    // The same for the rules of the routed metals: what no choice of line ends on the tracks can keep.
+    stat["metal_rules_not_enforced"] = int64_t(stack.metal_notes.size());
+    for (size_t i = 0; opt.verbose && i < stack.metal_notes.size(); ++i) {
+      std::cerr << "not enforced: " << stack.metal_notes[i] << '\n';
+    }
     for (auto& sp : stack.layers) {
       Layer ly;
       ly.name = sp.name;
@@ -1619,11 +1717,21 @@ struct Router {
       ly.spacing = sp.spacing;
       ly.e2e = sp.e2e;
       ly.cs = sp.cs;
+      ly.overlap = sp.overlap;
+      ly.step = sp.step;
+      ly.level = sp.level;
       ly.minlen = sp.minlen;
+      ly.whole_minlen = sp.whole_minlen;
+      ly.jut = sp.jut;
+      ly.polygon_area = sp.polygon_area;
       ly.min_area = sp.min_area;
+      ly.end_bands = sp.end_bands;
       ly.ext = sp.ext;
       ly.wide_clear = sp.wide;
       ly.bump = sp.bump;
+      ly.pad_end = sp.pad_end;
+      ly.pad_pad = sp.pad_pad;
+      ly.legal = sp.legal;
       ly.width_spacing = sp.width_spacing;
       ly.prl_len = sp.prl_len;
       ly.prl_rows = sp.prl_rows;
@@ -1632,6 +1740,24 @@ struct Router {
         throw std::runtime_error("missing preferred-direction tracks for " + ly.name);
       }
       ly.tc = std::move(sp.tracks);
+      if (sp.boundary > 0) {
+        // A wire along the die edge keeps out of the strip there. A track that carries a port stays: the port is on it already.
+        std::set<int> ports;
+        for (const auto& terminal : fp.terminals) {
+          for (const auto& shape : terminal.shapes) {
+            if (shape.layer == ly.name) {
+              const auto r = ph::orient_rect(shape.rect, 0, 0, terminal.orientation).translated(terminal.x, terminal.y);
+              ports.insert(int(std::lround(ly.horiz ? r.yl + r.yh : r.xl + r.xh)) / 2);
+            }
+          }
+        }
+        const double low = ly.horiz ? fp.die.yl : fp.die.xl, high = ly.horiz ? fp.die.yh : fp.die.xh;
+        stat["boundary_tracks_" + ly.name] = int64_t(
+            std::erase_if(ly.tc, [&](int c) { return (c - ly.w / 2 - low < sp.boundary || high - (c + ly.w / 2) < sp.boundary) && !ports.contains(c); }));
+        if (ly.tc.empty()) {
+          throw std::runtime_error("LEF58_BOUNDARYBLOCKAGE leaves no track of " + ly.name);
+        }
+      }
       ly.pitch = sp.pitch;
       ly.tr.resize(ly.tc.size());
       L.push_back(std::move(ly));
@@ -1721,6 +1847,14 @@ struct Router {
       CL.push_back(std::move(cl));
     }
     setup_trunk_costs();
+    // The pads of two vias on one run can leave a notch between them (pads_notch): that reaches past the cut spacing.
+    for (size_t l = 0; l < L.size(); ++l) {
+      const auto half = [&](const ph::Rect& pad) { return int(L[l].horiz ? std::max(pad.xh, -pad.xl) : std::max(pad.yh, -pad.yl)); };
+      if (L[l].bump > 0) {
+        const int pad = std::max(half(CL[l].upper_pad), l + 1 < CL.size() ? half(CL[l + 1].lower_pad) : 0);
+        far_run = std::max(far_run, std::min(4095, 2 * pad + L[l].spacing));  // 4095: what the search key holds
+      }
+    }
     clash_reach = std::max(u(160), 2 * far_run);
     for (size_t l = 0; l < L.size(); ++l) {
       auto& ly = L[l];
@@ -1728,7 +1862,7 @@ struct Router {
         const int64_t across = int64_t(ly.horiz ? pad.yh - pad.yl : pad.xh - pad.xl);
         const int64_t along = int64_t(ly.horiz ? pad.xh - pad.xl : pad.yh - pad.yl);
         const int64_t beside = std::max<int64_t>(0, across - ly.w) * along;  // pad area outside the wire strip
-        if (ly.min_area <= 0 || beside <= 0) {
+        if (ly.min_area <= 0 || beside <= 0 || ly.whole_minlen) {
           return ly.minlen;
         }
         const int need = on_grid(int((std::max<int64_t>(0, ly.min_area - beside) + ly.w - 1) / ly.w));
@@ -1858,7 +1992,7 @@ struct Router {
 
     // obstacles: power grid, routed nets, cell obstructions and foreign-layer pins
     for (const auto& n : fp.special_nets) {
-      ph::visit_route_geometry(tech, fp, n, [&](const ph::Shape& s) { obstacle(s.layer, s.rect, -2); }, true);
+      ph::visit_route_geometry(tech, fp, n, [&](const ph::Shape& s) { obstacle(s.layer, s.rect, frame_wire); }, true);
     }
     for (const auto& b : fp.snapshot_blockages) {
       if (!b.placement) {
@@ -2113,7 +2247,7 @@ struct Router {
       if (adopt_this(n, route_cells)) {
         adopted.push_back(int(ni));  // its wires become its route once its pins are known (adopt_wires)
       } else if (!n.wires.empty()) {
-        ph::visit_route_geometry(tech, fp, n, [&](const ph::Shape& s) { obstacle(s.layer, s.rect, -2); });
+        ph::visit_route_geometry(tech, fp, n, [&](const ph::Shape& s) { obstacle(s.layer, s.rect, frame_wire); });
         net.skip = true;
         ++stat["fixed_nets"];
       } else if (!route_cells.needs_route(tech, n) || (!opt.only.empty() && !requested)) {
@@ -2138,7 +2272,7 @@ struct Router {
           continue;
         }
         for (const auto& sh : t.shapes) {
-          obstacle(sh.layer, ph::orient_rect(sh.rect, 0, 0, t.orientation).translated(t.x, t.y), -2);
+          obstacle(sh.layer, ph::orient_rect(sh.rect, 0, 0, t.orientation).translated(t.x, t.y), frame_wire);
         }
       }
     }
@@ -2452,7 +2586,7 @@ struct Router {
                   r.xh = std::max(x, nx) + (x == nx ? hw : std::max(ext, next));
                   r.yl = std::min(y, ny) - (y == ny ? hw : std::max(ext, next));
                   r.yh = std::max(y, ny) + (y == ny ? hw : std::max(ext, next));
-                  obstacle(ly.name, r, -2);
+                  obstacle(ly.name, r, frame_wire);
                   ++stat["adopt_fixed_pieces"];
                 }
               }
@@ -5804,8 +5938,29 @@ struct Router {
     p.cands.insert(p.cands.begin(), extra.begin(), extra.end());
   }
 
-  // Base-layer landings whose via pad stays inside the pin metal.
+  // Whether a rule asks the pin metal around the cut of the pin via for more than the pad of the via.
+  bool has_landing_rules() const { return ph::has_enclosure_rules(tech.cut_layers.at(CL[0].name)) || tech.layers.at(pin_layer).rules.has_landing_rules(); }
+  // Base-layer landings, legal ones where the pin has any.
   void base_pin_access(Pin& p, const std::string& pin_name) {
+    collect_pin_landings(p, pin_name, Pin_landing::legal);
+    const auto shapes = tech.macros.at(fp.components[p.comp].macro.str()).pins.at(pin_name).access_shapes(p.port);
+    if (!p.cands.empty() || !has_landing_rules() || std::ranges::find(shapes, pin_layer, &ph::Shape::layer) == shapes.end()) {
+      return;
+    }
+    // Every place on the pin counts before a landing that misses a rule. A pin without a legal place stays connected: the
+    // verification names the via.
+    const bool extra = std::exchange(p.extra_access, true);
+    for (const auto need : {Pin_landing::legal, Pin_landing::end_overhang, Pin_landing::covered}) {
+      collect_pin_landings(p, pin_name, need);
+      if (!p.cands.empty()) {
+        break;
+      }
+    }
+    p.extra_access = extra;
+  }
+
+  // Base-layer landings whose via pad stays inside the pin metal, and that have what `need` says around the cut.
+  void collect_pin_landings(Pin& p, const std::string& pin_name, Pin_landing need) {
     p.cands.clear();
     const auto& c = fp.components[p.comp];
     const auto& m = tech.macros.at(c.macro.str());
@@ -5843,9 +5998,40 @@ struct Router {
       return ph::Rect{x + lp.xl, y + lp.yl, x + lp.xh, y + lp.yh};
     };
     const auto snap = [&](double v, bool up) { return int((up ? std::ceil(v / grid) : std::floor(v / grid))) * grid; };
-    const bool check_landing = tech.layers.at(pin_layer).rules.has_landing_rules();
+    const bool check_landing = need != Pin_landing::covered && has_landing_rules();
+    std::unordered_map<uint64_t, bool>* answers = nullptr;
+    std::vector<ph::Rect> others;  // the rest of the cell on the pin layer, for an enclosure that a neighbour asks for
+    if (check_landing) {
+      answers = &landing_answers[{c.macro, pin_name, p.port, c.place.orientation}][need == Pin_landing::end_overhang];
+      if (ph::cut_parallel_window(tech.cut_layers.at(CL[0].name), fp.dbu, {2 * int64_t(CL[0].hx), 2 * int64_t(CL[0].hy)}, false)) {
+        const auto collect = [&](std::span<const ph::Shape> shapes) {
+          for (const auto& s : shapes) {
+            if (s.layer == pin_layer) {
+              others.push_back(ph::placed_rect(m, c.place, fp.dbu, s.rect));
+            }
+          }
+        };
+        for (const auto& [name, pin] : m.pins) {
+          if (name != pin_name) {
+            collect(pin.shapes);
+          }
+        }
+        collect(m.obstructions);
+      }
+    }
     const auto fits = [&](int a, int t) {
-      return ph::rect_union_covers(pad(a, t), rs) && (!check_landing || CL[0].enclosed(tech, fp.dbu, false, rs, h ? a : t, h ? t : a));
+      if (!ph::rect_union_covers(pad(a, t), rs)) {
+        return false;
+      }
+      if (!check_landing) {
+        return true;
+      }
+      const int x = h ? a : t, y = h ? t : a;
+      const auto [answer, added] = answers->try_emplace(uint64_t(uint32_t(x - c.place.x)) << 32 | uint32_t(y - c.place.y));
+      if (added) {
+        answer->second = CL[0].enclosed(tech, fp.dbu, false, rs, x, y, others, need == Pin_landing::end_overhang);
+      }
+      return answer->second;
     };
     const bool width_mapped = tech.width_via_rules.contains(CL[0].name);
     const bool pin_horizontal = tech.layers.at(pin_layer).direction == "HORIZONTAL";
@@ -5876,6 +6062,20 @@ struct Router {
           for (int x : {snap(alo(r) - alo(lp), true), snap((alo(r) + ahi(r)) / 2, false), snap(ahi(r) - ahi(lp), false)}) {
             if (std::find(xs.begin(), xs.end(), x) == xs.end() && fits(x, *t0)) {
               xs.push_back(x);
+            }
+          }
+        }
+        // The rules can leave only places between those: take the nearest one to the middle of the metal.
+        for (auto r = rs.begin(); check_landing && xs.empty() && r != rs.end(); ++r) {
+          if (clo(*r) > *t0 || chi(*r) < *t0) {
+            continue;
+          }
+          const int lo = snap(alo(*r) - alo(lp), true), hi = snap(ahi(*r) - ahi(lp), false), middle = snap((lo + hi) / 2., false);
+          for (int d = 0; xs.empty() && (middle - d >= lo || middle + d <= hi); d += grid) {
+            for (const int x : {middle - d, middle + d}) {
+              if (xs.empty() && x >= lo && x <= hi && fits(x, *t0)) {
+                xs.push_back(x);
+              }
             }
           }
         }
@@ -5955,6 +6155,7 @@ struct Router {
     if (min_len < 0) {
       min_len = ly.minlen;
     }
+    int own_lo = lo, own_hi = hi;  // where the wire ends at a pad
     for (int round = 0; round < 8; ++round) {
       bool changed = false;
       // R1 and merging
@@ -5972,6 +6173,8 @@ struct Router {
             return false;
           }
           if (s.lo < lo || s.hi > hi) {
+            own_lo = s.lo < lo ? s.lo : own_lo;
+            own_hi = s.hi > hi ? s.hi : own_hi;
             lo = std::min(lo, s.lo);
             hi = std::max(hi, s.hi);
             again = true;
@@ -6018,7 +6221,8 @@ struct Router {
         lo -= need;
         changed = true;
       }
-      // R2: an opposite-facing end on a neighbouring track within the corner spacing
+      // R2: line ends on a neighbouring track. Facing ends keep their gap or pass each other; ends that point the same way are
+      // level or a step apart.
       for (int u : {t - 1, t + 1}) {
         if (!adjacent(l, t, u)) {
           continue;
@@ -6027,14 +6231,79 @@ struct Router {
           if (own_keep(s.net, net) || (is_keep(s.net) && !is_pin_keep(s.net))) {
             continue;  // soft spacing keep-outs and our own keep-outs do not force corner lengthening
           }
-          if (s.lo >= hi && s.lo - hi < ly.cs) {
-            hi = s.lo + 2;
+          if (!ly.facing_ok(int64_t(s.lo) - hi)) {
+            hi = s.lo + on_grid(std::max(2, ly.overlap));
             changed = true;
           }
-          if (lo >= s.hi && lo - s.hi < ly.cs) {
-            lo = s.hi - 2;
+          if (!ly.facing_ok(int64_t(lo) - s.hi)) {
+            lo = s.hi - on_grid(std::max(2, ly.overlap));
             changed = true;
           }
+          if (!is_wire(s.net) || s.net == net || s.lo >= hi || s.hi <= lo) {
+            continue;  // no wire of another net beside this one
+          }
+          if (!ly.step_ok(int64_t(s.hi) - hi)) {
+            hi = s.hi > hi && ly.level ? s.hi : s.hi + ly.step;
+            changed = true;
+          }
+          if (!ly.step_ok(int64_t(s.lo) - lo)) {
+            lo = s.lo < lo && ly.level ? s.lo : s.lo - ly.step;
+            changed = true;
+          }
+        }
+      }
+      // An end that faces a wide pad on a neighbouring track goes on past the edge of the pad.
+      for (int u : {t - 1, t + 1}) {
+        if (!ly.pad_end.any() || !adjacent(l, t, u)) {
+          continue;
+        }
+        if (ly.pad_end.overlap >= livehd::routing::never_beside) {
+          bool clear = true;
+          pads_on_track(l, u, lo - ly.pad_end.apart, hi + ly.pad_end.apart, [&](int, int plo, int phi) { clear = clear && ly.pad_end.ok(lo, hi, plo, phi); });
+          if (!clear) {
+            ++stat["reject_pad_corner_" + ly.name];
+            return false;
+          }
+          continue;
+        }
+        const int past = on_grid(std::max(2, ly.pad_end.overlap));
+        const int from = lo, to = hi;
+        pads_on_track(l, u, lo - ly.pad_end.apart, lo + past, [&](int, int, int phi) {
+          if (phi > from - ly.pad_end.apart && phi < from + ly.pad_end.overlap && phi - past < lo) {
+            lo = phi - past;
+            changed = true;
+          }
+        });
+        pads_on_track(l, u, hi - past, hi + ly.pad_end.apart, [&](int, int plo, int) {
+          if (plo < to + ly.pad_end.apart && plo > to - ly.pad_end.overlap && plo + past > hi) {
+            hi = plo + past;
+            changed = true;
+          }
+        });
+      }
+      // An end that goes on past a wide pad leaves no short edge beside it.
+      if (lo < own_lo && lo > own_lo - ly.jut) {
+        lo = own_lo - ly.jut;
+        changed = true;
+      }
+      if (hi > own_hi && hi < own_hi + ly.jut) {
+        hi = own_hi + ly.jut;
+        changed = true;
+      }
+      // A line end that would stop in a band along the die edge goes on to the edge side of the band.
+      for (const auto& [from, to] : ly.end_bands) {
+        const int outside = (from - 1) / grid * grid;  // the last distance from the edge before the band
+        for (const bool low : {true, false}) {
+          const int inset = low ? lo - ly.die_lo : ly.die_hi - hi;
+          if (inset < from || inset >= to) {
+            continue;
+          }
+          if (from == 0) {
+            ++stat["reject_boundary_" + ly.name];
+            return false;
+          }
+          (low ? lo : hi) = low ? ly.die_lo + outside : ly.die_hi - outside;
+          changed = true;
         }
       }
       if (!changed) {
@@ -6076,11 +6345,15 @@ struct Router {
   // a via from the next track over, and such an arrival can never take a via of the same cut layer one track on,
   // while the dearer arrival from two tracks back could. A connection that fails is searched again with arrivals
   // kept apart by how far they are into their run: exact offset while the first via of the run can still clash
-  // (near), one node once it cannot (far).
-  static constexpr int64_t far_bit = int64_t(1) << 61, id_mask = (int64_t(1) << 48) - 1;
+  // (near), one node per direction once it cannot (far): a run never goes on to the side it came from.
+  static constexpr int run_shift = 48;
+  static constexpr int64_t far_bit = int64_t(1) << 61, id_mask = (int64_t(1) << run_shift) - 1;
   bool exact_runs = false;
-  int64_t run_key(int64_t id, int delta) const { return !exact_runs ? id : std::abs(delta) > far_run ? id | far_bit : id | (int64_t(delta + far_run) << 48); }
-  int far_run = 0;  // run length past which no cut of the run's first via can clash
+  static int64_t far_key(int64_t id, bool down) { return id | far_bit | (int64_t(down) << run_shift); }
+  int64_t run_key(int64_t id, int delta) const {
+    return !exact_runs ? id : std::abs(delta) > far_run ? far_key(id, delta < 0) : id | (int64_t(delta + far_run) << run_shift);
+  }
+  int far_run = 0;  // run length past which no cut and no pad of the run's first via can clash
   // How far back along its own path a via looks for another cut of the same layer.
   int clash_reach = 0;
   std::vector<const Cand*> goal_cands;
@@ -6314,8 +6587,13 @@ struct Router {
       if (hint_on && !hint_mask[size_t(hint_tile(x, y))]) {
         return;
       }
-      if (exact_runs && !(id & far_bit)) {  // the far arrival can do everything this one can
-        if (const Node* far = node.find((id & id_mask) | far_bit); far && far->g <= g) {
+      if (exact_runs && !(id & far_bit)) {  // the far arrival of the same direction can do everything this one can
+        const int delta = int((id & ~far_bit) >> run_shift) - far_run;
+        const auto covered = [&](bool down) {
+          const Node* far = node.find(far_key(id & id_mask, down));
+          return far && far->g <= g;
+        };
+        if ((delta < 0 || covered(false)) && (delta > 0 || covered(true))) {  // a run that starts here can go both ways
           return;
         }
       }
@@ -7081,7 +7359,8 @@ struct Router {
       }
       auto& ly = L[o.l];
       const auto& rules = tech.layers.at(ly.name).rules;
-      if ((rules.wrong_way_min_width && ly.w < ph::rule_dbu(*rules.wrong_way_min_width, fp.dbu))
+      const auto narrowest = rules.narrowest_wrong_way();
+      if ((narrowest && ly.w < ph::rule_dbu(*narrowest, fp.dbu)) || (rules.wrong_way_max_width && ly.w > ph::rule_dbu(*rules.wrong_way_max_width, fp.dbu))
           || std::ranges::any_of(rules.spacing, [&](const auto& s) { return s.wrong_direction && ly.spacing < ph::rule_dbu(s.distance, fp.dbu); })) {
         ++stat["port_jogs_wrong_direction_rule"];
         continue;
@@ -11177,19 +11456,36 @@ struct Router {
     for (const auto& c : CL) {
       cut_bounds.emplace(c.name, c.space);
     }
-    ph::Via_checks via_checks(tech, out.dbu, 2 * bucket, std::move(cut_bounds));
-    std::map<std::string, long double> hole_area;
+    ph::Via_checks via_checks(tech, out.dbu, 2 * bucket, std::move(cut_bounds),
+                              ph::has_enclosure_rules(tech.cut_layers.at(CL[0].name)) ? pin_layer : std::string{});
+    // Minimum area of a hole: of every hole (width 0), or of a hole with some metal wider than the width around it.
+    struct Hole_rule {
+      long double area = 0;
+      double width = 0;
+    };
+    std::map<std::string, std::vector<Hole_rule>> hole_rules;
     for (const auto& [layer, model] : tech.layers) {
+      Hole_rule every;
+      std::vector<Hole_rule> rules;
       for (const auto& [area, width] : model.rules.min_enclosed_area) {
-        if (!width) {
-          hole_area[layer] = std::max(hole_area[layer], static_cast<long double>(area) * out.dbu * out.dbu);
+        const auto dbu2 = static_cast<long double>(area) * out.dbu * out.dbu;
+        if (width) {
+          rules.push_back({dbu2, ph::rule_dbu(*width, out.dbu)});
+        } else {
+          every.area = std::max(every.area, dbu2);
         }
+      }
+      if (every.area > 0) {
+        rules.push_back(every);
+      }
+      if (!rules.empty()) {
+        hole_rules.emplace(layer, std::move(rules));
       }
     }
     int64_t small_holes = 0;
-    // The layers with a minimum enclosed area, in hole_area's (name) order: a net's metal on them is gathered by layer.
+    // The layers with a minimum enclosed area, in hole_rules' (name) order: a net's metal on them is gathered by layer.
     std::vector<const std::string*> hole_layers;
-    for (const auto& [layer, area] : hole_area) {
+    for (const auto& [layer, rules] : hole_rules) {
       hole_layers.push_back(&layer);
     }
     const auto hole_of = [&](const std::string& layer) {
@@ -11228,13 +11524,13 @@ struct Router {
       ph::visit_route_pieces(
           tech, out, n,
           [&](const ph::Shape& sh) {
-            if (via_checks.needs_metal()) {
+            if (via_checks.needs_metal(sh.layer)) {
               via_checks.add(sh, n.name.str());
             }
             consume(sh);
           },
           [&](std::span<const ph::Shape> shapes, const ph::Route_point& at) {
-            via_checks.via(shapes, at, n.name.str());
+            via_checks.via(shapes, at, n.name.str(), !special);
             for (const auto& s : shapes) {
               consume(ph::Shape{s.layer, s.rect.translated(at.x, at.y)});
             }
@@ -11357,9 +11653,19 @@ struct Router {
           continue;
         }
         const auto& layer = *hole_layers[h];
-        for (const auto& r : ph::small_enclosed_areas(contours[h], hole_area.at(layer))) {
-          ++small_holes;
-          note("minimum-enclosed-area", layer, n.name.str(), int(r.xl), int(r.yl), int(r.xh), int(r.yh));
+        std::set<std::array<double, 4>> holes;  // one finding per hole, however many rules it breaks
+        for (const auto& rule : hole_rules.at(layer)) {
+          for (const auto& r : ph::small_enclosed_areas(contours[h], rule.area)) {
+            const auto wide = [&](const ph::Rect& metal) {
+              return std::min(metal.xh - metal.xl, metal.yh - metal.yl) > rule.width && metal.xl <= r.xh && metal.xh >= r.xl && metal.yl <= r.yh
+                     && metal.yh >= r.yl;
+            };
+            if ((rule.width > 0 && std::ranges::none_of(contours[h], wide)) || !holes.insert({r.xl, r.yl, r.xh, r.yh}).second) {
+              continue;
+            }
+            ++small_holes;
+            note("minimum-enclosed-area", layer, n.name.str(), int(r.xl), int(r.yl), int(r.xh), int(r.yh));
+          }
         }
       }
       if (cells.needs_route(tech, n)) {
@@ -11406,7 +11712,7 @@ struct Router {
           net = p == pin_name ? n : net;
         }
         for (const auto& sh : pin.shapes) {
-          if (via_checks.needs_metal() && !sh.rect.empty() && tech.layers.contains(sh.layer)) {
+          if (via_checks.needs_metal(sh.layer) && !sh.rect.empty() && tech.layers.contains(sh.layer)) {
             via_checks.add({sh.layer, ph::placed_rect(mc, c.place, out.dbu, sh.rect)}, net > 0 ? net_name(net) : std::string{});
           }
           for (size_t l = 0; l < L.size(); ++l) {
@@ -11421,7 +11727,25 @@ struct Router {
         }
       }
     }
-    int64_t shorts = 0, end_to_end = 0, facing = 0, min_len = 0, wide = 0;
+    int64_t shorts = 0, end_to_end = 0, facing = 0, uneven = 0, die_edge = 0, min_len = 0, wide = 0;
+    // The pads that vias of the route have on a track, where they stick out beside the wire and a rule looks at their corners.
+    std::vector<std::map<int, std::vector<Piece>>> wide_pads(L.size());
+    for (const auto& w : loose) {
+      const auto& ly = L[w.l];
+      if (!w.routed || !ly.legal) {
+        continue;
+      }
+      const auto [plo, phi, alo, ahi] = ly.horiz ? std::array{w.r.yl, w.r.yh, w.r.xl, w.r.xh} : std::array{w.r.xl, w.r.xh, w.r.yl, w.r.yh};
+      const auto track = std::lower_bound(ly.tc.begin(), ly.tc.end(), int(plo) + ly.w / 2);
+      if (track != ly.tc.end() && *track + ly.w / 2 <= phi) {
+        wide_pads[w.l][int(track - ly.tc.begin())].push_back({int(alo), int(ahi), w.net});
+      }
+    }
+    for (auto& layer : wide_pads) {
+      for (auto& [t, v] : layer) {
+        std::ranges::sort(v, {}, &Piece::hi);
+      }
+    }
     // Via pads wider than the wire are loose metal of their net. They count toward the minimum area of the piece
     // they sit on.
     std::unordered_map<int64_t, std::vector<size_t>> pads_of;  // layer and net -> loose shapes
@@ -11470,7 +11794,7 @@ struct Router {
               }
             }
           }
-          if (v[i].net > 0 && v[i].hi - v[i].lo < ly.minlen && (beside == 0 || int64_t(v[i].hi - v[i].lo) * ly.w + beside < ly.min_area)) {
+          if (v[i].net > 0 && v[i].hi - v[i].lo < ly.minlen && (beside == 0 || ly.whole_minlen || int64_t(v[i].hi - v[i].lo) * ly.w + beside < ly.min_area)) {
             // Metal already inside the net's LEF pin adds no new short wire. Check its full footprint, including seams between pin rectangles.
             const auto pins = pin_areas[l].find(v[i].net);
             const double low = ly.tc[t] - ly.w / 2, high = ly.tc[t] + ly.w / 2;
@@ -11479,6 +11803,12 @@ struct Router {
             if (pins == pin_areas[l].end() || !ph::rect_union_covers(footprint, pins->second)) {
               ++min_len;
               on_track("min-length", l, t, v[i].lo, v[i].hi, net_name(v[i].net));
+            }
+          }
+          for (const int inset : {v[i].lo - ly.die_lo, ly.die_hi - v[i].hi}) {
+            if (v[i].net > 0 && std::ranges::any_of(ly.end_bands, [&](const auto& band) { return inset >= band.first && inset < band.second; })) {
+              ++die_edge;
+              on_track("die-edge", l, t, v[i].lo, v[i].hi, net_name(v[i].net));
             }
           }
           for (size_t j = i + 1; j < v.size() && v[j].lo - v[i].hi < ly.e2e; ++j) {
@@ -11495,6 +11825,33 @@ struct Router {
           }
         }
       }
+      for (const auto& [t, v] : wide_pads[l]) {  // via pads beside the line ends and the pads on the next tracks
+        for (const int u : {t - 1, t + 1}) {
+          if (u < 0 || u >= int(ly.tc.size()) || std::abs(ly.tc[u] - ly.tc[t]) > ly.pitch) {
+            continue;
+          }
+          // Both lists are sorted by their high end. No pad is longer than two wire ends.
+          const auto check = [&](const std::map<int, std::vector<Piece>>& metal, const livehd::routing::Pad_gap& gap) {
+            const auto there = metal.find(u);
+            if (there == metal.end()) {
+              return;
+            }
+            for (const auto& pad : v) {
+              auto other = std::ranges::lower_bound(there->second, pad.lo - gap.apart, {}, &Piece::hi);
+              for (; other != there->second.end() && other->lo <= pad.hi + gap.apart + 2 * ly.ext; ++other) {
+                if (!gap.ok(pad.lo, pad.hi, other->lo, other->hi)) {
+                  ++facing;
+                  on_track("facing-ends", l, t, std::min(pad.lo, other->hi), std::max(pad.hi, other->lo), net_name(pad.net) + " " + net_name(other->net));
+                }
+              }
+            }
+          };
+          check(on[l], ly.pad_end);
+          if (u > t) {  // each pair of pads once
+            check(wide_pads[l], ly.pad_pad);
+          }
+        }
+      }
       for (const auto& [t, v] : on[l]) {  // facing ends on the next track
         const auto up = on[l].find(t + 1);
         if (up == on[l].end() || ly.tc[t + 1] - ly.tc[t] > ly.pitch) {
@@ -11503,8 +11860,11 @@ struct Router {
         // Both lists are sorted by their low end: the pieces that start just past an end are found by a search.
         const auto ends = [&](const std::vector<Piece>& first, const std::vector<Piece>& second, bool swapped) {
           for (const auto& a : first) {
-            auto b = std::lower_bound(second.begin(), second.end(), a.hi, [](const Piece& x, int at) { return x.lo < at; });
+            auto b = std::lower_bound(second.begin(), second.end(), a.hi - ly.overlap + 1, [](const Piece& x, int at) { return x.lo < at; });
             for (; b != second.end() && b->lo - a.hi < ly.cs; ++b) {
+              if (ly.facing_ok(int64_t(b->lo) - a.hi) || b->hi <= a.hi || b->lo <= a.lo) {
+                continue;  // a short piece beside the other one does not face it
+              }
               ++facing;
               on_track("facing-ends", l, t, a.hi, b->lo, swapped ? net_name(b->net) + " " + net_name(a.net) : net_name(a.net) + " " + net_name(b->net));
             }
@@ -11512,6 +11872,27 @@ struct Router {
         };
         ends(v, up->second, false);
         ends(up->second, v, true);
+        if (ly.step == 0 && ly.level) {
+          continue;
+        }
+        // Wires of two nets beside each other: their ends that point the same way are level or a step apart.
+        for (const auto& a : v) {
+          auto b = std::lower_bound(up->second.begin(), up->second.end(), a.lo, [](const Piece& x, int at) { return x.hi <= at; });
+          for (; b != up->second.end() && b->lo < a.hi; ++b) {
+            if (a.net <= 0 || b->net <= 0 || a.net == b->net) {
+              continue;
+            }
+            for (const auto& [mine, other] : {
+                     std::pair{a.lo, b->lo},
+                     std::pair{a.hi, b->hi}
+            }) {
+              if (!ly.step_ok(int64_t(other) - mine)) {
+                ++uneven;
+                on_track("uneven-ends", l, t, std::min(mine, other), std::max(mine, other), net_name(a.net) + " " + net_name(b->net));
+              }
+            }
+          }
+        }
       }
     }
     // Signal wires against wide or off-track metal: the spacing the LEF asks, and the end spacing where a wire end
@@ -11577,9 +11958,12 @@ struct Router {
     // Check cell pin shapes on a routed layer against track wires. Use the spacing for the wider shape and enforce it diagonally
     // where the shapes have no common run. The wide-spacing check covers pads beside track wires. A wire may continue a macro
     // pin out of the macro's obstruction. Touching shapes of one net on a RECTONLY layer must form a rectangle.
-    int64_t metal_space = 0, metal_short = 0, rect_only = 0;
+    // On a layer with a minimum step, or an area rule for metal that is no rectangle, the same shapes make one outline.
+    int64_t metal_space = 0, metal_short = 0, rect_only = 0, min_step = 0, polygon_area = 0;
     for (size_t l = 0; l < L.size(); ++l) {
       const auto& ly = L[l];
+      const auto& layer_rules = tech.layers.at(ly.name).rules;
+      const bool outlines = !layer_rules.min_step.empty() || ly.polygon_area > 0;
       struct Metal {
         int64_t xl, yl, xh, yh;
         int net;
@@ -11593,7 +11977,7 @@ struct Router {
       for (const auto& w : loose) {
         if (w.l == int(l)) {
           push(w.r, w.net, w.routed ? 0 : 1);
-          seeds = seeds || w.routed || (ly.rect_only && w.net > 0);
+          seeds = seeds || w.routed || ((ly.rect_only || outlines) && w.net > 0);
         }
       }
       for (const auto& p : pin_metal) {
@@ -11699,15 +12083,15 @@ struct Router {
           }
         });
       }
-      if (!ly.rect_only) {
+      if (!ly.rect_only && !outlines) {
         continue;
       }
-      // RECTONLY: the shapes of one net that touch an off-track shape of it (a jog, a port bar, a wide pad) and each other
-      // must cover their bounding box exactly.
+      // The shapes of one net that touch an off-track shape of it (a jog, a port bar, a wide pad) and each other. With RECTONLY
+      // they must cover their bounding box exactly.
       std::fill(seen.begin(), seen.end(), UINT32_MAX);
       std::vector<uint8_t> done(m.size(), 0);
       for (size_t i = 0; i < m.size(); ++i) {
-        if (done[i] || m[i].net <= 0 || (m[i].kind != 0 && m[i].kind != 1)) {
+        if (done[i] || m[i].net <= 0 || m[i].kind == 3 || (m[i].kind == 2 && !outlines)) {
           continue;
         }
         std::vector<uint32_t> part{uint32_t(i)};
@@ -11726,6 +12110,31 @@ struct Router {
         Metal box = m[i];
         for (const uint32_t j : part) {
           box = {std::min(box.xl, m[j].xl), std::min(box.yl, m[j].yl), std::max(box.xh, m[j].xh), std::max(box.yh, m[j].yh), box.net, 0};
+        }
+        if (outlines) {
+          std::vector<ph::Rect> metal, pins;
+          for (const uint32_t j : part) {
+            metal.push_back({double(m[j].xl), double(m[j].yl), double(m[j].xh), double(m[j].yh)});
+            if (m[j].kind == 2) {
+              pins.push_back(metal.back());
+            }
+          }
+          const auto steps = [&](std::span<const ph::Rect> rects) {
+            return std::ranges::any_of(ph::metal_outlines(rects).contours,
+                                       [&](const auto& c) { return ph::broken_min_step(layer_rules, out.dbu, c) != nullptr; });
+          };
+          if (!layer_rules.min_step.empty() && steps(metal) && !steps(pins)) {  // a step inside a library pin is not the route's
+            ++min_step;
+            note("minimum-step", ly.name, net_name(m[i].net), int(box.xl), int(box.yl), int(box.xh), int(box.yh));
+          }
+          const auto shape = ph::metal_outlines(metal);
+          if (shape.area < double(ly.polygon_area) && (shape.contours.size() > 1 || shape.contours.front().length.size() > 4)) {
+            ++polygon_area;
+            note("polygon-area", ly.name, net_name(m[i].net), int(box.xl), int(box.yl), int(box.xh), int(box.yh));
+          }
+        }
+        if (!ly.rect_only || std::ranges::none_of(part, [&](uint32_t j) { return m[j].kind < 2; })) {
+          continue;
         }
         // the union covers the box when every cell of the grid its edges make is inside some shape
         std::vector<int64_t> xs, ys;
@@ -11750,11 +12159,14 @@ struct Router {
         }
       }
     }
-    for (const auto* key : {"verify_cut_spacing", "verify_cut_duplicate", "verify_cut_layer_spacing", "verify_parallel_enclosure", "verify_enclosure_with_eol",
-                            "verify_min_length_with_cut", "verify_max_via_stack"}) {
+    for (const auto* key : {"verify_cut_spacing", "verify_cut_duplicate", "verify_cut_layer_spacing", "verify_enclosure", "verify_parallel_enclosure",
+                            "verify_enclosure_with_eol", "verify_concave_corners", "verify_min_length_with_cut", "verify_max_via_stack"}) {
       stat[key] = 0;
     }
-    for (const auto& f : via_checks.check()) {
+    // Not enforced, as for the default wires in cut_rules_not_enforced: vias on pins that are narrower than an enclosure
+    // about line ends wants beside the cut, where the pin has no better place.
+    auto& side_overhangs = stat["pin_vias_without_side_overhang"] = 0;
+    for (const auto& f : via_checks.check(&side_overhangs)) {
       note(f.kind.c_str(), f.layer, f.nets, int(f.box.xl), int(f.box.yl), int(f.box.xh), int(f.box.yh));
       auto key = "verify_" + f.kind;
       std::ranges::replace(key, '-', '_');
@@ -11839,6 +12251,8 @@ struct Router {
     stat["verify_short"] = shorts;
     stat["verify_end_to_end"] = end_to_end;
     stat["verify_facing_ends"] = facing;
+    stat["verify_uneven_ends"] = uneven;
+    stat["verify_die_edge"] = die_edge;
     stat["verify_min_length"] = min_len;
     stat["verify_wide_spacing"] = wide;
     stat["verify_cell_overlap"] = overlaps;
@@ -11849,6 +12263,8 @@ struct Router {
     stat["verify_metal_spacing"] = metal_space;
     stat["verify_metal_short"] = metal_short;
     stat["verify_rect_only"] = rect_only;
+    stat["verify_minimum_step"] = min_step;
+    stat["verify_polygon_area"] = polygon_area;
     stat["vcheck_ms"] += int64_t((now_s() - check_t0) * 1000);
     stat["vcheck_cpu_ms"] += int64_t((cpu_s() - check_c0) * 1000);
     write_verify_report();
@@ -12556,17 +12972,7 @@ public:
     }
     for (const auto& [name, cut] : tech.cut_layers) {
       try {
-        auto spacing = ph::signal_cut_spacing(cut, frame.dbu);
-        for (const auto& rule : cut.qualified_spacing) {
-          if (!rule.other_layer.empty() || rule.stack) {
-            const auto distance = ph::rounded_dbu(rule.distance * frame.dbu, 1e-7);
-            if (!distance || *distance < 0) {
-              throw std::invalid_argument("unrepresentable interlayer cut spacing");
-            }
-            spacing = std::max(spacing, *distance);
-          }
-        }
-        margins.emplace(name, spacing);
+        margins.emplace(name, std::max(ph::signal_cut_spacing(cut, frame.dbu), ph::interlayer_cut_spacing_bound(cut, frame.dbu)));
       } catch (const std::invalid_argument&) {
         // No proven bound for this cut. Nets using it go to the coordinator.
       }

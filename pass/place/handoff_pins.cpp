@@ -61,6 +61,20 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
     }
   }
   const ph::Signal_metal_rules rules(pin_tech, fp);
+  // Name every rule of every IO layer that stands in the way, so one run shows them all.
+  std::string refused;
+  for (const auto& name : io_layers) {
+    auto reason = rules.unusable(name);
+    if (const auto& direction = tech.layers.at(name).direction; direction != "HORIZONTAL" && direction != "VERTICAL") {
+      reason += std::string(reason.empty() ? "" : "; ") + "missing DIRECTION";
+    }
+    if (!reason.empty()) {
+      refused += (refused.empty() ? "" : ", ") + name + " (" + reason + ")";
+    }
+  }
+  if (!refused.empty()) {
+    throw std::invalid_argument("unsupported IO handoff layer: " + refused);
+  }
   struct Layer {
     std::string name;
     double width;
@@ -79,13 +93,8 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
     auto& l = layers[i];
     l.name = io_layers[i];
     const auto& source = tech.layers.at(l.name);
-    const auto clearance = rules.clearance(l.name);
     l.horizontal = source.direction == "HORIZONTAL";
-    if ((!l.horizontal && source.direction != "VERTICAL") || !clearance) {
-      const auto& error = rules.property_error(l.name);
-      throw std::invalid_argument("unsupported IO handoff layer: " + l.name + (error.empty() ? "" : " (" + error + ")"));
-    }
-    l.clearance = *clearance;
+    l.clearance = rules.clearance(l.name).value();
     const auto width = std::max(source.width, source.rules.min_width.value_or(0.)) * fp.dbu;
     const auto area = source.rules.area * fp.dbu * fp.dbu;
     if (!std::isfinite(width) || width <= 0 || !std::isfinite(area) || area < 0) {
@@ -151,7 +160,8 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
         l.side[1] = std::max(l.side[1], l.high - nearest_high + margin);
       }
       for (auto& length : l.side) {
-        length = rules.minimum_area_length(l.name, l.width, length, 2 * grid);
+        // Without a legal length the area alone decides here, and the check of each pin reports the rule.
+        length = rules.wire_length(l.name, l.width, length, 2 * grid).value_or(rules.minimum_area_length(l.name, l.width, length, 2 * grid));
       }
     }
     auto& tracks = sites[l.horizontal ? 0 : 1];

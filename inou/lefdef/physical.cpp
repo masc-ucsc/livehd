@@ -24,6 +24,7 @@
 #include "core/diag.hpp"
 #include "cut_rules.hpp"
 #include "routing_geometry.hpp"
+#include "metal_properties.hpp"
 #include "routing_rules.hpp"
 #include "third_party/misc/def/def/defrReader.hpp"
 #include "third_party/misc/lef/lef/lefrReader.hpp"
@@ -33,6 +34,17 @@ namespace {
 using namespace LefDefParser;
 // The Si2 readers have process-global callback/configuration state.
 std::mutex reader_mutex;
+// The last error text of a reader, for the exception about the file. The log
+// functions of the readers carry no caller data. The text goes to stderr too.
+std::string reader_message;  // guarded by reader_mutex
+void keep_reader_message(const char *text) {
+  std::fputs(text, stderr);
+  reader_message.clear();
+  std::istringstream words(text);
+  for (std::string word; words >> word;) {
+    reader_message += (reader_message.empty() ? "" : " ") + word;
+  }
+}
 struct FileCloser {
   void operator()(FILE *file) const noexcept { std::fclose(file); }
 };
@@ -341,6 +353,38 @@ int via_rule_cb(lefrCallbackType_e, lefiViaRule *source, lefiUserData data) {
   }
   return 0;
 }
+// A LEF57 property has the grammar of the LEF58 one of the same name, which
+// replaces it when a layer has both.
+// Calls add(name, text) for each property of a layer. A LEF57 name stands for
+// the LEF58 property of the same kind, which replaces it when both are given.
+template <typename Add>
+void each_layer_property(const lefiLayer &layer, Add &&add) {
+  std::set<std::string> names;
+  for (int i = 0; i < layer.numProps(); ++i) {
+    names.insert(layer.propName(i));
+  }
+  for (int i = 0; i < layer.numProps(); ++i) {
+    std::string name = layer.propName(i);
+    if (name.starts_with("LEF57_") && !name.starts_with("LEF57_ANTENNA")) {
+      name = "LEF58_" + name.substr(6);
+      if (names.contains(name)) {
+        continue;
+      }
+    }
+    add(name, layer.propValue(i));
+  }
+}
+void add_metal_properties(Metal_rules &rules, const lefiLayer &layer) {
+  each_layer_property(layer, [&](const std::string &name, const char *text) {
+    add_lef58_metal_property(rules, name, text);
+  });
+}
+void add_cut_properties(Cut_layer &cut, const lefiLayer &layer) {
+  each_layer_property(layer, [&](const std::string &name, const char *text) {
+    cut.properties[name].emplace_back(text);
+    cut.unsupported.insert("PROPERTY " + name);
+  });
+}
 Metal_rules metal_rules(lefiLayer *layer) {
   Metal_rules rules;
   rules.loaded = true;
@@ -354,10 +398,29 @@ Metal_rules metal_rules(lefiLayer *layer) {
     rules.max_width = layer->maxwidth();
   }
   for (int i = 0; i < layer->numSpacing(); ++i) {
+    // These qualifiers describe metal of one net, or thin metal joined to a
+    // wide wire: a pair of nets shows neither.
+    const char *context =
+        layer->hasSpacingNotchLength(i) || layer->hasSpacingEndOfNotchWidth(i)
+            ? "SPACING of a notch"
+        : layer->hasSpacingSamenet(i) || layer->hasSpacingSamenetPGonly(i)
+            ? "SPACING SAMENET"
+        : layer->hasSpacingRangeInfluence(i) ||
+                layer->hasSpacingRangeInfluenceRange(i)
+            ? "SPACING RANGE INFLUENCE"
+            : nullptr;
+    if (context) {
+      rules.unchecked.insert(context);
+      continue;
+    }
     Metal_spacing rule;
     rule.distance = layer->spacing(i);
     if (layer->hasSpacingRange(i)) {
       rule.range = {layer->spacingRangeMin(i), layer->spacingRangeMax(i)};
+    }
+    if (layer->hasSpacingRangeRange(i)) {
+      rule.other_range = {layer->spacingRangeRangeMin(i),
+                          layer->spacingRangeRangeMax(i)};
     }
     if (layer->hasSpacingEndOfLine(i)) {
       Eol_spacing eol;
@@ -370,17 +433,12 @@ Metal_rules metal_rules(lefiLayer *layer) {
       eol.two_edges = layer->hasSpacingTwoEdges(i);
       rule.eol = eol;
     }
+    // LENGTHTHRESHOLD only narrows where the distance is needed: always keep it.
+    // The rest belongs to cut layers.
     if (layer->hasSpacingName(i) || layer->hasSpacingLayerStack(i) ||
         layer->hasSpacingAdjacent(i) || layer->hasSpacingCenterToCenter(i) ||
-        layer->hasSpacingRangeUseLengthThreshold(i) ||
-        layer->hasSpacingRangeInfluence(i) ||
-        layer->hasSpacingRangeInfluenceRange(i) ||
-        layer->hasSpacingRangeRange(i) || layer->hasSpacingLengthThreshold(i) ||
-        layer->hasSpacingLengthThresholdRange(i) ||
         layer->hasSpacingParallelOverlap(i) || layer->hasSpacingArea(i) ||
-        layer->hasSpacingAdjacentExcept(i) || layer->hasSpacingSamenet(i) ||
-        layer->hasSpacingSamenetPGonly(i) || layer->hasSpacingNotchLength(i) ||
-        layer->hasSpacingEndOfNotchWidth(i)) {
+        layer->hasSpacingAdjacentExcept(i)) {
       rules.unsupported.insert("qualified SPACING");
     }
     rules.spacing.push_back(rule);
@@ -394,7 +452,7 @@ Metal_rules metal_rules(lefiLayer *layer) {
           rules.influence.push_back(
               {src->width(j), src->distance(j), src->spacing(j)});
         }
-        rules.unsupported.insert("SPACINGTABLE INFLUENCE");
+        rules.unchecked.insert("SPACINGTABLE INFLUENCE");
         continue;
       }
       const auto &src = *table->twoWidths();
@@ -457,20 +515,9 @@ Metal_rules metal_rules(lefiLayer *layer) {
     rule.same_corners = layer->hasMinstepXSameCorners(i);
     rules.min_step.push_back(rule);
   }
-  for (int i = 0; i < layer->numProps(); ++i) {
-    const std::string name = layer->propName(i);
-    if (compile_lef58_metal_property(rules, name, layer->propValue(i))) {
-      continue;
-    }
-    rules.properties[name].emplace_back(layer->propValue(i));
-    rules.unsupported.insert("PROPERTY " + name);
-  }
-
-  if (layer->hasDiagPitch() || layer->hasXYDiagPitch() ||
-      layer->hasDiagWidth() || layer->hasDiagSpacing() ||
-      layer->hasDiagMinEdgeLength()) {
-    rules.unsupported.insert("diagonal routing rules");
-  }
+  add_metal_properties(rules, *layer);
+  // DIAGPITCH, DIAGWIDTH, DIAGSPACING and DIAGMINEDGELENGTH bind 45-degree
+  // metal only, which is never made here.
   for (int i = 0; i < layer->numMinimumcut(); ++i) {
     Minimum_cut rule{layer->minimumcut(i), layer->minimumcutWidth(i)};
     if (layer->hasMinimumcutConnection(i)) {
@@ -483,10 +530,11 @@ Metal_rules metal_rules(lefiLayer *layer) {
       rule.length_within.emplace(layer->minimumcutLength(i),
                                  layer->minimumcutDistance(i));
     }
-    // The plain form counts the cuts of a via on a wide wire: the via builders
-    // enforce it (minimum_cuts).
-    if (rule.within || rule.length_within) {
-      rules.unsupported.insert("MINIMUMCUT WITHIN/LENGTH");
+    // The via builders count the cuts of a via on a wide wire
+    // (meets_minimum_cuts). LENGTH is about thin wires joined to a wide one.
+    if (rule.length_within) {
+      rules.unchecked.insert("MINIMUMCUT LENGTH WITHIN");
+      continue;
     }
     rules.minimum_cut.push_back(rule);
   }
@@ -496,14 +544,14 @@ Metal_rules metal_rules(lefiLayer *layer) {
         layer->hasMinenclosedareaWidth(i)
             ? std::optional(layer->minenclosedareaWidth(i))
             : std::nullopt);
-    if (layer->hasMinenclosedareaWidth(i)) {
-      rules.unsupported.insert("MINENCLOSEDAREA WIDTH");
-    }
   }
   if (layer->hasProtrusion()) {
     rules.protrusion = {layer->protrusionWidth1(), layer->protrusionLength(),
                         layer->protrusionWidth2()};
-    rules.unsupported.insert("PROTRUSIONWIDTH");
+    // A wire of the default width is no narrow protrusion.
+    if (layer->width() < layer->protrusionWidth1() - 1e-12) {
+      rules.unchecked.insert("PROTRUSIONWIDTH");
+    }
   }
   return rules;
 }
@@ -649,22 +697,10 @@ int layer_cb(lefrCallbackType_e, lefiLayer *layer, lefiUserData data) {
   if (extension) {
     if (const auto cut = context.tech.cut_layers.find(layer->name());
         layer_type == "CUT" && cut != context.tech.cut_layers.end()) {
-      for (int p = 0; p < layer->numProps(); ++p) {
-        cut->second.properties[layer->propName(p)].emplace_back(
-            layer->propValue(p));
-        cut->second.unsupported.insert("PROPERTY " +
-                                       std::string(layer->propName(p)));
-      }
+      add_cut_properties(cut->second, *layer);
     } else if (const auto metal = context.tech.layers.find(layer->name());
                layer_type == "ROUTING" && metal != context.tech.layers.end()) {
-      auto &rules = metal->second.rules;
-      for (int p = 0; p < layer->numProps(); ++p) {
-        const std::string name = layer->propName(p);
-        if (!compile_lef58_metal_property(rules, name, layer->propValue(p))) {
-          rules.properties[name].emplace_back(layer->propValue(p));
-          rules.unsupported.insert("PROPERTY " + name);
-        }
-      }
+      add_metal_properties(metal->second.rules, *layer);
     }
     return 0;
   }
@@ -770,10 +806,7 @@ int layer_cb(lefrCallbackType_e, lefiLayer *layer, lefiUserData data) {
     } else if (layer->hasResistance()) {
       cut.resistance = layer->resistance();
     }
-    for (int p = 0; p < layer->numProps(); ++p) {
-      cut.properties[layer->propName(p)].emplace_back(layer->propValue(p));
-      cut.unsupported.insert("PROPERTY " + std::string(layer->propName(p)));
-    }
+    add_cut_properties(cut, *layer);
     auto &c = *static_cast<LefContext *>(data);
     const auto [it, inserted] = c.tech.cut_layers.emplace(layer->name(), cut);
     if (!inserted && it->second != cut) {
@@ -826,6 +859,23 @@ int layer_cb(lefrCallbackType_e, lefiLayer *layer, lefiUserData data) {
     l.pitch_y = layer->pitchY();
   } else if (layer->hasPitch()) {
     l.pitch_x = l.pitch_y = layer->pitch();
+  }
+  // The property replaces the PITCH statement. Its text stays with the rules of
+  // the layer, which report what is not understood.
+  l.first_last_pitch = 0;
+  if (const auto found = l.rules.properties.find("LEF58_PITCH");
+      found != l.rules.properties.end()) {
+    try {
+      for (const auto &text : found->second) {
+        for (const auto &statement : lef58_statements(text)) {
+          const auto pitch = lef58_track_pitch(statement);
+          l.pitch_x = pitch.x;
+          l.pitch_y = pitch.y;
+          l.first_last_pitch = pitch.first_last.value_or(0);
+        }
+      }
+    } catch (const std::invalid_argument &) {
+    }
   }
   if (layer->hasXYOffset()) {
     l.offset_x = layer->offsetX();
@@ -2213,6 +2263,8 @@ Technology read_lef(const std::vector<std::string> &paths) {
       }
     };
     lefrInit();
+    reader_message.clear();
+    lefrSetLogFunction(keep_reader_message);
     const Parser_cleanup cleanup;
     // An abstract or an extension-property LEF may describe a partial routing
     // layer.
@@ -2295,7 +2347,8 @@ Technology read_lef(const std::vector<std::string> &paths) {
       throw std::runtime_error("LEF read failed: " + path + ": " + message);
     }
     if (rc || !c.error.empty()) {
-      throw std::runtime_error("LEF read failed: " + path + ": " + c.error);
+      throw std::runtime_error("LEF read failed: " + path + ": " +
+                               (c.error.empty() ? reader_message : c.error));
     }
   }
   if (c.tech.dbu <= 0) {
@@ -2420,6 +2473,30 @@ Technology read_lef(const std::vector<std::string> &paths) {
         .msg("Retained {} on {} without checking it. LiveHD does not perform antenna analysis or repair", key, layers)
         .emit();
   }
+  std::map<std::string, std::string> unchecked;
+  for (const auto& name : c.tech.routing_layers) {
+    // The unit only scales distances, which play no part here.
+    auto            layer = c.tech.layers.at(name);
+    Metal_extension rules;
+    rules.read(layer, 1000);
+    for (const auto& rule : rules.unchecked) {
+      unchecked[rule] += " " + name;
+    }
+  }
+  for (const auto& [name, cut] : c.tech.cut_layers) {
+    for (const auto& rule : unchecked_cut_rules(cut, c.tech.dbu, c.tech.routing_layers)) {
+      unchecked[rule] += " " + name;
+    }
+  }
+  std::string rules_without_check;
+  for (const auto& [rule, layers] : unchecked) {
+    rules_without_check += (rules_without_check.empty() ? "" : "; ") + rule + " on" + layers;
+  }
+  if (!rules_without_check.empty()) {
+    diag::warn("inou.lefdef", "layer-rule-unchecked", "unsupported")
+        .msg("Layer rules read but not checked, left to sign-off DRC: {}", rules_without_check)
+        .emit();
+  }
   return std::move(c.tech);
 }
 namespace {
@@ -2496,6 +2573,8 @@ Floorplan read_def_impl(const std::string &path, bool snapshot,
   DefContext c;
   c.snapshot = snapshot;
   defrInit();
+  reader_message.clear();
+  defrSetLogFunction(keep_reader_message);
   defrSetUnitsCbk(def_units_cb);
   defrSetDesignCbk(def_design_cb);
   defrSetDieAreaCbk(die_cb);
@@ -2513,7 +2592,8 @@ Floorplan read_def_impl(const std::string &path, bool snapshot,
   const int rc = defrRead(file.get(), path.c_str(), &c, 1);
   defrClear();
   if (rc || !c.error.empty()) {
-    throw std::runtime_error("DEF read failed: " + path + ": " + c.error);
+    throw std::runtime_error("DEF read failed: " + path + ": " +
+                             (c.error.empty() ? reader_message : c.error));
   }
   if (tech) {
     resolve_library_rules(c.fp, *tech);

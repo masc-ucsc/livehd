@@ -85,6 +85,7 @@ struct Map_options {
   std::vector<double> arrival;        // per source; empty: 0
   std::vector<double> input_slew_ps;  // per source, then per latch output; empty: library reference slew
   std::vector<double> required;       // per output; empty: target
+  std::vector<double> planned;        // the same for the cover, which works at reference loads; empty: required
   // Past this many cell readers a net is driven through a balanced tree of the library buffer. 0: no tree.
   uint32_t max_fanout = 0;
   uint32_t post_fanout = 0;            // cap used to price trees when synthesis realizes them after mapping
@@ -154,6 +155,7 @@ struct Map_stats {
   int worst_output = -1;
   // Over the outputs later than their own required time or the target: the worst miss and the mean one.
   double miss = 0, mean_miss = 0;
+  std::vector<double> planned, arrival;  // time of each output in the cover, at reference loads, and in the netlist
 };
 
 struct Map_result {

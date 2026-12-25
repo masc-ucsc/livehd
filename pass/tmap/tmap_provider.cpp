@@ -185,6 +185,7 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   options.backsynth_seed = request.backsynth_seed;
   options.backsynth_topology = request.backsynth_topology;
   options.rewritten_forms = request.backsynth_topology == "rewritten";
+  options.compact_form = request.backsynth_seed == "balanced";
   options.backsynth_prefix = request.seed_prefix;
   options.prove_seed = request.prove_seed;
   const auto* plan = request.cone_plan.get();
@@ -268,8 +269,12 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   // different recipe, and this speculative view never replaces the baseline.
   std::vector<std::pair<std::string, float>> wire_shares;  // of the regions that join colors
   options.configure_region = [&, seeds](const partition::Region_body& rb, synth::Driver_options& o) {
+    const bool balanced = request.backsynth_seed == "balanced";
+    const auto available = available_choices(rb, o, balanced);
+    o.ripple_form = balanced && available.prefix;
+    o.reverse_form = balanced && available.reverse;
     if (!plan || plan->regions.empty()) {
-      seeds->available.regions.emplace(rb.module_name, available_choices(rb, o, request.backsynth_seed == "balanced"));
+      seeds->available.regions.emplace(rb.module_name, available);
     }
     const auto source_pin = [](const hhds::Pin_class& pin) {
       return synth::Source_pin{static_cast<uint64_t>(pin.get_master_node().get_debug_nid()), static_cast<uint32_t>(pin.get_port_id())};
@@ -283,7 +288,15 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
     };
     synth::Backsynth_seeds::Place place{std::string(rb.src->get_name()), rb.color, {}};
     for (const auto* ports : {&rb.inputs, &rb.outputs}) {
-      each_port(*ports, [&](const auto& port, const auto& driver) { place.drivers.emplace(port.name, driver); });
+      each_port(*ports, [&](const auto& port, const auto& driver) {
+        place.drivers.emplace(port.name, driver);
+        const auto op = graph_util::type_op_of(port.src_driver.get_master_node());
+        if (ports == &rb.inputs) {
+          place.reads.emplace(driver, std::max(1, port.bits));
+        } else if (op != Ntype_op::Flop && op != Ntype_op::Latch && op != Ntype_op::Fflop) {
+          place.writes.emplace(driver, std::max(1, port.bits));
+        }
+      });
     }
     const auto* request_of = plan ? plan->find(rb.module_name) : nullptr;
     synth::Cone_choice joined;
@@ -297,7 +310,7 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
         wire_shares.emplace_back(rb.module_name, group->wire_share);
       }
       if (group != groups.end() && !request_of) {
-        joined = available_choices(rb, o, request.backsynth_seed == "balanced");
+        joined = available;
         joined.target = group->target;
         joined.price = group->price;
         const auto take = [&](const auto& ports, const auto& from, auto& into) {
@@ -319,10 +332,11 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
       return;
     }
     const auto& choice = *request_of;
+    o.settled_form = choice.form;
+    o.spare_outputs = choice.spare;
     if (choice.price > 0) {
       o.form_price = choice.price;
-      o.settled_form = choice.form;
-      o.clean_form = request.backsynth_seed == "balanced";
+      o.clean_form = balanced;
       o.adder_forms = choice.prefix && o.auto_adder;
       o.barrel_forms = choice.reverse && o.auto_barrel;
     }
@@ -347,9 +361,9 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
     o.backend_recipe += std::format("|cone={}/{}/{}", choice.prefix, choice.reverse, choice.clean);
     if (choice.price > 0) {
       o.backend_recipe += std::format("|forms={}", choice.price);
-      if (choice.form) {
-        o.backend_recipe += std::format("|form={}", *choice.form);
-      }
+    }
+    if (choice.form) {
+      o.backend_recipe += std::format("|form={}", *choice.form);
     }
     if (choice.split_late) {
       o.backend_recipe += "|split_late";
@@ -362,6 +376,9 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
     }
     for (const auto& [name, units] : o.due_outputs) {
       o.backend_recipe += std::format("|due={}:{}", name, units);
+    }
+    for (const auto& [name, time] : choice.spare) {
+      o.backend_recipe += std::format("|spare={}:{}", name, time);
     }
   };
   synth::Region_driver mapper{options, std::make_unique<Tmap_backend>(options)};

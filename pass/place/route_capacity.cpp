@@ -51,7 +51,7 @@ Route_capacity::Route_capacity(const ph::Technology& tech, const ph::Floorplan& 
     const auto clearance = rules_.clearance(name);
     const auto nominal = ph::wire_width_dbu(layer, fp.dbu);
     if (!clearance || !nominal) {
-      throw std::invalid_argument("unsupported capacity layer rules");
+      throw std::invalid_argument("unsupported capacity layer rules on " + name + ": " + (nominal ? rules_.unusable(name) : "no even DBU default width"));
     }
     const double width = *nominal;
     layers_.emplace(name, Layer_index{cells_.size(), double(*clearance) + width / 2 + 1});

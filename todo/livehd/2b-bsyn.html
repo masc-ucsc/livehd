@@ -20,15 +20,6 @@ subtask E can use the same workers.</p>
 <h2 id="work">Subtasks — pending</h2>
 <p>In order of work. Run the <a href="#evaluation">evaluation</a> after each one.</p>
 <ul class="subtasks">
-<li><strong>J — Keep sizing when the buffer trees beat their aim.</strong>
-<ul>
-<li>The virtual trees are estimated too slow. On 59 of 202 small designs the real trees already meet the aim of D, so
-the sizing after them stops with speed left. There area × delay² at 1 ps fell by 7%, on the other designs by 13%. The
-four cores do not have the problem, because their trees always miss the aim.</li>
-<li>Either size again for the next aim while the last one is met, or build the trees again for it and keep the better
-result.</li>
-<li>Done when those designs gain as much as the others and the four cores do not change.</li>
-</ul></li>
 <li><strong>H — Give ware a short menu.</strong>
 <ul>
 <li>Off the critical paths take the smallest form of an operator. In between try one intermediate, and a faster one if
@@ -126,6 +117,15 @@ one.</li>
 <li>Gates that no output, register or memory depends on are removed.</li>
 <li><em>Other than planned:</em> the first cover keeps its delay budget. Looser budgets, 55% to 85% of the period instead of
 40%, moved the area by −4% to +2% without a trend.</li>
+</ul></li>
+<li><strong>J — Keep sizing when the buffer trees beat their aim.</strong> <span class="status landed">landed</span>
+<ul>
+<li>While the buffer trees meet the aim of D, they are <a href="../../synth/bsyn/README.md#a-clock-out-of-reach">built and
+sized again</a> for the next one. A round stays when area × delay² falls.</li>
+<li><em>Other than planned:</em> the estimate of the trees was not the cause. One pass only shields slow drivers within 10%
+of the slowest path. A buffer there can gain more than that, and the paths behind it never got their turn.</li>
+<li>Measured on 130 small designs at 1 ps. On the 56 whose trees met their aim, area × delay² falls by 12%. The other 74
+and the four cores do not change, and the runs take as long as before.</li>
 </ul></li>
 </ul>
 

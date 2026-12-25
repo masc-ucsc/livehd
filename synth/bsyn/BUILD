@@ -127,8 +127,8 @@ cc_test(
 
 cc_library(
     name = "bsyn",
-    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp", "clock_aim.cpp", "cone_record.cpp", "finished.cpp", "geometry.cpp"],
-    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp", "clock_aim.hpp", "cone_record.hpp", "finished.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt", "//synth/xag:xag_salt"],
+    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp", "clock_aim.cpp", "color_groups.cpp", "cone_record.cpp", "finished.cpp", "geometry.cpp"],
+    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp", "clock_aim.hpp", "color_groups.hpp", "cone_record.hpp", "finished.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt", "//synth/xag:xag_salt"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -152,6 +152,13 @@ cc_library(
         "@abseil-cpp//absl/container:flat_hash_set",
         "@hhds//hhds:graph",
     ],
+)
+
+cc_test(
+    name = "color_groups_test",
+    srcs = ["color_groups_test.cpp"],
+    copts = COPTS,
+    deps = [":bsyn", "@googletest//:gtest_main"],
 )
 
 cc_test(

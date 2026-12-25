@@ -82,6 +82,81 @@ TEST(PinAccess, CutLengthUsesFixedPinUnionAndExtendsEscape) {
   }
   pin.min_length_with_cut.front().length = .217;
   EXPECT_TRUE(run().points.empty());
+  // The pin is one default M1 wire wide at every access point: a range for other widths does not bind it.
+  const double width = tech.layers.at("M1").width;
+  pin.min_length_with_cut.front().width = {width, width};
+  EXPECT_TRUE(run().points.empty());
+  pin.min_length_with_cut.front().width = {width + .001, 1};
+  EXPECT_EQ(run().points.size(), 6u);
+  auto& escape = tech.layers.at("M2").rules.min_length_with_cut.front();
+  escape.width = {0, tech.layers.at("M2").width - .001};
+  const auto unbound = run();
+  ASSERT_EQ(unbound.points.size(), 6u);
+  EXPECT_LT(unbound.points.front().escape.rect.xh - unbound.points.front().escape.rect.xl, 52);
+}
+TEST(PinAccess, EnclosureIsThatOfThePinAndTheEscapeRunsPastTheCut) {
+  // Six tracks cross the pin, whose ends are 9 past the cut on the outer two and 45 on the next ones. It is as wide as
+  // the cut, and the pad of the via gives 2 along it.
+  struct Case {
+    const char *property, *text;
+    size_t points;
+    double escape;  // length
+    const char* reason;
+  };
+  for (const auto& c : {
+           Case{     "LEF58_ENCLOSURE",                    "ENCLOSURE CUTCLASS dot BELOW .000 .020 ;", 4,  38, "enclosure of V1 by M1"},
+           Case{     "LEF58_ENCLOSURE",                    "ENCLOSURE CUTCLASS dot ABOVE .000 .020 ;", 6,  58,                      ""},
+           Case{     "LEF58_ENCLOSURE",                          "ENCLOSURE CUTCLASS dot .000 .009 ;", 6,  38,                      ""},
+           Case{     "LEF58_ENCLOSURE",                    "ENCLOSURE CUTCLASS dot BELOW .001 .020 ;", 0,   0, "enclosure of V1 by M1"},
+           Case{     "LEF58_ENCLOSURE",                    "ENCLOSURE CUTCLASS dot ABOVE .001 .020 ;", 0,   0,  "signal cut enclosure"},
+           Case{  "LEF58_EOLENCLOSURE",          "EOLENCLOSURE .019 CUTCLASS dot LONGEDGEONLY .046 ;", 2, 110, "enclosure of V1 by M1"},
+           Case{"LEF58_ENCLOSURETABLE", "ENCLOSURETABLE CUTCLASS dot WIDTH 0.0 .010 .010 .000 .000 ;", 4,  38, "enclosure of V1 by M1"},
+  }) {
+    SCOPED_TRACE(c.text);
+    auto tech = technology();
+    const auto fp = frame();
+    tech.cut_layers.at("V1").properties = {
+        {"LEF58_CUTCLASS", {"CUTCLASS dot WIDTH .018 ;"}},
+        {      c.property,                      {c.text}}
+    };
+    const Signal_metal_rules rules(tech, fp);
+    const auto access = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, rules, 1000, staggered_access());
+    EXPECT_EQ(access.points.size(), c.points);
+    for (const auto& p : access.points) {
+      EXPECT_EQ(p.escape.rect.xh - p.escape.rect.xl, c.escape);
+    }
+    EXPECT_EQ(access.rejected.contains(c.reason), *c.reason != 0);
+    Routing_occupancy occupancy(64);
+    EXPECT_EQ(enumerate_pin_access(tech, fp, fp.components[0], "A", occupancy, rules, 1000, "net", staggered_access()).points.size(), c.points);
+  }
+}
+TEST(PinAccess, ParallelEnclosureBindsWhereOtherPinMetalIsNear) {
+  auto tech = technology();
+  const auto fp = frame();
+  tech.cut_layers.at("V1").properties = {
+      { "LEF58_CUTCLASS",                                                                             {"CUTCLASS dot WIDTH .018 ;"}},
+      {"LEF58_ENCLOSURE", {"ENCLOSURE CUTCLASS dot .000 .000 ; ENCLOSURE CUTCLASS dot BELOW .001 .001 PARALLEL .000 WITHIN .030 ;"}}
+  };
+  const Signal_metal_rules rules(tech, fp);
+  // A wire 25 beside the pin along its lower half.
+  const std::vector<Shape> near{
+      {"M1", {1061, 1000, 1079, 1130}}
+  };
+  const auto points = [&](std::span<const Shape> obstacles) {
+    Routing_occupancy occupancy(64);
+    occupancy.insert({
+        {"M1", {1018, 1027, 1036, 1243}},
+        "net"
+    });
+    for (const auto& s : obstacles) {
+      occupancy.insert({s, "other"});
+    }
+    const auto listed = enumerate_pin_access(tech, fp, fp.components[0], "A", obstacles, rules, 1000, staggered_access()).points.size();
+    EXPECT_EQ(enumerate_pin_access(tech, fp, fp.components[0], "A", occupancy, rules, 1000, "net", staggered_access()).points.size(), listed);
+    return listed;
+  };
+  EXPECT_EQ(points({}), 6u);
+  EXPECT_EQ(points(near), 3u);
 }
 TEST(PinAccess, WidthMapSelectsNondefaultViaAcrossAdjacentPinShapes) {
   auto tech = technology();

@@ -86,7 +86,8 @@ void wire_slice(size_t corners, const std::vector<float> &values, uint32_t at, s
 static std::optional<Design_size_stats>
 try_sizing(hhds::GraphLibrary &library, std::string_view top,
            const fast::Report_inputs &inputs, const Match_library &cells,
-           const Design_size_options &options, bool replay) {
+           const Design_size_options &asked, bool replay) {
+  auto options = asked;
   Design_size_stats stats;
   if (!inputs.critical_targets) {
     return stats;
@@ -95,7 +96,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   if (!io || !io->get_graph()) {
     throw std::runtime_error(std::format("design sizing: no module {}", top));
   }
-  const bool realization = options.size_passing_path || !options.realized_cells.empty();
+  const bool realization = options.realized || options.size_passing_path || !options.realized_cells.empty();
   fast::Fanout_binding binding;
   fast::Synth_timing session(*io->get_graph(), inputs, &binding);
   const auto &bound = session.bound();
@@ -107,7 +108,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   stats.work_limit = std::max(options.work.minimum, uint64_t{options.work.per_pin} * netlist.pins());
   uint64_t spent = 0;
   const auto work = [&] { return spent + session.engine().edit_work(); };
+  std::optional<fast::Star_estimate> star;
   const auto evaluate = [&] {
+    star.reset();
     spent = work();
     session.evaluate();
   };
@@ -272,6 +275,17 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   stats.area_before = stats.area_after = area();
   stats.wns_before_ps = session.engine().wns();
   stats.tns_before_ps = session.engine().tns();
+  // The guard band around the critical path, in ps of the longest clock.
+  float longest = 0;
+  for (const auto& clock : session.engine().constraints().clocks) {
+    if (std::isfinite(clock.period_ps)) {
+      longest = std::max(longest, clock.period_ps);
+    }
+  }
+  const auto window = longest * static_cast<float>(inputs.critical_targets->window_percent / 100);
+  if (options.size_passing_path && inputs.setup_periods.empty() && longest > 0 && stats.wns_before_ps >= window) {
+    options.recover_area();  // more speed is worth nothing
+  }
 
   // A protected sweep checks every journaled endpoint change since its
   // mark, including intermediate edits. Keep those checkpoints intact.
@@ -442,11 +456,23 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     ++stats.trials;
     return true;
   };
-  // Pins `a` and `b` of every occurrence trade nets, each with the wire of the
-  // pin it replaces (the estimate has one delay for the sinks of a net). False
-  // when an occurrence cannot: a pin without a driven net, or a net that would
-  // reach its new pin before its driver in the timer's order. The caller rolls
-  // back.
+  // The wire of a net whose loads change, as the next full evaluation estimates it. It is as long as the colors on it are
+  // large, so what a buffer leaves behind in front of another color can be much longer than the two nets it joins.
+  const auto estimate = [&](uint32_t driver, std::span<const uint32_t> sinks, std::vector<float>& cap, std::vector<float>& delay, std::vector<float>& slew) {
+    if (!inputs.wire.active() || inputs.clock_plan || sinks.empty()) {
+      return;  // the values it had
+    }
+    if (!star) {
+      auto wire = inputs.wire;
+      wire.regions = session.wire_regions();
+      star.emplace(netlist, wire, bound.cell_context, bound.context_share);
+    }
+    star->net(netlist, driver, sinks, cap, delay);
+    slew = delay;
+  };
+  // Pins `a` and `b` of every occurrence trade nets. False when an occurrence
+  // cannot: a pin without a driven net, or a net that would reach its new pin
+  // before its driver in the timer's order. The caller rolls back.
   const auto trade = [&](fast::Engine &engine, uint32_t group, uint32_t a,
                          uint32_t b) {
     const auto edits = batch_edit(engine);
@@ -479,6 +505,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           wire_slice(corners, wire.sink_delay_ps, sink, net.delay);
           wire_slice(corners, wire.sink_slew_ps, sink, net.slew);
         }
+      }
+      for (auto& net : next) {
+        estimate(net.driver, net.sinks, net.cap, net.delay, net.slew);
       }
       try {
         for (const auto &net : next) {
@@ -655,8 +684,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     return up;
   };
   // Every occurrence of the group moves its input `local` up: it leaves its net
-  // and joins the one in front, with the wire it had (the estimate has one
-  // delay for the sinks of a net). False when an occurrence cannot; the caller
+  // and joins the one in front. False when an occurrence cannot; the caller
   // rolls back.
   const auto hoist = [&](fast::Engine& engine, uint32_t group, uint32_t local, unsigned i, const Above& want, bool primary = false) {
     const auto edits = batch_edit(engine, primary);
@@ -701,6 +729,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           wire_slice(corners, wire.sink_slew_ps, sink, rest_slew);
         }
       }
+      estimate(tree, rest, rest_cap, rest_delay, rest_slew);
+      estimate(feed, sinks, cap, delay, slew);
       try {
         engine.set_net(tree, rest, rest_cap, rest_delay, rest_slew);
         engine.set_net(feed, sinks, cap, delay, slew);
@@ -782,6 +812,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       std::vector<float> none_cap;
       wire_slice(corners, wire.net_cap_ff, from, none_cap);
+      estimate(netlist.driver_of(to), sinks, cap, delay, slew);
       try {
         engine.set_net(out_pin, {}, none_cap, {}, {});
         engine.set_net(netlist.driver_of(to), sinks, cap, delay, slew);
@@ -968,7 +999,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         listed[it->second] = true;
       }
     }
-    const bool distribution = options.size_passing_path && inputs.critical_targets->max_cell_percent > 0;
+    const bool distribution = (options.size_passing_path || options.area_priority) && inputs.critical_targets->max_cell_percent > 0;
     if (distribution) {
       std::vector<uint32_t> stages;
       for (uint32_t g = 0; g < groups.size(); ++g) {
@@ -1171,18 +1202,14 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
     }
     // A stronger driver loads its own inputs more, so an endpoint on the side can lose a little. The worst slack and the
-    // total decide, no endpoint may start to fail, and on a passing design none may drop below the worst one.
-    float longest = 0;
-    for (const auto& clock : engine.constraints().clocks) {
-      if (std::isfinite(clock.period_ps)) {
-        longest = std::max(longest, clock.period_ps);
-      }
-    }
+    // total decide, no endpoint may start to fail, and on a passing design none may drop below the worst one. Area
+    // recovery may spend the slack beyond the guard band, as its sweeps do.
     const bool passing = options.size_passing_path && engine.wns() >= 0 && std::isfinite(engine.wns()) && longest > 0;
-    const auto limit = passing ? engine.wns() + longest * static_cast<float>(inputs.critical_targets->window_percent / 100) : 0.f;
-    const auto total = [&] { return passing ? engine.tns_below(limit) : engine.tns(); };
+    const auto limit = passing ? engine.wns() + window : options.area_priority ? window : 0.f;
+    const auto total = [&] { return limit > 0 ? engine.tns_below(limit) : engine.tns(); };
     const auto no_worse = [&](size_t mark, float wns, float tns) {
-      return engine.preserves_setup(mark, passing ? wns / longest : 0, std::min(0.f, wns)) && engine.wns() >= wns - kTie && total() >= tns - kTie;
+      const auto floor = options.area_priority ? std::min(wns, limit) : wns;
+      return engine.preserves_setup(mark, passing ? wns / longest : 0, std::min(0.f, wns)) && engine.wns() >= floor - kTie && total() >= tns - kTie;
     };
     for (const auto branch : branches) {
       if (out_of_work()) {
@@ -2107,26 +2134,35 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   stats.timing_work = work();
   stats.wns_after_ps = session.engine().wns();
   stats.tns_after_ps = session.engine().tns();
-  if (options.measure_clocks && (stats.wns_after_ps < 0 || !inputs.setup_periods.empty())) {
+  using Reach = Design_size_options::Reach;
+  const bool met_periods = stats.wns_after_ps >= 0;
+  if ((options.measure_clocks == Reach::always && (!met_periods || !inputs.setup_periods.empty()))
+      || (options.measure_clocks == Reach::met && met_periods && !inputs.setup_periods.empty())) {
     stats.clocks = session.clock_reach();
   }
   // Share the final full evaluation with the regular sweeps. It rebuilds
   // the wire loads and checks hold once for all the accepted local edits.
-  bool safe_realization = true;
+  if (std::min(0.f, stats.wns_after_ps) < std::min(0.f, stats.wns_before_ps) - 1
+      || stats.tns_after_ps < stats.tns_before_ps - std::max(1.f, -stats.tns_before_ps / 1000)) {
+    stats.lost = "setup";
+  }
   if (before_realization) {
     const auto& before = *before_realization;
     const auto& after = session.engine().report();
-    safe_realization = after.electrical_excess <= before.electrical_excess + 1e-6
-                       && after.slew_violations + after.capacitance_violations + after.fanout_violations
-                              <= before.slew_violations + before.capacitance_violations + before.fanout_violations;
     for (size_t i = 0; i < before.clocks.size(); ++i) {
       const auto& a = after.clocks.at(i);
       const auto& b = before.clocks[i];
-      safe_realization &= a.hold_wns_ps + kTie >= std::min(0.f, b.hold_wns_ps) && a.hold_tns_ps + kTie >= b.hold_tns_ps;
+      if (a.hold_wns_ps + kTie < std::min(0.f, b.hold_wns_ps) || a.hold_tns_ps + kTie < b.hold_tns_ps) {
+        stats.lost = "hold";
+      }
+    }
+    if (after.electrical_excess > before.electrical_excess + 1e-6
+        || after.slew_violations + after.capacitance_violations + after.fanout_violations
+               > before.slew_violations + before.capacitance_violations + before.fanout_violations) {
+      stats.lost = "electrical";
     }
   }
-  if (!safe_realization || std::min(0.f, stats.wns_after_ps) < std::min(0.f, stats.wns_before_ps) - 1
-      || stats.tns_after_ps < stats.tns_before_ps - std::max(1.f, -stats.tns_before_ps / 1000)) {
+  if (!stats.lost.empty()) {
     for (uint32_t group = 0; group < groups.size(); ++group) {
       for (const auto c : groups[group]) {
         netlist.retype(c, original[group], true);
@@ -2267,14 +2303,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     bound.cell_node[c].set_subnode(liberty::create_dff_io(library, *cell));
     ++stats.registers;
   }
-  stats.area_after = area();
-  if (realization) {
-    for (uint32_t group = 0; group < groups.size(); ++group) {
-      if (removed[group]) {
-        stats.area_after -= types.type(netlist.type_of(groups[group].front())).area * groups[group].size();
-      }
-    }
-  }
+  stats.area_after = area();  // without the cells deleted above, whose nodes are invalid now
   if (!stats.stopped) {
     plan.save(rewires, groups, original, netlist);
   }

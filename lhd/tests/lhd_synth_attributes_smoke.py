@@ -55,7 +55,7 @@ def check_caps(definitions, expected):
     assert (pinned["cla"]["fanout_max"], pinned["cla"]["fanout_origin"]) == expected, pinned
     return pinned["brent"]["color"], pinned["cla"]["color"]
 
-lane_id, other_id = check_caps(members, (32, "design"))
+lane_id, other_id = check_caps(members, (48, "design"))
 cold = {r["module"]: r["gates"] for r in rows}
 warm, _ = synth("guided", guided)
 assert {r["module"]: r["gates"] for r in warm["qor"]["abc"]["regions"]} == cold
@@ -72,7 +72,7 @@ for mapper in (["synth.mapper=abc"], ["synth.mapper=bsyn"]):
     check_caps(json.loads((work / "guided/synth/synth_groups.json").read_text())["definitions"], (6, "cli"))
     audit = json.loads((work / "guided/synth/fanout.json").read_text())
     owners = {(n["color"], n["limit"], n["origin"]) for n in audit["nets"]}
-    assert owners == {(0, 32, "design"), (lane_id, 8, "source"), (other_id, 6, "cli")}, owners
+    assert owners == {(0, 48, "design"), (lane_id, 8, "source"), (other_id, 6, "cli")}, owners
     assert all(n["loads"] <= n["limit"] for n in audit["nets"]), audit["checked"]
 
 conflicting = work / "conflict.prp"

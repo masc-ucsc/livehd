@@ -174,8 +174,20 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   }
   std::vector<std::string> connecting_vias;
   std::map<std::string, std::string> via_layers;
+  std::vector<std::array<std::vector<int64_t>, 2>> landing_widths;  // of the wires on both sides of each via, ascending
   for (size_t lower = 0; lower + 1 < layers.size(); ++lower) {
+    // A via whose wires keep their default width goes before one that needs another width of their layers, and that one before
+    // a via drawn with wider pads, whose wires get the width of the pads. Last comes a via none of these widths suits, by what
+    // is known without its site.
+    enum Preference { nominal, other_width, wide_pads, unsuited };
+    std::array<std::vector<int64_t>, 2> candidates;
+    for (size_t side = 0; side < 2; ++side) {
+      candidates[side] = rules_.candidate_widths(layers[lower + side]);
+    }
     std::string selected;
+    Preference preference = unsuited;
+    std::array<double, 2> landing{};
+    std::array<int64_t, 2> pad_width{};
     for (const auto& [name, definition] : tech_.vias) {
       if (stage.expired()) {
         return out;
@@ -197,26 +209,57 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       if (!pads[0] || !pads[1] || !has_cut) {
         continue;
       }
-      bool matches = true;
-      for (size_t side = 0; side < 2; ++side) {
-        const auto l = lower + side;
+      const auto across = [&](size_t side) {
         const auto& r = pads[side]->rect;
-        matches &= horizontal[l] ? r.yl == -widths[l] / 2 && r.yh == widths[l] / 2 : r.xl == -widths[l] / 2 && r.xh == widths[l] / 2;
+        return horizontal[lower + side] ? std::pair{r.yl, r.yh} : std::pair{r.xl, r.xh};
+      };
+      bool as_wide = true, usable = true;
+      std::array<int64_t, 2> width{};
+      for (size_t side = 0; side < 2; ++side) {
+        const auto [lo, hi] = across(side);
+        width[side] = std::llround(hi - lo);
+        as_wide &= lo == -widths[lower + side] / 2 && hi == widths[lower + side] / 2;
+        usable &= lo == -hi && hi - lo >= widths[lower + side];
       }
-      if (!matches) {
+      if (!usable) {
+        continue;
+      }
+      // How far a wire of a width runs past the cut for the rules around it.
+      const auto reach = [&](size_t side, int64_t w) { return ph::landing_reach(tech_, frame_.dbu, shapes, layers[lower + side], double(w)); };
+      const std::array wires{reach(0, std::llround(widths[lower])), reach(1, std::llround(widths[lower + 1]))};
+      const auto takes_other = [&](size_t side) {
+        return wires[side] || std::ranges::any_of(candidates[side], [&](int64_t w) { return w > widths[lower + side] && reach(side, w); });
+      };
+      const auto takes_pad = [&](size_t side) { return reach(side, width[side]).has_value(); };
+      const auto found = !as_wide                           ? takes_pad(0) && takes_pad(1) ? wide_pads : unsuited
+                         : wires[0] && wires[1]             ? nominal
+                         : takes_other(0) && takes_other(1) ? other_width
+                                                            : unsuited;
+      if ((!as_wide && found == unsuited) || (!selected.empty() && found >= preference)) {
         continue;
       }
       for (size_t side = 0; side < 2; ++side) {
-        const auto l = lower + side;
         const auto& r = pads[side]->rect;
-        half[l] = std::max({half[l], horizontal[l] ? -r.xl : -r.yl, horizontal[l] ? r.xh : r.yh});
+        landing[side] = wires[side] ? double(*wires[side]) : horizontal[lower + side] ? std::max(-r.xl, r.xh) : std::max(-r.yl, r.yh);
       }
       selected = name;
-      break;
+      preference = found;
+      pad_width = width;
+      if (preference == nominal) {
+        break;
+      }
     }
     if (selected.empty()) {
       break;
     }
+    for (size_t side = 0; side < 2; ++side) {
+      half[lower + side] = std::max(half[lower + side], landing[side]);
+      auto& all = candidates[side];
+      if (preference == wide_pads && std::ranges::find(all, pad_width[side]) == all.end()) {
+        all.insert(std::ranges::upper_bound(all, pad_width[side]), pad_width[side]);
+      }
+    }
+    landing_widths.push_back(std::move(candidates));
     connecting_vias.push_back(selected);
     via_layers.emplace(selected, layers[lower]);
   }
@@ -499,13 +542,10 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   };
   using Via_site = std::tuple<int64_t, int64_t, size_t>;
   std::map<Via_site, std::optional<std::array<ph::Shape, 2>>> via_landings;
-  std::vector<std::vector<int64_t>> landing_widths;
-  for (const auto& layer : layers) {
-    landing_widths.push_back(rules_.candidate_widths(layer));
-  }
   struct Intrinsic_transition {
     bool decoded = false;
     std::optional<std::vector<ph::Shape>> shapes;
+    std::array<std::map<int64_t, double>, 2> half;  // of the landing on each side, by width
     std::map<std::pair<int64_t, int64_t>, bool> pairs;
   };
   // Via definition, ordered layers, DBU, direction and half-lengths are fixed
@@ -536,8 +576,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
         }
       }
     }
-    for (const auto wa : landing_widths[lower]) {
-      for (const auto wb : landing_widths[lower + 1]) {
+    for (const auto wa : landing_widths[lower][0]) {
+      for (const auto wb : landing_widths[lower][1]) {
         if (stage.expired()) {
           return false;
         }
@@ -563,11 +603,25 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
           ++trace.nondefault_via_trials;
         }
         ++trace.via_trials;
+        if (!cache.decoded) {
+          cache.decoded = true;
+          try {
+            cache.shapes = ph::via_geometry(tech_, frame_, {connecting_vias[lower]});
+          } catch (const std::exception&) {
+            // Retain the full checker's normal decoder failure classification;
+            // an exception is not a reusable intrinsic validity result.
+          }
+        }
         std::array<ph::Shape, 2> candidate;
         for (size_t side = 0; side < 2; ++side) {
           const size_t layer = lower + side;
           const double width = side ? wb : wa;
-          const double length = std::ceil(std::max(half[layer], width / 2) / grid) * grid;
+          // A width can ask for more metal past the cut than the default one.
+          const auto [reach, added] = cache.half[side].try_emplace(side ? wb : wa, half[layer]);
+          if (added && cache.shapes) {
+            reach->second = std::max(reach->second, double(ph::landing_reach(tech_, frame_.dbu, *cache.shapes, layers[layer], width).value_or(0)));
+          }
+          const double length = std::ceil(std::max(reach->second, width / 2) / grid) * grid;
           candidate[side] = {
               layers[layer], horizontal[layer] ? ph::Rect{   -length, -width / 2,    length, width / 2}
                  : ph::Rect{-width / 2,    -length, width / 2,    length}
@@ -577,15 +631,6 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
           // tied to pad() so future changes to either geometry cannot silently
           // invalidate the pruning proof.
           assert(candidate[side].rect.translated(xs[ix], ys[iy]).contains(pad({ix, iy, layer}).rect));
-        }
-        if (!cache.decoded) {
-          cache.decoded = true;
-          try {
-            cache.shapes = ph::via_geometry(tech_, frame_, {connecting_vias[lower]});
-          } catch (const std::exception&) {
-            // Retain the full checker's normal decoder failure classification;
-            // an exception is not a reusable intrinsic validity result.
-          }
         }
         if (known == cache.pairs.end() && cache.shapes) {
           const auto check = ph::check_signal_via_intrinsics(tech_, frame_.dbu, *cache.shapes, candidate);
@@ -759,9 +804,11 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   }
   std::vector<std::vector<Key>> paths;
   using Via_key = std::tuple<std::string, ph::Orientation, int64_t, int64_t>;
+  std::map<std::string, std::vector<ph::Cut_layer_pair>> cut_pairs;  // the rules between a cut layer and others
   struct Proposed_cut {
     ph::Shape shape;
     int64_t spacing;
+    const std::vector<ph::Cut_layer_pair>* pairs;
   };
   std::map<Via_key, std::vector<Proposed_cut>> proposed_cuts;
   const auto cuts_for = [&](const Via_key& via) -> const std::vector<Proposed_cut>& {
@@ -770,9 +817,13 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       const auto& [name, orientation, x, y] = via;
       for (const auto& shape : ph::via_geometry(tech_, frame_, {name, orientation})) {
         if (const auto cut = tech_.cut_layers.find(shape.layer); cut != tech_.cut_layers.end()) {
+          const auto [pairs, added] = cut_pairs.try_emplace(shape.layer);
+          if (added) {
+            pairs->second = ph::cut_layer_pairs(tech_, shape.layer, frame_.dbu);
+          }
           found->second.push_back({
               {shape.layer, shape.rect.translated(x, y)},
-              ph::signal_cut_spacing(cut->second, frame_.dbu)
+              ph::signal_cut_spacing(cut->second, frame_.dbu), &pairs->second
           });
         }
       }
@@ -792,9 +843,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       return false;
     }
     if (a.shape.layer != b.shape.layer) {
-      // The supported cut rules have only same-layer spacing. cuts_for() rejects unsupported qualifiers/properties through
-      // signal_cut_spacing; inter-layer or stacked-via restrictions must not be silently ignored.
-      return true;
+      return std::ranges::none_of(*a.pairs, [&](const auto& pair) { return pair.violated(a.shape, b.shape, true); });
     }
     ++trace.self_cut_checks;
     return !ph::violates_cut_spacing(a.shape.rect, b.shape.rect, a.spacing, tech_.clearance_measure);

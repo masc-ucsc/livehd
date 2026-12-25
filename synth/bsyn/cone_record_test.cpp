@@ -90,7 +90,8 @@ TEST(Cone_record, ARegionWithTheSameLogicKeepsItsRequest) {
         ->rest->regions;
   };
   const auto old = choice(9, 30);
-  for (const auto& moved : {choice(13, 30), choice(5, 26), choice(9, 34), choice(9, 30, 415), choice(9, 30, 400, 4.5F)}) {
+  // An earlier input or a later output asks for less speed: such a move may be twice as large.
+  for (const auto& moved : {choice(13, 30), choice(1, 26), choice(9, 38), choice(9, 30, 415), choice(9, 30, 400, 4.5F)}) {
     EXPECT_EQ(next(moved).at("a"), old);
   }
   auto early = old, late = old, other = old, free = old;
@@ -101,10 +102,35 @@ TEST(Cone_record, ARegionWithTheSameLogicKeepsItsRequest) {
   late.late["y"] = 5;
   other.form = 3;
   free.due.clear();
-  for (const auto& moved : {choice(14, 30), choice(4, 30), choice(9, 35), choice(9, 30, 430), choice(9, 30, 400, 5), late, other, free}) {
+  for (const auto& moved :
+       {choice(14, 30), choice(0, 30), choice(9, 25), choice(9, 39), choice(9, 30, 430), choice(9, 30, 400, 5), late, other, free}) {
     EXPECT_EQ(next(moved).at("a"), moved);
   }
   EXPECT_EQ(next(old).at("d"), choice(10, 30)) << "its logic is new";
+}
+
+TEST(Cone_record, AnOutputMayWaitForAboutAsLong) {
+  const auto file = fresh_file("waits");
+  const Mapped mapped(kNames, {}, 1);
+  const auto settled = [&](std::map<std::string, float, std::less<>> spare, bool save) {
+    Cone_record record(file, "options");
+    record.start(mapped.seeds);
+    auto c = choice(9, 30);
+    c.spare = std::move(spare);
+    const auto plan = record.settle("slower", request({{"a", c}}), mapped.seeds, kWindow, kInverter);
+    if (save) {
+      record.save();
+    }
+    return plan->rest->regions.at("a").spare;
+  };
+  const std::map<std::string, float, std::less<>> last{{"w", 200}};
+  EXPECT_EQ(settled(last, true), last);
+  for (const auto& moved : std::vector{last, {{"w", 180}}, {{"w", 250}}, {{"w", 200}, {"v", 20}}}) {
+    EXPECT_EQ(settled(moved, false), last);
+  }
+  for (const auto& moved : std::vector<std::map<std::string, float, std::less<>>>{{{"w", 179}}, {{"w", 251}}, {{"w", 200}, {"v", 21}}, {}}) {
+    EXPECT_EQ(settled(moved, false), moved);
+  }
 }
 
 TEST(Cone_record, AGroupKeepsItsRequestUnderNewSourcePins) {
@@ -160,6 +186,34 @@ TEST(Cone_record, AGroupKeepsItsRequestUnderNewSourcePins) {
   const auto plan = record.settle("joined", request({}, {group(5000, 10, 23)}), mapped.seeds, kWindow, kInverter);
   EXPECT_EQ(plan->rest->groups.front().late, group(5000, 10, 23).late);
   EXPECT_EQ(record.settled().kept, 0U);
+}
+
+TEST(Cone_record, AGroupThatSavesAreaIsNotOneOfASlowPath) {
+  const auto file = fresh_file("spare");
+  const auto group = [](std::vector<int> colors, bool spare, float price) {
+    return synth::Cone_group{.definition = "top", .colors = std::move(colors), .target = 400, .price = price, .spare = spare, .late = {}, .due = {}};
+  };
+  const Mapped mapped(kNames, {}, 1000);
+  {
+    Cone_record record(file, "options");
+    record.start(mapped.seeds);
+    record.settle("slower", request({}, {group({0, 1}, true, 4), group({2, 3}, false, 4)}), mapped.seeds, kWindow, kInverter);
+    record.save();
+  }
+  Cone_record record(file, "options");
+  record.start(mapped.seeds);
+  const auto joined = record.joined("slower");
+  ASSERT_TRUE(joined);
+  EXPECT_EQ(joined->spare, (std::vector<std::vector<std::string>>{
+                               {"a", "b"}
+  }));
+  EXPECT_EQ(joined->groups, (std::vector<std::vector<std::string>>{
+                                {"c", "d"}
+  }));
+  // The price moved a little, so a group keeps its request. One that a slow path runs through now is another group.
+  const auto plan = record.settle("slower", request({}, {group({0, 1}, false, 4.1F), group({2, 3}, false, 4.1F)}), mapped.seeds, kWindow, kInverter);
+  EXPECT_FLOAT_EQ(plan->rest->groups[0].price, 4.1F);
+  EXPECT_FLOAT_EQ(plan->rest->groups[1].price, 4);
 }
 
 TEST(Cone_record, AnAimStaysWhereTheLastRunHadIt) {

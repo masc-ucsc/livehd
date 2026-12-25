@@ -32,6 +32,7 @@ struct Backseed {
   size_t cached_nodes = 0;
   // The knobs the region was mapped with (synth::Region_form), so that a later round can start from them.
   uint32_t form = 0;
+  bool tight = true;  // synth::Region_qor::tight
   size_t subject_size() const { return cached_nodes ? cached_nodes : reverse.size(); }
   std::string bindings() const;
   static std::unique_ptr<Backseed> restore(std::string_view data);
@@ -96,16 +97,20 @@ struct Cone_choice {
   float price = 0;
   // The form (Region_form) an earlier round chose for the region: map that one only.
   std::optional<uint32_t> form;
+  // Output bit of the region, or = and the bit of a register in it -> how much later than in the form above it may be, in ps.
+  // The region then also tries that form with later required times, and its small forms.
+  std::map<std::string, float, std::less<>> spare;
   bool operator==(const Cone_choice&) const = default;
 };
 // A driver pin of the source that the partition cuts: its node and port. Every mapping of a design starts from the same source.
 using Source_pin = std::pair<uint64_t, uint32_t>;
-// Colors of one definition that the slowest paths run through, mapped as one region.
+// Colors of one definition that are mapped as one region: along the slowest paths, or because they have logic in common.
 struct Cone_group {
   std::string definition;
-  std::vector<int> colors;      // at least two
+  std::vector<int> colors;
   float target = 0, price = 0;  // as in Cone_choice
   float wire_share = 1;         // attrs::wire_share of the region they form
+  bool spare = false;           // to save area, away from the slowest paths
   // The times at the ports, as in Cone_choice. The name of a port depends on the logic around it, so they go by the source pin
   // that drives the port, and its bit.
   std::map<std::pair<Source_pin, int>, uint32_t> late;
@@ -138,6 +143,7 @@ struct Backsynth_seeds {
     std::string definition;
     int color = 0;
     std::map<std::string, Source_pin, std::less<>> drivers;  // of each port
+    std::map<Source_pin, int> reads, writes;                 // the bits at its ports. A register is no logic it writes
   };
   std::map<std::string, Place> places;  // where the partition found each region
   bool ware_already_fastest = false;

@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+
 using livehd::bsyn::Clock_aim;
 
 TEST(Clock_aim, FollowsAClockThatIsOutOfReach) {
@@ -124,4 +126,35 @@ TEST(Clock_aim, OnlySomeStagesEnlistAClock) {
   },
       0.9, true));
   EXPECT_FALSE(aim.periods().contains("other"));
+}
+
+TEST(Clock_aim, RatesAChangeByTheClockThatGainsTheLeast) {
+  using livehd::timing::fast::Clock_reach;
+  // The {requested, shortest} periods of two clocks before a change, and after it.
+  const auto ratio = [](Clock_reach a, Clock_reach b, Clock_reach new_a, Clock_reach new_b) {
+    livehd::timing::fast::Clock_reaches before, after;
+    before["a"] = a;
+    before["b"] = b;
+    after["a"] = new_a;
+    after["b"] = new_b;
+    return livehd::bsyn::period_ratio(before, after);
+  };
+  EXPECT_NEAR(ratio({1, 100}, {1, 200}, {1, 50}, {1, 180}), 0.9, 1e-6);
+  // Speed beyond the request is worth nothing, neither gained nor lost.
+  EXPECT_NEAR(ratio({80, 100}, {500, 200}, {80, 60}, {500, 400}), 0.8, 1e-6);
+  EXPECT_NEAR(ratio({1, 100}, {200, 150}, {1, 90}, {200, 220}), 1.1, 1e-6);
+  EXPECT_EQ(ratio({200, 150}, {200, 100}, {200, 180}, {200, 90}), 1);
+  EXPECT_EQ(livehd::bsyn::period_ratio({}, {}), 0);
+}
+
+TEST(Clock_aim, WeighsAreaAgainstDelay) {
+  using livehd::bsyn::worth;
+  EXPECT_TRUE(worth(1.2, 0.9, 2));
+  EXPECT_FALSE(worth(1.25, 0.9, 2));
+  EXPECT_FALSE(worth(1, 1, 2));
+  EXPECT_TRUE(worth(0.8, 1.1, 2));
+  constexpr auto speed_first = std::numeric_limits<double>::infinity();
+  EXPECT_TRUE(worth(3, 0.99, speed_first));
+  EXPECT_FALSE(worth(0.5, 1.01, speed_first));
+  EXPECT_TRUE(worth(0.9, 1, speed_first));
 }

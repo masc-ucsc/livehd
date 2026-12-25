@@ -70,13 +70,26 @@ struct Design_size_options {
   // Reopen the first cell across an edited boundary. During final sizing
   // also allow a whole identity stage to be bypassed across region ports.
   bool cross_boundary = false;
+  // The fanout trees are cells by now. Any buffer that its driver can do without goes first, whether or not this design
+  // needed a new tree.
+  bool realized = false;
   std::span<const std::pair<hhds::Gid, hhds::Nid>> realized_cells{};  // newly realized tree stages, before normal sweeps
   // Registers of one function and pin interface, at least two strengths each. With them a register can grow to take over
   // the loads of a buffer behind it.
   std::span<const std::vector<liberty::Dff_cell>> register_ladders{};
   bool area_priority = false;  // recover area inside the critical window too, subject to the same slack guard
-  bool size_passing_path = false;  // direct BSYN delay objective after tree realization
-  bool measure_clocks = false;     // report how fast each clock can be when the sized design still misses one
+  // Direct BSYN delay objective after tree realization. A design that already passes with the guard band to spare recovers
+  // area instead.
+  bool size_passing_path = false;
+  void recover_area() {
+    size_passing_path = false;
+    area_priority = true;
+    delay_sweeps = 0;
+    area_sweeps = 2;
+  }
+  // Report how fast each clock can be when the sized design still misses a requested one. `met`: only if it meets the
+  // periods it was sized for (Report_inputs::setup_periods).
+  enum class Reach : uint8_t { none, met, always } measure_clocks = Reach::none;
   Timing_budget work{};
   unsigned delay_budget = 0;       // after a joint tree gain, reserve the rest of the admissions for area recovery
 };
@@ -105,6 +118,7 @@ struct Design_size_stats {
   timing::fast::Clock_reaches clocks;  // measure_clocks: of the sized design. Empty when it meets its clocks or was reverted
   bool stopped = false;   // the admission refused
   bool reverted = false;  // the final evaluation was worse than the first: every cell is back to its start
+  std::string_view lost;  // what was worse then: setup, hold or electrical
 };
 
 // Size the mapped design `top` of `library` in place. `inputs` are the synthesis report's (Liberty text, constraints,

@@ -25,4 +25,11 @@ private:
   timing::fast::Clock_periods periods_;
 };
 
+// The shortest periods `after` a change over the ones `before`: of the clock that loses the most, or that gains the least
+// among those out of reach before. Being faster than requested is worth nothing. 0: no clock is in both.
+double period_ratio(const timing::fast::Clock_reaches& before, const timing::fast::Clock_reaches& after);
+
+// Whether a change by these ratios lowers area x delay^exponent. With an infinite exponent the area only breaks ties.
+bool worth(double area, double period, double exponent);
+
 }  // namespace livehd::bsyn

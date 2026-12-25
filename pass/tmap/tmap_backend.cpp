@@ -8,6 +8,7 @@
 #include <limits>
 #include <tuple>
 
+#include "bus_name.hpp"
 #include "diag.hpp"
 #include "region_blast.hpp"
 #include "synth/bsyn/backseed.hpp"
@@ -130,6 +131,37 @@ uint64_t Tmap_backend::projected_memory(uint64_t aig_nodes) const {
   return (uint64_t{32} << 20U) + aig_nodes * 1024;
 }
 
+namespace {
+// Backward search needs the cuts before the rewrite, except for the compact area trial.
+// Keep the requested setting in the cache recipe even when the first form cannot use it.
+bool use_peephole(const Backend_options& base, const synth::Region_ctx& ctx) {
+  return base.peephole && (base.backsynth_seed == "off" || base.backsynth_seed == "native" || (ctx.options.form & synth::Region_form::compact) != 0);
+}
+
+// The outputs of the subject as Cone_choice::spare names them: the bits of the region outputs, then those of its registers.
+template <typename Visit>
+void each_output(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const Subject& subject, const Visit& visit) {
+  for (size_t i = 0; i < blast.po_order.size(); ++i) {
+    const auto [p, bit] = blast.po_order[i];
+    const auto& decl = ctx.rb.outputs.at(p);
+    visit(i, decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit));
+  }
+  size_t bits = 0;
+  for (const auto& flop : blast.flops) {
+    bits += static_cast<size_t>(flop.bits);
+  }
+  if (bits != subject.latches) {
+    return;
+  }
+  auto at = subject.outputs.size() - subject.latches;
+  for (const auto& flop : blast.flops) {
+    for (int b = 0; b < flop.bits; ++b) {
+      visit(at++, "=" + (flop.bits == 1 ? flop.root : livehd::bus_name::bit(flop.root, b)));
+    }
+  }
+}
+}  // namespace
+
 Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const Subject& subject, std::span<const uint32_t> late,
                                      std::string& structure, bool own_miss) {
   const auto& net = blast.lnet;
@@ -147,7 +179,7 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
   options.adaptive_cuts = base_.adaptive_cuts;
   options.wire_cost = base_.wire_cost;
   options.color_wire = base_.color_wire * std::sqrt(ctx.options.wire_share);
-  options.peephole = base_.peephole;
+  options.peephole = use_peephole(base_, ctx);
   options.admit = [&] { return !ctx.admission || ctx.admission("native-map"); };
   // A delay target means picoseconds: an untimed library maps for depth and then for area.
   if (library_->timed()) {
@@ -193,6 +225,13 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
           }
         }
       }
+    }
+  }
+  if (ctx.options.limits.size() == subject.outputs.size()) {
+    options.required.clear();
+    for (const auto& [planned, loaded] : ctx.options.limits) {
+      options.planned.push_back(planned);
+      options.required.push_back(loaded);
     }
   }
   // What a placement measured on this region (the workdir physical record). In the structure it measured, every root
@@ -380,6 +419,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   Subject ordinary;
   if (base_.backsynth_seed != "off") {
     const std::string_view mode = ctx.options.clean_seed ? "clean" : std::string_view(base_.backsynth_seed);
+    const bool compact = (ctx.options.form & synth::Region_form::compact) != 0;
     std::string reason = "missing mapped state snapshot";
     xag::Budget work{xag::unlimited_work};
     work.admission = [&] { return admitted("backseed"); };
@@ -387,7 +427,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       // A chain read at every stage takes the carry network of the region: Brent-Kung unless its adder is pinned.
       using Adder = synth::arith::Adder_kind;
       auto chains = xag::Chain_prefix::ripple;
-      if (base_.backsynth_prefix) {
+      if (base_.backsynth_prefix && !compact && (ctx.options.form & synth::Region_form::ripple) == 0) {
         const auto& region_options = ctx.options;
         chains = region_options.auto_adder || region_options.adder == Adder::brent ? xag::Chain_prefix::brent
                  : region_options.adder == Adder::prefix                           ? xag::Chain_prefix::kogge
@@ -409,8 +449,8 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
           }
         }
       }
-      // The compact area cover can trade depth for shared reductions.
-      const bool factor = mode == "balanced" && base_.peephole && !base_.backsynth_prefix;
+      // The compact form can trade depth for shared reductions.
+      const bool factor = mode == "balanced" && compact;
       seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), mode, work, reason, chains, late, factor, ctx.options.split_late,
                                   ctx.options.word_seed);
     }
@@ -471,7 +511,9 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   const auto map_start = Clock::now();
   // A critical cone names its late inputs: the time of each output is then the one the design sees, so an output keeps
   // the time it reached instead of relaxing to the latest one of the region.
-  const bool own_miss = seed && (ctx.options.late_target > 0 || std::ranges::any_of(late, [](uint32_t units) { return units != 0; }));
+  const bool own_miss
+      = seed && (!ctx.options.limits.empty() || ctx.options.late_target > 0 || std::ranges::any_of(late, [](uint32_t units) { return units != 0; }));
+  const bool peephole = use_peephole(base_, ctx);
   auto result = map_subject(ctx, blast, seed ? seed->subject : ordinary, late, structure, own_miss);
   map_ms = since(map_start);
   if (seed && livehd::diag::stat_enabled("pass.tmap", "backseed-time")) {
@@ -533,25 +575,40 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   if (seed && base_.backsynth_seeds) {
     seed->structure = structure;
     seed->form = ctx.options.form;
+    if (!ctx.options.spare_outputs.empty() && ctx.options.limits.empty() && library_->timed()) {
+      // Another form may take what this one takes and the time that the design has to spare.
+      for (size_t i = 0; i < result.stats.arrival.size(); ++i) {
+        q.limits.emplace_back(static_cast<float>(result.stats.planned.at(i)), static_cast<float>(result.stats.arrival[i]));
+      }
+      each_output(ctx, blast, seed->subject, [&](size_t i, const std::string& name) {
+        if (const auto found = ctx.options.spare_outputs.find(name); found != ctx.options.spare_outputs.end()) {
+          q.limits.at(i).first += found->second;
+          q.limits.at(i).second += found->second;
+        }
+      });
+      q.miss = q.mean_miss = 0;
+    }
     seed->cover = q.cover;
     if (!seed->bind_cover(result.netlist, *library_)) {
       livehd::diag::err("pass.tmap", "backseed-binding", "internal").msg("incomplete mapped pin binding for {}", ctx.rb.module_name).emit();
       return std::nullopt;
     }
-    if (base_.evidence_valid) {
-      q.evidence = std::make_shared<const std::string>(seed->bindings());
-    }
     // One of several forms of a region may map last and still lose: the driver publishes the one it keeps.
-    q.publish = [seeds = base_.backsynth_seeds, name = ctx.rb.module_name, kept = std::make_shared<std::unique_ptr<bsyn::Backseed>>(std::move(seed))] {
+    q.publish = [seeds = base_.backsynth_seeds, kept = std::make_shared<std::unique_ptr<bsyn::Backseed>>(std::move(seed)),
+                 cached = bool(base_.evidence_valid)](synth::Region_qor& mapped) {
+      (*kept)->tight = mapped.tight;
+      if (cached) {
+        mapped.evidence = std::make_shared<const std::string>((*kept)->bindings());
+      }
       std::lock_guard guard(seeds->mutex);
-      seeds->regions.insert_or_assign(name, std::move(*kept));
+      seeds->regions.insert_or_assign(mapped.module, std::move(*kept));
     };
   }
   q.wired = static_cast<int>(result.stats.wired);
   if (livehd::diag::enabled("pass.tmap", "depth-cover")) {
     const auto& s = result.stats;
     for (size_t i = 0; i < s.fastest.arrival.size(); ++i) {
-      const auto& last = base_.peephole ? s.rewritten : s.recovered.rejected ? s.fastest : s.recovered;
+      const auto& last = peephole ? s.rewritten : s.recovered.rejected ? s.fastest : s.recovered;
       const auto split = [&](const Cover_stage& stage) {
         const auto& d = stage.parts.at(i);
         return std::format("{:.3f}/{:.3f}/{:.3f}/{:.3f}", d.launch, d.logic, d.wire, d.buffer);
@@ -562,11 +619,11 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
                s.recovered.rejected ? " rejected"
                : s.restored_outputs ? std::format(" repaired({})", s.restored_outputs)
                                     : "",
-               last.arrival[i], last.depth[i], base_.peephole ? (last.rejected ? " rejected" : "") : " off", split(s.fastest), split(s.recovered), split(last))
+               last.arrival[i], last.depth[i], peephole ? (last.rejected ? " rejected" : "") : " off", split(s.fastest), split(s.recovered), split(last))
           .emit();
     }
   }
-  if (base_.peephole) {
+  if (peephole) {
     livehd::diag::info("pass.tmap", "peephole", "progress")
         .msg("region {}: peephole {} cone(s) to one cell, {} to two, {} shared input and {} output inverter(s) absorbed; {} cell(s) fewer, area {:.2f} -> {:.2f}",
              ctx.rb.module_name, result.stats.peephole.collapsed, result.stats.peephole.decomposed, result.stats.peephole.inputs, result.stats.peephole.outputs,

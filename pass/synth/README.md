@@ -428,9 +428,11 @@ number of affected bits with diagnostic `dff-init-dropped`. The
 
 ## Fanout buffering and placement
 
-`synth.fanout.max` defaults to 32 data loads per driver. Set it to zero
-to keep data nets flat through synthesis and placement, including primary
-inputs. Clock and reset limits remain independent.
+`synth.fanout.max` defaults to 48 data loads per driver. The slew and
+capacitance limits of the library still apply and can ask for a tree
+earlier. Set it to zero to keep data nets flat through synthesis and
+placement, including primary inputs. Clock and reset limits remain
+independent.
 
 With `synth.fanout.trees=auto` (the default, `post` inside the mappers) the
 mapper builds no fanout tree: synthesis does, after each region is mapped

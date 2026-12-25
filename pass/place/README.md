@@ -1308,10 +1308,15 @@ before macro alignment. It accepts literal `make_tracks LAYER -x_offset N
 continuations; it does not execute Tcl. Every record requires all four values.
 An explicit file replaces imported tracks. Otherwise an imported DEF grid is preserved.
 Without imported tracks, LiveHD uses the [supplied policy](../../tech/README.md#optional-physical-policy)
-track patterns when present, then LEF pitch and offset. File contents are
+track patterns when present, then LEF pitch and offset. A horizontal layer with
+`LEF58_PITCH "PITCH p FIRSTLASTPITCH f ;"` gets tracks at the same places of every
+cell row: `f` from both of its edges and `p` apart between them. If no row has the
+height for this, the layer gets a uniform grid and a warning. File contents are
 included in placement-cache identity. Tracks are exported in DEF and must be
 preserved by the downstream flow rather than regenerated after changing DIEAREA.
 This matters when platform track offsets differ from technology LEF offsets.
+The `pin-off-tracks` warning names the pins of the design that no via or wire on
+these tracks reaches in any row, with the reason: their nets cannot be routed cleanly.
 At final placement, movable IO pins use the supplied horizontal/vertical edge
 layers when both track grids are present, even without a native power grid.
 The handoff sizes and spaces the pin metal for routing; fixed IOs keep their
@@ -1530,6 +1535,15 @@ each key names a core strap layer from that technology's strategy. `width`, `spa
 keeps its technology value. The same strategy sets macro clearance, routing obstacles
 and the exported metal. `--emit-dir def:DIR` writes the supply metal in `out.def`
 and the effective dimensions, supply pins and wire lengths in `power_grid.json`.
+
+Every crossing of a connection gets the via arrays with the most cuts that the
+spacing, enclosure, class and length rules of its layers allow. Some technologies
+also keep the cuts of one net on two layers apart (`SPACING ... LAYER`,
+`SPACINGTABLE SAMENET LAYER`). The vias of a stack then share a pitch, or the cuts of
+one layer lie between those of the next, and a stack beside earlier cuts of its net
+can move inside its crossing. A crossing without a legal stack ends the run with its
+place and the rule. A supply pin of a macro or an optional strap can do without one
+crossing when another connects it.
 
 #### Power-grid aware macro spacing (`synth.place.macro.pdn`)
 
@@ -3563,6 +3577,9 @@ path-based extraction sees the actual width. Rule definitions are evaluated in
 a private trial frame and installed only when the route passes acceptance.
 Existing rule names are reused only for identical definitions; otherwise the
 router chooses a distinct name. Ordinary-width routes keep the existing path.
+A via whose wires can keep their default width is preferred. Where the rules around
+the cut allow none of the layer's widths, the maze takes a via the technology draws
+with wider pads and makes the wire as wide as its pad.
 
 Geometry decoding resolves the rule on each routing layer, including after a
 via, and routed RC unions overlapping widths. Unsupported rule constraints

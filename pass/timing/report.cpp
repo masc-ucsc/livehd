@@ -209,6 +209,7 @@ void Star_estimate::net(const Netlist& netlist, uint32_t driver, std::span<const
 static Wire_model star_wire(const Netlist& netlist, Star_estimate& star) {
   const size_t C = netlist.types().corners();
   Wire_model wire;
+  wire.branch_exponent = star.branch_exponent();
   wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
   wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
   wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);

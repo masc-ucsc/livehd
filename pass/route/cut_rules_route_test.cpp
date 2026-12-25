@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -14,6 +15,8 @@
 
 #include "gtest/gtest.h"
 #include "inou/lefdef/physical.hpp"
+#include "inou/lefdef/routing_geometry.hpp"
+#include "inou/lefdef/routing_rules.hpp"
 #include "pass/route/route.hpp"
 #include "pass/route/route_tech.hpp"
 
@@ -323,8 +326,296 @@ END M2
   expect_connected(routed);
   EXPECT_EQ(routed.stat("verify_min_length_with_cut"), 0);
   EXPECT_TRUE(verified("length_extended", lef, routed.def).empty());
+  // The same length for one range of wire widths: it binds the default wire or it does not.
+  const auto ranged = [&](const char* range) { return with(lef, "MINLENGTHWITHCUT .255", std::string("MINLENGTHWITHCUT .255 WIDTH ") + range); };
+  const auto bound = ranged(".10 .20"), unbound = ranged(".50 1.0");
+  EXPECT_GT(verified("length_plain_bound", bound, plain.def)["min-length-with-cut"], 0);
+  EXPECT_TRUE(verified("length_plain_unbound", unbound, plain.def).empty());
+  const auto wide = route("length_bound", bound);
+  expect_connected(wide);
+  EXPECT_TRUE(verified("length_bound", bound, wide.def).empty());
+  EXPECT_EQ(route("length_unbound", unbound).def, plain.def);
 }
 
+// The pins of the toy cells are 0.14 wide M1 bars from 0.6 to 2.6 over the bottom of a row. A default via lands on the M2
+// tracks 0.8 to 2.4 over it, and leaves 0.13 of the bar past the cut on the first and the last of them.
+TEST(CutRulesRoute, PinViasMeetTheEnclosureOfTheirCutOnThePinMetal) {
+  const auto below = [](const std::string& statement) {
+    return with(toy_lef(), "ENCLOSURE CUTCLASS SQ 0.03 0.00 ;\" ;\nEND V1",
+                "ENCLOSURE CUTCLASS SQ ABOVE 0.03 0.00 ; ENCLOSURE CUTCLASS SQ BELOW " + statement + " ;\" ;\nEND V1");
+  };
+  // The vias on pins that have less than this much of the bar past the cut.
+  const auto near_the_end = [](const Routed& routed, int overhang) {
+    const auto vias = layout_of(routed.def).vias;
+    return std::ranges::count_if(vias, [&](const auto& via) {
+      const int y = via.y % 3200;
+      return via.name == "VIA12" && (y - 70 - 600 < overhang || 2600 - (y + 70) < overhang);
+    });
+  };
+  const auto plain = route("pin_plain", toy_lef());
+  expect_connected(plain);
+  ASSERT_GT(near_the_end(plain, 200), 0);
+
+  const auto longer = below("0.20 0.00");
+  EXPECT_EQ(verified("pin_plain", longer, plain.def)["enclosure"], near_the_end(plain, 200));
+  const auto routed = route("pin_longer", longer);
+  expect_connected(routed);
+  EXPECT_EQ(near_the_end(routed, 200), 0);
+  EXPECT_EQ(routed.stat("verify_enclosure"), 0);
+  EXPECT_TRUE(verified("pin_longer", longer, routed.def).empty());
+
+  // The same overhang for the ends of narrow metal, with some beside the cut too. No pin is wider than its cut: only that
+  // part is waived, and counted.
+  const auto line_end = route("pin_line_end", below("EOL 0.20 0.20 0.02"));
+  expect_connected(line_end);
+  EXPECT_EQ(near_the_end(line_end, 200), 0);
+  EXPECT_EQ(line_end.stat("verify_enclosure"), 0);
+  EXPECT_EQ(line_end.stat("pin_vias_without_side_overhang"), line_end.uses("VIA12"));
+  EXPECT_EQ(routed.stat("pin_vias_without_side_overhang"), 0);
+
+  // More than any place on a pin has: the nets are connected and each via is a finding.
+  const auto beyond = route("pin_beyond", below("0.95 0.00"));
+  EXPECT_EQ(beyond.connected, beyond.nets);
+  EXPECT_EQ(beyond.findings, (std::map<std::string, int64_t>{
+                                 {"verify_enclosure", beyond.uses("VIA12")}
+  }));
+}
+
+// The technology with one LEF58 property on the two metals that carry most of the wires, M2 (horizontal) and M3.
+std::string metal_rule(const std::string& property, const std::string& text) {
+  auto lef = with(toy_lef(), "END PROPERTYDEFINITIONS", "  LAYER LEF58_" + property + " STRING ;\nEND PROPERTYDEFINITIONS");
+  for (const char* layer : {"M2", "M3"}) {
+    lef = with(lef, std::string("END ") + layer + "\n", "  PROPERTY LEF58_" + property + " \"" + text + "\" ;\nEND " + layer + "\n");
+  }
+  return lef;
+}
+// The wires of M2 and M3, and the pairs of wires or wide via pads of two nets, that the rules of the layer refuse. Every pair is
+// tried on the rule oracle, whatever distances the router took from it.
+std::vector<std::string> refused(const std::string& name, const std::string& lef, const std::string& routed_def) {
+  const auto tech = ph::read_lef({write(name + "_referee.lef", lef)});
+  const auto fp = ph::read_def_snapshot(write(name + "_referee.def", routed_def), &tech);
+  const ph::Signal_metal_rules rules(tech, fp);
+  struct Wire {
+    ph::Shape shape;
+    size_t net;
+  };
+  std::vector<std::string> found;
+  for (const std::string layer : {"M2", "M3"}) {
+    EXPECT_EQ(rules.unusable(layer), "");
+    const bool horiz = layer == "M2";
+    std::map<std::pair<double, size_t>, std::vector<std::pair<double, double>>> tracks;  // default-width metal by low side and net
+    std::vector<Wire> pads;                                                              // wider metal
+    for (size_t n = 0; n < fp.nets.size(); ++n) {
+      const auto piece = [&](const ph::Shape& shape) {
+        const auto& r = shape.rect;
+        if (shape.layer != layer) {
+          return;
+        }
+        if ((horiz ? r.yh - r.yl : r.xh - r.xl) == 140) {
+          tracks[{horiz ? r.yl : r.xl, n}].push_back(horiz ? std::pair{r.xl, r.xh} : std::pair{r.yl, r.yh});
+        } else {
+          pads.push_back({shape, n});
+        }
+      };
+      ph::visit_route_pieces(tech, fp, fp.nets[n], piece, [&](std::span<const ph::Shape> shapes, const ph::Route_point& at) {
+        for (const auto& shape : shapes) {
+          piece({shape.layer, shape.rect.translated(at.x, at.y)});
+        }
+      });
+    }
+    std::vector<Wire> wires;
+    for (auto& [track, pieces] : tracks) {
+      std::ranges::sort(pieces);
+      for (size_t i = 0; i < pieces.size(); ++i) {
+        auto [lo, hi] = pieces[i];
+        while (i + 1 < pieces.size() && pieces[i + 1].first <= hi) {
+          hi = std::max(hi, pieces[++i].second);
+        }
+        const double low = track.first;
+        wires.push_back({
+            {layer, horiz ? ph::Rect{lo, low, hi, low + 140} : ph::Rect{low, lo, low + 140, hi}},
+            track.second
+        });
+      }
+    }
+    const auto text = [&](const Wire& wire) {
+      const auto& r = wire.shape.rect;
+      return std::format("{} {} ({} {} {} {})", layer, fp.nets[wire.net].name.str(), r.xl, r.yl, r.xh, r.yh);
+    };
+    for (size_t i = 0; i < wires.size(); ++i) {
+      // The area of a wide pad counts for the wire under it, which is no rectangle then.
+      const bool bare = std::ranges::none_of(pads, [&](const Wire& pad) { return pad.net == wires[i].net && pad.shape.rect.overlaps(wires[i].shape.rect); });
+      if (const auto check = rules.rectangle(wires[i].shape); bare && !check.legal) {
+        found.push_back(text(wires[i]) + ": " + check.reason);
+      }
+      for (size_t j = 0; j < i; ++j) {
+        if (const auto check = rules.spacing(wires[i].shape, wires[j].shape); wires[i].net != wires[j].net && !check.legal) {
+          found.push_back(text(wires[i]) + " " + text(wires[j]) + ": " + check.reason);
+        }
+      }
+    }
+    // A pad is judged as a part of the wire through it.
+    std::vector<std::vector<ph::Shape>> whole;
+    for (const auto& pad : pads) {
+      whole.push_back({pad.shape});
+      for (const auto& wire : wires) {
+        if (wire.net == pad.net && wire.shape.rect.overlaps(pad.shape.rect)) {
+          whole.back().push_back(wire.shape);
+        }
+      }
+    }
+    for (size_t i = 0; i < pads.size(); ++i) {
+      const auto judge = [&](const Wire& other, std::span<const ph::Shape> metal) {
+        if (const auto check = rules.spacing_with_union(pads[i].shape, other.shape, whole[i], metal, false); pads[i].net != other.net && !check.legal) {
+          found.push_back("pad " + text(pads[i]) + " " + text(other) + ": " + check.reason);
+        }
+      };
+      for (const auto& wire : wires) {
+        judge(wire, std::span(&wire.shape, 1));
+      }
+      for (size_t j = 0; j < i; ++j) {
+        judge(pads[j], whole[j]);
+      }
+    }
+  }
+  return found;
+}
+std::string lines(const std::vector<std::string>& all) {
+  std::string out;
+  for (const auto& one : all) {
+    out += "\n  " + one;
+  }
+  return out;
+}
+// Ten cells side by side in the lowest row, each driving the one four places on: the nets need every track over the row.
+std::string edge_design() {
+  std::vector<std::string> cells, nets;
+  for (int i = 0; i < 10; ++i) {
+    cells.push_back(std::format("e{} toy_inv + PLACED ( {} 0 ) N", i, 800 + 1200 * i));
+    nets.push_back(std::format("n{} ( e{} Y ) ( e{} A )", i, i, (i + 4) % 10));
+  }
+  return def_of(cells, nets);
+}
+// Each rule is broken by the wires of a layout made without it, and kept by the wires of one made with it.
+TEST(CutRulesRoute, MetalRulesShapeTheWiresInTheWrittenDef) {
+  const auto dense = route("metal_dense", toy_lef(), dense_design()), edge = route("metal_edge", toy_lef(), edge_design());
+  expect_dense_routed(dense);
+  EXPECT_TRUE(edge.findings.empty()) << listed(edge.findings);
+  EXPECT_EQ(lines(refused("metal_dense", toy_lef(), dense.def)), "");
+  EXPECT_EQ(lines(refused("metal_edge", toy_lef(), edge.def)), "");
+  int index = 0;
+  for (const auto& [property, text, finding] : std::vector<std::array<std::string, 3>>{
+           {            "SPACING",                            "SPACING .30 ENDOFLINE .15 WITHIN .10 ;",  "end-to-end"},
+           {       "SPACINGTABLE", "SPACINGTABLE PARALLELRUNLENGTH WRONGDIRECTION .00 WIDTH .00 .30 ;",  "end-to-end"},
+           {"EOLEXTENSIONSPACING",             "EOLEXTENSIONSPACING .10 ENDOFLINE .15 EXTENSION .10 ;",  "end-to-end"},
+           {      "CORNERSPACING",                "CORNERSPACING CONVEXCORNER WIDTH .00 SPACING .30 ;", "facing-ends"},
+           {         "EOLKEEPOUT",                 "EOLKEEPOUT .15 EXTENSION .00 .28 .45 CORNERONLY ;", "uneven-ends"},
+           {         "EOLKEEPOUT",                 "EOLKEEPOUT .15 EXTENSION .10 .28 .45 CORNERONLY ;", "uneven-ends"},
+           {         "EOLKEEPOUT",                 "EOLKEEPOUT .15 EXTENSION .10 .23 .20 CORNERONLY ;", "facing-ends"}, // of M3 pads
+           {               "AREA",                                                       "AREA .070 ;",  "min-length"},
+           {    "SPANLENGTHTABLE",    "SPANLENGTHTABLE .14 ; SPANLENGTHTABLE .40 .52 WRONGDIRECTION ;",  "min-length"},
+           {   "BOUNDARYBLOCKAGE",                                            "BOUNDARYBLOCKAGE .75 ;",            ""},
+           {"BOUNDARYEOLBLOCKAGE",                              "BOUNDARYEOLBLOCKAGE .50 OFFSET .02 ;",    "die-edge"},
+  }) {
+    SCOPED_TRACE(text);
+    const auto name = "metal_" + std::to_string(index++);
+    const auto lef = metal_rule(property, text);
+    const bool strip = property == "BOUNDARYBLOCKAGE";
+    const auto& plain = strip ? edge : dense;
+    EXPECT_FALSE(refused(name, lef, plain.def).empty());
+    if (!finding.empty()) {
+      auto found = verified(name, lef, plain.def);
+      EXPECT_GT(found[finding], 0) << listed(found);
+    }
+    const auto routed = route(name, lef, strip ? edge_design() : dense_design());
+    EXPECT_EQ(routed.stat("nets_failed"), 0);
+    EXPECT_TRUE(routed.findings.empty()) << listed(routed.findings);
+    EXPECT_EQ(routed.stat("metal_rules_not_enforced"), 0);
+    EXPECT_EQ(lines(refused(name, lef, routed.def)), "");
+  }
+}
+// The routed design with the wires of some nets only (`kept` by the order of the nets): what one stage of a flow leaves for the
+// next one.
+std::string some_wires(const std::string& routed_def, const std::function<bool(int)>& kept) {
+  std::istringstream in(routed_def);
+  std::string out;
+  int net = -1;
+  bool nets = false, dropped = false;
+  for (std::string line; std::getline(in, line);) {
+    nets = line.starts_with("NETS ") || (nets && !line.starts_with("END NETS"));
+    if (nets && line.starts_with("- ")) {
+      ++net;
+      dropped = false;
+    }
+    const auto wires = nets && !kept(net) ? line.find("+ ROUTED") : std::string::npos;
+    if (wires != std::string::npos) {
+      out += line.substr(0, wires) + ";\n";
+      dropped = true;
+    } else if (!dropped || !nets) {
+      out += line + "\n";
+    }
+  }
+  return out;
+}
+// Wires that are in the frame already, such as those of a clock stage, have line ends and wide via pads like the wires of this run.
+TEST(CutRulesRoute, MetalRulesHoldBesideTheWiresOfAnEarlierStage) {
+  int index = 0;
+  for (const std::string rule : {"EOLKEEPOUT .15 EXTENSION .00 .28 .45 CORNERONLY ;", "EOLKEEPOUT .15 EXTENSION .10 .28 .45 CORNERONLY ;",
+                                 "EOLKEEPOUT .15 EXTENSION .10 .28 .20 CORNERONLY ;"}) {
+    const auto name = "staged_" + std::to_string(index++);
+    const auto lef = metal_rule("EOLKEEPOUT", rule);
+    const auto beside = [&](const std::string& def, int fixed) {
+      const auto routed = route(name, lef, def);
+      EXPECT_EQ(routed.stat("fixed_nets"), fixed);
+      EXPECT_EQ(routed.connected, routed.nets);
+      EXPECT_EQ(routed.stat("nets_failed"), 0);
+      EXPECT_TRUE(routed.findings.empty()) << listed(routed.findings);
+      EXPECT_EQ(lines(refused(name, lef, routed.def)), "");
+    };
+    const auto first = route(name, lef, dense_design());
+    expect_dense_routed(first);
+    for (int i = 0; i < 6; ++i) {  // every third net, and all but every third
+      SCOPED_TRACE(rule + " set " + std::to_string(i));
+      beside(some_wires(first.def, [i](int net) { return (net % 3 == i % 3) == (i < 3); }), i < 3 ? 8 : 16);
+    }
+    // One M3 wire with a wide pad: the ends and the pads of the new wires on the next tracks keep away from both.
+    for (const auto& [x, from, to, pad] : std::vector<std::array<int, 4>>{
+             { 5000,  630, 1770, 1200},
+             { 5800,  630, 1770, 1200},
+             { 9800, 1030, 2970, 2000},
+             { 5000, 1830, 5370, 5200},
+             {10600, 1430, 6970, 4000}
+    }) {
+      SCOPED_TRACE(std::format("{} wire at {} from {} to {}", rule, x, from, to));
+      const auto wire = std::format("- wire + USE SIGNAL + ROUTED M3 ( {} {} 0 ) ( * {} 0 ) NEW M2 ( {} {} ) VIA23_P ;\n", x, from, to, x, pad);
+      beside(with(with(dense_design(), "NETS 24 ;", "NETS 25 ;"), "END NETS", wire + "END NETS"), 1);
+    }
+  }
+}
+// Rules on the outline of merged metal: the M3 pads are 50 wider than the wires on both sides.
+TEST(CutRulesRoute, MetalOutlineRulesAreCheckedInTheWrittenDef) {
+  const auto plain = route("outline_plain", toy_lef(), dense_design());
+  // An area for metal that is not a rectangle: longer wires reach it.
+  const auto area = metal_rule("AREA", "AREA .080 EXCEPTRECTANGLE ;");
+  EXPECT_GT(verified("outline_area", area, plain.def)["polygon-area"], 0);
+  const auto routed = route("outline_area", area, dense_design());
+  EXPECT_EQ(routed.stat("nets_failed"), 0);
+  EXPECT_TRUE(routed.findings.empty()) << listed(routed.findings);
+  // The end of a wire may not stop just past a pad, where two short edges follow each other. Wires go on far enough.
+  for (const std::string rule : {"MINSTEP .060 ;", "MINSTEP .060 MAXEDGES 1 ;"}) {
+    SCOPED_TRACE(rule);
+    const auto lef = metal_rule("MINSTEP", rule);
+    EXPECT_GT(verified("outline_end", lef, plain.def)["minimum-step"], 0);
+    const auto stepped = route("outline_end", lef, dense_design());
+    EXPECT_EQ(stepped.stat("nets_failed"), 0);
+    EXPECT_TRUE(stepped.findings.empty()) << listed(stepped.findings);
+    EXPECT_EQ(stepped.stat("metal_rules_not_enforced"), 0);
+  }
+  // The single step beside a pad is part of every such via. The router can only tell.
+  const auto told = route("outline_pad", metal_rule("MINSTEP", "MINSTEP .060 STEP ;"), dense_design());
+  EXPECT_GT(told.stat("metal_rules_not_enforced"), 0);
+  EXPECT_GT(told.stat("verify_minimum_step"), 0);
+}
 TEST(CutRulesRoute, MetalEnclosureWithEolLengthensWiresInTheWrittenDef) {
   auto lef = with(toy_lef(), "END PROPERTYDEFINITIONS", "  LAYER LEF58_ENCLOSUREWITHEOL STRING ;\nEND PROPERTYDEFINITIONS");
   lef = with(lef, "END M2\n", R"(  PROPERTY LEF58_ENCLOSUREWITHEOL "ENCLOSUREWITHEOL .145 CUTCLASS SQ FROMBELOW ENCLOSURESPACING .10 .060 ;" ;
@@ -628,6 +919,35 @@ TEST(CutRulesRoute, InterLayerClassicSpacingBindsEveryPairAndStacksOnlyWithStack
   routed = expect_rule_kept("cross_classic_samenet", v2_against_v1("SPACING 0.30 SAMENET LAYER V1 STACK ;"),
                             [](bool one_net, int dx, int dy) { return one_net && !stacked(dx, dy) && edge_gap(dx, dy) < 300; });
   EXPECT_GT(cut_pairs(layout_of(routed.def), own_stacked), 0);
+}
+
+// Supply wires fill every track of M2 in the right half, but for the end of the port's own track. The way in is a wire of M3, down from
+// M4, and the M4 tracks on both sides of the port are too near for the cuts: only the next ones are left. The wires that come
+// from a near track pass the port first, at a lower price, and must not hide the wires that come from the other side.
+TEST(CutRulesRoute, APortBetweenTracksTooNearForItsCutsIsReachedFromTheNextTracks) {
+  const auto lef = with(toy_lef(), "END V3\n", "  SPACING 0.30 LAYER V2 STACK ;\nEND V3\n");
+  // The other port, on M3, touches both of these tracks.
+  const std::string ports
+      = "PINS 2 ;\n- a + NET n + DIRECTION INPUT + USE SIGNAL + LAYER M2 ( -100 -70 ) ( 100 70 ) + PLACED ( 15900 4800 ) N ;\n"
+        "- b + NET n + DIRECTION OUTPUT + USE SIGNAL + LAYER M3 ( -70 -500 ) ( 70 500 ) + PLACED ( 200 4800 ) N ;\nEND PINS\n";
+  std::string supply;
+  for (int y = 400; y <= 12400; y += 400) {
+    supply += (supply.empty() ? "- VSS + ROUTED" : "\n  NEW") + std::string(" M2 140 + SHAPE STRIPE ( 8000 ") + std::to_string(y) + " ) ( "
+              + (y == 4800 ? "12000" : "16000") + " * )";
+  }
+  const auto def = with(def_of({}, {"n ( PIN a ) ( PIN b )"}), "END COMPONENTS\n",
+                        "END COMPONENTS\n" + ports + "SPECIALNETS 1 ;\n" + supply + " + USE GROUND ;\nEND SPECIALNETS\n");
+  const auto routed = route("between_tracks", lef, def);
+  EXPECT_EQ(routed.connected, 1U);
+  EXPECT_TRUE(routed.findings.empty()) << listed(routed.findings);
+  int near = 0, next = 0;
+  for (const auto& via : layout_of(routed.def).vias) {
+    if (via.name.starts_with("VIA34") && via.x > 12000) {
+      ++(std::abs(via.y - 4800) == 400 ? near : next);
+    }
+  }
+  EXPECT_EQ(near, 0);
+  EXPECT_EQ(next, 1);
 }
 
 TEST(CutRulesRoute, InterLayerRuleTheRouterCannotPlaceIsRefusedOrReported) {

@@ -1773,8 +1773,11 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     opts_.clean_seed = (form & Region_form::clean) != 0;
     opts_.split_late = (form & Region_form::split_late) != 0;
     blast_options.reverse_barrel ^= (form & Region_form::reverse_barrel) != 0;
-    if ((form & (Region_form::prefix | Region_form::sklansky)) != 0) {
-      const auto kind = (form & Region_form::prefix) != 0 ? arith::Adder_kind::prefix : arith::Adder_kind::sklansky;
+    blast_options.decoded_muxes = (form & Region_form::decoded) != 0;
+    if ((form & (Region_form::prefix | Region_form::sklansky | Region_form::ripple)) != 0) {
+      const auto kind = (form & Region_form::prefix) != 0   ? arith::Adder_kind::prefix
+                        : (form & Region_form::ripple) != 0 ? arith::Adder_kind::rca
+                                                            : arith::Adder_kind::sklansky;
       blast_options.sum_adder = blast_options.comparator_adder = blast_options.multiplier_adder = kind;
     }
   }
@@ -1892,15 +1895,21 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   if (!cells) {
     return;  // refused (recorded; work() raises it after stop()) or failed (diagnosed)
   }
-  // The other forms of a region on a failing path, one knob after the other from the best so far. All of them see the same
-  // arrivals and required times, so they compare here and only the best one costs a timing of the design.
-  if (const bool try_word = q.word_saved > 0; !opts_.settled_form && (try_word || opts_.rewritten_forms || opts_.form_price > 0)) {
+  // The other forms of a region, one knob after the other from the best so far: the small ones when it has time left, then
+  // those that may be better in both. All of them see the same arrivals and required times, so they compare here and only the
+  // best one costs a timing of the design.
+  opts_.limits = std::exchange(q.limits, {});
+  const bool settled = opts_.settled_form.has_value(), may_wait = !opts_.limits.empty(), priced = opts_.form_price > 0;
+  const bool time_left = may_wait || (!settled && (priced ? q.miss <= 0 : ctx.budget > 0 && q.delay <= ctx.budget));
+  const bool try_word = q.word_saved > 0;
+  bool too_slow = false;  // a smaller form
+  if (time_left || (!settled && (try_word || opts_.rewritten_forms || priced))) {
     const auto cost = [&](const Region_qor& r) {
-      if (opts_.form_price > 0) {
+      if (priced && !may_wait) {
         return r.area + double{opts_.form_price} * (r.miss + r.mean_miss);
       }
       // No price yet. A form that misses the budget of the region pays for its delay as the flow does elsewhere.
-      const double allowed = std::max(ctx.budget, 1e-6F), over = std::max(1.0, r.delay / allowed);
+      const double allowed = std::max(ctx.budget, 1e-6F), over = may_wait ? 1 + r.miss / allowed : std::max(1.0, r.delay / allowed);
       return r.area * over * over;
     };
     auto best_blast = blast_options;
@@ -1911,8 +1920,10 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       if (!cells) {
         return;
       }
-      constexpr auto carries = Region_form::prefix | Region_form::sklansky;
-      const auto next_form = ((knob & carries) != 0 ? best_form & ~carries : best_form) | knob;
+      constexpr auto carries = Region_form::prefix | Region_form::sklansky | Region_form::ripple;
+      constexpr auto seeds = Region_form::compact | Region_form::clean;
+      const auto replaced = (knob & carries) != 0 ? carries : (knob & seeds) != 0 ? seeds : 0;
+      const auto next_form = knob == Region_form::reverse_barrel ? best_form ^ knob : (best_form & ~replaced) | knob;
       const bool same_logic = &next == &best_blast;
       std::optional<Region_blast> other;
       if (!same_logic) {
@@ -1925,18 +1936,19 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       opts_.clean_seed = clean;
       opts_.split_late = split;
       opts_.form = next_form;
-      opts_.known_structure = q.structure;
+      opts_.known_structure = knob ? q.structure : std::string{};
       auto trial = identity;
       auto mapped = backend_->map(ctx, logic, trial);
       graph_pause.resume();
       const bool better = mapped && cost(trial) < cost(q) * (1 - 1e-6);
-      if (livehd::diag::stat_enabled("pass.tmap", "region-forms")) {
+      if (mapped && livehd::diag::stat_enabled("pass.tmap", "region-forms")) {  // else it is the same logic as before
         livehd::diag::stat("pass.tmap", "region-forms", "progress")
             .msg("region {} {} area {:.3f} miss {:.2f}/{:.2f} against {} area {:.3f} miss {:.2f}/{:.2f}: {}", rb.module_name, name, trial.area, trial.miss,
                  trial.mean_miss, form, q.area, q.miss, q.mean_miss, better ? "kept" : "dropped")
             .emit();
       }
       if (!better) {
+        too_slow |= mapped && trial.area < 0.998 * q.area;
         opts_.clean_seed = best_clean;
         opts_.split_late = best_split;
         return;
@@ -1952,39 +1964,67 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       best_split = split;
       form = name;
     };
-    if (try_word) {
-      opts_.word_seed = true;
-      attempt("word", Region_form::word, best_blast, best_clean, best_split);
-      opts_.word_seed = form == "word";
-    }
-    if (opts_.rewritten_forms) {
-      attempt("ands", Region_form::ands, best_blast, best_clean, best_split);
-      if (opts_.form_price > 0) {
-        attempt("shallow", Region_form::shallow, best_blast, best_clean, best_split);
-      }
-    }
-    if (opts_.clean_form) {
-      attempt("clean", Region_form::clean, best_blast, true, best_split);
-    }
-    if (opts_.adder_forms) {
-      for (const auto kind : {arith::Adder_kind::prefix, arith::Adder_kind::sklansky}) {
-        auto next = best_blast;
-        next.sum_adder = next.comparator_adder = next.multiplier_adder = kind;
-        const bool prefix = kind == arith::Adder_kind::prefix;
-        attempt(prefix ? "prefix" : "sklansky", prefix ? Region_form::prefix : Region_form::sklansky, next, best_clean, best_split);
-      }
-    }
-    if (opts_.barrel_forms) {
+    const auto carry = [&](std::string_view name, uint32_t knob, arith::Adder_kind kind) {
+      auto next = best_blast;
+      next.sum_adder = next.comparator_adder = next.multiplier_adder = kind;
+      attempt(name, knob, next, best_clean, best_split);
+    };
+    const auto reverse = [&] {
       auto next = best_blast;
       next.reverse_barrel = !next.reverse_barrel;
       attempt("reverse", Region_form::reverse_barrel, next, best_clean, best_split);
+    };
+    if (time_left) {
+      if (may_wait) {
+        attempt("slower", 0, best_blast, best_clean, best_split);
+      }
+      if (opts_.ripple_form && (best_form & Region_form::ripple) == 0) {
+        carry("ripple", Region_form::ripple, arith::Adder_kind::rca);
+      }
+      if (opts_.reverse_form) {
+        reverse();
+      }
+      if (opts_.compact_form && (best_form & Region_form::compact) == 0) {
+        attempt("compact", Region_form::compact, best_blast, false, best_split);
+      }
     }
-    if (opts_.form_price > 0 && std::ranges::any_of(opts_.late_inputs, [](const auto& in) { return in.second != 0; })) {
-      attempt("split_late", Region_form::split_late, best_blast, best_clean, true);
+    if (!settled) {
+      if (blast.word_select) {
+        auto next = best_blast;
+        next.decoded_muxes = true;
+        attempt("decoded", Region_form::decoded, next, best_clean, best_split);
+      }
+      if (try_word) {
+        opts_.word_seed = true;
+        attempt("word", Region_form::word, best_blast, best_clean, best_split);
+        opts_.word_seed = form == "word";
+      }
+      // Most of the others buy delay with area, which pays only while an output is late.
+      const auto late = [&] { return priced && (q.miss > 0 || q.mean_miss > 0); };
+      if (opts_.rewritten_forms) {
+        attempt("ands", Region_form::ands, best_blast, best_clean, best_split);
+        if (late()) {
+          attempt("shallow", Region_form::shallow, best_blast, best_clean, best_split);
+        }
+      }
+      if (opts_.clean_form && (time_left || late())) {
+        attempt("clean", Region_form::clean, best_blast, true, best_split);
+      }
+      if (opts_.adder_forms && late()) {
+        carry("prefix", Region_form::prefix, arith::Adder_kind::prefix);
+        carry("sklansky", Region_form::sklansky, arith::Adder_kind::sklansky);
+      }
+      if (opts_.barrel_forms && !(time_left && opts_.reverse_form)) {
+        reverse();
+      }
+      if (late() && std::ranges::any_of(opts_.late_inputs, [](const auto& in) { return in.second != 0; })) {
+        attempt("split_late", Region_form::split_late, best_blast, best_clean, true);
+      }
     }
   }
   if (q.publish) {
-    std::exchange(q.publish, {})();
+    q.tight = too_slow || may_wait || priced || ctx.budget <= 0 || q.delay > 0.9F * ctx.budget;
+    std::exchange(q.publish, {})(q);
   }
   if (!opts_.virtual_data && opts_.post_fanout >= 2) {
     std::vector<uint8_t> exempt(cells->sources.size());

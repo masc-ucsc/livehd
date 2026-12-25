@@ -5176,6 +5176,32 @@ void Engine::end_edits() {
   journal_.shrink_to_fit();
 }
 
+// The metal of the branch stays, and its resistance drives the pin of another cell.
+void Engine::resize_branch(uint32_t net, uint32_t pin, uint32_t from, uint32_t to) {
+  if (!(wire_.branch_exponent > 0) || wire_.sink_delay_ps.empty()) {
+    return;
+  }
+  const auto local = netlist_->local_of(pin);
+  const auto branches = std::pow(static_cast<float>(netlist_->sinks_of(net).size()), wire_.branch_exponent);
+  bool changed = false;
+  for (size_t k = 0; k < corners_; ++k) {
+    const auto cap = [&](uint32_t type) { return std::max(types_.pin_cap(type, local, k, 0), types_.pin_cap(type, local, k, 1)); };
+    const float metal = wire_.net_cap_ff.empty() ? 0.f : .5f * wire_.net_cap_ff[net * corners_ + k] / branches;
+    const float before = cap(from) + metal, after = cap(to) + metal;
+    if (before == after || !(before > 0)) {
+      continue;
+    }
+    const auto at = static_cast<size_t>(pin) * corners_ + k;
+    store(wire_.sink_delay_ps, at, wire_.sink_delay_ps[at] * (after / before));
+    store(wire_.sink_slew_ps, at, wire_.sink_slew_ps[at] * (after / before));
+    changed = true;
+  }
+  if (changed) {
+    push_forward(pin);
+    push_backward(netlist_->driver_of(net));
+  }
+}
+
 void Engine::resize_cell(uint32_t cell, uint32_t type, bool allow_unary_flip) {
   begin_group();
   const auto old = netlist_->type_of(cell);
@@ -5225,6 +5251,7 @@ void Engine::resize_cell(uint32_t cell, uint32_t type, bool allow_unary_flip) {
     // load.
     const auto net = netlist_->net_of(pin);
     if (net != no_index && !netlist_->is_driver(pin)) {
+      resize_branch(net, pin, old, type);
       if (compute_net_load(net) || !clock_sources_.empty()) {
         dirty_clock(netlist_->driver_of(net));
         push_forward(netlist_->driver_of(net));

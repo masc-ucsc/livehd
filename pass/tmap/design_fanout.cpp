@@ -2023,9 +2023,13 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         const bool overfull = wide && broadcast && bit != binding.entry_of.end() && pin_loads.at(bit->second) > net_cap;
         const bool entry = (!broadcast || overfull) && (!clock || !primary_clock_keys.contains(key_of(from)));
         auto key = entry ? key_of(from) : key_of(pin);
+        // Only aliases of the same input bit are interchangeable in every occurrence. A flat color has no input port, so its
+        // loads share the bit of the driver, each through an extract of its own. A tree of the driver deals out a wide net.
         if (entry && options.color_edges && bit != binding.entry_of.end()) {
-          // Only aliases of the same input bit are interchangeable in every occurrence.
           key = aliases.try_emplace(bit->second, key).first->second;
+        } else if (entry && options.color_edges && boundary && !wide && remote && bound.cell_context[cell] == ctx) {
+          key = aliases.try_emplace(kNone, key).first->second;
+          flat_sinks.insert(key_of(pin));
         }
         if (key_of(from) != driver_key) {
           behind.emplace_back(key, bound.cell_context[cell]);

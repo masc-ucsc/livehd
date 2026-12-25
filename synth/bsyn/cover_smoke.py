@@ -11,7 +11,7 @@ lib = "tech/lhdfake2n/base/cells.lib"
 sdc = root / "m.sdc"
 topology = {"mul_xag": "xag"}  # the others keep the default
 fast_period_ns = 0.01
-guard_period_ns = 0.25
+guard_period_ns = 0.045
 sdc.write_text(f"""create_clock -name clk -period {fast_period_ns} [get_ports clk]
 set_input_delay -clock clk 0 [get_ports {{a* b*}}]
 set_output_delay -clock clk 0 [all_outputs]
@@ -65,7 +65,7 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
 
 
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
-multiplier = "input [5:0] a,b, output reg y); wire [11:0] p=a*b; always @(posedge clk) y<=p[5];"
+multiplier = "input [5:0] a,b, output reg y); wire [11:0] p=a*b; always @(posedge clk) y<=p[7];"
 for key, body in (
     ("sum", "input [9:0] a,b, output reg [9:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
     ("carry", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),
@@ -134,7 +134,8 @@ set_output_delay -clock clk {period - 0.01:.2f} [get_ports z]
         choice, = [s for s in data["recipe"] if s.startswith("synth.covers.tried=")]
         match = re.fullmatch(r"synth\.covers\.tried=(\d+)\.kept=ware\d*", choice)
         assert match, log
-        trials = int(match[1])
+        # The covers, the base among them, and the other mappings of the whole design before them.
+        trials = int(match[1]) + len(re.findall(r"mapping \d+: area", log))
         phases = [p["name"] for p in data["phases"]]
         assert phases.count("pass.tmap.publish_cover") == int(name == "pairs") and phases.count("pass.bsyn") == trials, log
         if name == "pairs":
@@ -180,8 +181,8 @@ def control(period, jobs, *settings):
     else:
         assert "synth.backsynth.objective=area" not in data["recipe"], log
         if period == guard_period_ns:
-            # Plenty of relative slack, but less than 64 inverter delays.
-            assert score["baseline"]["wns_ps"] > 0.6 * period * 1000 and score["windows"] > 0, score
+            # The clock is met, but with less than the guard band to spare.
+            assert 0 < score["baseline"]["wns_ps"] < 0.1 * period * 1000 and score["windows"] > 0, score
     return data["qor"]["sta"]["designs"][0]["area"]
 
 

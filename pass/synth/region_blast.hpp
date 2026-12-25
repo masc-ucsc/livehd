@@ -199,6 +199,7 @@ struct Region_blast {
   std::vector<std::vector<Bbox_po_target>> bbox_po;                  // black-box input POs, after po_order
   std::vector<bool> direct_native_output;
   bool has_dummy_po = false;   // a sentinel PO no read-back target reads
+  bool word_select = false;    // Region_view::word_select
   size_t blast_total = 0;      // nodes scheduled for blasting
   size_t arst_pos = 0;         // internal async-reset POs, after bbox_po
   std::vector<Icg_gate> icgs;  // recognized clock gates (Seq_flop::icg)
