@@ -287,14 +287,17 @@ for damage in ("open", "def", "net", "stale", "replaced", "reference", "margin")
         assert short["route_verify"]["complete"]
         assert any("changed during verification" in reason for reason in short["reject"])
 
-# With earlier data, a positive setup result after global routing still fails hold. The final
-# audit must start SI from the same state as signoff after the failed repair.
-sdc.write_text(sdc.read_text().replace("clk 0.04 ", "clk 0.02 "))
+# With data 100 ps before the clock, a positive setup result after global routing still fails hold: the
+# setup room holds only a part of the delay. The final audit must start SI from the same state as signoff
+# after a repair that kept some rounds and undid one.
+sdc.write_text(sdc.read_text().replace("clk 0.04 ", "clk -0.1 "))
 after_gr = compare(None, "--set", "synth.clock.tree.after_gr=true")
 assert after_gr["short"]["setup_ps"] > 0 and after_gr["short"]["hold_ps"] < 0
 assert "hold" in after_gr["short"]["reject"] and selected.resolve() == previous
+repair = json.loads((work / "clock_fallback/work/short/synth/synth/route/post_hold.json").read_text())
+assert repair["added_cells"] and {r["kept"] for r in repair["rounds"] if "kept" in r} == {True, False}, repair
 
-sdc.write_text(sdc.read_text().replace("clk 0.02 ", "clk 0.04 "))
+sdc.write_text(sdc.read_text().replace("clk -0.1 ", "clk 0.04 "))
 write(optional)
 tight = compare("bypass")
 assert list(tight) == ["keep", "bypass", "ungated"]

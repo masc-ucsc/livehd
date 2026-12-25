@@ -6,7 +6,9 @@
 // smallest buffer) between them and their driver, as OpenROAD's repair does after its route, port paths included:
 //  * shared: when the worst hold paths of several failing endpoints start at one net (the output of their launch flop,
 //    or an input port of their fan-in cone when they start at a port), one chain at that net delays all of its sinks;
-//  * at the endpoint otherwise: the failing sinks of one net move behind one chain.
+//  * at the endpoint otherwise: the failing sinks of one net move behind one chain;
+//  * at the start net of a single endpoint as the last resort, when the other two leave an endpoint without setup room at
+//    its own pin.
 // A chain's delay is bounded by the setup slack of every pin it delays (less a margin), so a repair never makes a
 // pin critical. New cells take free sites next to the pins they drive; only the nets they cut (and nets whose metal
 // lies on their footprint) are routed again, every other net keeps its metal. A round is re-extracted and re-timed and
@@ -47,6 +49,7 @@ struct Hold_plan_options {
   unsigned max_chain = 16;      // cells per chain at most
   unsigned min_share = 2;       // failing endpoints a shared (start-net) chain must serve
   size_t max_cells = 0;         // cells per round at most (0: no cap)
+  bool last_resort = false;     // start-net chains below min_share, for the endpoints without any other fix
 };
 struct Hold_fix {
   size_t net = 0;
@@ -55,12 +58,14 @@ struct Hold_fix {
   double delay_ps = 0, need_ps = 0, room_ps = 0;
   std::vector<std::string> endpoints;  // failing endpoints it serves
   bool shared = false;
+  bool last_resort = false;
 };
 // The cheapest chain (area) whose estimated delay covers `need_ps` and whose setup delay does not exceed `room_ps`; when
 // none covers it, the largest delay that fits. Empty when not even one cell fits.
 std::vector<size_t> choose_delay_chain(const std::vector<Delay_cell>& cells, double need_ps, double room_ps, unsigned max_chain);
 // Greedy: shared chains first (the start net that serves the most uncovered failing endpoints, at least min_share, with
-// setup room), then one chain per endpoint net for the rest. `ends` are the failing endpoints (hold below target).
+// setup room), then one chain per endpoint net for the rest. With last_resort, only the endpoints that leaves, each
+// at its start net, however few it serves; the plan above when there is none. `ends` are the failing endpoints (hold below target).
 std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, const std::vector<Hold_end>& ends, const std::vector<Delay_cell>& cells,
                                            const Hold_plan_options& options);
 
@@ -75,7 +80,7 @@ struct Post_route_hold_io {
   Route_trial_rcx extract_rcx;
   Route_technology_rc model;
   std::string dir;
-  unsigned rounds = 3;
+  unsigned rounds = 3;  // and as many again for the last resort, when endpoints are left that only it can serve
   Hold_plan_options plan;
   // synth.dr.hold_keep_wns: the setup margin is at least the design's setup WNS before the repair, so a delayed pin
   // never becomes more critical than the worst path and the clock period the design reaches does not change.

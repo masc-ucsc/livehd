@@ -211,6 +211,63 @@ TEST(PostRouteHold, ASingleEndpointPerStartIsNotShared) {
   EXPECT_FALSE(fixes[0].shared);
 }
 
+TEST(PostRouteHold, AStartNetServesOneEndpointAsTheLastResort) {
+  const std::vector<Hold_net> nets{
+      {"start", {"g:A", "h:A"}, {80, 45}},
+      {"tight",        {"e:D"},      {5}},
+      { "full",        {"f:A"},      {5}},
+      { "open",        {"d:D"},     {60}},
+      { "lone",        {"k:A"},     {60}}
+  };
+  const Hold_end no_room{"e:D", 1, -8, 5, {0}};
+  EXPECT_TRUE(plan_post_route_hold(nets, {no_room}, kCells, {}).empty());
+  Hold_plan_options last;
+  last.last_resort = true;
+  auto fixes = plan_post_route_hold(nets, {no_room}, kCells, last);
+  ASSERT_EQ(fixes.size(), 1u);
+  EXPECT_TRUE(fixes[0].shared && fixes[0].last_resort);
+  EXPECT_EQ(fixes[0].net, 0u);
+  EXPECT_EQ(fixes[0].sinks, (std::vector<std::string>{"g:A", "h:A"}));
+  EXPECT_EQ(fixes[0].endpoints, (std::vector<std::string>{"e:D"}));
+  EXPECT_DOUBLE_EQ(fixes[0].need_ps, 18);
+  EXPECT_DOUBLE_EQ(fixes[0].room_ps, 35);  // the tightest sink of the start net less the margin
+  // An endpoint with room at its pin is not one of them, even with a start net of its own. Its repair waits.
+  fixes = plan_post_route_hold(nets,
+                               {
+                                   no_room, {"d:D", 3, -2, 60, {4}}
+  },
+                               kCells, last);
+  ASSERT_EQ(fixes.size(), 1u);
+  EXPECT_TRUE(fixes[0].last_resort);
+  EXPECT_EQ(fixes[0].endpoints, (std::vector<std::string>{"e:D"}));
+  fixes = plan_post_route_hold(nets,
+                               {
+                                   {"d:D", 3, -2, 60, {4}}
+  },
+                               kCells, last);
+  ASSERT_EQ(fixes.size(), 1u);
+  EXPECT_FALSE(fixes[0].shared || fixes[0].last_resort);
+  EXPECT_EQ(fixes[0].endpoints, (std::vector<std::string>{"d:D"}));
+  // Behind a cell cap the worst of the last resort goes first, whatever its order in the list.
+  last.max_cells = 3;
+  fixes = plan_post_route_hold(nets,
+                               {
+                                   {"f:A", 2,   5, 5, {4}},
+                                   {"e:D", 1, -18, 5, {0}}
+  },
+                               kCells, last);
+  ASSERT_EQ(fixes.size(), 1u);
+  EXPECT_EQ(fixes[0].endpoints, (std::vector<std::string>{"e:D"}));
+  last.max_cells = 0;
+  // No room at the start net either.
+  EXPECT_TRUE(plan_post_route_hold(nets,
+                                   {
+                                       {"e:D", 1, -8, 5, {2}}
+  },
+                                   kCells, last)
+                  .empty());
+}
+
 TEST(PostRouteHold, CellCapSkipsAChainThatDoesNotFit) {
   const std::vector<Hold_end> ends{
       {"d:D", 1,  -2, 60, {}},

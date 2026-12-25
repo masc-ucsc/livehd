@@ -1947,11 +1947,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "endpoints and their driver, one shared chain at the start net (launch flop output or input port) of several failing "
      "endpoints, each delay bounded by the setup slack of the pins it delays; only the cut nets are routed again; a round is kept "
      "only with no new unrouted net or finding, better hold and setup WNS not below min(before, margin); route/post_hold.json"},
-    {"dr.hold_repair_rounds", "3", Synth_set_option::Kind::integer, "with dr.hold_repair: repair rounds at most (each plans, routes and re-times)"},
+    {"dr.hold_repair_rounds", "3", Synth_set_option::Kind::integer, "with dr.hold_repair: repair rounds at most (each plans, routes and re-times), and as many again when endpoints are left that only a chain at an unshared start net can serve (see dr.hold_min_share)"},
     {"dr.hold_target_ps", "10", Synth_set_option::Kind::file, "with dr.hold_repair: the hold slack (ps, flow timer) every endpoint should reach"},
     {"dr.hold_setup_margin_ps", "10", Synth_set_option::Kind::file, "with dr.hold_repair: setup slack (ps) every delayed pin keeps"},
     {"dr.hold_max_chain", "16", Synth_set_option::Kind::integer, "with dr.hold_repair: delay cells per chain at most"},
-    {"dr.hold_min_share", "2", Synth_set_option::Kind::integer, "with dr.hold_repair: failing endpoints a shared chain at their start net must serve"},
+    {"dr.hold_min_share", "2", Synth_set_option::Kind::integer, "with dr.hold_repair: failing endpoints a shared chain at their start net must serve; one is enough for an endpoint no other repair can serve, in up to dr.hold_repair_rounds rounds after the others"},
     {"dr.hold_capture_after_shared", "false", Synth_set_option::Kind::boolean,
      "after a shared launch-side delay is accepted, repair any remaining hold deficit at each affected endpoint"},
     {"dr.hold_max_cells", "0", Synth_set_option::Kind::integer, "with dr.hold_repair: delay cells per round at most (0: no cap)"},

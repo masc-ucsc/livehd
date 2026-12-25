@@ -110,10 +110,9 @@ def search(early, limit, expected, warm=False, reserve=10, preview=False, data=F
         assert trial["physical_hit"] == warm and trial["route_verify"]["complete"] and trial["proof"] == "proven-full"
     keep = trials["keep"]
     assert keep["reject"] == ["hold"] and keep["setup_ps"] > 0
-    if preview:
-        assert 0 < keep["hold_ps"] < reserve
-    else:
-        assert keep["hold_ps"] < 0
+    # Below its target of 2 ps the router repairs hold where it finds setup room. A
+    # reference that only misses the reserve needs no repair.
+    assert keep["hold_ps"] < 0 if data else 0 < keep["hold_ps"] < reserve
     assert keep["worst_path"][-1].startswith("payload1[")
     recovery = keep["recovery"]
     assert recovery["check"] == "hold" and recovery["pin"] == keep["limiting_hold"][1]
@@ -146,11 +145,21 @@ warm = search(early, 2, "local", warm=True, reserve=5, data=True)
 for mode, trial in warm.items():
     assert trial["sha256"]["route/routed.def"] == cold[mode]["sha256"]["route/routed.def"]
 search(early, 1, None, warm=True, reserve=5, data=True)
-# With early controls the shared bypass gets routed hold repair. One endpoint
-# of the reference fails, and synth.dr.hold_min_share=2 leaves its start net alone.
-# Local hold is positive but only the shared bypass clears the reserve.
-tight = search(early_arrival(-2.5), 3, "bypass", reserve=40)
+# With early controls the reference and local meet hold without a repair but not the
+# reserve. The shared bypass fails hold, and its routed repair clears the reserve.
+tight = search(early_arrival(10), 3, "bypass", reserve=40)
 assert 0 < tight["local"]["hold_ps"] < 40 <= tight["bypass"]["hold_ps"] and tight["local"]["reject"] == ["hold"]
+# A few ps earlier one endpoint of the reference is below the 2 ps target. It has no setup room at its own pin and shares its
+# start net with no other failing endpoint (synth.dr.hold_min_share=2): the last resort repairs it there.
+early = early_arrival(0)
+proc = launch(root / "alone", early, 1, 0)
+assert proc.returncode == 0, proc.stderr
+(keep,) = json.loads(Path(proc.stdout.strip()).read_text())["trials"]
+repair = json.loads((root / "alone/clock_fallback/work/keep/synth/synth/route/post_hold.json").read_text())
+first, last = repair["rounds"][:2]
+assert first["failing"] == 1 and first["hold_wns_ps"] < 2 and first["stop"] == "no fix with setup room", repair
+assert last["last_resort"] and last["kept"] and last["fixes"] == 1, repair
+assert keep["hold_ps"] >= 2 and keep["setup_ps"] > 0 and not keep["reject"], keep
 
 # A PCRS copy and its data pins must lead to the original BSYN donor.
 for check, pin in (("setup", "a:D"), ("hold", "copy:GATE"), ("endpoint_hold_margin", "a:D")):
