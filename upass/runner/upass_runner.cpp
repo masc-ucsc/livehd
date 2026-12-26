@@ -10936,7 +10936,7 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
       return;
     }
   }
-  // The source replay of a rolled loop captures constant tuple fields by
+  // The source replay of a rolled loop captures tuple fields by
   // qualified name. A tuple_get spells that same read with two operands.
   if (type_subst != nullptr && Lnast_ntype::is_tuple_get(type)) {
     const auto result = src->get_first_child(src_nid);
@@ -10945,13 +10945,14 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
     if (!field.is_invalid() && Lnast_ntype::is_ref(src->get_type(base)) && Lnast_ntype::is_const(src->get_type(field))
         && src->get_sibling_next(field).is_invalid()) {
       const auto it = type_subst->find(absl::StrCat(src->get_name(base), ".", src->get_name(field)));
-      if (it != type_subst->end() && !it->second.const_text.empty()) {
+      if (it != type_subst->end() && (!it->second.const_text.empty() || !it->second.func_name.empty())) {
         auto st = dst->add_child(dst_parent, Lnast_ntype::create_store());
         if (const auto id = src->get_srcid(src_nid); id != hhds::SourceId_invalid) {
           dst->set_srcid(st, dst->source_locator().import_from(src->source_locator(), id));
         }
         copy_subtree_into(src, result, dst, st, type_subst);
-        dst->add_child(st, Lnast_node::create_const(it->second.const_text));
+        dst->add_child(st, it->second.const_text.empty() ? Lnast_node::create_ref(it->second.func_name)
+                                                         : Lnast_node::create_const(it->second.const_text));
         return;
       }
     }
@@ -16421,6 +16422,14 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
     for (const auto& field : fields) {
       if (field.value) {
         captured[absl::StrCat(base, ".", field.field)].const_text = field.value->to_pyrope();
+      } else if (const auto actual = plan.actual_names.find(base); actual != plan.actual_names.end()) {
+        // A comb can be inlined again after this frame's port registry
+        // is gone. Keep flattened input reads bound to their scalar
+        // drivers. Instance outputs still need their tuple_get.
+        const auto leaf = absl::StrCat(actual->second, ".", field.field);
+        if (stream_port_in_leaf_.contains(leaf)) {
+          captured[absl::StrCat(base, ".", field.field)].func_name = leaf;
+        }
       }
     }
   }
@@ -21061,12 +21070,16 @@ bool uPass_runner::try_detuple_declare() {
                 return false;
               }
               folded.named = true;
-              for (const auto& [slot_name, positional] : *shape) {
-                const auto& value = bundle->get_trivial(bundle_path::of_string(slot_name));
-                if (positional || value.is_invalid()) {
+              // try_tuple_shape lists direct children. A nested reset
+              // record stores its constants at the dotted leaf paths.
+              if (std::ranges::any_of(*shape, [](const auto& slot) { return slot.second; })) {
+                return false;
+              }
+              for (const auto& [key, entry] : bundle->non_attr_entries()) {
+                if (entry.trivial.is_invalid()) {
                   return false;
                 }
-                folded.fields.emplace_back(slot_name, Lnast_node::create_const(std::string(value.to_pyrope())));
+                folded.fields.emplace_back(key, Lnast_node::create_const(entry.trivial.to_pyrope()));
               }
             }
             const auto& record = folded.named ? folded : vit->second;
@@ -21452,6 +21465,24 @@ void uPass_runner::detuple_flatten_tuple_value(const std::string& rhs, const std
       if (detuple_tuple_values_.contains(value.get_name())) {
         detuple_flatten_tuple_value(std::string(value.get_name()), path, out, depth + 1);
         continue;
+      }
+      // An exported constant is folded in its defining unit. Its use
+      // inside a local tuple literal has no local tuple_add to descend.
+      if (!pkg_origin_of(value.get_name()).empty()) {
+        const auto bundle = symbol_table_.get_bundle(value.get_name());
+        if (bundle && bundle->has_named_top()) {
+          const auto start = out.size();
+          for (const auto& [field, entry] : bundle->non_attr_entries()) {
+            if (field.empty() || !entry.trivial.is_numeric() || entry.trivial.has_unknowns()) {
+              out.resize(start);
+              break;
+            }
+            out.emplace_back(path + "." + field, Lnast_node::create_const(entry.trivial.to_pyrope()));
+          }
+          if (out.size() > start) {
+            continue;
+          }
+        }
       }
     }
     out.emplace_back(path, value);

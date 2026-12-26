@@ -94,3 +94,54 @@ test windows.shift {
 }
 PRP
 "$LHD" sim "$W/windows.prp" --workdir "$W/windows" --diag-fmt pretty
+
+# A typed reset contains an imported record. A default argument forces
+# an inner comb to inline before the outer call is specialized.
+cat >"$W/pair.prp" <<'PRP'
+pub type Pair = (lo:U8, hi:U8)
+pub const seed:Pair = (lo=5, hi=2)
+pub comb fold(pair:Pair, initial:U2=0) -> (result:U2) {
+  mut x:U2 = initial
+  for i in 0..<4 {
+    x = x | pair.lo#[2*i..+2]
+  }
+  result = x
+}
+pub comb read(pair:Pair) -> (bits:U2) {
+  bits = fold(pair)
+}
+PRP
+cat >"$W/state.prp" <<'PRP'
+const p = import("pair")
+pub type State = (pair:p.Pair, id:U8)
+pub const initial:State = (pair=p.seed, id=3)
+pub comb sum(prior:State) -> (y:U8) {
+  y = prior.pair.lo ^ prior.pair.hi
+}
+PRP
+cat >"$W/capture.prp" <<'PRP'
+const lib = import("state")
+const p = import("pair")
+pub mod capture<W=8>(clock:Clock, reset:Reset, data:Unsigned(bits=W), input:p.Pair) -> (y:U8@[], bits:U2@[]) {
+  reg state:lib.State:[reset_pin=reset] = lib.initial
+  y = lib.sum(prior=state)
+  bits = p.read(pair=input)
+  state.pair.lo = data
+}
+test capture.fields {
+  mut d = capture
+  d.reset = true
+  d.data = 8
+  d.input.lo = 0x50
+  d.input.hi = 0
+  step
+  d.reset = false
+  assert(d.y == 7)
+  assert(d.bits == 1)
+  d.input.lo = 0x81
+  step
+  assert(d.y == 10)
+  assert(d.bits == 3)
+}
+PRP
+"$LHD" sim "$W/capture.prp" --workdir "$W/record" --diag-fmt pretty
