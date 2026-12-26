@@ -495,6 +495,7 @@ protected:
   void                                  process_assignment(TSNode n);
   void                                  process_declaration_statement(TSNode n);
   void                                  process_while_statement(TSNode n);
+  void                                  forget_loop_writes(TSNode code);
   void                                  process_for_statement(TSNode n);
   void                                  process_loop_statement(TSNode n);
   // `tick`/`step` — the simulation cycle loop of a `test` block and its cycle

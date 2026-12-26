@@ -4793,6 +4793,41 @@ Prp2lnast::Initializer_scope_guard::~Initializer_scope_guard() {
   }
 }
 
+// A read before the first write in the source can see a previous
+// iteration's write. Drop those entry constants before lowering even the
+// first bit index or range. Leave invariant bounds available to the parser.
+// The unroller can still fold a particular iteration's index.
+void Prp2lnast::forget_loop_writes(TSNode code) {
+  if (ts_node_is_null(code)) {
+    return;
+  }
+  std::vector<TSNode> todo{code};
+  while (!todo.empty()) {
+    auto node = todo.back();
+    todo.pop_back();
+    const std::string_view kind(ts_node_type(node));
+    if (kind == "lambda") {
+      continue;
+    }
+    if (kind == "assignment" && ts_node_is_null(child_by_field(node, "decl"))) {
+      auto lhs = child_by_field(node, "lvalue");
+      if (!ts_node_is_null(lhs)) {
+        while (ts_node_named_child_count(lhs) && std::string_view(ts_node_type(lhs)) != "identifier") {
+          lhs = ts_node_named_child(lhs, 0);
+        }
+        if (std::string_view(ts_node_type(lhs)) == "identifier") {
+          note_call_write(canonical_escaped_ident(trim(get_text(lhs))));
+        }
+      }
+    } else if (kind == "ref_identifier" && ts_node_named_child_count(node)) {
+      note_call_write(canonical_escaped_ident(trim(get_text(ts_node_named_child(node, 0)))));
+    }
+    for (TSNode child : ts_node_named_children(node)) {
+      todo.push_back(child);
+    }
+  }
+}
+
 void Prp2lnast::process_while_statement(TSNode n) {
   Initializer_scope_guard init_scope(*this, n);
   TSNode cond = child_by_field(n, "condition");
@@ -4805,6 +4840,8 @@ void Prp2lnast::process_while_statement(TSNode n) {
       process_statement(c);
     }
   }
+
+  forget_loop_writes(code);
 
   // Infinite form — `while { … }` (no cond) or `while true { … }` (literal-true
   // cond) — shares the `loop {}` lowering (recomputed `1==1` ref condition).
@@ -5058,6 +5095,7 @@ void Prp2lnast::process_for_statement(TSNode n) {
   auto body_idx = lnast->add_child(for_idx, Lnast_ntype::create_stmts());
   builder.push_stmts(body_idx);
   {
+    forget_loop_writes(code);
     // The loop binds hold one value per (unrolled) iteration. The index and
     // the key are comptime, and so is the value of a comptime iterable (a
     // range, a tuple of comptime values): a lambda nested in the body gets
@@ -5086,6 +5124,7 @@ void Prp2lnast::process_for_statement(TSNode n) {
 void Prp2lnast::process_loop_statement(TSNode n) {
   // `loop { body }` ≡ `while (1==1) { if (1==1) {body} else {break} }` — the
   // recomputed-ref infinite form (the body must `break` to terminate).
+  forget_loop_writes(child_by_field(n, "code"));
   lower_infinite_loop(child_by_field(n, "code"), n);
 }
 
@@ -5191,6 +5230,7 @@ void Prp2lnast::process_tick_statement(TSNode n) {
   lnast->add_child(seed_idx, Lnast_node::create_const("0sb?"));
 
   if (!ts_node_is_null(code)) {
+    forget_loop_writes(code);
     process_scope_statement(code, body_idx);
   }
   in_tick_statement_ = false;  // ticks never nest (guarded above), so a plain reset is exact
