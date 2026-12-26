@@ -231,11 +231,11 @@ void Pass_opentimer::ensure_libs() {
   std::list<Plain_library> plain;  // the timer reads them in update_netlist()
   for (size_t i = 0; i < lib_file_list.size(); ++i) {
     std::print("opentimer using liberty file '{}'\n", lib_file_list[i]);
-    const auto& path = plain.emplace_back(lib_file_list[i]).path();
+    const auto& liberty_path = plain.emplace_back(lib_file_list[i]).path();
     if (lib_file_list.size() == 1) {
-      timer.read_celllib(path);
+      timer.read_celllib(liberty_path);
     } else {
-      timer.read_celllib(path, i == 0 ? ot::MAX : ot::MIN);
+      timer.read_celllib(liberty_path, i == 0 ? ot::MAX : ot::MIN);
     }
   }
   for (const auto& file : extra_lib_file_list) {
