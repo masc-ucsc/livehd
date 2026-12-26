@@ -20,7 +20,7 @@ so any route can put it in a pipeline.
 | `const_parity.py` | every node's constants fit their declared width | the same four |
 | `axiom_audit.py` | an audit log's axiom list matches an allow-list, so a green run cannot rest on `sorryAx` | `scripts/run_lean_queue.sh`, `scripts/replay_orchestrator.py`, `scripts/reaudit_*`, and the legacy corpus replay |
 | `empty_cert_gate_controls.sh` | adversarial controls for `op_census.py` | run by hand |
-| `axiom_audit_controls.sh` | adversarial controls for `axiom_audit.py`; takes a verified-compiler log and optionally a legacy one | run by hand |
+| `axiom_audit_controls.sh` | adversarial controls for `axiom_audit.py`, each refused for its own reason; takes a verified-compiler log and optionally a legacy one | `tools/tests/run_tier.sh full` (test `axiom_audit_controls`, on fresh exports: `tools/tests/audit_controls_test.sh`) |
 
 `axiom_audit.py` stays here, rather than moving with any one caller, because
 the legacy replay computes its path and the repo-level queue calls it directly.

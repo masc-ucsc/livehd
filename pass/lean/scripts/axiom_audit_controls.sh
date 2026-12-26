@@ -20,7 +20,8 @@ GOOD="${1:?usage: axiom_audit_controls.sh <verified.log> <Top> <artifact.lean> [
 TOP="${2:?}"
 ART="${3:?}"
 LGOOD="${4:-}"; LTOP="${5:-}"; LART="${6:-}"
-T="$(mktemp -d "${TMPDIR:-$R/generated/pass_lean_runtime_tmp}/axctl.XXXXXX")"
+TD="${TMPDIR:-$R/generated/pass_lean_runtime_tmp}"
+mkdir -p "$TD" && T="$(mktemp -d "$TD/axctl.XXXXXX")" || { echo "FAIL: no scratch folder under $TD"; exit 2; }
 trap 'rm -rf "$T"' EXIT
 rc=0
 
