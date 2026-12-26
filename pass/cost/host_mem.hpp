@@ -176,6 +176,18 @@ inline constexpr uint64_t kDefaultProcessCeilingBytes = uint64_t{96} << 30;
 // The default lhd.ram_max_gb: min(80% of physical (or cgroup) RAM,
 // kDefaultProcessCeilingBytes), 0 when RAM is unknown.
 [[nodiscard]] uint64_t default_ram_max_bytes();
+// Synthesis starts no other region beside the running ones when the process would pass this size: 16 GiB, or three quarters of
+// lhd.ram_max_gb when that is set (it ends the run, so what runs already needs some room below it), and at most half of the
+// machine. It is a target. A smaller one takes longer and gives the same result, and the run goes on when a region alone needs
+// more. 0 when the machine's RAM is unknown.
+inline constexpr uint64_t kDefaultParallelBytes = uint64_t{16} << 30;
+[[nodiscard]] uint64_t parallel_ram_bytes(uint64_t requested, uint64_t physical);
+[[nodiscard]] uint64_t parallel_ram_bytes();
+// What parallel work may add to a process of this footprint: the room below the target (0: no target), and three quarters of what
+// the address-space limit (0: none) leaves beside what is mapped. That limit also counts the blocks that the allocator has freed
+// and keeps, and new ones need not fit in them.
+[[nodiscard]] uint64_t parallel_ram_room(uint64_t target, uint64_t footprint, uint64_t address_limit, uint64_t mapped);
+[[nodiscard]] uint64_t parallel_ram_room();  // of this process, now
 
 // ---------------------------------------------------------------------------
 // HOST-WIDE BUDGET (only with lhd.ram_host_share=true since 2026-12-02; by

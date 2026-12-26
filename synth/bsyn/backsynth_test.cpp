@@ -117,6 +117,37 @@ TEST(Backsynth, CellRoundsTradeAreaAndDelay) {
   EXPECT_FALSE(trade_pays(12, 0, 100, 40, 0, 100.1, opts));
 }
 
+// The slowest path has nothing left to gain. An edit of another one adds a load to a net that both start from.
+TEST(Backsynth, AStuckPathGivesUpAHairForTheOthers) {
+  const auto score = [](float stuck, float near, float other) {
+    Score s{};
+    s.area = 100;
+    s.worst = std::min({stuck, near, other});
+    s.total = stuck + near + other;
+    s.max_arrival = 100 - s.worst;
+    s.endpoints["stuck"] = {stuck, 1, {}, {}, 100};
+    s.endpoints["near"] = {near, 1, {}, {}, 100};
+    s.endpoints["other"] = {other, 1, {}, {}, 100};
+    return s;
+  };
+  Options opts{.mode = Mode::cells, .trade_period = 100, .trade_failing = 3};
+  const auto from = score(-60, -50, -40);
+  const auto fine = [&](const Score& before, const Score& after) { return accept(before, before, after, before, before, opts); };
+  EXPECT_FALSE(fine(from, score(-60.05f, -50, -30)));
+  opts.yield = .08f;
+  opts.least_worst = -60.08f;
+  EXPECT_TRUE(fine(from, score(-60.05f, -50, -30)));
+  EXPECT_TRUE(fine(from, score(-60, -50.05f, -30))) << "any path that fails";
+  EXPECT_FALSE(fine(from, score(-60, -50.2f, -30))) << "but only a hair";
+  EXPECT_FALSE(fine(from, score(-60.1f, -50, -30)));
+  EXPECT_FALSE(fine(from, score(-60.05f, -50, -40))) << "and only for more slack in total";
+  // The hairs of several edits do not add up.
+  EXPECT_TRUE(fine(score(-60.05f, -50, -30), score(-60.07f, -50, -20)));
+  EXPECT_FALSE(fine(score(-60.05f, -50, -30), score(-60.1f, -50, -20)));
+  opts.strict = true;
+  EXPECT_FALSE(fine(from, score(-60.05f, -50, -30)));
+}
+
 TEST(Backsynth, ADesignThatMeetsSetupGivesSlackBackForArea) {
   Score seed{};
   seed.area = 100;
@@ -212,6 +243,34 @@ TEST(Backsynth, SpacingAndHold) {
   EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
   next.endpoints.erase("sibling");
   EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
+}
+
+// Clocks are ideal: short paths miss hold by a few ps, and how many depends on every cell. That is measured against the longest path.
+TEST(Backsynth, HoldMayFallByAShareOfTheLongestPath) {
+  Score seed{};
+  seed.worst = seed.total = -5;
+  seed.area = 100;
+  seed.max_arrival = 400;
+  seed.endpoints["short"] = {50, 3, {}, {}};
+  seed.endpoints["late"] = {-5, 30, {}, {}};
+  auto next = seed;
+  next.worst = next.total = next.endpoints["late"].setup = -3;
+  for (const auto& [hold, fine] : {
+           std::pair{  0.F,  true},
+           std::pair{-19.F,  true},
+           std::pair{-21.F, false}
+  }) {
+    next.endpoints["short"].hold = hold;
+    std::string reason;
+    EXPECT_EQ(accept(seed, seed, next, seed, seed, {}, &reason), fine) << hold << " " << reason;
+    EXPECT_EQ(accept(seed, seed, next, seed, seed, {.strict = true}), hold == 0) << hold;
+  }
+  // From the worst slack that is there already.
+  seed.endpoints["short"].hold = -10;
+  next.endpoints["short"].hold = -29;
+  EXPECT_TRUE(accept(seed, seed, next, seed, seed, {}));
+  next.endpoints["short"].hold = -31;
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, {}));
 }
 
 // A color that grows stretches all its nets. An endpoint that loses next to nothing to that does not refuse a batch.
@@ -463,16 +522,20 @@ TEST(Backsynth, ADesignWorksTowardsAClockItCanReach) {
   auto lib = std::make_unique<hhds::GraphLibrary>();
   ASSERT_TRUE(copy_with_callees(*lib, f.library, "top"));
   const auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
-  Cover_search search(std::move(lib), "top", f.inputs, cells, {});
+  Cover_search search(std::move(lib), "top", f.inputs, cells, {.match_window_percent = 10});
   const auto worst = search.initial().worst;
   auto reach = search.clock_reach();
   ASSERT_TRUE(reach.contains("v"));
   EXPECT_FLOAT_EQ(reach.at("v").requested_ps, 1);
   EXPECT_NEAR(reach.at("v").shortest_ps, 1 - worst, 0.01);
+  // While it works towards the requested clock, a slow path needs no more than the timing window of 10%.
+  EXPECT_DOUBLE_EQ(search.path_share(0.8), 0.9);
+  EXPECT_DOUBLE_EQ(search.path_share(0.95), 0.95);
 
   search.work_towards({
       {"v", 450.F}
   });
+  EXPECT_DOUBLE_EQ(search.path_share(0.8), 0.8);
   EXPECT_NEAR(search.initial().worst, worst + 449, 0.01);
   EXPECT_FLOAT_EQ(search.shortest_period(), 450);
   // The next aim is still a share of what the design reaches, never of the last aim.
@@ -525,10 +588,21 @@ TEST(Backsynth, TheRegionsOfASlowPathAreMappedAsOne) {
   Cover_search search(std::move(lib), "top", f.inputs, cells, {});
   EXPECT_FALSE(search.join_critical(f.seeds, 0.5, 1)) << "over the size limit";
 
+  // An earlier mapping asked every region for a form.
+  auto before = std::make_shared<synth::Cone_plan>();
+  for (const auto& [name, region] : f.seeds.places) {
+    before->regions.emplace(name, synth::Cone_choice{.target = 400, .price = 1, .form = 2});
+  }
+  f.seeds.available.rest = before;
   const auto plan = search.join_critical(f.seeds, 0.5, 1000);
   ASSERT_TRUE(plan);
   EXPECT_TRUE(plan->regions.empty());
-  EXPECT_TRUE(plan->rest->regions.empty()) << "the other regions keep their requests";
+  // The partition names the joined region after one of its members. It must not get the request of that one.
+  EXPECT_EQ(plan->find("first"), nullptr);
+  EXPECT_EQ(plan->find("second"), nullptr);
+  ASSERT_EQ(plan->rest->regions.size(), 2U) << "the other regions keep their requests";
+  EXPECT_EQ(*plan->find("third"), before->regions.at("third"));
+  EXPECT_EQ(before->regions.size(), 4U) << "the mapping that was made with it keeps its own";
   ASSERT_EQ(plan->rest->groups.size(), 1U);
   const auto& group = plan->rest->groups.front();
   EXPECT_EQ(group.definition, "top");
@@ -583,7 +657,8 @@ TEST(Backsynth, AColorBesideTheSlowestPathJoinsIt) {
   EXPECT_EQ(joined(8), (Groups{{1, 2}})) << "with room for two regions of four nodes: the slowest crossing first";
 }
 
-// `first` holds a memory. No other color sees its pins, so only the design can tell their times.
+// `first` holds a memory. No other color sees its pins, so only the design can tell their times. The delays at the ports of
+// the top are not for them: the memory has the whole clock from its read to its write.
 TEST(Backsynth, AJoinedColorKnowsTheTimesOfItsMemory) {
   auto text = tmap::test::sized_library();
   for (const auto delay : {40, 300}) {
@@ -615,10 +690,9 @@ TEST(Backsynth, AJoinedColorKnowsTheTimesOfItsMemory) {
   ASSERT_TRUE(plan);
   ASSERT_EQ(plan->rest->groups.size(), 1U);
   const auto& group = plan->rest->groups.front();
-  ASSERT_TRUE(group.late.contains({read, 0}));
-  EXPECT_EQ(group.late.at({read, 0}), units(30));
+  EXPECT_FALSE(group.late.contains({read, 0}));
   ASSERT_TRUE(group.due.contains({written, 0}));
-  EXPECT_EQ(group.due.at({written, 0}), units(150) / 2) << "for half of the clock";
+  EXPECT_EQ(group.due.at({written, 0}), units(200) / 2) << "for half of the clock";
 }
 
 // first -> second -> third is the slowest path, and `third` alone drives another slow output.
@@ -1066,6 +1140,30 @@ TEST_F(Finished_cells, OnlyTheColorsThatChangedGoThroughTheRounds) {
   EXPECT_EQ(edit.edited, (std::set<std::string, std::less<>>{"two"})) << edit.report_json;
   EXPECT_EQ(cells(*changed, "one"), Cells{"AO21"});
   EXPECT_EQ(cells(*changed, "two").size(), 2U);
+}
+
+// The caller then goes on another way, which must not find the netlists that it refused.
+TEST_F(Finished_cells, ADesignThatTheCallerRefusesLeavesNoRecord) {
+  rounds(*design(false), 4);
+  for (const bool takes : {false, true}) {
+    const auto changed = design(true);
+    Options options{.rounds = 4};
+    options.cache_directory = directory_.string();
+    options.replay = Replay::adaptive;
+    options.mapped = changed->mapped;
+    std::vector<float> asked;
+    options.accepts = [&](float worst) {
+      asked.push_back(worst);
+      return takes;
+    };
+    const auto edit = optimize_cells(changed->f.library, "top", changed->f.inputs, changed->f.cells, options);
+    EXPECT_EQ(cells(*changed, "two").size(), 2U);
+    ASSERT_FALSE(asked.empty());
+    EXPECT_EQ(asked.back(), edit.after);
+    const auto next = design(true);
+    EXPECT_EQ(restore_finished(next->f.library, "top", next->f.inputs, options),
+              takes ? (Finished::Names{"one", "top", "two"}) : (Finished::Names{"one", "top"}));
+  }
 }
 
 // The steps in front of the rounds then have only the other colors to work on.
@@ -1932,6 +2030,50 @@ TEST(Backsynth, LateInputAcrossFourStages) {
   EXPECT_GT(result.after - result.before, 40);
 }
 
+TEST(Backsynth, TheTargetMovesOnceTheDesignMeetsIt) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), timed_cell("AND2", 1, 1, {"A", "B"}, {5, 5}, 1, "A&B")
+                                   + timed_cell("AND4", 1, 1, {"A", "B", "C", "D"}, {5, 5, 5, 5}, 1, "A&B&C&D")
+                                   + timed_cell("OA21", 2, 1, {"A", "B", "C"}, {15, 15, 15}, 1, "(A|B)&C")
+                                   + timed_cell("AO21", 2, 1, {"A", "B", "C"}, {15, 15, 15}, 1, "(A&B)|C"));
+  // Two chains behind a late input. The longer one misses the first target, the shorter one only a tighter target.
+  const auto run = [&](bool moves) {
+    Fixture f(2, text, 15);
+    f.inputs.sdc_text += "set_input_delay -clock v 100 [get_ports a]\n";
+    f.inputs.setup_periods = {
+        {"v", 150.F}
+    };
+    char next = 'b';
+    for (const unsigned stages : {4u, 3u}) {
+      auto x = f.top->get_input_pin("a");
+      for (unsigned i = 0; i < stages; ++i) {
+        auto a = f.top->get_input_pin(std::string(1, next++));
+        auto b = f.top->get_input_pin(std::string(1, next++));
+        x = f.make(std::format("stage{}_{}", stages, i), "OA21", {a, x, b});
+      }
+      x.connect_sink(f.top->get_output_pin(std::format("y{}", 4 - stages)));
+    }
+    Options options{.rounds = 4};
+    options.measure_clocks = true;
+    if (moves) {
+      options.next_aim = [](const timing::fast::Clock_reaches& reached) {
+        return std::optional(timing::fast::Clock_periods{
+            {"v", .9F * reached.at("v").shortest_ps}
+        });
+      };
+    }
+    return optimize(f.library, "top", f.inputs, f.cells, f.seeds, options);
+  };
+  const auto fixed = run(false), moving = run(true);
+  EXPECT_EQ(fixed.commits, 1u);
+  EXPECT_EQ(fixed.aims, 0u);
+  EXPECT_GE(fixed.after, 0);
+  EXPECT_GT(moving.commits, fixed.commits);
+  EXPECT_GE(moving.aims, 1u);
+  EXPECT_LT(moving.clocks.at("v").shortest_ps, fixed.clocks.at("v").shortest_ps);
+}
+
 TEST(Backsynth, PrivateTrialsAndExhaustion) {
   Fixture f(1);
   auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
@@ -2700,6 +2842,24 @@ TEST(Backsynth, InPlaceTrialsMatchAFullBinding) {
     session.undo(at);
     same(session.result(), full(std::span(edits).first(1)));
   }
+  {
+    // The design has lost a little at every endpoint since the seed, which accept() allowed. A trial that changes nothing
+    // passes all the same, and one that makes its own endpoint slower does not.
+    ASSERT_LT(timer.initial.worst, 0);
+    auto seed = timer.initial;
+    for (auto& [name, endpoint] : seed.endpoints) {
+      endpoint.setup += .5F;
+    }
+    seed.worst += .5F;
+    seed.total += .5F * static_cast<float>(seed.endpoints.size());
+    Trial_session session(timer, seed, timer.initial);
+    const auto at = session.mark();
+    EXPECT_TRUE(session.protects(session.result()));
+    ASSERT_TRUE(session.apply(edits[0], {}, 0));
+    EXPECT_LT(session.result().total, timer.initial.total);
+    EXPECT_FALSE(session.protects(session.result()));
+    session.undo(at);
+  }
   // Every lane of a pool answers as one session does, whatever it timed before.
   const auto run = [&](size_t threads) {
     Trial_pool pool(timer, timer.initial, timer.initial, threads);
@@ -2732,6 +2892,15 @@ TEST(Backsynth, InPlaceTrialsMatchAFullBinding) {
   for (uint32_t pin = 0; pin < before.size(); ++pin) {
     EXPECT_EQ(engine.slack(pin), before[pin]);
   }
+}
+
+TEST(Backsynth, TheLanesOfAPoolStayWithinTheMemory) {
+  constexpr uint64_t kGiB = uint64_t{1} << 30;
+  EXPECT_EQ(lanes_within(9, kGiB / 2, 12 * kGiB), 9);
+  EXPECT_EQ(lanes_within(16, kGiB, 4 * kGiB), 5);
+  EXPECT_EQ(lanes_within(16, kGiB, kGiB - 1), 1) << "the timer itself is a lane without a copy";
+  EXPECT_EQ(lanes_within(16, kGiB, 0), 1);
+  EXPECT_EQ(lanes_within(16, kGiB, std::numeric_limits<uint64_t>::max()), 16) << "the memory of the machine is unknown";
 }
 
 TEST(Backsynth, TiedRootsTakeOnePlanInOneTransaction) {

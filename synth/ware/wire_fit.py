@@ -4,7 +4,7 @@
 Each block sits between registers, twice, in one design. After placement every net with two or more cells in exactly
 one occurrence is measured (rectilinear tree over pin centers) against two estimates made before placement:
   packed   synth.wire_spread=none: 2/3 sqrt(fanout x endpoint footprint / utilization)
-  color    synth.wire_spread=color, with each occurrence as one color: a share of the side of twice its area
+  color    synth.wire_spread=color, with each occurrence as one color
 """
 
 import argparse
@@ -133,6 +133,13 @@ def tree(points):
     return max(box, .89*total)
 
 
+def color_length(fanout, cells, cell, utilization, inside):
+    """color_wire_length of core/wire_estimate.hpp for a net without ports: in one color, or in two of this area together."""
+    near = 2.6*fanout*math.sqrt(cell/utilization)
+    spread = .045*fanout*(min(1, (fanout-1)/12) if inside else 1)*math.sqrt(cells/utilization)
+    return min(near+spread, .75*math.sqrt(fanout*cells/utilization))
+
+
 def measure(def_file, masters, utilization):
     cells, nets = read_def(def_file)
     area = {n: masters[cells[n][0]][0]*masters[cells[n][0]][1] for n in cells}
@@ -161,8 +168,11 @@ def measure(def_file, masters, utilization):
         fanout = len(pins)-1
         length = lambda a: 2/3*math.sqrt(fanout*a/utilization)
         roles = {IDENTITY.search(n)[1] if IDENTITY.search(n) else "mem" for n in inside}
-        rows.append(dict(net=net, fanout=fanout, actual=tree(placed), packed=length(ends), color=max(length(ends), .158*math.sqrt(min(design_area, 2*sizes[owner[inside[0]]])/.5)*fanout**.75),
-                         side=math.sqrt(ends/len(names)), inner=len(inside) == len(names), roles="+".join(sorted(roles))))
+        inner = len(inside) == len(names)
+        size = sizes[owner[inside[0]]]
+        color = color_length(fanout, size if inner else min(design_area, 2*size), design_area/len(cells), utilization, inner)
+        rows.append(dict(net=net, fanout=fanout, actual=tree(placed), packed=length(ends), color=max(length(ends), color),
+                         side=math.sqrt(ends/len(names)), inner=inner, roles="+".join(sorted(roles))))
     return rows
 
 

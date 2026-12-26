@@ -142,6 +142,7 @@ cc_library(
         "//pass/tmap:mapper",
         "//pass/tmap:paired_cells",
         "//graph",
+        "//pass/cost:host_mem",
         "//pass/semdiff",
         "//pass/synth",
         "//pass/timing:bind_graph",
@@ -251,6 +252,7 @@ py_test(
 py_test(
     name = "edit_smoke",
     srcs = ["edit_smoke.py"],
+    shard_count = 2,
     data = ["//lhd", "//tech/lhdfake2n:base"],
     legacy_create_init = 0,
 )

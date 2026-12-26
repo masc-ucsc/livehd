@@ -21,6 +21,7 @@ sdc = root / "signals.sdc"
 options = [
     f"synth.liberty={lib}",
     "synth.rcx_rules=",
+    "synth.backsynth.virtual_buffers=true",  # the layouts do not follow how the mapper builds trees
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
@@ -32,6 +33,7 @@ options = [
     "synth.place.grid.density=9",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
+    "synth.clock.tree.skew_period_fraction=0.06",  # the feedback trial moves the clock by about 105 ps
 ]
 
 
@@ -83,13 +85,15 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid
   q = payload
 }
 """)
-# Hold follows this arrival one to one. At 0.304 the feedback trial misses
-# hold by about 6 ps with nominal wires and clears the 10 ps reserve by about
-# 5 ps with extracted ones, so neither verdict hangs on a placement detail.
+# `valid_in` is so late that the feedback search, which knows the clock arrivals,
+# cannot meet setup at once and has to use them. It ends some 90 ps ahead.
+# Hold follows the other arrival one to one. At 0.406 the feedback trial misses
+# hold by about 12 ps with nominal wires and clears the 10 ps reserve by about
+# 11 ps with extracted ones, so neither verdict hangs on a placement detail.
 sdc.write_text(
     "create_clock -name clk -period 2 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.304 [get_ports {advance d rst}]\n"
-    "set_input_delay -clock clk 1.95 [get_ports valid_in]\n"
+    "set_input_delay -clock clk 0.406 [get_ports {advance d rst}]\n"
+    "set_input_delay -clock clk 2.065 [get_ports valid_in]\n"
     "set_output_delay -clock clk 0.1 [all_outputs]\n"
 )
 for repeat in range(2):

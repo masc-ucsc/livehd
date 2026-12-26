@@ -290,8 +290,7 @@ void write_eco_floorplan(const physical::Floorplan& floorplan, const std::string
 }
 
 std::pair<double, double> wire_rc(const Options& options, const physical::Technology& tech) {
-  const auto rc = technology_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
-                                     options.technology().cells.contents);
+  const auto rc = options.signal_wire(tech);
   return {std::max(rc.horizontal_r, rc.vertical_r), std::max(rc.horizontal_c, rc.vertical_c)};
 }
 double wire_limit(const Buffer& b, double r, double c) {
@@ -1903,8 +1902,7 @@ void refresh_changed_parasitics(Result& placed, const physical::Floorplan& befor
   if (indices.empty() && changed.empty() && stale.empty()) {
     return;
   }
-  const auto wire = technology_net_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                           options.rc_pessimism, options.technology().cells.contents, options.clock_rc_layers());
+  const auto wire = options.net_wire(tech);
   auto patch = estimate_floorplan_rc(frame, tech, wire, {}, std::span<const size_t>(indices));
   auto rc = std::make_shared<physical::Parasitics>(*placed.parasitics);
   rc->identity.clear();
@@ -2360,6 +2358,17 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
   }
   Buffer_cleanup result;
   result.graph = flat;
+  const auto merge_clock_gates = [&] {
+    if (options.flatten_clock_gates) {
+      result.clock_gates = flatten_clock_gate_chains(*result.graph, cells, scan_special_pins(tech.cells, false), options);
+    }
+  };
+  if (options.keep_timed_buffers && source.get_input_node().attr(attrs::timed_buffers).has()) {
+    const auto nodes = flat->body().nodes();
+    result.kept = static_cast<unsigned>(std::count_if(nodes.begin(), nodes.end(), [&](Node n) { return buffer(n, cells) != nullptr; }));
+    merge_clock_gates();
+    return result;
+  }
   // A tree whose root net reaches more final loads than the cap stays whole: location-based repair rebuilds a moderate
   // fanout, not a several-hundred-load decode or enable net (litepci's 588-load write enable lost its tree and
   // finished with a 3.8 ns slew).
@@ -2575,9 +2584,7 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
       }
     }
   }
-  if (options.flatten_clock_gates) {
-    result.clock_gates = flatten_clock_gate_chains(*result.graph, cells, scan_special_pins(tech.cells, false), options);
-  }
+  merge_clock_gates();
   return result;
 }
 // Everything outside a windowed edit is off limits to repair: cells and ports whose center is outside the box.
@@ -3122,8 +3129,7 @@ static void install_realized_trees(Result& placed, const Options& options, const
     }
   }
   const auto& tech = options.technology().lef;
-  const auto wire = technology_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
-                                       options.technology().cells.contents);
+  const auto wire = options.signal_wire(tech);
   const auto connection = [](const std::string& label) -> physical::Connection {
     const auto at = label.rfind(':');
     return at == std::string::npos ? physical::Connection{"PIN", label} : physical::Connection{label.substr(0, at), label.substr(at + 1)};
@@ -4469,6 +4475,7 @@ Repair_result finalize_placement(const Result& initial, const Options& requested
   const auto& after_rc = result.placed.parasitics;
   const bool same_timing_state = before_rc && after_rc && before_rc->nets == after_rc->nets && before_rc->cells == after_rc->cells
                                  && before_rc->terminals == after_rc->terminals && before_rc->timing_cuts == after_rc->timing_cuts;
+  result.same_wires = same_timing_state;
   const bool reuse_timing = prior_timing && !prior_timing->ranking_only && same_timing_state;
   result.timing = reuse_timing ? std::move(*prior_timing) : evaluate(result.placed);
   result.report = std::format("{{\"stage\":\"final_legalization\",\"gp_iterations\":0,\"reused_timing\":{}}}", reuse_timing);

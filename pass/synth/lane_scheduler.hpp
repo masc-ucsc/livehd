@@ -13,7 +13,8 @@ struct Parallel_stats {
   unsigned limit = 1;
   unsigned peak_workers = 0;
   unsigned peak_abc = 0;
-  uint64_t memory_limit = 0;
+  uint64_t memory_limit = 0;   // a worker over it gives its region up
+  uint64_t memory_target = 0;  // no other worker starts over it
   uint64_t memory_waits = 0;
 };
 

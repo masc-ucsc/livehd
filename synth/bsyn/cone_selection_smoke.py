@@ -54,6 +54,9 @@ def resumed(log):
 add = design("add", "a+b")
 # Sizes depend on the clock. A cover reuses the ones of the other regions while the design works towards the same clock.
 one_clock = "synth.backsynth.aim=requested"
+# Only the wide sum has a deadline here, so the last measured round has nothing else to map.
+original = sdc.read_text()
+sdc.write_text(original + "set_false_path -from [get_ports {a1* b1* a2* b2*}]\n")
 log, cold, net = synth(add, "auto", one_clock)
 assert re.search(r"critical cones: 1/\d+ regions, 1 prefix, 0 reverse", log), log
 assert re.search(r"cones_due\d* kept", log) and cold["misses"] == 1 and cold["hits"] > 0, (cold, log)
@@ -67,7 +70,6 @@ proof = json.loads((root / "proof.json").read_text())["lec"]
 assert proof["verdict"] == "proven-full" and not proof["bounded"], proof
 
 # The critical regions are mapped against measured times from the clock edge, unless the option is off.
-original = sdc.read_text()
 target = design("target", "a+b+a1", "a2+b2+b1")
 sdc.write_text(original + "set_input_delay -clock clk 0.1 [get_ports {a2* b2*}]\n")
 log, _, _ = synth(target)

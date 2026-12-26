@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
+#include "core/wire_estimate.hpp"
 #include "hhds/graph.hpp"
 #include "netlist.hpp"
 #include "sdc.hpp"
@@ -25,8 +26,9 @@
 //
 // Memories are clock boundaries with zero internal delay: each consumed read-data bit is a start point (an
 // input port cell named `<memory>:out_<pid>[<bit>]`) and each runtime data/address/enable bit it samples is an
-// endpoint (an output port cell `<memory>:in_<pid>[<bit>]`). The names are the placement labels of the memory
-// macro pins, so placed RC binds to them.
+// endpoint (an output port cell `<memory>:in_<pid>[<bit>]`) in the domain of the clock of that memory port. The names
+// are the placement labels of the memory macro pins, so placed RC binds to them. They are no ports of the design: a
+// constraint on all inputs or outputs leaves them alone.
 //
 // What is not, is counted and listed: cells with no Liberty model, instances that are not flat, logic that
 // was not mapped (the sink behind it is left undriven), sinks driven by a constant.
@@ -51,7 +53,7 @@ struct Bound_graph {
   hhds::Gid root = hhds::Gid_invalid;
   std::vector<uint32_t> cell_context;
   std::vector<std::vector<hhds::Hier_attr_step>> context_paths;
-  std::vector<float> context_share;  // attrs::wire_share of each occurrence, empty when none has one
+  std::vector<physical::Place> cell_place;  // Unplaced_wire::places of each cell, not a number for one that has none
   std::vector<uint32_t> cell_prefix;
   std::vector<std::string> prefixes;
   std::vector<std::string> cell_name;

@@ -22,6 +22,7 @@
 
 #include "attrs.hpp"
 #include "growth_budget.hpp"
+#include "graph/graph_library_singleton.hpp"
 #include "gtest/gtest.h"
 #include "inou/lefdef/lef_writer.hpp"
 #include "inou/lefdef/mapped_graph.hpp"
@@ -36,6 +37,7 @@
 #include "preroute.hpp"
 #include "rapidjson/document.h"
 #include "repair.hpp"
+#include "resize_engine.hpp"
 #include "row_occupancy.hpp"
 #include "technology_rc.hpp"
 namespace livehd::placement {
@@ -4985,68 +4987,189 @@ END LIBRARY
   EXPECT_THROW(check_legality(tech, hard), std::runtime_error);
 }
 
-// synth.place.wished_spread_new_only: on wished positions an edit's pile is spread out of an over-full bin. Listed cells of
-// the previous placement with an unchanged master (a buffer tree's driver) move only with the option off.
-TEST(Placement, WishedSpreadNewOnlyKeepsExistingCells) {
-  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "wished_spread_new_only";
-  std::filesystem::create_directories(root);
-  hhds::GraphLibrary source;
-  auto io = source.create_io("wished_pile");
-  io->add_input("a", 0);
-  io->add_output("y", 0);
-  io->set_bits("a", 1);
-  io->set_bits("y", 1);
-  auto graph = io->create_graph();
-  auto buf = source.create_io("sky130_fd_sc_hd__buf_1");
-  buf->add_input("A", 0);
-  buf->add_output("X", 0);
-  physical::Floorplan frame;
-  frame.design = "wished_pile";
-  frame.dbu = 1000;
-  frame.die = {0, 0, 92000, 65280};
-  for (int row = 0; row < 24; ++row) {
-    frame.rows.push_back({"row" + std::to_string(row), "unithd", 0, row * 2720, 200, 460, row % 2 ? physical::Orientation::FS : physical::Orientation::N});
-  }
-  std::vector<std::string> names;
-  auto driver = graph->get_input_pin("a");
-  gu::set_bits(driver, 1);
-  for (int i = 0; i < 160; ++i) {  // 160 buffers on one spot: one 8-row bin holds about 120 at density .8
-    auto b = gu::create_typed_node(*graph, Ntype_op::Sub);
-    b.set_subnode(buf);
-    names.push_back("b" + std::to_string(i));
-    b.set_name(names.back());
-    b.create_sink_pin("A").connect_driver(driver);
-    driver = b.create_driver_pin("X");
-    gu::set_bits(driver, 1);
-    Ann_place seed(4600, 2720, 1840, 2720);
-    seed.status = physical::Status::PLACED;
-    b.attr(attrs::place).set(seed);
-    frame.components.push_back({names.back(), "sky130_fd_sc_hd__buf_1", seed});
-  }
-  graph->get_output_pin("y").connect_driver(driver);
-  const auto run = [&](bool new_only) {
+// An edit on wished positions can leave a pile of cells. The new ones go to a bin with room for them. The others stay where global
+// placement wants them, unless their bin cannot hold them all.
+TEST(Placement, WishedSpreadMovesTheNewCells) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "wished_spread";
+  // Buffers on one spot, the first `old` of them from the previous placement. Returns how many old and new ones moved.
+  const auto run = [&](int cells, int old) {
+    hhds::GraphLibrary source, placed;
+    auto io = source.create_io("wished_pile");
+    io->add_input("a", 0);
+    io->add_output("y", 0);
+    io->set_bits("a", 1);
+    io->set_bits("y", 1);
+    auto graph = io->create_graph();
+    auto buf = source.create_io("B17");
+    buf->add_input("A", 0);
+    buf->add_output("Y", 0);
+    physical::Floorplan frame;
+    frame.design = "wished_pile";
+    frame.dbu = 1000;
+    frame.die = {0, 0, 126 * 48, 24 * 168};
+    for (int row = 0; row < 24; ++row) {
+      frame.rows.push_back({"row" + std::to_string(row), "reed", 0, row * 168, 126, 48, row % 2 ? physical::Orientation::FS : physical::Orientation::N});
+    }
     auto o = plain_options();
-    o.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
-    o.output_dir = (root / (new_only ? "new_only" : "all")).string();
+    o.lefs = {"tech/lhdfake2n/base/tech.lef", "tech/lhdfake2n/base/cells.lef"};
+    o.output_dir = (root / std::format("{}_{}", cells, old)).string();
+    std::filesystem::create_directories(o.output_dir);
     o.iterations = 0;
     o.bins = 2;
-    o.previous = std::make_shared<physical::Floorplan>(frame);
+    o.density = .8;
     o.legalize_cells = true;
     o.wished = true;
-    o.wished_spread_new_only = new_only;
-    o.changed_cells = names;
-    hhds::GraphLibrary placed;
+    auto driver = graph->get_input_pin("a");
+    gu::set_bits(driver, 1);
+    for (int i = 0; i < cells; ++i) {
+      auto b = gu::create_typed_node(*graph, Ntype_op::Sub);
+      b.set_subnode(buf);
+      o.changed_cells.push_back("b" + std::to_string(i));
+      b.set_name(o.changed_cells.back());
+      b.create_sink_pin("A").connect_driver(driver);
+      driver = b.create_driver_pin("Y");
+      gu::set_bits(driver, 1);
+      Ann_place seed(480, 168, 144, 168);
+      seed.status = physical::Status::PLACED;
+      b.attr(attrs::place).set(seed);
+      if (i < old) {
+        frame.components.push_back({o.changed_cells.back(), "B17", seed});
+      }
+    }
+    graph->get_output_pin("y").connect_driver(driver);
+    o.previous = std::make_shared<physical::Floorplan>(frame);
     const auto result = place(*graph, placed, o);
-    size_t moved = 0;
+    std::pair<int, int> moved;
     for (const auto& c : result.floorplan.components) {
-      if (c.name.view().starts_with("b") && (c.place.x != 4600 || c.place.y != 2720)) {
-        ++moved;
+      if (c.name.view().starts_with("b") && (c.place.x != 480 || c.place.y != 168)) {
+        ++(std::stoi(std::string(c.name.view().substr(1))) < old ? moved.first : moved.second);
       }
     }
     return moved;
   };
-  EXPECT_GT(run(false), 0U);  // today's spread moves part of the pile
-  EXPECT_EQ(run(true), 0U);   // none of these cells is new
+  // A bin of eight rows holds 74 of these cells, and 59 at the target density.
+  EXPECT_EQ(run(70, 70), std::pair(0, 0));
+  EXPECT_EQ(run(70, 0), std::pair(0, 11));
+  EXPECT_EQ(run(70, 60), std::pair(0, 10));
+  EXPECT_EQ(run(120, 120), std::pair(46, 0));
+}
+
+// Somebody else edits a copy of the placed netlist. Its other cells stay where they are.
+TEST(Placement, AnEditedNetlistIsFittedInAroundTheOthers) {
+  hhds::GraphLibrary source, first, copy;
+  const auto io = source.create_io("edited");
+  io->add_input("a", 0);
+  io->add_output("y", 0);
+  io->set_bits("a", 1);
+  io->set_bits("y", 1);
+  const auto graph = io->create_graph();
+  const auto buffer = [](hhds::GraphLibrary& library, const char* master) {
+    auto cell = library.find_io(master);
+    if (!cell) {
+      cell = library.create_io(master);
+      cell->add_input("A", 0);
+      cell->add_output("Y", 0);
+      cell->set_bits("A", 1);
+      cell->set_bits("Y", 1);
+    }
+    return cell;
+  };
+  auto o = plain_options();
+  o.lefs = {"tech/lhdfake2n/base/tech.lef", "tech/lhdfake2n/base/cells.lef"};
+  o.output_dir = (std::filesystem::path(std::getenv("TEST_TMPDIR")) / "edited").string();
+  std::filesystem::create_directories(o.output_dir);
+  o.iterations = 0;
+  o.bins = 2;
+  o.legalize_cells = true;
+  physical::Floorplan frame;
+  frame.design = "edited";
+  frame.dbu = 1000;
+  frame.die = {0, 0, 126 * 48, 4 * 168};
+  for (int row = 0; row < 4; ++row) {
+    frame.rows.push_back({"row" + std::to_string(row), "reed", 0, row * 168, 126, 48, row % 2 ? physical::Orientation::FS : physical::Orientation::N});
+  }
+  // Sixteen buffers of three sites on two rows, with nine sites between their left edges.
+  auto driver = graph->get_input_pin("a");
+  gu::set_bits(driver, 1);
+  for (int i = 0; i < 16; ++i) {
+    auto b = gu::create_typed_node(*graph, Ntype_op::Sub);
+    b.set_subnode(buffer(source, "B17"));
+    b.set_name("b" + std::to_string(i));
+    b.create_sink_pin("A").connect_driver(driver);
+    driver = b.create_driver_pin("Y");
+    gu::set_bits(driver, 1);
+    Ann_place at((i % 8) * 9 * 48, i / 8 * 168, 144, 168);
+    at.status = physical::Status::PLACED;
+    at.orientation = i / 8 ? physical::Orientation::FS : physical::Orientation::N;
+    b.attr(attrs::place).set(at);
+    frame.components.push_back({std::string(b.get_name()), "B17", at});
+  }
+  graph->get_output_pin("y").connect_driver(driver);
+  o.previous = std::make_shared<physical::Floorplan>(frame);
+  const auto state = place(*graph, first, o);
+  const auto places = [](const Result& r) {
+    std::map<std::string, std::tuple<int64_t, int64_t, std::string>> at;
+    for (const auto& c : r.floorplan.components) {
+      if (c.name.view().starts_with("b") || c.name.view().starts_with("n")) {
+        at.emplace(std::string(c.name), std::tuple{c.place.x, c.place.y, std::string(c.macro)});
+      }
+    }
+    return at;
+  };
+  const auto before = places(state);
+  ASSERT_EQ(before.size(), 16u);
+
+  // b5 gets a wider master, a new cell goes between b2 and b3, and b9 goes away.
+  auto edited = copy_with_callees(copy, *state.graph);
+  std::map<std::string, hhds::Node_class> cells;
+  for (auto node : edited->body().nodes()) {
+    cells.emplace(std::string(node.get_name()), node);
+  }
+  cells.at("b5").set_subnode(buffer(copy, "B99"));
+  auto added = gu::create_typed_node(*edited, Ntype_op::Sub);
+  added.set_subnode(buffer(copy, "B00"));
+  added.set_name("n0");
+  Ann_place middle((2 * 9 + 6) * 48, 0, 96, 168);
+  middle.status = physical::Status::PLACED;
+  added.attr(attrs::place).set(middle);
+  const auto feed = [&](const char* reader, hhds::Pin_class from) {
+    auto pin = cells.at(reader).get_sink_pin("A");
+    pin.del_sink(pin.get_driver_pin());
+    pin.connect_driver(from);
+  };
+  added.create_sink_pin("A").connect_driver(cells.at("b2").get_driver_pin("Y"));
+  auto out = added.create_driver_pin("Y");
+  gu::set_bits(out, 1);
+  feed("b3", out);
+  feed("b10", cells.at("b8").get_driver_pin("Y"));
+  cells.at("b9").del_node();
+
+  unsigned timed = 0;
+  const auto trial = place_edited(
+      state, o, *edited,
+      [&](const Result& r) {
+        ++timed;
+        Timing_feedback timing;
+        timing.wns = double(r.floorplan.components.size());
+        return timing;
+      },
+      o.output_dir + "/trial", o.output_dir + "/trial.def");
+  EXPECT_EQ(trial.rejected, "");
+  EXPECT_EQ(timed, 1u);
+  EXPECT_EQ(trial.timing.wns, double(trial.placed.floorplan.components.size()));
+  auto after = places(trial.placed);
+  EXPECT_EQ(places(state), before);
+  EXPECT_FALSE(after.contains("b9"));
+  ASSERT_TRUE(after.contains("n0"));
+  EXPECT_EQ(std::get<2>(after.at("b5")), "B99");
+  EXPECT_EQ(after.size(), 16u);
+  EXPECT_LE(std::abs(std::get<0>(after.at("n0")) - middle.x), 48);
+  after.erase("n0");
+  std::get<2>(after.at("b5")) = "B17";
+  for (const auto& [name, at] : after) {
+    EXPECT_EQ(at, before.at(name)) << name;
+  }
+  check_legality(o.technology().lef, trial.placed.floorplan);
 }
 
 TEST(Placement, MultiCellEcoGapSearchMatchesExhaustiveSites) {

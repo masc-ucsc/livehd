@@ -18,10 +18,12 @@ using Trial_admission = std::function<bool()>;
 // solve. Preserve port bindings, fixed cells and every clock/reset cone,
 // including cones crossing hierarchy boundaries. Logical definitions and their
 // resynthesis identities/history remain unchanged.
-// Never apply to an already placed/ECO graph: its physical trees are intentional.
+// Never apply to an already placed/ECO graph: its physical trees are intentional. So are those of a design with
+// attrs::timed_buffers, which keeps them (Options::keep_timed_buffers).
 struct Buffer_cleanup {
   std::shared_ptr<hhds::Graph> graph;
   unsigned removed = 0, boundary = 0, protected_cells = 0, unsupported = 0, inverter_pairs = 0;
+  unsigned kept = 0;         // buffers that stay because synthesis chose them by timing
   unsigned clock_gates = 0;  // cascaded clock-gating ANDs merged (Options::flatten_clock_gates)
   // With options.virtual_buffers: every bypassed tree as one virtual node, by root driver label (see Options).
   std::map<std::string, Options::Virtual_buffer> virtual_trees;
@@ -59,6 +61,8 @@ struct Repair_result {
   // timing_place: a round ran out of its GP continuation budget before the solve converged, so nothing was accepted. A
   // later round from nearly the same placement and weights runs the same budget and ends the same way.
   bool gp_unconverged = false;
+  // finalize_placement: the wires are still those of the placement it got, and so is the timing.
+  bool same_wires = false;
   // resynthesize_colors: the occurrences it tried and the ones whose new body it kept.
   std::vector<std::string> colors_tried, colors;
 };

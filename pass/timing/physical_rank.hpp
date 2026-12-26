@@ -17,6 +17,7 @@
 #include "core/timing_feedback.hpp"
 #include "core/timing_whatif.hpp"
 #include "engine.hpp"
+#include "placed_wire.hpp"
 #include "sdc.hpp"
 #include "si.hpp"
 #include "wire.hpp"
@@ -57,8 +58,8 @@ struct Wire_trees {
 // The constraints a design is timed with when the constraint file leaves things out (or there is none). Without an SDC
 // (`sdc_empty`) and with `default_constraints`: every input port whose net reaches a Liberty clock pin through cells with
 // one input is an ideal clock of `default_period_ps` (a virtual clock for a combinational design). With
-// `default_constraints`, an output no constraint checks is checked against the first clock with a zero output delay. An
-// output with no load sees `output_load_ff`.
+// `default_constraints`, an output no constraint checks is checked against the first clock with a zero output delay, and a
+// pin of a memory against the clock of the memory. An output with no load sees `output_load_ff`.
 void complete_constraints(Constraints& constraints, const Netlist& netlist, bool sdc_empty, bool default_constraints, float default_period_ps,
                           float output_load_ff);
 
@@ -210,13 +211,7 @@ private:
   void remap(const physical::Parasitics& rc);
   uint32_t resolve_label(const Pin_label& label) const;
   Wire_model wire_model(const physical::Parasitics& rc);
-  struct Solved {
-    std::vector<float> cap, delay, slew;
-  };
-  void install_net(Wire_model&, const physical::Rc_net&, std::span<const uint32_t> pins, uint32_t root, uint32_t driver, Solved&);
-  bool solve_net(const physical::Rc_net& net, std::span<const uint32_t> node_pins, uint32_t root, uint32_t driver, Solved& out);
-  bool solve_arrays(std::span<const float> wire_cap, std::span<const Wire_edge> edges, std::span<const uint32_t> node_pins, uint32_t root, uint32_t driver,
-                    Solved& out);
+  void install_net(Wire_model&, const physical::Rc_net&, std::span<const uint32_t> pins, uint32_t root, uint32_t driver, Net_solver::Solved&);
   livehd::timing::Feedback ranking_feedback(const std::shared_ptr<const physical::Parasitics>& rc);
   void build_layout(Mapping& m, std::vector<std::pair<Pin_label, uint32_t>>& named, std::span<const Pin_label> labels, size_t nets);
   void remap_trees(const std::shared_ptr<const Tree_topology>& topology);
@@ -250,9 +245,7 @@ private:
   std::unique_ptr<Whatif_impl> whatif_;
   std::shared_ptr<const physical::Parasitics> rc_;  // the snapshot the engine was last evaluated with
   size_t mapping_generation_ = 0;
-  Elmore solver_;
-  std::vector<Wire_edge> edges_;
-  std::vector<float> node_cap_, node_wire_cap_;
+  Net_solver solver_;
   std::shared_ptr<const Tree_topology> mapping_topology_;  // keeps the topology of a tree mapping alive
   Virtual_root virtual_default_{};
   std::shared_ptr<const std::map<std::string, Virtual_root>> virtual_roots_;

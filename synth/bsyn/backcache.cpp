@@ -170,15 +170,15 @@ std::string describe(const Edit& edit, const tmap::Match_library& cells, bool si
   return os.str();
 }
 
-Cache::Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty, bool predict_clock) {
+Cache::Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, const timing::fast::Report_inputs& inputs) {
   if (options.cache_directory.empty()) {
     return;
   }
   // A tie-disabled control must not replay a group recorded by the default search, including unary lanes.
   // Nor may a run with another critical band: its edits fail the other run's acceptance and the replay is lost.
   identity = std::format("bs6 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} price={} band={}/{}", kBsynSrcSalt, xag::kXagSrcSalt, tmap::kTmapSrcSalt,
-                         fnv1a64(liberty), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.price_copies, options.strict ? 0.0 : options.critical_band,
-                         !options.strict && options.band_passing);
+                         fnv1a64(inputs.liberty_text), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.price_copies,
+                         options.strict ? 0.0 : options.critical_band, !options.strict && options.band_passing);
   if (options.match_window_percent > 0) {
     identity += std::format(" match={}", options.match_window_percent);
   }
@@ -192,8 +192,8 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   if (options.clock_priority) {
     identity += " clock_priority";
   }
-  if (predict_clock) {
-    identity += " predict_clock";
+  if (inputs.predict_gate_insertion) {
+    identity += std::format(" predict_clock={}", inputs.clock_fanout);
   }
   file = fs::path(options.cache_directory) / std::format("{:016x}.edits", fnv1a64(identity));
 }

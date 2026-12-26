@@ -167,14 +167,13 @@ bool eco_dirty(const std::map<std::string, const ph::Component*>& reference, con
   const auto it = reference.find(c.name);
   return it == reference.end() || it->second->macro != c.macro || it->second->place.width != c.place.width || it->second->place.height != c.place.height;
 }
-// Nearest-whitespace ECO legalization of the dirty single-row CORE cells
-// around every other cell. Multi-row obstacles keep multirow_padding_sites
-// free on both sides.
 // Wished positions of the cells an optimization step added or moved. Nothing legalizes them, so a step that seeds
 // many cells at one spot (the buffers of one net, the repairs of one cone) leaves a pile several times denser than
 // the rows hold, and the router would have to carry it out. A pile is spread here the way global placement would
-// have: a cell in a bin that is over the target density takes the nearest position of a bin with room.
-void spread_wished_edits(View& v, const ph::Technology& tech, const std::vector<std::string>& changed, double density) {
+// have: a cell in a bin that is over the target density takes the nearest position of a bin with room. That goes for the
+// new cells. One of the `reference` placement, resized or with other nets, stays unless the bin cannot hold its cells: it is
+// where global placement wants it, and often critical.
+void spread_wished_edits(View& v, const ph::Technology& tech, const ph::Floorplan& reference, const std::vector<std::string>& changed, double density) {
   if (changed.empty() || v.fp.rows.empty() || density <= 0) {
     return;
   }
@@ -182,19 +181,27 @@ void spread_wished_edits(View& v, const ph::Technology& tech, const std::vector<
   const int64_t rh = std::llround(tech.sites.at(first.site).height * tech.dbu);
   const int64_t bin = std::max<int64_t>(8 * rh, 1);
   const int64_t x0 = first.x, y0 = first.y;
-  const int64_t nx = std::max<int64_t>(1, (first.count * first.step + bin - 1) / bin);
-  const int64_t ny = std::max<int64_t>(1, (v.fp.rows.back().y + rh - y0 + bin - 1) / bin);
+  // The last bin of a row or column takes what is left. A sliver of its own would be full with one cell.
+  const int64_t nx = std::max<int64_t>(1, first.count * first.step / bin);
+  const int64_t ny = std::max<int64_t>(1, (v.fp.rows.back().y + rh - y0) / bin);
+  const auto end_x = [&](int64_t bx) { return bx + 1 < nx ? x0 + (bx + 1) * bin : x0 + first.count * first.step; };
+  const auto end_y = [&](int64_t by) { return by + 1 < ny ? y0 + (by + 1) * bin : v.fp.rows.back().y + rh; };
   const auto at
       = [&](int64_t x, int64_t y) { return std::pair{std::clamp<int64_t>((x - x0) / bin, 0, nx - 1), std::clamp<int64_t>((y - y0) / bin, 0, ny - 1)}; };
   std::vector<double> fill(size_t(nx * ny), 0.0), cap(size_t(nx * ny), 0.0);
   for (const auto& r : v.fp.rows) {
     const int64_t by = std::clamp<int64_t>((r.y - y0) / bin, 0, ny - 1);
     for (int64_t b = 0; b < nx; ++b) {
-      const int64_t lo = std::max<int64_t>(r.x, x0 + b * bin), hi = std::min<int64_t>(r.x + r.count * r.step, x0 + (b + 1) * bin);
+      const int64_t lo = std::max<int64_t>(r.x, x0 + b * bin), hi = std::min<int64_t>(r.x + r.count * r.step, end_x(b));
       cap[size_t(by * nx + b)] += double(std::max<int64_t>(0, hi - lo)) * double(rh);
     }
   }
   const std::set<std::string> edited(changed.begin(), changed.end());
+  std::unordered_set<std::string_view> placed;
+  placed.reserve(reference.components.size());
+  for (const auto& c : reference.components) {
+    placed.insert(c.name.view());
+  }
   std::vector<size_t> move;
   for (size_t i = 0; i < v.cells.size(); ++i) {
     const auto& c = v.cells[i];
@@ -207,6 +214,7 @@ void spread_wished_edits(View& v, const ph::Technology& tech, const std::vector<
       move.push_back(i);
     }
   }
+  const auto stays = std::ranges::stable_partition(move, [&](size_t i) { return !placed.contains(v.cells[i].name); }).begin();
   size_t moved = 0;
   // An edit seeded outside the rows (a buffer for a port at the die edge) is brought to the nearest row first.
   for (size_t i : move) {
@@ -215,11 +223,12 @@ void spread_wished_edits(View& v, const ph::Technology& tech, const std::vector<
     c.place.x = std::clamp<int64_t>(c.place.x, x0, xmax);
     c.place.y = std::clamp<int64_t>(c.place.y, y0, ymax);
   }
-  for (size_t i : move) {
-    auto& c = v.cells[i];
+  for (auto it = move.begin(); it != move.end(); ++it) {
+    auto& c = v.cells[*it];
     const auto area = double(c.place.width) * double(c.place.height);
     const auto [bx, by] = at(c.place.x + c.place.width / 2, c.place.y + c.place.height / 2);
-    if (fill[size_t(by * nx + bx)] <= cap[size_t(by * nx + bx)] * density) {
+    const double limit = it < stays ? density : std::max(density, 1.);
+    if (fill[size_t(by * nx + bx)] <= cap[size_t(by * nx + bx)] * limit) {
       continue;
     }
     int64_t pick_x = -1, pick_y = -1;
@@ -231,7 +240,7 @@ void spread_wished_edits(View& v, const ph::Technology& tech, const std::vector<
             continue;
           }
           const size_t k = size_t((by + dy) * nx + bx + dx);
-          if (cap[k] > 0 && fill[k] + area <= cap[k] * density && fill[k] / cap[k] < best) {
+          if (cap[k] > 0 && fill[k] + area <= cap[k] * limit && fill[k] / cap[k] < best) {
             best = fill[k] / cap[k];
             pick_x = bx + dx;
             pick_y = by + dy;
@@ -245,14 +254,18 @@ void spread_wished_edits(View& v, const ph::Technology& tech, const std::vector<
     fill[size_t(by * nx + bx)] -= area;
     fill[size_t(pick_y * nx + pick_x)] += area;
     const int64_t xmax = std::max<int64_t>(x0, x0 + first.count * first.step - c.place.width), ymax = v.fp.rows.back().y;
-    c.place.x = std::clamp<int64_t>(std::clamp<int64_t>(c.place.x, x0 + pick_x * bin, x0 + (pick_x + 1) * bin - c.place.width), x0, xmax);
-    c.place.y = std::clamp<int64_t>(std::clamp<int64_t>(c.place.y, y0 + pick_y * bin, y0 + (pick_y + 1) * bin - c.place.height), y0, ymax);
+    c.place.x = std::clamp<int64_t>(std::clamp<int64_t>(c.place.x, x0 + pick_x * bin, std::max(x0 + pick_x * bin, end_x(pick_x) - c.place.width)), x0, xmax);
+    c.place.y = std::clamp<int64_t>(std::clamp<int64_t>(c.place.y, y0 + pick_y * bin, std::max(y0 + pick_y * bin, end_y(pick_y) - c.place.height)), y0, ymax);
     ++moved;
   }
   if (moved) {
     std::fprintf(stderr, "wished edits: %zu of %zu spread out of bins above density %.2f\n", moved, move.size(), density);
   }
 }
+
+// Nearest-whitespace ECO legalization of the dirty single-row CORE cells
+// around every other cell. Multi-row obstacles keep multirow_padding_sites
+// free on both sides.
 bool legalize_edits(View& v, const ph::Technology& tech, const ph::Floorplan& reference, const std::vector<std::string>& forced, Eco_stats& stats,
                     const std::vector<std::string>& trace_cells, double connectivity_weight, unsigned multirow_padding_sites) {
   const auto connectivity_start = std::chrono::steady_clock::now();

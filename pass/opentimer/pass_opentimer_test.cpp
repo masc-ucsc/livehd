@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass_opentimer.hpp"
 
+#include <zlib.h>
+
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -16,6 +18,19 @@
 #include "rapidjson/document.h"
 
 namespace {
+constexpr auto kBuffers = R"lib(library(buffers) {
+    time_unit : "1ps"; capacitive_load_unit(1,ff);
+    cell(BUF) {
+      area : 1;
+      pin(A) { direction : input; capacitance : 1; }
+      pin(Y) { direction : output; function : "A";
+        timing() { related_pin : "A"; timing_sense : positive_unate;
+          cell_rise(scalar) { values("10"); } cell_fall(scalar) { values("10"); }
+          rise_transition(scalar) { values("1"); } fall_transition(scalar) { values("1"); }
+        }
+      }
+    }
+  })lib";
 class Sdc_probe : public Pass_opentimer {
 public:
   explicit Sdc_probe(const Eprp_var& var) : Pass_opentimer(var) {
@@ -61,19 +76,7 @@ protected:
 };
 TEST_F(SdcClock, HierarchicalPortCastsRetainLoadsAndOccurrenceArrivals) {
   const auto liberty = directory + "/buffers.lib";
-  std::ofstream(liberty) << R"lib(library(buffers) {
-    time_unit : "1ps"; capacitive_load_unit(1,ff);
-    cell(BUF) {
-      area : 1;
-      pin(A) { direction : input; capacitance : 1; }
-      pin(Y) { direction : output; function : "A";
-        timing() { related_pin : "A"; timing_sense : positive_unate;
-          cell_rise(scalar) { values("10"); } cell_fall(scalar) { values("10"); }
-          rise_transition(scalar) { values("1"); } fall_transition(scalar) { values("1"); }
-        }
-      }
-    }
-  })lib";
+  std::ofstream(liberty) << kBuffers;
   var.dict["files"] = liberty;
   var.set_stage_labels(var.dict);
   namespace gu = livehd::graph_util;
@@ -155,6 +158,42 @@ TEST_F(SdcClock, HierarchicalPortCastsRetainLoadsAndOccurrenceArrivals) {
   }
   ASSERT_EQ(delays.size(), 2u);
   EXPECT_FLOAT_EQ(delays.at("right.u") - delays.at("left.u"), 50.f);
+}
+
+TEST_F(SdcClock, ACompressedLibraryIsReadLikeAPlainOne) {
+  const auto liberty = directory + "/buffers.lib.gz";
+  const auto file = gzopen(liberty.c_str(), "wb");
+  ASSERT_NE(file, nullptr);
+  ASSERT_GT(gzputs(file, kBuffers), 0);
+  ASSERT_EQ(gzclose(file), Z_OK);
+  var.dict["files"] = liberty;
+  var.set_stage_labels(var.dict);
+  namespace gu = livehd::graph_util;
+  hhds::GraphLibrary lib;
+  const auto buf = lib.create_io("BUF");
+  buf->add_input("A", 1);
+  buf->add_output("Y", 2);
+  const auto io = lib.create_io("top");
+  io->add_input("a", 1);
+  io->add_output("y", 2);
+  for (const auto* port : {"a", "y"}) {
+    io->set_bits(port, 1);
+    io->set_unsign(port, true);
+  }
+  const auto top = io->create_graph();
+  auto gate = gu::create_typed_node(*top, Ntype_op::Sub);
+  gate.set_subnode(buf);
+  gate.set_name("u");
+  top->get_input_pin("a").connect_sink(gate.create_sink_pin("A"));
+  const auto result = gate.create_driver_pin("Y");
+  gu::set_ubits(result, 1);
+  result.connect_sink(top->get_output_pin("y"));
+  Circuit_probe probe(var);
+  probe.setup_hier(top);
+  probe.build_circuit(top);
+  probe.timer.set_at("a", ot::MAX, ot::RISE, 20);
+  probe.compute_timing(top);
+  EXPECT_FLOAT_EQ(probe.timer.pins().at("y").at(ot::MAX, ot::RISE).value_or(0), 30.f);
 }
 
 TEST_F(SdcClock, ImportedOpenInputsAreAllowedButLostConnectionsStillFail) {

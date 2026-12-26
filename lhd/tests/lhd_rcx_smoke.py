@@ -138,6 +138,20 @@ fit = root / "slow.json"
 fit.write_text('{"r_ohm_per_track":100}')
 slow = run("slow", f"synth.wire_fit={fit}", f"synth.map.spef={repeat}")
 assert slow["setup_summary"]["worst_setup"]["slack_ps"] < initial["setup_summary"]["worst_setup"]["slack_ps"]
+
+
+def wire(name, *settings):
+    """The C and R per um that the mapping prices wires with."""
+    recipe = run(name, *settings, steps=("--stats",))["recipe"]
+    return [float(value) for value in re.findall(r" ware_(?:cap|res):(\S+)", next(step for step in recipe if step.startswith("pass.bsyn ")))]
+
+
+# That is the metal of a fit which has some. The other members of a fit leave the synthesis metal alone.
+cap, res = wire("wire")
+vias = root / "vias.json"
+vias.write_text('{"k_via":3}')
+assert wire("wire_vias", f"synth.wire_fit={vias}") == [cap, res]
+assert wire("wire_slow", f"synth.wire_fit={fit}")[1] > 5 * res
 physical = ["synth.place=true", "synth.place.iterations=80", "synth.place.grid.density=8"]
 placed = run("placed", *physical, f"synth.place.spef={place}")
 assert placed["parasitics"]["model"] == "placement_flute"
@@ -232,6 +246,10 @@ assert check(repeat)[0] == deck_syn["parasitics"]["nets"]
 assert repeat.read_bytes() != syn.read_bytes()
 deck_fit = json.loads((root / "deck_syn/synth/wire_fit.json").read_text())
 assert deck_fit["k_turn"] == 1 and deck_fit["access_tracks"] == 4
+# The mapping, too, works with the metal of the deck.
+per_um = deck_fit["stretch"] * (1 / deck_fit["pitch_x_um"] + 1 / deck_fit["pitch_y_um"]) / 2
+expected = [deck_fit["c_ff_per_track"] * per_um, deck_fit["r_ohm_per_track"] * per_um]
+assert all(math.isclose(a, b, rel_tol=1e-3) for a, b in zip(wire("wire_deck", f"synth.rcx_rules={rules}"), expected)), expected
 # Clock planning can use the same deck without requesting a signal SPEF.
 run("deck_clock", *physical, "synth.clock.tree.rcx=true", f"synth.rcx_rules={rules}")
 calibrated = run("deck", *physical, "synth.route=true", f"lhd.synth.rcx_rules={rules}",

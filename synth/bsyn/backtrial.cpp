@@ -5,8 +5,10 @@
 #include <atomic>
 #include <cmath>
 #include <format>
+#include <limits>
 
 #include "core/worker_pool.hpp"
+#include "host_mem.hpp"
 #include "node_util.hpp"
 
 namespace livehd::bsyn {
@@ -19,7 +21,7 @@ Trial_session::Trial_session(Timer& timer, const Score& seed, const Score& curre
     , b_(timer.timing.bound())
     , nl_(*b_.netlist)
     , engine_(timer.timing.engine())
-    , star_(nl_, timer.in.wire, b_.cell_context, b_.context_share)
+    , star_(nl_, timer.in.wire, b_.cell_context, b_.cell_place)
     , seed_(seed)
     , current_(current)
     , read_(std::make_shared<Read>())
@@ -59,10 +61,19 @@ Trial_session::Trial_session(Timer& timer, const Score& seed, const Score& curre
     }
     list->push_back(c);
   }
+  auto floors = std::make_shared<std::vector<Floor>>();
   timer.each_endpoint([&](uint32_t pin, const std::string& name) {
-    const auto a = seed.endpoints.find(name), d = current.endpoints.find(name);
-    floors_.push_back({engine_.endpoint_place(pin), a == seed.endpoints.end() ? nullptr : &a->second, d == current.endpoints.end() ? nullptr : &d->second});
+    const auto in = [&](const Score& score) -> const Endpoint* {
+      const auto at = score.endpoints.find(name);
+      return at == score.endpoints.end() || !std::isfinite(at->second.setup) ? nullptr : &at->second;
+    };
+    const Floor floor{engine_.endpoint_place(pin), in(seed), in(current)};
+    if (floor.seed || floor.current) {
+      floors->push_back(floor);
+    }
   });
+  std::ranges::sort(*floors, {}, &Floor::place);
+  floors_ = std::move(floors);
   begin();
 }
 
@@ -71,7 +82,7 @@ Trial_session::Trial_session(const Trial_session& from, const fast::Netlist& net
     , b_(from.b_)
     , nl_(netlist)
     , engine_(engine)
-    , star_(nl_, timer_.in.wire, b_.cell_context, b_.context_share)
+    , star_(nl_, timer_.in.wire, b_.cell_context, b_.cell_place)
     , seed_(from.seed_)
     , current_(from.current_)
     , type_(from.type_)
@@ -82,6 +93,7 @@ Trial_session::Trial_session(const Trial_session& from, const fast::Netlist& net
     , over_(from.over_)
     , crossings_(from.crossings_)
     , area_(from.area_)
+    , copy_(true)
     , graph_(&graph) {
   begin();
 }
@@ -123,6 +135,12 @@ void Trial_session::undo(size_t to) {
 }
 
 void Trial_session::keep() {
+  if (copy_) {
+    engine_.accept_edits();
+    start_ = engine_.mark();
+    saved_.assign(1, {start_, added_.size(), gone_.size(), area_});
+    return;
+  }
   // Dropping entries reads the whole journal: wait until it has doubled.
   if (engine_.journaled() - start_ < 2 * kept_ + (size_t{1} << 16U)) {
     return;
@@ -142,18 +160,20 @@ bool Trial_session::protects(const Result& next) {
   Score now{};
   now.worst = next.worst;
   now.total = next.total;
-  for (const auto& floor : floors_) {
+  return std::ranges::all_of(*floors_, [&](const Floor& floor) {
     const float setup = engine_.endpoint_slack_at(floor.place);
-    for (const auto& [e, score] : {
-             std::pair{   floor.seed,    &seed_},
-             std::pair{floor.current, &current_}
-    }) {
-      if (e && std::isfinite(e->setup) && (!std::isfinite(setup) || setup + eps < setup_floor(*e, *score, now, timer_.options))) {
-        return false;
-      }
+    if (!std::isfinite(setup)) {
+      return false;
     }
-  }
-  return true;
+    // The design that the trials start from can be below the floor of the seed: accept() leaves room for what the size of
+    // the cells does to all wires. A trial does not answer for that.
+    const float start = floor.current ? floor.current->setup : std::numeric_limits<float>::infinity();
+    if (setup + eps >= std::min(floor.current ? start : floor.seed->setup, 0.f)) {
+      return true;  // nearly all of them: a trial moves few endpoints
+    }
+    const auto keeps = [&](const Endpoint* e, const Score& from) { return !e || setup + eps >= std::min(start, setup_floor(*e, from, now, timer_.options)); };
+    return keeps(floor.seed, seed_) && keeps(floor.current, current_);
+  });
 }
 
 bool Trial_session::crowded(uint32_t net) const {
@@ -294,18 +314,15 @@ void Trial_session::connect(uint32_t driver, std::vector<uint32_t> sinks) {
   // The order a fresh binding sums the loads in.
   std::ranges::sort(sinks);
   const size_t C = nl_.types().corners();
-  std::vector<float> cap(C, 0.f), delay(sinks.size() * C, 0.f);
+  std::vector<float> cap(C, 0.f), resistance(sinks.size(), 0.f);
   if (timer_.in.wire.active() && !sinks.empty()) {
-    star_.net(nl_, driver, sinks, cap, delay);
-    const auto [load, wire] = timer_.spacing();
-    for (auto& c : cap) {
-      c = static_cast<float>(c * load);
-    }
-    for (auto& d : delay) {
-      d = static_cast<float>(d * wire);
-    }
+    star_.net(nl_, driver, sinks, cap, resistance);
+    const auto scale = static_cast<float>(timer_.spacing().first);
+    std::ranges::for_each(cap, [&](float& c) { c *= scale; });
+    std::ranges::for_each(resistance, [&](float& r) { r *= scale; });
   }
-  engine_.set_net(driver, sinks, cap, delay, delay);
+  const std::vector<float> no_delay(sinks.size() * C, 0.f);
+  engine_.set_net(driver, sinks, cap, no_delay, no_delay, resistance);
 }
 
 bool Trial_session::apply(const Edit& lead, std::span<const Edit> others, unsigned revision) {
@@ -594,9 +611,12 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
   return true;
 }
 
+size_t lanes_within(size_t lanes, uint64_t size, uint64_t room) { return size == 0 || room / size >= lanes ? lanes : 1 + room / size; }
+
 Trial_pool::Trial_pool(Timer& timer, const Score& seed, const Score& current, size_t threads) {
   // The copies come first: a session starts the edits of its engine.
   auto& engine = timer.timing.engine();
+  threads = lanes_within(threads, engine.bytes() + timer.timing.bound().netlist->bytes(), cost::parallel_ram_room());
   std::vector<Lane> copies(std::max<size_t>(threads, 1) - 1);
   run_workers(copies.size(), [&](size_t i) {
     copies[i].netlist = std::make_unique<fast::Netlist>(*timer.timing.bound().netlist);

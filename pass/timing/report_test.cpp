@@ -11,32 +11,35 @@
 using namespace livehd::timing::fast;
 
 namespace {
-// Two inverters in a row, and `others` unconnected ones.
-struct Chain {
-  Netlist netlist;
-  std::vector<uint32_t> context;
-  uint32_t driver, sink;
+using livehd::physical::color_wire_length;
+using livehd::physical::near_wire_length;
+using livehd::physical::Net_reach;
 
-  Chain(const Cell_types& types, unsigned others, uint32_t other_color) : netlist(types) {
+// An inverter with `readers` more behind it, and `others` that are not connected.
+struct Star {
+  Netlist netlist;
+  std::vector<uint32_t> context, sinks;
+  uint32_t driver;
+
+  Star(const Cell_types& types, unsigned readers, unsigned others, uint32_t other_color) : netlist(types) {
     const auto inv = types.find("INV");
-    const auto a = netlist.add_cell(inv), b = netlist.add_cell(inv);
-    driver = netlist.pin(a, "Y");
-    sink = netlist.pin(b, "A");
-    netlist.connect(driver, sink);
-    context.assign(2, 0);
+    driver = netlist.pin(netlist.add_cell(inv), "Y");
+    for (unsigned i = 0; i < readers; ++i) {
+      sinks.push_back(netlist.pin(netlist.add_cell(inv), "A"));
+      netlist.connect(driver, sinks.back());
+    }
+    context.assign(1 + readers, 0);
     for (unsigned i = 0; i < others; ++i) {
       netlist.add_cell(inv);
       context.push_back(other_color);
     }
     netlist.finalize();
   }
-  double length(const livehd::physical::Unplaced_wire& wire) {
-    return Star_estimate(netlist, wire, context).length(netlist, driver, std::vector{sink});
-  }
+  double length(const livehd::physical::Unplaced_wire& wire) { return Star_estimate(netlist, wire, context).length(netlist, driver, sinks); }
 };
 }  // namespace
 
-TEST(StarEstimate, TheNetsOfAColorStretchWithItsArea) {
+TEST(StarEstimate, OnlyTheReadersOfAWideNetAreSpreadOverTheColor) {
   const auto library = livehd::liberty::timing::parse(test::library_text(1));
   const std::vector<const livehd::liberty::timing::Library*> corner{&library};
   const auto types = Cell_types::build(corner, std::vector<std::string>{"c"});
@@ -44,18 +47,25 @@ TEST(StarEstimate, TheNetsOfAColorStretchWithItsArea) {
   wire.cap_ff_um = wire.res_ohm_um = 1;
   wire.reference_area_um2 = 3;
   wire.reference_liberty_area = 3;
-  const double packed = Chain(types, 398, 0).length(wire);
-  EXPECT_DOUBLE_EQ(Chain(types, 1598, 0).length(wire), packed);
+  const double packed = Star(types, 1, 398, 0).length(wire);
+  EXPECT_DOUBLE_EQ(Star(types, 1, 1598, 0).length(wire), packed);
 
   wire.color = true;
-  const double color = Chain(types, 398, 0).length(wire);
-  EXPECT_DOUBLE_EQ(color, .158 * std::sqrt(400 * 3 / .5));
-  EXPECT_DOUBLE_EQ(Chain(types, 1598, 0).length(wire), 2 * color);  // four times the area, twice the side
-  EXPECT_DOUBLE_EQ(Chain(types, 1598, 1).length(wire), packed);     // another color does not stretch this one
+  // One reader is a few cells away, whatever the size of the color. It is farther with fewer cells per area.
+  EXPECT_DOUBLE_EQ(Star(types, 1, 398, 0).length(wire), 2.6 * std::sqrt(3));
+  EXPECT_DOUBLE_EQ(Star(types, 1, 1598, 0).length(wire), 2.6 * std::sqrt(3));
+  wire.utilization = .25;
+  EXPECT_DOUBLE_EQ(Star(types, 1, 398, 0).length(wire), 2 * 2.6 * std::sqrt(3));
+  wire.utilization = 1;
+  // For twenty, four times the area doubles what is not next to the driver. Another color does not count.
+  const double near = near_wire_length(20, 3, 1), spread = Star(types, 20, 1579, 0).length(wire) - near;
+  EXPECT_NEAR(spread, .045 * 20 * std::sqrt(1600 * 3), 1e-9);
+  EXPECT_NEAR(Star(types, 20, 6379, 0).length(wire) - near, 2 * spread, 1e-9);
+  EXPECT_DOUBLE_EQ(Star(types, 20, 1579, 1).length(wire), color_wire_length(20, 21 * 3, 3, 1, Net_reach::color));
 
   // Two replacement cells can form a net with no original pins. Reusing the same indices after rollback
   // must switch colors too, and a crossing net counts each color once.
-  Chain trial(types, 400, 1);
+  Star trial(types, 1, 400, 1);
   auto& nl = trial.netlist;
   Star_estimate star(nl, wire, trial.context);
   const auto mark = nl.edit_mark();
@@ -67,20 +77,19 @@ TEST(StarEstimate, TheNetsOfAColorStretchWithItsArea) {
     nl.edit_rollback(mark);
     return length;
   };
-  using livehd::physical::color_wire_length;
-  EXPECT_DOUBLE_EQ(replacement(2, 3), color_wire_length(1, 402 * 3));  // never more than the design
-  EXPECT_DOUBLE_EQ(replacement(0, 1), packed);
-  EXPECT_DOUBLE_EQ(replacement(0, 2), color_wire_length(1, 402 * 3));
+  EXPECT_DOUBLE_EQ(replacement(2, 3), near_wire_length(1, 3, 1));
+  EXPECT_DOUBLE_EQ(replacement(0, 1), color_wire_length(1, 2 * 3, 3, 1, Net_reach::color));  // a color of two cells
+  EXPECT_DOUBLE_EQ(replacement(0, 2), color_wire_length(1, 402 * 3, 3, 1, Net_reach::colors));
 
   // Rebinding the same hierarchy keeps the original color areas, even after the estimator goes away.
-  Chain baseline(types, 398, 0);
+  Star baseline(types, 20, 1579, 0);
   wire.regions = Star_estimate(baseline.netlist, wire, baseline.context).regions();
-  EXPECT_DOUBLE_EQ(Chain(types, 1598, 0).length(wire), color);
+  EXPECT_DOUBLE_EQ(Star(types, 20, 6379, 0).length(wire), near + spread);
   // A new color has no baseline. Measure the new hierarchy instead of indexing the old one.
-  EXPECT_DOUBLE_EQ(Chain(types, 1598, 1).length(wire), packed);
+  EXPECT_DOUBLE_EQ(Star(types, 20, 6379, 1).length(wire), color_wire_length(20, 21 * 3, 3, 1, Net_reach::color));
 }
 
-TEST(StarEstimate, TheRegionOfANetIsTwiceItsColorOrTheDesignAtAPort) {
+TEST(StarEstimate, ANetReachesOverItsColorsOrTheDesignAtAPort) {
   const auto library = livehd::liberty::timing::parse(test::library_text(1));
   const std::vector<const livehd::liberty::timing::Library*> corner{&library};
   const auto types = Cell_types::build(corner, std::vector<std::string>{"c"});
@@ -93,36 +102,28 @@ TEST(StarEstimate, TheRegionOfANetIsTwiceItsColorOrTheDesignAtAPort) {
   // Color 0 has 100 cells, color 1 has 900, and the port drives four cells of color 0.
   const auto inv = types.find("INV");
   Netlist nl(types);
-  std::vector<uint32_t> context, sinks;
+  std::vector<uint32_t> context, sinks, inside, across;
   for (unsigned i = 0; i < 1000; ++i) {
     nl.add_cell(inv);
     context.push_back(i >= 100);
   }
   const auto port = nl.pin(nl.add_cell(Cell_types::input_port_type), 0U);
-  for (unsigned i = 1; i < 5; ++i) {
-    sinks.push_back(nl.pin(i, "A"));
-  }
-  for (const auto sink : sinks) {
-    nl.connect(port, sink);
-  }
-  const auto inner = nl.pin(0, "Y"), reader = nl.pin(5, "A");
-  nl.connect(inner, reader);
+  const auto connect = [&](uint32_t driver, unsigned first, unsigned count, std::vector<uint32_t>& readers) {
+    for (unsigned i = first; i < first + count; ++i) {
+      readers.push_back(nl.pin(i, "A"));
+      nl.connect(driver, readers.back());
+    }
+  };
+  const auto inner = nl.pin(0, "Y"), crossing = nl.pin(1, "Y");
+  connect(port, 1, 4, sinks);
+  connect(inner, 5, 20, inside);
+  connect(crossing, 95, 10, across);
   nl.finalize();
   Star_estimate star(nl, wire, context);
-  using livehd::physical::color_wire_length;
-  EXPECT_DOUBLE_EQ(star.length(nl, inner, std::vector{reader}), color_wire_length(1, 200 * 3));
+  EXPECT_DOUBLE_EQ(star.length(nl, inner, inside), color_wire_length(20, 100 * 3, 3, 1, Net_reach::color));
+  EXPECT_DOUBLE_EQ(star.length(nl, crossing, across), color_wire_length(10, 1000 * 3, 3, 1, Net_reach::colors));
   const double length = star.length(nl, port, sinks);
-  EXPECT_DOUBLE_EQ(length, color_wire_length(4, 1000 * 3));
-
-  // A region of joined colors counts with a part of its area, but only for the nets inside it. The areas of a baseline have
-  // the share already.
-  const std::vector<float> share{.25F, 1};
-  Star_estimate joined(nl, wire, context, share);
-  EXPECT_DOUBLE_EQ(joined.length(nl, inner, std::vector{reader}), color_wire_length(1, 50 * 3));
-  EXPECT_DOUBLE_EQ(joined.length(nl, port, sinks), length);
-  wire.regions = joined.regions();
-  EXPECT_DOUBLE_EQ(Star_estimate(nl, wire, context, share).length(nl, inner, std::vector{reader}), color_wire_length(1, 50 * 3));
-  wire.regions.reset();
+  EXPECT_DOUBLE_EQ(length, color_wire_length(4, 1000 * 3, 3, 1, Net_reach::port));
 
   // A macro stretches the net of a port, not the one between cells.
   wire.macros.insert("XOR2");
@@ -136,31 +137,79 @@ TEST(StarEstimate, TheRegionOfANetIsTwiceItsColorOrTheDesignAtAPort) {
   with.finalize();
   wire.master_area_um2 = {{"INV", 3}, {"XOR2", 5000}};
   Star_estimate around(with, wire);
-  EXPECT_DOUBLE_EQ(around.length(with, with.pin(0, "Y"), std::vector{with.pin(2, "A")}), color_wire_length(1, 100 * 3));
-  EXPECT_DOUBLE_EQ(around.length(with, in, std::vector{with.pin(1, "A")}), color_wire_length(1, 100 * 3 + 5000));
+  EXPECT_DOUBLE_EQ(around.length(with, with.pin(0, "Y"), std::vector{with.pin(2, "A")}), near_wire_length(1, 3, 1));
+  EXPECT_DOUBLE_EQ(around.length(with, in, std::vector{with.pin(1, "A")}), color_wire_length(1, 100 * 3 + 5000, 3, 1, Net_reach::port));
 
-  // The driver sees all of the metal. Every sink is behind the mean distance and its own pin.
-  std::vector<float> cap(1), delay(4);
-  star.net(nl, port, sinks, cap, delay);
+  // The driver sees all of the metal. The way to each reader is one of sqrt(n) that make up the net.
+  std::vector<float> cap(1), resistance(4);
+  star.net(nl, port, sinks, cap, resistance);
   EXPECT_FLOAT_EQ(cap[0], 2 * length);
-  const double distance = length / 2, pin = types.pin_cap(inv, nl.local_of(sinks[0]), 0, 0);
-  for (const auto d : delay) {
-    EXPECT_FLOAT_EQ(d, .001 * 5 * distance * (pin + .5 * 2 * distance));
+  for (const auto r : resistance) {
+    EXPECT_FLOAT_EQ(r, .001 * 5 * length / 2);
   }
 
-  // With packed wires the same total length divides evenly among the four branches.
+  // The same for the total length of packed wires.
   wire.color = false;
   wire.fanout_um[4] = length;
   Star_estimate packed(nl, wire, context);
-  packed.net(nl, port, sinks, cap, delay);
+  packed.net(nl, port, sinks, cap, resistance);
   EXPECT_FLOAT_EQ(cap[0], 2 * length);
-  const double branch = length / 4;
-  for (const auto d : delay) {
-    EXPECT_FLOAT_EQ(d, .001 * 5 * branch * (pin + .5 * 2 * branch));
-  }
+  EXPECT_FLOAT_EQ(resistance[0], .001 * 5 * length / 2);
 }
 
-// A sizing trial has to see what the next full evaluation will: the wire to a larger pin is slower, those next to it are not.
+// An extracted technology adds the vias of a way, those of each further branching level, and the metal at the pins.
+TEST(StarEstimate, ACalibratedWireCountsViasAndPinAccess) {
+  const auto library = livehd::liberty::timing::parse(test::library_text(1));
+  const std::vector<const livehd::liberty::timing::Library*> corner{&library};
+  const auto types = Cell_types::build(corner, std::vector<std::string>{"c"});
+  livehd::physical::Unplaced_wire wire;
+  wire.cap_ff_um = 2;
+  wire.res_ohm_um = 5;
+  wire.reference_area_um2 = wire.reference_liberty_area = 3;
+  Star net(types, 4, 0, 0);
+  const double plain = net.length(wire);
+  wire.way_ohm = 30;
+  wire.turn_ohm = 10;
+  wire.access_um = .5;
+  wire.turn_length = .25;
+  const double length = net.length(wire);
+  EXPECT_DOUBLE_EQ(length, plain * 1.25 + 2 * .5);  // two ways, with one branching level after the first
+  std::vector<float> cap(1), resistance(4);
+  Star_estimate(net.netlist, wire, net.context).net(net.netlist, net.driver, net.sinks, cap, resistance);
+  EXPECT_FLOAT_EQ(cap[0], 2 * length);
+  EXPECT_FLOAT_EQ(resistance[0], .001 * (5 * length / 2 + 30 + 10));
+}
+
+// With places every reader has the resistance of its own way, and the net the length of a tree over them.
+TEST(StarEstimate, APlacedNetIsAsLongAsThere) {
+  const auto library = livehd::liberty::timing::parse(test::library_text(1));
+  const std::vector<const livehd::liberty::timing::Library*> corner{&library};
+  const auto types = Cell_types::build(corner, std::vector<std::string>{"c"});
+  livehd::physical::Unplaced_wire wire;
+  wire.cap_ff_um = 2;
+  wire.res_ohm_um = 5;
+  wire.reference_area_um2 = wire.reference_liberty_area = 3;
+  wire.color = true;
+  Star net(types, 2, 0, 0);
+  const std::vector<livehd::physical::Place> places{
+      {0,  0},
+      {3,  4},
+      {9, -1}
+  };
+  Star_estimate star(net.netlist, wire, net.context, places);
+  EXPECT_DOUBLE_EQ(star.length(net.netlist, net.driver, net.sinks), 9 + 5);
+  std::vector<float> cap(1), resistance(2);
+  star.net(net.netlist, net.driver, net.sinks, cap, resistance);
+  EXPECT_FLOAT_EQ(cap[0], 2 * 14);
+  EXPECT_FLOAT_EQ(resistance[0], .001 * 5 * 7);
+  EXPECT_FLOAT_EQ(resistance[1], .001 * 5 * 10);
+  // A replacement is where the original was.
+  const auto extra = net.netlist.append_cell(types.find("INV"));
+  star.inherit_color(extra, 2);
+  EXPECT_DOUBLE_EQ(star.length(net.netlist, net.driver, std::vector{net.sinks[0], net.netlist.pin(extra, "A")}), 9 + 5);
+}
+
+// A sizing trial has to see what the next full evaluation will: a larger pin slows the wire down for all readers, and most for itself.
 TEST(StarEstimate, AResizedLoadIsTimedAsItsNewEstimate) {
   const auto library = livehd::liberty::timing::parse(test::library_text(1));
   const std::vector<const livehd::liberty::timing::Library*> corner{&library};
@@ -203,13 +252,16 @@ TEST(StarEstimate, AResizedLoadIsTimedAsItsNewEstimate) {
     };
 
     auto engine = timed(nl);
+    const auto wire_part = [&](uint32_t load) { return engine->arrival(nl.pin(load, "A"), 0, 0) - engine->arrival(nl.pin(root, "Y"), 0, 0); };
     const auto before = arrivals(*engine);
+    const auto small_part = wire_part(loads[0]);
+    EXPECT_EQ(wire_part(loads[1]), small_part);
     const auto mark = engine->mark();
     engine->resize_cell(loads[1], large);
     (void)engine->wns();  // settles the edit
     const auto edited = arrivals(*engine);
-    const auto wire_part = [&](uint32_t load) { return engine->arrival(nl.pin(load, "A"), 0, 0) - engine->arrival(nl.pin(root, "Y"), 0, 0); };
-    EXPECT_GT(wire_part(loads[1]), 1.2F * wire_part(loads[0]));
+    EXPECT_GT(wire_part(loads[0]), 1.02F * small_part);
+    EXPECT_GT(wire_part(loads[1]), wire_part(loads[0]));
 
     auto copy = nl;
     const auto fresh = arrivals(*timed(copy));

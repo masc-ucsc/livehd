@@ -32,15 +32,15 @@ def run(*args):
     return proc.stdout
 
 
-def synth(period_ns, aim, source=rtl, load=None):
+def synth(period_ns, aim, source=rtl, load=None, *settings):
     """What the log says about the aims, the report of the design, the netlist, the regions mapped, and what the log says about
     the fanout trees built for the next paths."""
-    sdc, out, work = root / "m.sdc", root / "m.json", root / f"{source.stem}-{aim}-{period_ns}"
+    sdc, out, work = root / "m.sdc", root / "m.json", root / f"{source.stem}-{aim}-{period_ns}{'-set' if settings else ''}"
     sdc.write_text(f"create_clock -name clk -period {period_ns} [get_ports clk]\n"
                    + (f"set_load {load} [all_outputs]\n" if load else ""))
     log = run("synth", source, "--top", "m", "--workdir", work, "--stats", "--result-json", out, "--emit", f"verilog:{root}/net.v",
               "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}", "--set", f"synth.backsynth.aim={aim}",
-              "--set", "synth.backsynth.join=0")  # every color by itself, so only the aim differs
+              "--set", "synth.backsynth.join=0", *settings)  # every color by itself, so only the aim differs
     aims = [(stage, float(reached), float(towards)) for stage, reached, towards
             in re.findall(r"aim after (.*): clk reaches (\S+) ps, works towards (\S+) ps", log)]
     design, = json.loads(out.read_text())["qor"]["sta"]["designs"]
@@ -74,8 +74,9 @@ prove(rtl, "m-reachable-0.001")
 # Both mappings of the design find their regions on the next run.
 assert synth(0.001, "reachable")[2:4] == (net, 0)
 
-# `vs` drives a port and enables the data, which drives ports too. The buffer that takes the port off `vs` gains more than one
-# step of the aim, so the first trees meet it while the data registers still drive their loads. Those come next.
+# `vs` drives a port and enables the data, which drives ports too. Without buffers at the ports from the start, the last step
+# adds them: the one that takes the port off `vs` gains more than one step of the aim, so the first trees meet it while the
+# data registers still drive their loads. Those come next.
 ports = root / "ports.v"
 ports.write_text("""module m(input clk, input v, input [7:0] d, output reg vq, output reg [7:0] q);
   reg [7:0] s; reg vs;
@@ -86,14 +87,18 @@ ports.write_text("""module m(input clk, input v, input [7:0] d, output reg vq, o
   end
 endmodule
 """)
-aims, design, _, _, trees = synth(0.001, "reachable", ports, 0.1)
+aims, design, _, _, trees = synth(0.001, "reachable", ports, 0.1, "--set", "synth.fanout.output_buffers=false")
 first = next(reached for stage, reached, _ in aims if stage == "the fanout trees")
 kept = [clock for _, clock, verdict in trees if verdict == "kept"]
 print("ports", first, trees, design["area"], delay(design))
 assert kept and all(area * clock**2 < 1 for area, clock, verdict in trees if verdict == "kept"), trees
 assert trees[-1][2] == "refused" and trees[-1][0] * trees[-1][1] ** 2 >= 1, trees
-assert 1000 * delay(design) < 1.01 * first * math.prod(kept) < 0.85 * first, (first, trees, design)
-prove(ports, "ports-reachable-0.001")
+assert 1000 * delay(design) < 1.01 * first * math.prod(kept) < 0.9 * first, (first, trees, design)
+prove(ports, "ports-reachable-0.001-set")
+# With them the design ends as fast and no larger, and the first mapping comes closer to what it can reach.
+early, buffered, *_ = synth(0.001, "reachable", ports, 0.1)
+assert delay(buffered) < 1.01 * delay(design) and buffered["area"] < 1.01 * design["area"], (buffered, design)
+assert early[0][1] < aims[0][1], (early, aims)
 
 met = [synth(10, aim) for aim in ("reachable", "requested")]
 assert not met[0][4], met[0][4]

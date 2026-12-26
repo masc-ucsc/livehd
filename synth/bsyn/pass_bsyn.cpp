@@ -433,7 +433,7 @@ void Pass_bsyn::setup() {
   m.add_label_optional("sharing_fanout", "readers from which a shared cone is mapped as its own boundary: 0 disables, otherwise 2..4096", "16");
   m.add_label_optional("peephole", "after the cover, replace small mapped cones and absorb inverters where area drops", "true");
   m.add_label_optional("wire_cost", "price of a live net in percent of the inverter area (0..100)", "0");
-  m.add_label_optional("color_wire", "wire C of a net in fF per square root of the area of its region, 0 for none", "0");
+  m.add_label_optional("color_wire", "wire C of a net in fF per square root of the area of a mean cell, 0 for none", "0");
   m.add_label_optional("depth_max", "logic depth goal in gates (0 off)", "0");
   m.add_label_optional("depth_protect", "protect per-output required times during area recovery", "false");
   m.add_label_optional("depth_adaptive", "widen priority cuts near the timing or depth limit", "false");

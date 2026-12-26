@@ -164,6 +164,19 @@ Rules Rules::read(std::istream& in, const physical::Technology& tech, const plac
   return rules;
 }
 
+void Rules::calibrate(placement::Wire_rc& wire, double scale) const {
+  if (!signal) {
+    return;
+  }
+  const auto& fit = signal->fit;
+  if (fit.c > 0 && fit.pitch_x > 0) {
+    wire.horizontal_c = wire.vertical_c = fit.c / fit.pitch_x * scale;
+  }
+  // One path crosses two pin stacks and an estimated sqrt(readers) - 1 changes of direction. Each end gets half.
+  wire.access = {.5 * fit.access_tracks * fit.c * scale, fit.via * scale, .5 * fit.k_turn * fit.via * scale};
+  wire.source += ", " + signal->source;
+}
+
 Rules::Row Rules::sample(const Table& rows, double gap) {
   auto it = std::ranges::lower_bound(rows, gap, {}, &Row::gap);
   if (it == rows.end()) {

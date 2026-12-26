@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -237,7 +238,159 @@ struct Timed_tree : testing::Test {
   [[nodiscard]] uint32_t cells_of(uint32_t type) const {
     return static_cast<uint32_t>(std::count_if(net.cells.begin(), net.cells.end(), [&](const auto& c) { return c.type == type; }));
   }
+  uint32_t state() {
+    net.signals.push_back({Cell_netlist::Kind::latch, static_cast<uint32_t>(net.latches.size())});
+    net.latches.push_back({.q = static_cast<uint32_t>(net.signals.size() - 1)});
+    return net.latches.back().q;
+  }
+  // When the last load of a tree of buffers switches after its root. The tree cells follow the first `cells` cells.
+  [[nodiscard]] float slowest_load(uint32_t root, float slope, size_t cells) const {
+    float pins = 0, behind = 0;
+    for (size_t c = 0; c < net.cells.size(); ++c) {
+      const auto& reader = net.cells[c];
+      for (const auto s : reader.fanins) {
+        pins += s == root ? library.tree_drive(reader.type).input_ff : 0;
+      }
+      if (c >= cells && reader.fanins.front() == root) {
+        const auto& drive = library.tree_drive(reader.type);
+        behind = std::max(behind, drive.unloaded_ps + slowest_load(reader.output, drive.slope, cells));
+      }
+    }
+    return 1.5F * slope * pins + behind;
+  }
+  // Tree cells between `root` and the first input of a cell.
+  [[nodiscard]] uint32_t stages(uint32_t root, uint32_t at) const {
+    uint32_t count = 0;
+    for (auto signal = net.cells[at].fanins.front(); signal != root; signal = net.cells[net.signals[signal].index].fanins.front()) {
+      ++count;
+    }
+    return count;
+  }
 };
+
+TEST_F(Timed_tree, AHigherCapIsNeverLater) {
+  // The cap bounds a branch. It says nothing about how wide the best one is.
+  for (const uint32_t loads : {20U, 64U, 96U, 200U}) {
+    float before = std::numeric_limits<float>::infinity();
+    for (const uint32_t cap : {4U, 8U, 16U, 32U, 64U}) {
+      net = {};
+      const auto a = source(), b = source();
+      readers(a, b, loads);
+      realize_fanout_trees(net, library, cap, std::vector<uint8_t>{0, 1});
+      EXPECT_LE(worst({0, 1}), cap);
+      const auto late = slowest_load(a, library.tree_typical_slope(), loads);
+      EXPECT_LE(late, before + 0.01F) << loads << " loads, " << cap << " a stage";
+      before = late;
+    }
+  }
+}
+
+TEST_F(Timed_tree, WiresMakeBranchesShorter) {
+  const auto branch = [&](const Tree_context& context) {
+    net = {};
+    const auto a = source(), b = source();
+    readers(a, b, 64);
+    realize_fanout_trees(net, library, 64, std::vector<uint8_t>{0, 1}, false, {}, context);
+    return worst({0, 1});
+  };
+  physical::Unplaced_wire wire;
+  wire.cap_ff_um = 0.1;
+  wire.fanout_um = {
+      { 1,  1.},
+      {64, 64.}
+  };
+  const auto pins_only = branch({});
+  const auto light = branch({.wire = std::make_shared<physical::Unplaced_wire>(wire)});
+  wire.res_ohm_um = 1000;
+  const auto resistive = branch({.wire = std::make_shared<physical::Unplaced_wire>(wire)});
+  EXPECT_LE(light, pins_only);
+  EXPECT_LT(resistive, light);
+}
+
+TEST_F(Timed_tree, AWeakRegisterDrivesFewerBuffers) {
+  const auto direct = [&](float slope) {
+    net = {};
+    const auto q = state(), b = source();
+    readers(q, b, 64);
+    realize_fanout_trees(net, library, 64, std::vector<uint8_t>{1}, false, {}, {.register_slope = slope});
+    return net.cell_readers()[q];
+  };
+  EXPECT_GT(direct(0.25F), 1U);
+  EXPECT_EQ(direct(12), 1U);
+}
+
+TEST_F(Timed_tree, LoadsCompeteByTheTimeBehindThem) {
+  // One slow cell behind a load takes longer than three fast ones behind another.
+  const auto a = source(), b = source();
+  readers(a, b, 40);
+  net.outputs[7] = cell(hold, {net.cells[7].output});
+  auto chain = net.cells[9].output;
+  for (int i = 0; i < 3; ++i) {
+    chain = cell(strong, {chain});
+  }
+  net.outputs[9] = chain;
+  realize_fanout_trees(net, library, kCap, std::vector<uint8_t>{0, 1}, false, std::vector<uint32_t>{2});  // room for one of them
+  EXPECT_EQ(stages(a, 7), 0U);
+  EXPECT_GT(stages(a, 9), 0U);
+}
+
+TEST_F(Timed_tree, ANetWithTimeToSpareStaysAsItIs) {
+  for (const uint32_t length : {0U, 30U}) {
+    net = {};
+    const auto a = source(), b = source();
+    readers(a, b, 12);
+    auto chain = b;  // elsewhere in the region
+    for (uint32_t i = 0; i < length; ++i) {
+      chain = cell(gate, {chain, b});
+    }
+    net.outputs.push_back(chain);
+    const auto stats = realize_fanout_trees(net, library, kCap, std::vector<uint8_t>{0, 1});
+    EXPECT_EQ(stats.nets, length ? 0U : 1U);
+  }
+}
+
+TEST_F(Timed_tree, TimeToSpareSavesArea) {
+  // More loads than the cap: a tree is needed, but not the fastest one.
+  std::vector<double> area;
+  for (const uint32_t length : {0U, 30U}) {
+    net = {};
+    const auto a = source(), b = source();
+    readers(a, b, 60);
+    auto chain = b;
+    for (uint32_t i = 0; i < length; ++i) {
+      chain = cell(gate, {chain, b});
+    }
+    net.outputs.push_back(chain);
+    const auto cells = net.cells.size();
+    realize_fanout_trees(net, library, kCap, std::vector<uint8_t>{0, 1});
+    EXPECT_LE(worst({0, 1}), kCap);
+    double sum = 0;
+    for (size_t c = cells; c < net.cells.size(); ++c) {
+      sum += library.type(net.cells[c].type).area;
+    }
+    area.push_back(sum);
+  }
+  EXPECT_GT(area[1], 0);
+  EXPECT_LT(area[1], area[0]);
+}
+
+TEST_F(Timed_tree, AnOutputThatIsDueEarlyComesFirst) {
+  const auto direct = [&](bool dated) {
+    net = {};
+    const auto a = source(), b = source();
+    readers(a, b, 40);
+    Tree_context context;
+    if (dated) {
+      context.arrival = {0, 0};
+      context.required.assign(40, 100);
+      context.required[5] = 40;
+    }
+    realize_fanout_trees(net, library, kCap, std::vector<uint8_t>{0, 1}, false, {}, context);
+    return stages(a, 5) == 0;
+  };
+  EXPECT_FALSE(direct(false));
+  EXPECT_TRUE(direct(true));
+}
 
 TEST_F(Timed_tree, LargeDriveFamiliesMatchExhaustiveSelection) {
   // One slot on the root forces a single buffer or an inverter followed by a level of inverters. Make the
@@ -265,39 +418,45 @@ TEST_F(Timed_tree, LargeDriveFamiliesMatchExhaustiveSelection) {
       const auto a = source(), b = source();
       readers(a, b, kCap);
       const auto stats = realize_fanout_trees(net, library, kCap, exempt, cap_only, root_caps);
-      float best = std::numeric_limits<float>::infinity();
-      uint32_t first = 0, second = 0, branches = 0;
-      for (const auto id : cap_only ? library.tree_buffers() : library.tree_inverters()) {
-        const auto& drive = library.tree_drive(id);
-        const float at = 1.5F * library.tree_typical_slope() * drive.input_ff + drive.unloaded_ps;
-        if (cap_only) {
-          const float late = at + 1.5F * drive.slope * (load * kCap) + due;
-          if (late < best) {
-            best = late;
-            first = id;
+      struct Choice {
+        float cost = std::numeric_limits<float>::infinity(), late = 0;
+        uint32_t first = 0, second = 0, branches = 0;
+      };
+      const auto cheapest = [&](float ps_per_area) {
+        Choice best;
+        const auto consider = [&](float late, uint32_t id, uint32_t leaf, uint32_t branches) {
+          const auto area = library.type(id).area + (branches ? branches * library.type(leaf).area : 0);
+          if (const float cost = late + ps_per_area * static_cast<float>(area); cost < best.cost) {
+            best = {cost, late, id, leaf, branches};
           }
-          continue;
-        }
-        // The planner tries the minimum branch count through three more, with the largest share first.
-        for (unsigned n = 1; n <= 4; ++n) {
-          const float share = load * ((kCap + n - 1) / n);
-          for (const auto leaf : library.tree_inverters()) {
-            const auto& inv = library.tree_drive(leaf);
-            const float below = 1.5F * drive.slope * (n * inv.input_ff) + inv.unloaded_ps + 1.5F * inv.slope * share + due;
-            if (at + below < best) {
-              best = at + below;
-              first = id;
-              second = leaf;
-              branches = n;
+        };
+        for (const auto id : cap_only ? library.tree_buffers() : library.tree_inverters()) {
+          const auto& drive = library.tree_drive(id);
+          const float at = 1.5F * library.tree_typical_slope() * drive.input_ff + drive.unloaded_ps;
+          if (cap_only) {
+            consider(at + 1.5F * drive.slope * (load * kCap) + due, id, 0, 0);
+            continue;
+          }
+          // The largest share first.
+          for (unsigned n = 1; n <= kCap; ++n) {
+            const float share = load * ((kCap + n - 1) / n);
+            for (const auto leaf : library.tree_inverters()) {
+              const auto& inv = library.tree_drive(leaf);
+              consider(at + 1.5F * drive.slope * (n * inv.input_ff) + inv.unloaded_ps + 1.5F * inv.slope * share + due, id, leaf, n);
             }
           }
         }
-      }
-      ASSERT_EQ(stats.buffers, 1 + branches);
-      EXPECT_EQ(net.cells[kCap].type, first);
-      if (branches) {
-        EXPECT_EQ(net.cells[kCap + 1].type, second);
-        EXPECT_EQ(stats.inverters, 1 + branches);
+        return best;
+      };
+      // The trees that only keep the cap go by delay. The others also weigh their area against that of the region, here the gates,
+      // and its time: that of the fastest tree and the gate behind it.
+      const auto fastest = cheapest(0);
+      const auto best = cap_only ? fastest : cheapest((fastest.late - due + rows[gate].unloaded_ps) / static_cast<float>(2 * kCap * library.type(gate).area));
+      ASSERT_EQ(stats.buffers, 1 + best.branches);
+      EXPECT_EQ(net.cells[kCap].type, best.first);
+      if (best.branches) {
+        EXPECT_EQ(net.cells[kCap + 1].type, best.second);
+        EXPECT_EQ(stats.inverters, 1 + best.branches);
       }
       EXPECT_LE(worst(exempt), kCap);
     }

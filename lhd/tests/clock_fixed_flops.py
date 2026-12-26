@@ -16,9 +16,10 @@ from clock_fixture import fastest_legal, library, placement
 
 root = Path(os.environ["TEST_TMPDIR"]).resolve()
 compiler = Path("lhd/lhd").resolve()
+placing = sys.argv[1:] in ([], ["placement"])
 # The strong buffer makes a private gate copy worth its area. The renamed and
 # arrival cases need outputs that the flops drive without a buffer.
-lib, tech, lef = library(root, "BUF_X4", "CG_X2") if sys.argv[1:] in ([], ["placement"]) else library(root)
+lib, tech, lef = library(root, "BUF_X4", "CG_X2") if placing else library(root)
 source = root / "fill_payload.prp"
 source_text = """pub mod top(advance:Bool, clk:Clock, d:U26, rst:Reset, valid_in:Bool) -> (q:U26@[]) {
   reg payload:U26:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
@@ -31,7 +32,8 @@ sdc.write_text(
     "create_clock -name clk -period 0.3 [get_ports clk]\n"
     # Early enough that the buffered bank needs hold buffers.
     "set_input_delay -clock clk 0.058 [get_ports {advance d rst}]\n"
-    "set_input_delay -clock clk 0.261 [get_ports valid_in]\n"
+    # A private copy costs the enable about 9 ps, which its bank must have to spare.
+    f"set_input_delay -clock clk {0.257 if placing else 0.261} [get_ports valid_in]\n"
     "set_output_delay -clock clk 0.01 [all_outputs]\n"
 )
 options = [
@@ -41,10 +43,12 @@ options = [
     f"synth.sdc={sdc}",
     "synth.covers=false",
     # The placement case measures the two private copies on a fixed data path.
-    *(["pass.bsyn.topology=mixed"] if sys.argv[1:] in ([], ["placement"]) else []),
+    *(["pass.bsyn.topology=mixed"] if placing else []),
     # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
     "synth.backsynth.delay_exponent=inf",
-    *placement(24 if sys.argv[1:] == ["arrival"] else 16),
+    # With few loads a gate, the enable of the ungated bank needs one more level
+    # than those of the smaller banks, so that bank misses setup.
+    *placement(9 if placing else 24 if sys.argv[1:] == ["arrival"] else 16),
     "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",

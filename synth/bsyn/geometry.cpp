@@ -191,6 +191,9 @@ size_t Geometry::apply(const fast::Bound_graph& bound, fast::Wire_model& wires, 
     for (auto p : sinks) {
       auto len = fit.length(distance(pins[d], pins[p]));
       total += len;
+      if (!wires.sink_res_kohm.empty()) {
+        wires.sink_res_kohm[p] = 0;
+      }
       for (unsigned k = 0; k < corners; ++k) {
         const double pin = load(p, k);
         wires.sink_delay_ps[p * corners + k] = wires.sink_slew_ps[p * corners + k] = fit.delay(len, sinks.size(), pin, std::max(0., pin_total[k] - pin));

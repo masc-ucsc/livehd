@@ -345,6 +345,54 @@ TEST(PartitionNames, ARegionKeepsItsNameThroughAnEdit) {
   EXPECT_LT(renamed, 10U);
 }
 
+TEST(PartitionNames, AnEditOfOneAdderKeepsTheNamesOfItsLookalikes) {
+  namespace gu = livehd::graph_util;
+  // Colors that add a constant to an input. One more color reads them all, so no output of theirs has a name.
+  const auto names_of = [](const std::vector<int>& addends) {
+    hhds::GraphLibrary input, output;
+    auto io = input.create_io("names");
+    io->add_input("d", 1);
+    io->add_output("q", 2);
+    io->set_bits("d", 4);
+    io->set_bits("q", 4);
+    auto graph = io->create_graph();
+    auto all = gu::create_typed_node(*graph, Ntype_op::Xor, 4);
+    int color = 0;
+    for (const auto addend : addends) {
+      auto sum = gu::create_typed_node(*graph, Ntype_op::Sum, 4);
+      graph->get_input_pin("d").connect_sink(sum.create_sink_pin(0));
+      gu::create_const(*graph, *Dlop::create_integer(addend)).connect_sink(sum.create_sink_pin(0));
+      gu::set_color(sum, ++color);
+      auto value = sum.create_driver_pin(0);
+      gu::set_ubits(value, 4);
+      value.connect_sink(all.create_sink_pin(0));
+    }
+    gu::set_color(all, ++color);
+    auto value = all.create_driver_pin(0);
+    gu::set_ubits(value, 4);
+    value.connect_sink(graph->get_output_pin("q"));
+    std::vector<std::string> names(addends.size());
+    EXPECT_TRUE(Pass_partition::build_decomposition(
+        {graph}, &output, "names", false,
+        [&](const livehd::partition::Region_body& region) {
+          if (region.color <= static_cast<int>(names.size())) {
+            names[static_cast<size_t>(region.color - 1)] = region.body->get_name();
+          }
+        },
+        livehd::partition::Flatten_mode::off, true));
+    return names;
+  };
+  const auto names = names_of({3, 5, 6, 9});
+  for (size_t edited = 0; edited < names.size(); ++edited) {
+    std::vector<int> addends{3, 5, 6, 9};
+    addends[edited] = 12;
+    const auto now = names_of(addends);
+    for (size_t i = 0; i < names.size(); ++i) {
+      EXPECT_EQ(now[i] == names[i], i != edited) << i << " after an edit of " << edited;
+    }
+  }
+}
+
 TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary library;

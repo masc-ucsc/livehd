@@ -638,7 +638,22 @@ public:
       if (mine.empty()) {
         continue;
       }
-      build_polarity(head, clock, negative, group_leaves(std::move(mine), options_.fanout, position_of), depth, domain);
+      std::vector<Leaf> urgent;
+      if (options_.urgent && depth > 0) {
+        const auto rest = std::stable_partition(mine.begin(), mine.end(), [&](const Leaf& l) {
+          return !options_.urgent(std::format("{}:{}", std::string(l.sink.get_master_node().get_name()), l.sink.get_pin_name()));
+        });
+        urgent.assign(rest, mine.end());
+        mine.erase(rest, mine.end());
+      }
+      std::vector<std::vector<Leaf>> groups;
+      if (!mine.empty()) {
+        groups = group_leaves(std::move(mine), options_.fanout, position_of);
+      }
+      if (!urgent.empty()) {
+        std::ranges::move(group_leaves(std::move(urgent), std::max(2u, options_.fanout / 8), position_of), std::back_inserter(groups));
+      }
+      build_polarity(head, clock, negative, std::move(groups), depth, domain);
     }
   }
 
@@ -835,6 +850,9 @@ private:
   void sit(const Node& cell, const Box& box) {
     if (box.any()) {
       minted_center_[std::string(cell.get_name())] = box.center();
+      if (options_.minted_centers) {
+        options_.minted_centers->insert_or_assign(std::string(cell.get_name()), box.center());
+      }
     }
   }
 
@@ -1483,7 +1501,7 @@ Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, co
     return found == placed_at.end() ? std::nullopt : std::optional{found->second};
   };
   const bool frozen = !placed_at.empty() && call.no_gp;
-  const bool regroup = !frozen && !placed_at.empty() && call.depth && !call.depth->clustered;
+  const bool regroup = call.urgent || (!frozen && !placed_at.empty() && call.depth && !call.depth->clustered);
   Depth_policy depth_of = call.depth ? call.depth->policy(call.fanout) : Depth_policy{};
   if (frozen && depth_of) {
     depth_of = [wanted = std::move(depth_of)](std::string_view domain, size_t sinks, std::optional<unsigned> current) {
@@ -1495,10 +1513,12 @@ Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, co
                             .regroup = regroup,
                             .wire_ff_per_unit = call.wire_ff_per_unit,
                             .minted_owners = call.minted_owners,
+                            .minted_centers = call.minted_centers,
                             .stage_ties = call.stage_ties,
-                            .route_layers = call.route_layers},
+                            .route_layers = call.route_layers,
+                            .urgent = call.urgent},
                            depth_of, placed_at.empty() ? Position_of{} : position_of);
-  if (regroup) {
+  if (regroup && call.depth) {
     call.depth->clustered = true;
   }
   return stats;

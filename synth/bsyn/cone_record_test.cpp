@@ -136,10 +136,10 @@ TEST(Cone_record, AnOutputMayWaitForAboutAsLong) {
 
 TEST(Cone_record, AGroupKeepsItsRequestUnderNewSourcePins) {
   const auto file = fresh_file("groups");
-  const auto group = [](uint64_t pins, uint32_t late, int32_t due, float wires = .5F) {
+  const auto group = [](uint64_t pins, uint32_t late, int32_t due) {
     synth::Cone_group g{
         .definition = "top", .colors = {0, 1},
-             .target = 400, .price = 4, .wire_share = wires, .late = {},
+             .target = 400, .price = 4, .late = {},
              .due = {}
     };
     g.late = {
@@ -173,13 +173,10 @@ TEST(Cone_record, AGroupKeepsItsRequestUnderNewSourcePins) {
                                   {"a", "b"}
     }));
     EXPECT_EQ(joined->changed, (std::set<std::string, std::less<>>{"c"}));
-    const auto plan = record.settle("joined", request({}, {group(5000, 10, 23, .55F)}), kWindow, kInverter);
+    const auto plan = record.settle("joined", request({}, {group(5000, 10, 23)}), kWindow, kInverter);
     EXPECT_EQ(plan->rest->groups.front().late, group(5000, 7, 20).late);
     EXPECT_EQ(plan->rest->groups.front().due, group(5000, 7, 20).due);
-    EXPECT_EQ(plan->rest->groups.front().wire_share, .5F);
     EXPECT_EQ(record.settled().kept, 1U);
-    const auto longer = record.settle("joined", request({}, {group(5000, 7, 20, .7F)}), kWindow, kInverter);
-    EXPECT_EQ(longer->rest->groups.front().wire_share, .7F) << "the design around it is another one";
   }
   {
     // An early input may disappear within the timing window. Its old source pin cannot be replayed.
@@ -440,7 +437,7 @@ TEST(Cone_record, ALeadKeepsTheRequestsOfTheLastRun) {
     const Mapped mapped(names, {}, 1000);
     synth::Cone_group group{
         .definition = "top", .colors = {0, 1},
-             .target = 400, .price = 4, .wire_share = .5F, .late = {},
+             .target = 400, .price = 4, .late = {},
              .due = {}
     };
     group.late = {
@@ -503,7 +500,6 @@ TEST(Cone_record, ALeadKeepsTheRequestsOfTheLastRun) {
   ASSERT_EQ(rest->rest->groups.size(), 1U);
   const auto& group = rest->rest->groups.front();
   EXPECT_EQ(group.colors, (std::vector<int>{0, 1}));
-  EXPECT_EQ(group.wire_share, .5F);
   EXPECT_EQ(group.late, (decltype(group.late){
                             {{{5000, 0}, 2}, 7}
   }));

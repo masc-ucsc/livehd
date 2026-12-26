@@ -464,6 +464,52 @@ TEST(PhysicalRank, AnEndpointInsideTheDesignSeesNoIoLoad) {
   }
 }
 
+// A pin of a memory that no constraint checks is sampled by the clock of the memory, whichever clock the constraints name
+// first.
+TEST(PhysicalRank, AMemoryPinIsSampledByTheClockOfTheMemory) {
+  const auto library = lt::parse(fast::test::library_text(1.0));
+  const lt::Library* pointers[] = {&library};
+  const std::string names[] = {"typ"};
+  const auto types = fast::Cell_types::build(pointers, names);
+  fast::Netlist netlist(types);
+  const auto a = netlist.pin(netlist.add_input_port("clk_a"), 0u), b = netlist.pin(netlist.add_input_port("clk_b"), 0u),
+             data = netlist.pin(netlist.add_input_port("d"), 0u);
+  const auto buffer = netlist.add_cell(types.find("BUF"));
+  netlist.connect(b, netlist.pin(buffer, "A"));
+  const std::map<std::string, uint32_t> clocks{
+      {"first", a},
+      {"second", b},
+      {"buffered", netlist.pin(buffer, "Y")},
+      {"no_clock", data},
+      {"unknown", fast::no_index}
+  };
+  for (const auto& [name, clock] : clocks) {
+    netlist.connect(data, netlist.pin(netlist.add_output_port(name, true, clock), 0u));
+  }
+  netlist.finalize();
+  fast::Constraints constraints;
+  for (const auto& [name, pin] : {
+           std::pair{"a", a},
+           std::pair{"b", b}
+  }) {
+    constraints.clocks.push_back({name, "", 1000, 0, 0});
+    constraints.clocks.back().source_pins = {pin};
+  }
+  fast::complete_constraints(constraints, netlist, false, true, 1000, 12);
+  std::map<std::string, std::string> sampled;
+  for (const auto& output : constraints.outputs) {
+    EXPECT_TRUE(output.check) << output.port;
+    sampled[output.port] = output.clock;
+  }
+  EXPECT_EQ(sampled, (std::map<std::string, std::string>{
+                         {   "first", "a"},
+                         {  "second", "b"},
+                         {"buffered", "b"},
+                         {"no_clock", "a"},
+                         { "unknown", "a"}
+  }));
+}
+
 TEST(PhysicalRank, MinimumOutputDelaySurvivesFrozenCheckpoint) {
   Design design;
   auto config = options();

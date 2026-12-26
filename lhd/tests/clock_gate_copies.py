@@ -24,7 +24,7 @@ source = root / "fill_payload.prp"
 sdc = root / "signals.sdc"
 sdc.write_text(
     "create_clock -name clk -period 0.3 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.055 [get_ports {advance d rst}]\n"
+    "set_input_delay -clock clk 0.057 [get_ports {advance d rst}]\n"
     "set_input_delay -clock clk 0.245 [get_ports valid_in]\n"
     "set_output_delay -clock clk 0.01 [all_outputs]\n"
 )

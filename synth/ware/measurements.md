@@ -272,9 +272,9 @@ buffers with cells. ASAP7 kept the generic design.
 
 [wire_fit.py](wire_fit.py) places each block between registers, twice, and
 compares the tree length of every net inside a block with two estimates:
-`synth.wire_spread=none` packs the endpoints of a net together, and `color`
-stretches the net with the area of its color. The table has the packed one, as
-total estimated length over total placed length.
+`synth.wire_spread=none` packs the endpoints of a net together, and `color` puts
+its readers a few cells away and those of a wide net across the color. The table
+has the packed one, as total estimated length over total placed length.
 
 | Fanout | SKY130 packed | ASAP7 packed |
 |---|---:|---:|

@@ -37,6 +37,7 @@ struct Rc_policy {
   std::array<double, 4> per_um{};
   double dbu = 1;
   std::string identity;
+  Pin_access access{};  // of the pins of cells
   // Caller revisions cover geometry not represented by pin positions (e.g.
   // macro/halo routing policy) and library/load policy changes respectively.
   uint64_t geometry_generation = 0, timing_generation = 0;

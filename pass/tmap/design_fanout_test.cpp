@@ -1135,6 +1135,75 @@ TEST(DesignFanout, ANetThroughARegionOfOnlyWiresIsFollowed) {
   EXPECT_EQ(tmap::audit_design_fanout(audit, *top, d.inputs, d.cells, 4, {}).over, 0u);
 }
 
+TEST(DesignFanout, APortOnANetOfTheLogicGetsABuffer) {
+  // y: a net that logic reads too, one that only goes to ports, a constant and an input that passes through. z: the first net again.
+  Design d;
+  auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  io->add_output("y", 2);
+  io->set_bits("y", 4);
+  io->add_output("z", 3);
+  io->add_output("w", 4);
+  auto top = io->create_graph();
+  auto first = d.cell(*top, "INVx1", "first"), second = d.cell(*top, "INVx1", "second");
+  top->get_input_pin("a").connect_sink(first.create_sink_pin("A"));
+  const auto shared = first.create_driver_pin("Y"), alone = second.create_driver_pin("Y");
+  shared.connect_sink(second.create_sink_pin("A"));
+  shared.connect_sink(top->get_output_pin("z"));
+  alone.connect_sink(top->get_output_pin("w"));
+  auto bus = gu::create_typed_node(*top, Ntype_op::Concat);
+  hhds::Port_id pid = 0;
+  for (const auto& bit : {top->get_input_pin("a"), gu::create_const(*top, *Dlop::create_integer(1)), alone, shared}) {
+    bit.connect_sink(bus.create_sink_pin(pid++));
+    gu::create_const(*top, *Dlop::create_integer(1)).connect_sink(bus.create_sink_pin(pid++));
+  }
+  auto value = bus.create_driver_pin(0);
+  gu::set_ubits(value, 4);
+  value.connect_sink(top->get_output_pin("y"));
+
+  // The driver of each port bit, "cell" or "-", and the cell in front of a buffer behind it.
+  const auto types = timing::fast::cell_types(d.inputs);
+  const auto drivers = [&] {
+    const auto bound = timing::fast::bind_hier(*top, *types);
+    const auto& nl = *bound.netlist;
+    std::map<std::string, std::string> result;
+    const auto from = [&](uint32_t pin) {
+      const auto net = nl.net_of(pin);
+      return net == timing::fast::no_index ? timing::fast::no_index : nl.cell_of(nl.driver_of(net));
+    };
+    for (const auto& port : nl.ports()) {
+      if (!port.input) {
+        auto& text = result[port.name];
+        auto cell = from(nl.pin(port.cell, 0U));
+        for (; cell != timing::fast::no_index && bound.cell_node[cell].is_valid() && bound.name(cell).starts_with("xo_"); cell = from(nl.pin(cell, "A"))) {
+          text += "buffer ";
+        }
+        text += cell == timing::fast::no_index ? "-" : bound.cell_node[cell].is_valid() ? std::string(bound.name(cell)) : "input";
+      }
+    }
+    return result;
+  };
+  const std::map<std::string, std::string> direct{
+      {   "w", "second"},
+      {"y[0]",  "first"},
+      {"y[1]", "second"},
+      {"y[2]",      "-"},
+      {"y[3]",  "input"},
+      {   "z",  "first"}
+  };
+  ASSERT_EQ(drivers(), direct);
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4).outputs, 0u);
+  EXPECT_EQ(drivers(), direct);
+  const tmap::Design_fanout_options policy{.output_buffers = true};
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).outputs, 2u);
+  auto buffered = direct;
+  buffered["y[0]"] = buffered["z"] = "buffer first";
+  EXPECT_EQ(drivers(), buffered);
+  // Nothing but the port reads the new nets.
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).outputs, 0u);
+  EXPECT_EQ(drivers(), buffered);
+}
+
 TEST(DesignFanout, PrimaryInputSharesOneBudgetAcrossOccurrences) {
   for (int copies : {3, 4, 5, 9}) {
     Design d;

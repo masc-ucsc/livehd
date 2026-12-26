@@ -11,7 +11,7 @@ lib = "tech/lhdfake2n/base/cells.lib"
 sdc = root / "m.sdc"
 topology = {"mul_xag": "xag"}  # the others keep the default
 fast_period_ns = 0.01
-guard_period_ns = 0.045
+guard_period_ns = 0.056
 sdc.write_text(f"""create_clock -name clk -period {fast_period_ns} [get_ports clk]
 set_input_delay -clock clk 0 [get_ports {{a* b*}}]
 set_output_delay -clock clk 0 [all_outputs]
@@ -46,9 +46,9 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
     if warm:
         assert report["incremental"]["misses"] == 0, report["incremental"]
     elif calls == 80:
-        # The plain sum keeps its baseline. The carry-in sum and both
-        # multiplier seeds exercise publication of a winning challenger.
-        assert choice.endswith(".kept=base") == (rtl.stem == "sum"), (rtl.stem, choice, log)
+        # One gate for each bit keeps its baseline: no cover is better. The
+        # others exercise publication of a winning challenger.
+        assert choice.endswith(".kept=base") == (rtl.stem == "gate"), (rtl.stem, choice, log)
         assert report["incremental"]["misses"] > 0  # the actual trial, not a second pass over its cache
         # A busy or small test host can admit fewer jobs than requested.
         groups = [(int(n), int(k)) for n, k in re.findall(r"cover group: (\d+) requested, (\d+) simultaneous", log)]
@@ -67,6 +67,7 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
 multiplier = "input [5:0] a,b, output reg y); wire [11:0] p=a*b; always @(posedge clk) y<=p[7];"
 for key, body in (
+    ("gate", "input [9:0] a,b, output reg [9:0] y); always @(posedge clk) y<=a^b;"),
     ("sum", "input [9:0] a,b, output reg [9:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
     ("carry", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),
     ("mul", multiplier),
@@ -156,16 +157,16 @@ set_output_delay -clock clk {period - 0.01:.2f} [get_ports z]
 # replay must not bring delay edits into a relaxed cover, or the reverse.
 rtl = root / "control.v"
 rtl.write_text("""module m(input clk, input [15:0] a, b, output reg [15:0] y);
-  always @(posedge clk) y <= (a[0] ? b : a) ^ {16{b[1] & a[2]}};
+  always @(posedge clk) y <= (a[0] ? b : a) ^ {16{&b[9:1] | (a[9:2] == b[15:8])}};
 endmodule
 """)
 
 
-def control(period, jobs, *settings):
+def control(period, jobs, *settings, workdir="control"):
     clock = root / f"control-{period}.sdc"
     clock.write_text(sdc.read_text().replace(f"-period {fast_period_ns} ", f"-period {period} "))
     out = root / "control.json"
-    work = root / "control"
+    work = root / workdir
     log = run("synth", rtl, "--top", "m", "--workdir", work, "--stats", "--result-json", out,
               "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={clock}",
               "--set", "synth.fanout.max=4", "--set", "synth.fanout.audit=true", "--set", f"lhd.jobs={jobs}",
@@ -190,6 +191,7 @@ control(fast_period_ns, 1)
 fast = control(guard_period_ns, 1)
 small = control(100, 1)
 assert small < fast, (small, fast)
+assert control(100, 1, workdir="relaxed") == small
 assert control(100, 4) == small
 control(100, 1, "--set", "synth.backsynth.rounds=1")
 control(100, 1, "--set", "synth.backsynth.seed=balanced")

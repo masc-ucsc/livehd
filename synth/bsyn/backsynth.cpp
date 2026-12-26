@@ -2140,15 +2140,20 @@ void set_trade(Options& options, double period, const Score& start, bool aimed) 
                        && options.delay_exponent != 0 && start.area > 0;
   options.trade_period = period;
   options.trade_floor = options.cell_trade && !aimed ? period * (1 - options.match_window_percent / 100) : 0;
+  constexpr double kYield = .0005;  // of the longest delay: about what one more load costs a net with many
+  const bool yields = options.cell_trade && start.worst < 0;
+  options.yield = yields ? static_cast<float>(kYield * (period - start.worst)) : 0;
+  options.least_worst = yields ? start.worst - options.yield : std::numeric_limits<float>::infinity();
   options.trade_failing
       = static_cast<size_t>(std::ranges::count_if(start.endpoints, [](const auto& e) { return std::isfinite(e.second.setup) && e.second.setup < 0; }));
 }
 }  // namespace
 
-Stats optimize(Library& library, std::string_view top, const fast::Report_inputs& inputs, const tmap::Match_library& cells, const synth::Backsynth_seeds& seeds,
+Stats optimize(Library& library, std::string_view top, const fast::Report_inputs& given, const tmap::Match_library& cells, const synth::Backsynth_seeds& seeds,
                const Options& requested) {
-  // Timer and the scheduler observe the same invocation-local call limit.
+  // Timer and the scheduler observe the same invocation-local call limit, and the periods that the search moves.
   auto options = requested;
+  auto inputs = given;
   Stats stats;
   const unsigned cover_calls = options.covers ? options.covers->calls : 0;
   stats.calls = cover_calls;
@@ -2186,7 +2191,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   // The first cover still supplies endpoint floors when a different cover
   // starts the search. Replay and fresh edits must use the same controls.
   auto* baseline = options.covers && options.covers->original ? options.covers->original.get() : &seed;
-  const auto& reference = baseline == &seed ? timer.initial : options.covers->base;
+  auto reference = baseline == &seed ? timer.initial : options.covers->base;
   const auto admissible = [&](Library& incumbent_graph, const Score& next) {
     const bool same = &incumbent_graph == baseline;
     std::optional<Score> original, previous;
@@ -2230,10 +2235,38 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   // An edit does not answer for a net that broke a fanout rule before the first one.
   const auto broken_before = cells_only && options.rounds ? timer.broken_drivers() : Timer::Drivers{};
   // The one period the cover ranking measures delay against, when the design has one.
-  const double period = timer.timing.engine().constraints().single_period().value_or(0.F);
-  set_trade(options, period, reference, timer.timing.aimed());
+  double period = 0;
+  const auto terms_of_trade = [&] {
+    period = timer.timing.engine().constraints().single_period().value_or(0.F);
+    set_trade(options, period, reference, timer.timing.aimed());
+  };
+  terms_of_trade();
+  // With every path on target there is nothing left to improve. A target that was only an aim then moves on, and every score is
+  // measured again. The timer holds `current`, before and after, and none of this counts against the budget of the trials.
+  const auto move_aim = [&] {
+    if (!options.next_aim || !std::isfinite(incumbent.worst) || incumbent.worst < 0) {
+      return;
+    }
+    auto next = options.next_aim(timer.clock_reach());
+    if (!next || *next == inputs.setup_periods) {
+      return;
+    }
+    const auto calls = stats.calls;
+    inputs.setup_periods = std::move(*next);
+    timer.initial = timer.measure(*root(seed, top));
+    controls.capture(timer, true);
+    reference = baseline == &seed ? timer.initial : timer.measure(*root(*baseline, top));
+    incumbent = timer.measure(*root(*current, top));
+    controls.capture(timer, false);
+    stats.calls = calls;
+    stats.before = timer.initial.worst;
+    stats.tns_before = timer.initial.total;
+    stats.period = timer.shortest_period();
+    ++stats.aims;
+    terms_of_trade();
+  };
   options.wire_drift = inputs.wire.color ? 0.001 : 0;
-  Cache cache(options, top, seeds, inputs.liberty_text, inputs.predict_gate_insertion);
+  Cache cache(options, top, seeds, inputs);
   unsigned revision = 0;
   Replay_timing previous;
   // Colors whose journaled edits are not installed after replay: the search must be able to redo them.
@@ -2407,6 +2440,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         stats.exhausted = true;
       }
     }
+    move_aim();
     if (options.replay == Replay::adaptive) {
       if (!ok || stats.skipped) {
         stats.budget_reason = records.empty() ? "no_edits" : stats.reverted ? "rejected" : "partial";
@@ -2536,6 +2570,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   };
   const auto go_on = [&] { return sweeping || (deep && slow_paths() && !std::exchange(narrow, true)) || pair_again(); };
   for (unsigned round = 0; search && (!scoped || !open.empty()) && round < options.rounds && std::isfinite(incumbent.worst); ++round) {
+    if (round) {
+      move_aim();
+    }
     if (stats.calls + 3 * rebind_calls > options.calls || !work.available()) {
       stats.exhausted = true;
       cells_stop = work.available() ? "calls" : "work";
@@ -2761,6 +2798,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       }
       // A lane costs an evaluation of the design: a few trials pay for it.
       Trial_pool trials(timer, reference, incumbent, std::min<size_t>(std::max(1u, inputs.threads), 1 + pool.size() / 8));
+      livehd::diag::info("pass.tmap", "backward-batch", "time").msg("round {}: {} proposals on {} lanes", round, pool.size(), trials.lanes()).emit();
       const auto start = trials.front().result();
       const auto left = [&](const Trial_session::Result& next, double from) {
         return next.worst - area_price.value_or(0.f) * static_cast<float>(std::max(0.0, next.area - from) / incumbent.area);
@@ -3129,6 +3167,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     }
     stats.balance_commits += balanced;
     incumbent = std::move(check);
+    if (options.yield > 0) {  // the hairs do not add up
+      options.least_worst = std::max(options.least_worst, incumbent.worst - options.yield);
+    }
     controls.edits(chosen.front(), std::span(chosen).subspan(1), Control_audit::Event::accepted);
     controls.capture(timer, false);
     for (auto& edit : chosen) {
@@ -3225,7 +3266,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   if (stats.commits && !cells_only) {
     cache.save(cells, installed, published_timing, stats);
   }
-  if (journal) {
+  if (journal && (!options.accepts || options.accepts(incumbent.worst))) {
     cache.save_regions(entry.regions);
   }
   stats.exhausted |= work.exhausted || cells_cut;
@@ -3315,7 +3356,7 @@ std::optional<Finished::Modules> unchanged(const Finished& record, const Options
 
 Finished record_of(std::string_view top, const fast::Report_inputs& inputs, const Options& options) {
   const synth::Backsynth_seeds no_seeds;
-  const Cache cache(options, top, no_seeds, inputs.liberty_text, inputs.predict_gate_insertion);
+  const Cache cache(options, top, no_seeds, inputs);
   return {cache.netlists(), cache.key(inputs), options.mapper_directory};
 }
 }  // namespace
@@ -3420,7 +3461,7 @@ Stats optimize_cells(Library& library, std::string_view top, const fast::Report_
     result = optimize(library, top, inputs, cells, no_seeds, options);
   }
   result->recorded = last.has_value();
-  if (result->commits || result->replayed < options.mapped.size()) {
+  if ((!options.accepts || options.accepts(result->after)) && (result->commits || result->replayed < options.mapped.size())) {
     auto mapped = options.mapped;
     std::erase_if(mapped, [&](const auto& module) { return result->crossing.contains(module.first); });
     record.save(library, top, mapped);

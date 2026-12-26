@@ -15,55 +15,34 @@ namespace livehd::rcx {
 namespace ph = physical;
 namespace pl = placement;
 
-ph::Rc_net predict(const bsyn::Wire_fit& fit, double total_um, const std::string& driver, std::span<const std::string> sinks) {
-  if (sinks.empty() || !(total_um >= 0)) {
+ph::Rc_net predict(const ph::Unplaced_wire& wire, double metal_um, const std::string& driver, std::span<const std::string> sinks) {
+  const auto count = sinks.size();
+  if (!count || !(metal_um >= 0)) {
     throw std::invalid_argument("RC prediction needs a sink and nonnegative length");
   }
-  // The density model estimates total Steiner length proportional to sqrt(N).
-  // Recover a mean endpoint distance, with half the span on each axis.
-  const auto span = std::sqrt(double(sinks.size()));
+  const auto& share = wire.sharing;
+  if (share.pins < 0 || share.pins > 1) {
+    throw std::invalid_argument("a passive SPEF requires wire_fit.k_other in [0,1]");
+  }
+  if (count > 1 && share.pins > 0 && share.metal > .5 * share.pins) {
+    throw std::invalid_argument("a passive branch requires wire_fit.k_branch <= k_other/2");
+  }
+  const ph::Wire_trunk tree(wire.way_resistance(metal_um / share.ways(count), count), metal_um * wire.cap_ff_um, count, share);
   ph::Rc_net out;
   out.driver = driver;
-  out.wire_length_um = total_um * fit.stretch;
+  out.wire_length_um = metal_um;
+  out.nodes.push_back({driver, tree.driver_ff});
   unsigned junction = 0;
-  double shared = 0, leaf = 0.5, fork = 0;
-  if (sinks.size() > 1) {
-    // Match rcpred's per-load Elmore equation. The common resistance
-    // sees every other pin with weight k_other and each other branch's
-    // metal with weight k_branch. The path's own wire contributes C/2.
-    shared = fit.k_other;
-    if (shared < 0 || shared > 1) {
-      throw std::invalid_argument("a passive SPEF requires wire_fit.k_other in [0,1]");
-    }
-    if (shared > 0) {
-      leaf = fit.k_branch / shared;
-      if (leaf > 0.5) {
-        throw std::invalid_argument("a passive branch requires wire_fit.k_branch <= k_other/2");
-      }
-      junction = 1;
-      fork = (0.5 - leaf) / shared;
-    } else {
-      leaf += (sinks.size() - 1) * fit.k_branch;
-    }
-  }
-  // The Elmore moments constrain only capacitance behind resistance.
-  // Keep the remaining metal at the driver so its cell sees the full
-  // load estimated by synthesis. For very large unbuffered fanout the
-  // equivalent branches alone can exceed that budget. Shorten the
-  // representative path in that case, retaining a passive pi section.
-  const double downstream = fork + leaf * sinks.size();
-  const double paths = std::max(span, downstream + 0.5);
-  const auto half = total_um / (2 * paths);
-  const auto p = fit.predict(0, 0, half, half, 0, sinks.size());
-  out.wire_length_um += paths * fit.access_tracks * .5 * (fit.pitch_x + fit.pitch_y);
-  out.nodes.push_back({driver, p.wire_ff * (paths - downstream)});
-  if (junction) {
-    out.nodes.push_back({{}, p.wire_ff * fork});
-    out.edges.push_back({0, 1, p.resistance_ohm * shared});
+  if (count > 1 && tree.trunk_ohm > 0) {
+    junction = 1;
+    out.nodes.push_back({{}, tree.junction_ff});
+    out.edges.push_back({0, 1, tree.trunk_ohm});
+  } else {
+    out.nodes.front().capacitance_ff += tree.junction_ff;
   }
   for (const auto& pin : sinks) {
-    out.edges.push_back({junction, unsigned(out.nodes.size()), p.resistance_ohm * (1 - shared)});
-    out.nodes.push_back({pin, p.wire_ff * leaf});
+    out.edges.push_back({junction, unsigned(out.nodes.size()), tree.branch_ohm});
+    out.nodes.push_back({pin, tree.reader_ff});
   }
   return out;
 }
@@ -226,33 +205,6 @@ std::vector<Run> steiner_runs(const ph::Rc_net& tree, const ph::Pin_locations& p
   return runs;
 }
 
-// The centerline tree ends at the signal pair. Keep the pin below its
-// access stack, even when it lies at a Steiner junction. One path crosses
-// two pin stacks plus an estimated sqrt(fanout)-1 changes of direction.
-void pin_access(ph::Rc_net& tree, const Early_rc& model) {
-  if (!model.rules || !model.rules->signal) {
-    return;
-  }
-  const auto pins = std::ranges::count_if(tree.nodes, [](const auto& node) { return !node.pin.empty(); });
-  if (pins < 2) {
-    return;
-  }
-  const auto& fit = model.rules->signal->fit;
-  const double stack = (1 + .5 * fit.turn_stacks(pins - 1)) * fit.via * model.cap_scale;
-  const double landing = .5 * fit.access_tracks * fit.c * model.cap_scale;
-  // Both constructors give each pin its own leaf edge. The Steiner
-  // attachment has negligible resistance, the guide has a real stub.
-  for (auto& edge : tree.edges) {
-    for (const auto i : {edge.from, edge.to}) {
-      const auto& pin = tree.nodes[i].pin;
-      if (!pin.empty() && !pin.bare()) {
-        tree.nodes[i].capacitance_ff += landing;
-        edge.resistance_ohm += stack;
-      }
-    }
-  }
-}
-
 void charge_placement(Snapshot& out, const ph::Pin_locations& pins, const pl::Layer_capacity_grid& grid, const Early_rc& model,
                       const std::vector<bool>& signals, double dbu) {
   if (grid.layers.empty()) {
@@ -298,7 +250,7 @@ void charge_placement(Snapshot& out, const ph::Pin_locations& pins, const pl::La
     for (const auto& r : runs[i]) {
       own[r.bin] = 0;
     }
-    pin_access(tree, model);
+    pl::add_pin_access(tree, {.landing_ff = model.wire.access.landing_ff});  // the edges of the estimate have the vias
   }
 }
 
@@ -423,8 +375,8 @@ ph::Rc_net guide_tree(const ph::Net& net, const ph::Rc_net& original, const gcel
         node.capacitance_ff *= scale;
       }
     }
-    pin_access(out, model);
   }
+  pl::add_pin_access(out, model.wire.access);
   ph::validate_rc_tree(out);
   if (layer_model) {
     for (size_t i = 0; i < guide.edges.size(); i += 2) {

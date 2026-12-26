@@ -68,7 +68,9 @@ run('wire_spread=true', invalid=True)
 lefs = f'lef={tech}/tech.lef,{tech}/cells.lef'
 physical, delay, _ = run(lefs)
 assert physical['model'] == 'lef_footprints' and physical['rc_source'] == 'LEF'
-assert run(lefs, 'place.utilization=0.75')[1] < delay
+assert run(lefs, 'place.utilization=0.9')[1] < delay < run(lefs, 'place.utilization=0.6')[1]
+# Without a utilization it is the one that the search for the smallest core starts from.
+assert run(lefs, 'place.utilization=0.7')[1] == run(lefs, 'place.area_search.start=0.7')[1] != delay
 assert run(lefs, 'tech_node_nm=80')[1] == delay
 wider = root / 'wide.lef'
 wider.write_text(re.sub(r'(\bSIZE\s+)([.\d]+)(\s+BY\s+)', lambda m: m[1] + str(4 * float(m[2])) + m[3],

@@ -2,6 +2,7 @@
 #include "engine.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -2047,6 +2048,78 @@ TEST(FastEngineEdits, WireEditAgreesWithAFullEvaluationWithThatWire) {
   expect_same_state(engine, reference, b.netlist->pins(), "after rolling the wire back");
 }
 
+// The way to a reader of an estimated net charges a share of the whole net, so every edit of one load moves all readers.
+TEST(FastEngineEdits, TheReadersOfANetShareItsWire) {
+  static constexpr std::array<float, 4> kohm{.5F, 1, 1, 2};
+  struct Net {
+    Bench bench;
+    uint32_t driver = 0;
+    std::vector<uint32_t> loads, pins;
+    fast::Wire_model wire;
+    explicit Net(bool large) {
+      auto& nl = *bench.netlist;
+      nl.add_input_port("clk");
+      const auto root = bench.cell("INV");
+      nl.connect(bench.port_pin(nl.add_input_port("in")), bench.pin(root, "A"));
+      driver = bench.pin(root, "Y");
+      for (unsigned i = 0; i < 4; ++i) {
+        loads.push_back(bench.cell(large && i == 2 ? "INV2" : "INV"));
+        pins.push_back(bench.pin(loads.back(), "A"));
+        nl.connect(driver, pins.back());
+        nl.connect(bench.pin(loads.back(), "Y"), bench.port_pin(nl.add_output_port("out" + std::to_string(i))));
+      }
+      nl.finalize();
+      wire.net_cap_ff.assign(nl.nets() * 2, 0.f);
+      wire.sink_delay_ps.assign(nl.pins() * 2, 0.f);
+      wire.sink_slew_ps.assign(nl.pins() * 2, 0.f);
+      wire.sink_res_kohm.assign(nl.pins(), 0.f);
+      wire.net_cap_ff[nl.net_of(driver) * 2] = 8;
+      wire.net_cap_ff[nl.net_of(driver) * 2 + 1] = 16;
+      for (unsigned i = 0; i < 4; ++i) {
+        wire.sink_res_kohm[pins[i]] = kohm[i];
+      }
+    }
+    std::unique_ptr<fast::Engine> engine() {
+      auto out = std::make_unique<fast::Engine>(*bench.netlist, single_clock(400));
+      out->set_wire(wire);
+      out->evaluate();
+      return out;
+    }
+  };
+  Net net(false), same(false), large(true);
+  const auto engine = net.engine();
+  const auto behind = [&](unsigned load, size_t corner) { return engine->wire_delay(net.pins[load], corner) / kohm[load]; };
+  // Half of the metal of its own way and .083 of each other one, .83 of the other pins, and its own pin. The net has two ways.
+  const double metal = 4 * (.5 + 3 * .083);
+  for (unsigned i = 0; i < 4; ++i) {
+    EXPECT_NEAR(behind(i, 0), metal + .83 * 6 + 2, 1e-4);
+    EXPECT_NEAR(behind(i, 1), 2 * metal + .83 * 6 + 2, 1e-4);
+  }
+  EXPECT_GT(engine->arrival(net.pins[3], 0, 0), engine->arrival(net.pins[0], 0, 0));
+
+  const auto mark = engine->mark();
+  engine->resize_cell(net.loads[2], net.bench.types.find("INV2"));
+  (void)engine->wns();
+  EXPECT_NEAR(behind(1, 0), metal + .83 * 8 + 2, 1e-4);
+  EXPECT_NEAR(behind(2, 0), metal + .83 * 6 + 4, 1e-4);
+  expect_same_state(*engine, *large.engine(), net.bench.netlist->pins(), "after the resize");
+  engine->rollback(mark);
+  EXPECT_NEAR(behind(1, 0), metal + .83 * 6 + 2, 1e-4);
+  expect_same_state(*engine, *same.engine(), net.bench.netlist->pins(), "after rollback");
+
+  // Without the last reader, and with another wire. Without a resistance only the delay counts that the caller gives.
+  const std::vector<uint32_t> three(net.pins.begin(), net.pins.end() - 1);
+  const std::vector<float> none(6, 0.f);
+  engine->set_net(net.driver, three, std::array{6.f, 6.f}, none, none, std::array{1.f, 1.f, 1.f});
+  (void)engine->wns();
+  EXPECT_NEAR(engine->wire_delay(net.pins[0], 0), 6 / std::sqrt(3) * (.5 + 2 * .083) + .83 * 4 + 2, 1e-4);
+  const std::vector<float> seven(6, 7.f);
+  engine->set_net_wire(net.bench.netlist->net_of(net.driver), std::array{6.f, 6.f}, three, seven, none);
+  EXPECT_FLOAT_EQ(engine->wire_delay(net.pins[0], 0), 7);
+  engine->rollback(mark);
+  expect_same_state(*engine, *same.engine(), net.bench.netlist->pins(), "after rolling all of it back");
+}
+
 namespace {
 // The netlist of an edited one, rebuilt compactly (finalize gives it a valid
 // order): the same pin numbers.
@@ -3202,6 +3275,52 @@ TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {
   scheduled.evaluate();
   EXPECT_EQ(scheduled.gate_insertion_ps(ck, 0, 0), 0);
   EXPECT_NEAR(scheduled.required(en, 0, 0), 199, .001);
+}
+
+// A gate whose bank is still one net. The clock tree will split it, so the estimate must not grow with the whole bank.
+TEST(FastEngine, TheBranchOfAGateIsTimedAsItsTree) {
+  const std::string gate_cell = R"lib(
+  lu_table_template(loads) { variable_1 : total_output_net_capacitance; index_1("0, 100"); }
+  cell(GATE) {
+    clock_gating_integrated_cell : latch_posedge;
+    pin(CK) { direction : input; capacitance : 1; clock_gate_clock_pin : true; }
+    pin(EN) { direction : input; capacitance : 1; clock_gate_enable_pin : true;
+      timing() { related_pin : CK; timing_type : clock_gating_setup;
+        rise_constraint(scalar) { values("10"); } fall_constraint(scalar) { values("10"); } }
+      timing() { related_pin : CK; timing_type : clock_gating_hold;
+        rise_constraint(scalar) { values("4"); } fall_constraint(scalar) { values("4"); } }
+    }
+    pin(GCK) { direction : output; clock_gate_out_pin : true;
+      timing() { related_pin : CK; timing_sense : positive_unate; timing_type : combinational;
+        cell_rise(loads) { values("10, 110"); } cell_fall(loads) { values("10, 110"); }
+        rise_transition(loads) { values("5, 5"); } fall_transition(loads) { values("5, 5"); } }
+    }
+  })lib";
+  const auto insertion = [&](unsigned registers, uint32_t limit) {
+    Bench b({1}, gate_cell);
+    const auto clk = b.netlist->add_input_port("clk"), enable = b.netlist->add_input_port("enable");
+    const auto gate = b.cell("GATE");
+    b.netlist->connect(b.port_pin(clk), b.pin(gate, "CK"));
+    b.netlist->connect(b.port_pin(enable), b.pin(gate, "EN"));
+    for (unsigned i = 0; i < registers; ++i) {
+      b.link(gate, "GCK", b.cell("FF"), "CLK");
+    }
+    b.netlist->finalize();
+    fast::Options options;
+    options.predict_gate_insertion = true;
+    options.clock_fanout = limit;
+    fast::Engine timer(*b.netlist, single_clock(200), options);
+    timer.evaluate();
+    return timer.gate_insertion_ps(b.pin(gate, "CK"), 0, 0);
+  };
+  const auto one = insertion(1, 0) - 10;  // what each register adds
+  EXPECT_GT(one, 0);
+  EXPECT_NEAR(insertion(64, 0), 10 + 64 * one, .01);
+  const auto leaf = 10 + 8 * one;
+  EXPECT_NEAR(insertion(8, 8), leaf, .01);
+  EXPECT_NEAR(insertion(9, 8), 10 + 2 * one + leaf, .01) << "two branches with a leaf each";
+  EXPECT_NEAR(insertion(64, 8), leaf + leaf, .01);
+  EXPECT_NEAR(insertion(65, 8), 10 + 2 * one + leaf + leaf, .01);
 }
 
 TEST(FastTiming, ConditionalDelayTracksPropagatedConstantsAndDefaultArc) {

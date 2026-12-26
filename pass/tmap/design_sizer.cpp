@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -80,6 +81,19 @@ void wire_slice(size_t corners, const std::vector<float> &values, uint32_t at, s
     out.insert(out.end(), corners, 0.f);
   }
 }
+
+// The wire of a net for Engine::set_net.
+struct Net_wire {
+  std::vector<float> cap, delay, slew, resistance;
+
+  void add_net(const fast::Wire_model& wire, size_t corners, uint32_t net) { wire_slice(corners, wire.net_cap_ff, net, cap); }
+  // The wire that this pin has now, for the next sink.
+  void add_sink(const fast::Wire_model& wire, size_t corners, uint32_t pin) {
+    wire_slice(corners, wire.sink_delay_ps, pin, delay);
+    wire_slice(corners, wire.sink_slew_ps, pin, slew);
+    wire_slice(1, wire.sink_res_kohm, pin, resistance);
+  }
+};
 
 } // namespace
 
@@ -308,9 +322,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   // drive. Stop at the first excess above the allowed count. Only a
   // baseline measurement needs the complete count.
   constexpr unsigned all_limits = std::numeric_limits<unsigned>::max();
-  const auto electrical = [&](fast::Engine &engine, uint32_t group, unsigned limit = 0) {
+  const auto electrical_at = [&](fast::Engine& engine, std::span<const uint32_t> edited, unsigned limit) {
     unsigned count = 0;
-    for (const auto c : groups[group]) {
+    for (const auto c : edited) {
       const auto pins = types.type(netlist.type_of(c)).pin_count;
       for (uint32_t local = 0; local < pins; ++local) {
         const auto pin = netlist.pin(c, local);
@@ -323,7 +337,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           continue;
         }
         if (netlist.is_driver(pin)) {
-          if (realization) {
+          if (realization && gate_of[netlist.type_of(c)] != kNone) {
             const auto& fanout = cells.gate(gate_of[netlist.type_of(c)]).max_fanout;
             count += fanout && netlist.sinks_of(net).size() > *fanout;
           }
@@ -341,6 +355,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     }
     return count;
   };
+  const auto electrical = [&](fast::Engine& engine, uint32_t group, unsigned limit = 0) { return electrical_at(engine, groups[group], limit); };
   // What one more fF costs at a driver pin: the largest gain of its delay arcs
   // at the present slews and load.
   const auto load_slope = [&](const fast::Engine &engine, uint32_t driver) {
@@ -462,17 +477,21 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   };
   // The wire of a net whose loads change, as the next full evaluation estimates it. It is as long as the colors on it are
   // large, so what a buffer leaves behind in front of another color can be much longer than the two nets it joins.
-  const auto estimate = [&](uint32_t driver, std::span<const uint32_t> sinks, std::vector<float>& cap, std::vector<float>& delay, std::vector<float>& slew) {
+  const auto estimate = [&](uint32_t driver, std::span<const uint32_t> sinks, Net_wire& wires) {
     if (!inputs.wire.active() || inputs.clock_plan || sinks.empty()) {
       return;  // the values it had
     }
     if (!star) {
       auto wire = inputs.wire;
       wire.regions = session.wire_regions();
-      star.emplace(netlist, wire, bound.cell_context, bound.context_share);
+      star.emplace(netlist, wire, bound.cell_context, bound.cell_place);
     }
-    star->net(netlist, driver, sinks, cap, delay);
-    slew = delay;
+    star->net(netlist, driver, sinks, wires.cap, wires.resistance);
+    std::ranges::fill(wires.delay, 0.f);
+    std::ranges::fill(wires.slew, 0.f);
+  };
+  const auto set_net = [](fast::Engine& engine, uint32_t driver, std::span<const uint32_t> sinks, const Net_wire& wires) {
+    engine.set_net(driver, sinks, wires.cap, wires.delay, wires.slew, wires.resistance);
   };
   // Pins `a` and `b` of every occurrence trade nets. False when an occurrence
   // cannot: a pin without a driven net, or a net that would reach its new pin
@@ -483,7 +502,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     struct Net {
       uint32_t driver = kNone;
       std::vector<uint32_t> sinks;
-      std::vector<float> cap, delay, slew;
+      Net_wire wires;
     };
     const size_t corners = types.corners();
     for (const auto c : groups[group]) {
@@ -503,19 +522,18 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         if (net.driver == kNone) {
           return false;
         }
-        wire_slice(corners, wire.net_cap_ff, nets[k], net.cap);
+        net.wires.add_net(wire, corners, nets[k]);
         for (const auto sink : netlist.sinks_of(nets[k])) {
           net.sinks.push_back(sink == pins[k] ? pins[1 - k] : sink);
-          wire_slice(corners, wire.sink_delay_ps, sink, net.delay);
-          wire_slice(corners, wire.sink_slew_ps, sink, net.slew);
+          net.wires.add_sink(wire, corners, sink);
         }
       }
       for (auto& net : next) {
-        estimate(net.driver, net.sinks, net.cap, net.delay, net.slew);
+        estimate(net.driver, net.sinks, net.wires);
       }
       try {
         for (const auto &net : next) {
-          engine.set_net(net.driver, net.sinks, net.cap, net.delay, net.slew);
+          set_net(engine, net.driver, net.sinks, net.wires);
         }
       } catch (const std::domain_error &) {
         return false;
@@ -709,35 +727,32 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       const auto from = netlist.net_of(pin);
       std::vector<uint32_t> sinks;
-      std::vector<float> cap, delay, slew;
+      Net_wire wires;
       // The net in front, with the input added.
       const auto feed = netlist.driver_of(up.net);
-      wire_slice(corners, wire.net_cap_ff, up.net, cap);
+      wires.add_net(wire, corners, up.net);
       for (const auto sink : netlist.sinks_of(up.net)) {
         sinks.push_back(sink);
-        wire_slice(corners, wire.sink_delay_ps, sink, delay);
-        wire_slice(corners, wire.sink_slew_ps, sink, slew);
+        wires.add_sink(wire, corners, sink);
       }
       sinks.push_back(pin);
-      wire_slice(corners, wire.sink_delay_ps, pin, delay);
-      wire_slice(corners, wire.sink_slew_ps, pin, slew);
+      wires.add_sink(wire, corners, pin);
       // The tree cell's net, without it.
       const auto tree = netlist.driver_of(from);
       std::vector<uint32_t> rest;
-      std::vector<float> rest_cap, rest_delay, rest_slew;
-      wire_slice(corners, wire.net_cap_ff, from, rest_cap);
+      Net_wire rest_wires;
+      rest_wires.add_net(wire, corners, from);
       for (const auto sink : netlist.sinks_of(from)) {
         if (sink != pin) {
           rest.push_back(sink);
-          wire_slice(corners, wire.sink_delay_ps, sink, rest_delay);
-          wire_slice(corners, wire.sink_slew_ps, sink, rest_slew);
+          rest_wires.add_sink(wire, corners, sink);
         }
       }
-      estimate(tree, rest, rest_cap, rest_delay, rest_slew);
-      estimate(feed, sinks, cap, delay, slew);
+      estimate(tree, rest, rest_wires);
+      estimate(feed, sinks, wires);
       try {
-        engine.set_net(tree, rest, rest_cap, rest_delay, rest_slew);
-        engine.set_net(feed, sinks, cap, delay, slew);
+        set_net(engine, tree, rest, rest_wires);
+        set_net(engine, feed, sinks, wires);
       } catch (const std::domain_error &) {
         return false;
       }
@@ -795,31 +810,23 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         }
       }
       std::vector<uint32_t> sinks;
-      std::vector<float> cap, delay, slew;
-      wire_slice(corners, wire.net_cap_ff, to, cap);
-      {
-        std::vector<float> more;
-        wire_slice(corners, wire.net_cap_ff, from, more);
-        for (size_t k = 0; k < corners; ++k) {
-          cap[k] += more[k];
-        }
-      }
+      Net_wire wires, behind;
+      wires.add_net(wire, corners, to);
+      behind.add_net(wire, corners, from);
+      std::ranges::transform(wires.cap, behind.cap, wires.cap.begin(), std::plus{});
       for (const auto net : {to, from}) {
         for (const auto sink : netlist.sinks_of(net)) {
           if (netlist.cell_of(sink) == c) {
             continue;  // the retired buffer input is neither a load nor a pin capacitance
           }
           sinks.push_back(sink);
-          wire_slice(corners, wire.sink_delay_ps, sink, delay);
-          wire_slice(corners, wire.sink_slew_ps, sink, slew);
+          wires.add_sink(wire, corners, sink);
         }
       }
-      std::vector<float> none_cap;
-      wire_slice(corners, wire.net_cap_ff, from, none_cap);
-      estimate(netlist.driver_of(to), sinks, cap, delay, slew);
+      estimate(netlist.driver_of(to), sinks, wires);
       try {
-        engine.set_net(out_pin, {}, none_cap, {}, {});
-        engine.set_net(netlist.driver_of(to), sinks, cap, delay, slew);
+        engine.set_net(out_pin, {}, behind.cap, {}, {});
+        set_net(engine, netlist.driver_of(to), sinks, wires);
       } catch (const std::domain_error &) {
         return false;
       }
@@ -1596,6 +1603,76 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       return false;
     };
+    // A stronger register costs the logic in front of it next to nothing. Those that launch into the window go first, by
+    // their scores, so the gates behind them are sized for the edges they get.
+    if (!met || speed) {
+      std::vector<std::pair<float, const std::vector<uint32_t>*>> launches;
+      for (const auto& [key, occurrences] : register_cells) {
+        float score = -1;
+        for (const auto c : occurrences) {
+          for (uint32_t local = 0; local < types.type(netlist.type_of(c)).pin_count; ++local) {
+            if (const auto pin = netlist.pin(c, local); netlist.is_driver(pin)) {
+              score = std::max(score, speed && engine.slack(pin) < limit ? limit - engine.slack(pin) : engine.criticality(pin));
+            }
+          }
+        }
+        if (score >= 0) {
+          launches.emplace_back(score, &occurrences);
+        }
+      }
+      std::ranges::stable_sort(launches, std::greater{}, [](const auto& l) { return l.first; });
+      launches.resize(std::min(launches.size(), std::max<size_t>(1, static_cast<size_t>(register_cells.size() * policy.max_cell_percent / 100))));
+      for (const auto& [score, occurrences] : launches) {
+        if (reserve_area() || !admitted()) {
+          break;
+        }
+        engine.accept_edits();
+        const auto current = netlist.type_of(occurrences->front());
+        const auto* ladder = registers_of[current];
+        const auto limits = electrical_at(engine, *occurrences, all_limits);
+        const auto mark = engine.mark();
+        const auto retype = [&](uint32_t type) {
+          const auto edits = batch_edit(engine);
+          for (const auto c : *occurrences) {
+            engine.resize_cell(c, type);
+          }
+        };
+        uint32_t best = kNone;
+        float best_tns = tns, best_wns = wns;
+        for (const auto& cell : *ladder) {
+          const auto type = types.find(cell.name);
+          if (type == kNone || type == current || registers_of[type] != ladder || refused.contains({current, type})) {
+            continue;
+          }
+          try {
+            retype(type);
+          } catch (const std::invalid_argument&) {
+            engine.rollback(mark);
+            refused.emplace(current, type);
+            continue;
+          }
+          ++stats.trials;
+          const float t = total(), w = worst();
+          if (((t > best_tns + kGain && w >= best_wns - kTie) || (w > best_wns + kGain && t >= best_tns - kTie))
+              && electrical_at(engine, *occurrences, limits) <= limits && (options.setup_guard < 0 || engine.preserves_setup(mark, options.setup_guard))) {
+            best = type;
+            best_tns = t;
+            best_wns = w;
+          }
+          engine.rollback(mark);
+        }
+        if (best != kNone) {
+          retype(best);
+          tns = total();
+          wns = worst();
+          met_slack = wns;
+          ++moved;
+          const auto key = bound.cell_node[occurrences->front()].get_definition_index();
+          register_start.try_emplace({key.gid, key.value}, current);
+        }
+      }
+      moved_before = moved;
+    }
     uint32_t priced_group = kNone;
     uint64_t start_visit = 0, visits = 0;
     const auto finish_visit = [&] {
@@ -1911,7 +1988,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     float base = relative ? 0.f : engine.tns_below(area_guard);
     // Cells at one logic level share no path, so the estimate that clears each
     // of them clears them together: they shrink as one edit the timer judges
-    // once. Only a refused edit is split, down to the cell that does not fit.
+    // once. A refused edit goes on without the cells that got late. It is only
+    // split when none of them did.
+    const auto in_time = [&](uint32_t group) { return std::ranges::none_of(groups[group], [&](uint32_t c) { return slack_of(engine, c) < area_guard; }); };
     struct Shrink {
       uint32_t group = 0;
       unsigned limits = 0;
@@ -1968,6 +2047,13 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           moved += static_cast<uint32_t>(batch.size());
           return;
         }
+        if (!any && batch.size() > 1) {  // the cells that the late paths go through do not fit, the others do
+          engine.settle();
+          for (size_t k = 0; k < batch.size(); ++k) {
+            bad[k] = !in_time(batch[k].group);
+            any = any || bad[k];
+          }
+        }
         engine.rollback(mark);
         if (any) {
           refuse(bad);
@@ -2015,15 +2101,118 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       shrink(shrink, batch);
     }
-    // Then the buffers whose loads fit on the net in front of them. One on an
-    // urgent path goes only when no endpoint pays for it: a mapped tree serves
+    // Then the buffers whose loads fit on the net in front of them. Those with
+    // time to spare go together while they share no net, and a batch that costs
+    // too much goes on without the ones that got late. One on an urgent path
+    // goes alone, and only when no endpoint pays for it: a mapped tree serves
     // the driver its region assumed, and the actual one can be stronger.
+    // Neither may cost the worst slack: a buffer that shields a load of the
+    // worst path from a slow net stays (picorv32: the same area saved either
+    // way, with a clearly shorter worst path when it stays).
+    // For area recovery the slack guard already protects the worst path.
     if (options.max_fanout >= 2) {
-      for (uint32_t group = 0; group < groups.size() && !stats.stopped && !out_of_work();
-           ++group) {
-        if (!plan.active(group) || dissolved[group] ||
-            tree_kind(groups[group].front()) != 1) {
+      constexpr size_t kTogether = 256;
+      struct Buffer {
+        uint32_t group = 0;
+        std::vector<uint32_t> fronts;
+        unsigned limits = 0;
+      };
+      const auto exceeded = [&](const Buffer& buffer) {
+        unsigned count = 0;
+        for (const auto net : buffer.fronts) {
+          count += net_electrical(engine, net);
+        }
+        return count;
+      };
+      const auto remove = [&](auto& self, std::vector<Buffer> batch, bool clear) -> void {
+        while (!batch.empty() && admitted()) {
+          engine.accept_edits();
+          const float area_wns = options.area_priority ? std::min(engine.wns(), area_guard) : engine.wns();
+          for (auto& buffer : batch) {
+            buffer.limits = exceeded(buffer);
+          }
+          const auto mark = engine.mark();
+          std::vector<bool> bad(batch.size());
+          engine.group_edits(true);
+          for (size_t k = 0; k < batch.size(); ++k) {
+            bad[k] = !dissolve(engine, batch[k].group);
+          }
+          engine.group_edits(false);
+          const auto drop = [&] {
+            engine.rollback(mark);
+            const bool any = std::ranges::contains(bad, true);
+            size_t k = 0;
+            std::erase_if(batch, [&](const Buffer&) { return bad[k++]; });
+            return any;
+          };
+          if (std::ranges::contains(bad, true)) {
+            drop();
+            continue;
+          }
+          ++stats.trials;
+          for (size_t k = 0; k < batch.size(); ++k) {
+            bad[k] = exceeded(batch[k]) > batch[k].limits;
+          }
+          if (std::ranges::contains(bad, true)) {
+            drop();
+            continue;
+          }
+          if (const float below = relative ? 0.f : engine.tns_below(area_guard);
+              below >= base - kTie && safe_area(mark) && engine.wns() >= area_wns - kTie && (clear || engine.preserves_setup(mark, 0))) {
+            base = below;
+            for (const auto& buffer : batch) {
+              dissolved[buffer.group] = true;
+              rewires.push_back({buffer.group, 0, 0, kDissolve});
+            }
+            moved += static_cast<uint32_t>(batch.size());
+            return;
+          }
+          if (batch.size() == 1) {
+            engine.rollback(mark);
+            return;
+          }
+          engine.settle();
+          for (size_t k = 0; k < batch.size(); ++k) {
+            bad[k] = std::ranges::any_of(batch[k].fronts, [&](uint32_t net) { return engine.slack(netlist.driver_of(net)) < area_guard; });
+          }
+          if (!drop()) {
+            const auto half = batch.begin() + static_cast<ptrdiff_t>(batch.size() / 2);
+            self(self, {batch.begin(), half}, clear);
+            self(self, {half, batch.end()}, clear);
+            return;
+          }
+        }
+      };
+      std::vector<Buffer> together;
+      std::unordered_set<uint32_t> taken;  // the nets of those buffers
+      const auto flush = [&] {
+        remove(remove, std::exchange(together, {}), true);
+        taken.clear();
+      };
+      for (uint32_t group = 0; group < groups.size() && !stats.stopped && !out_of_work(); ++group) {
+        if (!plan.active(group) || dissolved[group] || tree_kind(groups[group].front()) != 1) {
           continue;
+        }
+        std::vector<uint32_t> nets;
+        Buffer buffer{group, {}, 0};
+        const auto look = [&] {
+          nets.clear();
+          buffer.fronts.clear();
+          for (const auto c : groups[group]) {
+            if (const auto net = input_net(c); net != kNone) {
+              buffer.fronts.push_back(net);
+              nets.push_back(net);
+            }
+            const auto output = netlist.pin(c, cells.cells().type(gate_of[netlist.type_of(c)]).output);
+            if (const auto net = output == kNone ? kNone : netlist.net_of(output); net != kNone) {
+              nets.push_back(net);
+            }
+          }
+        };
+        look();
+        if (together.size() >= kTogether || std::ranges::any_of(nets, [&](uint32_t net) { return taken.contains(net); })) {
+          flush();
+          look();
         }
         bool clear = true, timed = true;
         engine.settle();
@@ -2031,43 +2220,19 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           clear = clear && can_shrink(c);
           timed = timed && std::isfinite(slack_of(engine, c));
         }
-        if (!timed || (!clear && options.area_priority) || !admitted()) {
+        if (!timed || (!clear && options.area_priority)) {
           continue;
         }
-        engine.accept_edits();
-        std::vector<uint32_t> fronts;
-        unsigned limits = 0;
-        for (const auto c : groups[group]) {
-          if (const auto net = input_net(c); net != kNone) {
-            fronts.push_back(net);
-            limits += net_electrical(engine, net);
-          }
-        }
-        // Nor may it cost the worst slack: a buffer that shields a load of the
-        // worst path from a slow net stays (picorv32: the same area saved
-        // either way, with a clearly shorter worst path when it stays).
-        // For area recovery the slack guard already protects the worst path.
-        const float area_wns = options.area_priority ? std::min(engine.wns(), area_guard) : engine.wns();
-        const auto mark = engine.mark();
-        if (!dissolve(engine, group)) {
-          engine.rollback(mark);
-          continue;
-        }
-        ++stats.trials;
-        unsigned after = 0;
-        for (const auto net : fronts) {
-          after += net_electrical(engine, net);
-        }
-        if (const float below = after > limits || relative ? 0.f : engine.tns_below(area_guard);
-            after <= limits && below >= base - kTie && safe_area(mark) && engine.wns() >= area_wns - kTie && (clear || engine.preserves_setup(mark, 0))) {
-          base = below;
-          dissolved[group] = true;
-          rewires.push_back({group, 0, 0, kDissolve});
-          ++moved;
+        if (clear) {
+          taken.insert(nets.begin(), nets.end());
+          together.push_back(std::move(buffer));
         } else {
-          engine.rollback(mark);
+          std::vector<Buffer> alone;
+          alone.push_back(std::move(buffer));
+          remove(remove, std::move(alone), false);
         }
       }
+      flush();
     }
     if (moved == 0) {
       break;
@@ -2169,7 +2334,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     for (size_t i = 0; i < before.clocks.size(); ++i) {
       const auto& a = after.clocks.at(i);
       const auto& b = before.clocks[i];
-      if (a.hold_wns_ps + kTie < std::min(0.f, b.hold_wns_ps) || a.hold_tns_ps + kTie < b.hold_tns_ps) {
+      // Unplaced, clocks are ideal: every short path misses hold by a few ps and waits for the clock tree to be padded. Only a
+      // deficit that grows by a real share of the longest path is new.
+      if (constexpr float band = .05F; a.hold_wns_ps + kTie < std::min(0.f, b.hold_wns_ps) - band * (b.period_ps - b.wns_ps)) {
         stats.lost = "hold";
       }
     }
@@ -2304,8 +2471,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     const auto old = std::string{types.type(original[group]).name};
     node.set_subnode(decl.io);
     // The region writer names a cell `g<index>_<cell>`: keep the name telling
-    // the cell.
-    if (auto name = node.attr(hhds::attrs::name); name.has()) {
+    // the cell. A placement knows its cells by name.
+    if (auto name = node.attr(hhds::attrs::name); name.has() && !inputs.wire.places) {
       const std::string_view text = name.get();
       if (!explicit_cell[groups[group].front()] && text.starts_with("g") && text.ends_with("_" + old)) {
         name.set(std::format("{}{}", text.substr(0, text.size() - old.size()),
@@ -2316,6 +2483,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   for (const auto& [key, start] : register_start) {
     const auto c = register_cells.at(key).front();
     const auto type = netlist.type_of(c);
+    if (type == start) {
+      continue;
+    }
     const auto cell = std::ranges::find(*registers_of[type], types.type(type).name, &liberty::Dff_cell::name);
     bound.cell_node[c].set_subnode(liberty::create_dff_io(library, *cell));
     ++stats.registers;

@@ -77,6 +77,26 @@ TEST(HostMem, DefaultRamMaxIsEightyPercentCappedAtTheProcessCeiling) {
   EXPECT_EQ(livehd::cost::configured_budget_bytes(), livehd::cost::default_ram_max_bytes());
 }
 
+// Work that runs side by side stays under 16 GiB, or half of a smaller machine, unless lhd.ram_max_gb says how much it may take.
+TEST(HostMem, ParallelWorkStaysUnderSixteenGiBUnlessALimitIsSet) {
+  constexpr uint64_t kGiB = 1024 * kMiB;
+  using livehd::cost::parallel_ram_bytes;
+  EXPECT_EQ(parallel_ram_bytes(0, 64 * kGiB), 16 * kGiB);
+  EXPECT_EQ(parallel_ram_bytes(0, 16 * kGiB), 8 * kGiB);
+  EXPECT_EQ(parallel_ram_bytes(24 * kGiB, 64 * kGiB), 18 * kGiB) << "a limit that ends the run needs room below it";
+  EXPECT_EQ(parallel_ram_bytes(4 * kGiB, 64 * kGiB), 3 * kGiB);
+  EXPECT_EQ(parallel_ram_bytes(48 * kGiB, 64 * kGiB), 32 * kGiB) << "never more than half of the machine";
+  EXPECT_EQ(parallel_ram_bytes(0, 0), 0U);
+  EXPECT_EQ(parallel_ram_bytes(), parallel_ram_bytes(0, livehd::cost::physical_ram_bytes()));
+
+  using livehd::cost::parallel_ram_room;
+  EXPECT_EQ(parallel_ram_room(16 * kGiB, 6 * kGiB, 0, 400 * kGiB), 10 * kGiB);
+  EXPECT_EQ(parallel_ram_room(6 * kGiB, 8 * kGiB, 0, 400 * kGiB), 0U);
+  EXPECT_EQ(parallel_ram_room(6 * kGiB, 2 * kGiB, 410 * kGiB, 406 * kGiB), 3 * kGiB) << "freed blocks stay mapped";
+  EXPECT_EQ(parallel_ram_room(6 * kGiB, 2 * kGiB, 410 * kGiB, 411 * kGiB), 0U);
+  EXPECT_GT(parallel_ram_room(0, 2 * kGiB, 0, 0), 1024 * kGiB) << "nothing is known";
+}
+
 // Every memory option is in GiB and takes a fraction: a small limit does not need a second unit.
 TEST(HostMem, MemoryOptionsAreInGiB) {
   EXPECT_EQ(livehd::cost::gib_to_bytes("4"), uint64_t{4} << 30);

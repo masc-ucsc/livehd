@@ -175,8 +175,9 @@ assert 'not routable' in fail['error']['message'], fail['error']
 assert not (root / 'gr_fail/place_search.txt').exists()
 # With no guide margin on two layers, GR fits at 79% but DR leaves an open.
 # A full search must try a larger frame before saving a successful point.
-# The crossed operand makes the wiring dense enough for that.
-source.write_text(source.read_text().replace('y <= ra + rb;', 'y <= ra + (rb ^ {ra[3:0], ra[7:4]});'))
+# The crossed operands make the wiring dense enough for that.
+source.write_text(source.read_text().replace(
+    'y <= ra + rb;', 'y <= (ra ^ {rb[7:4], rb[0], rb[1], rb[2], rb[3]}) + (rb ^ {ra[3:0], ra[7:4]});'))
 feedback = ['--set', 'synth.place.legroute.real_share=0.95',
             '--set', 'synth.place.area_search.start=0.79', '--set', 'synth.place.area_search.min=0.35',
             '--set', 'synth.dr.gcell_margin=0', '--set', 'synth.dr.gcell_cell_margin=0',

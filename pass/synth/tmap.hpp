@@ -81,7 +81,7 @@ struct Tmap_options {
   bool depth_protect = false;
   bool adaptive_cuts = false;
   uint32_t wire_cost = 0;           // price of a live net in percent of minimum inverter area
-  float color_wire = 0;             // wire C of a net (fF) per square root of the Liberty area of its region; 0: none
+  float color_wire = 0;             // wire C of a net (fF) per square root of the Liberty area of a mean cell; 0: none
   // After the cover, replace small mapped cones and absorb inverters where area drops (synth.tmap_peephole).
   bool peephole = false;
   std::shared_ptr<const State_options> seed_state;

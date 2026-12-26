@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "absl/container/flat_hash_set.h"
 #include "absl/container/inlined_vector.h"
 #include "sdc.hpp"
 #include "virtual_tree.hpp"
@@ -183,12 +184,11 @@ bool timed_arc(const Arc &arc) {
 }
 } // namespace
 
-// ramp_through_pole for the wire of an estimated buffer stage, which is asked
-// several times per sink of every estimated tree at each timing refresh. Both
-// results scale with the ramp: over T they depend only on tau / T, so they are
-// solved once per threshold set on a grid of that ratio and read back by cubic
-// interpolation (far closer to the solve than the stage estimate is to a built
-// tree). A ratio off the grid takes the solve.
+// ramp_through_pole as the engine asks for it: at every sink, each time its
+// driver moves. Both results scale with the ramp: over T they depend only on
+// tau / T, so they are solved once per threshold set on a grid of that ratio
+// and read back by cubic interpolation, within a millionth of T. A ratio off
+// the grid takes the solve.
 class Ramp_curve {
 public:
   explicit Ramp_curve(const Cell_types::Slew_measure &m)
@@ -305,6 +305,9 @@ Engine::Engine(Netlist &netlist, Constraints constraints, Options options)
     throw std::invalid_argument("hold or path corner out of range");
   }
   options_.depth_margin.resize(corners_, 0.f);
+  for (size_t k = 0; k < corners_; ++k) {
+    ramp_.push_back(&ramp_curve(types_.slew_measure(k)));
+  }
   complete_clock_phases(constraints_, netlist);
   groups_ = std::max<uint32_t>(1, constraints_.groups);
   if (groups_ > 32) {
@@ -380,11 +383,13 @@ template <class T> void Engine::store(std::vector<T> &v, size_t i, T value) {
     } else if (static_cast<const void *>(&v) ==
                static_cast<const void *>(&wire_.sink_slew_ps)) {
       undo.kind = Undo_kind::wire_slew;
-    } else if (static_cast<const void *>(&v) ==
-               static_cast<const void *>(&endpoint_required_)) {
+    } else if (static_cast<const void*>(&v) == static_cast<const void*>(&wire_.sink_res_kohm)) {
+      undo.kind = Undo_kind::wire_res;
+    } else if (static_cast<const void*>(&v) == static_cast<const void*>(&behind_)) {
+      undo.kind = Undo_kind::behind;
+    } else if (static_cast<const void*>(&v) == static_cast<const void*>(&endpoint_required_)) {
       undo.kind = Undo_kind::endpoint_required;
-    } else if (static_cast<const void *>(&v) ==
-               static_cast<const void *>(&endpoint_slack_)) {
+    } else if (static_cast<const void*>(&v) == static_cast<const void*>(&endpoint_slack_)) {
       undo.kind = Undo_kind::endpoint_slack;
     } else {
       undo.kind = Undo_kind::arc_delay;
@@ -450,11 +455,26 @@ void Engine::set_si_caps(std::vector<float> late_ff,
   compute_loads();
 }
 
+// The capacitance of a sink pin, the larger of rise and fall, or the load of an output port.
+float Engine::sink_cap(uint32_t pin, size_t corner) const {
+  const auto cell = netlist_->cell_of(pin);
+  const auto type = netlist_->type_of(cell);
+  if (type == Cell_types::output_port_type) {
+    return port_load_[cell];
+  }
+  const auto local = netlist_->local_of(pin);
+  return std::max(types_.pin_cap(type, local, corner, 0), types_.pin_cap(type, local, corner, 1));
+}
+
 float Engine::wire_delay(uint32_t pin, size_t corner) const {
-  return wire_.sink_delay_ps.empty()
-             ? 0.f
-             : wire_
-                   .sink_delay_ps[static_cast<size_t>(pin) * corners_ + corner];
+  float delay = wire_.sink_delay_ps.empty() ? 0.f : wire_.sink_delay_ps[static_cast<size_t>(pin) * corners_ + corner];
+  if (pin < wire_.sink_res_kohm.size() && wire_.sink_res_kohm[pin] > 0) {
+    if (const auto net = netlist_->net_of(pin); net != no_index) {
+      const auto own = static_cast<float>(1 - wire_.sharing.pins) * sink_cap(pin, corner);
+      delay += wire_.sink_res_kohm[pin] * (behind_[static_cast<size_t>(net) * corners_ + corner] + own);
+    }
+  }
+  return delay;
 }
 
 float Engine::net_load(uint32_t net, size_t corner, bool early) const {
@@ -1471,8 +1491,7 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
             if (in.arrival == missing) {
               continue;
             }
-            const auto [delay, slew] = ramp_through_pole(
-                in.slew, wire_delay(p, k), types_.slew_measure(k));
+            const auto [delay, slew] = (*ramp_[k])(in.slew, wire_delay(p, k));
             at(p, k, t) = {in.arrival +
                                delay * constraints_.clock_derates.net[!early],
                            slew, parent(driver, t), !generated && in.inverted};
@@ -1822,6 +1841,7 @@ Engine::Clock_edge Engine::clock_edge(uint32_t pin, size_t k, unsigned t,
 void Engine::compute_loads() {
   load_.assign(netlist_->nets() * corners_, 0.f);
   early_load_.assign(netlist_->nets(), 0.f);
+  behind_.assign(wire_.sink_res_kohm.empty() ? 0 : load_.size(), 0.f);
   virt_levels_.clear();
   virt_delay_.clear();
   for (uint32_t net = 0; net < netlist_->nets(); ++net) {
@@ -1860,10 +1880,6 @@ void Engine::plan_virtual_trees() {
   const size_t C = corners_, stride = max_virtual_levels + 1;
   const auto nets =
       std::min<size_t>(netlist_->nets(), wire_.net_virtual.size());
-  virt_ramp_.resize(C);
-  for (size_t k = 0; k < C; ++k) {
-    virt_ramp_[k] = &ramp_curve(types_.slew_measure(k));
-  }
   virt_levels_.assign(netlist_->nets(), 0);
   virt_buffer_.assign(netlist_->nets(), no_index);
   virt_isolated_.assign(netlist_->nets(), 0);
@@ -1983,7 +1999,7 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float 
           continue;
         }
         const float out = std::max(0.f, types_.lookup(slew_table, Query{10.f, load, 0.f, 0.f}));
-        const float far = ramp_through_pole(out, far_wire, types_.slew_measure(k)).second;
+        const float far = (*ramp_[k])(out, far_wire).second;
         over = out > tran_lim || far > tran_lim;
       }
       break;  // the first timed arc stands for the drive
@@ -2464,7 +2480,8 @@ std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink,
       break;
     }
   }
-  // Each stage's wire. The direct net's Elmore delay to this sink is about
+  // Each stage's wire. An estimated net has its path resistance. The Elmore
+  // delay to this sink of a placed one is about
   // R_path * W / 2 (W its whole wire and pin load), which gives the path
   // resistance; a stage covers 1/(levels + 1) of that path and drives only its
   // own load, so its Elmore delay is that share of R_path times the stage load
@@ -2477,18 +2494,18 @@ std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink,
                               ? direct_load_[static_cast<size_t>(net) * C + k]
                               : 0.f;
   const auto segments = static_cast<float>(levels + 1 - first);
-  const float r_share =
-      net_total > 0 ? 2.f * direct / net_total / segments : 0.f;
+  const float known = sink < wire_.sink_res_kohm.size() ? wire_.sink_res_kohm[sink] : 0.f;
+  const float r_path = known > 0 ? known : net_total > 0 ? 2.f * direct / net_total : 0.f;
+  const float r_share = r_path / segments;
   const auto stage_tau = [&](size_t j) {
     const float load =
         virt_stage_load_[(static_cast<size_t>(net) * C + k) * stride + j];
     return j < first ? 0.f : std::min(direct / segments, r_share * load);
   };
-  const auto &ramp = *virt_ramp_[k];
+  const auto& ramp = *ramp_[k];
   if (sink < virt_kept_.size() && virt_kept_[sink] != 0) {
     // Kept on the root: its whole path in one stage, into the root's load.
     const float load = virt_stage_load_[(static_cast<size_t>(net) * C + k) * stride];
-    const float r_path = net_total > 0 ? 2.f * direct / net_total : 0.f;
     return ramp(slew, std::min(direct, r_path * load));
   }
   float delay = 0;
@@ -2534,6 +2551,15 @@ bool Engine::compute_net_load(uint32_t net) {
     early += std::min(types_.pin_cap(type, local, hold_corner_, 0),
                       types_.pin_cap(type, local, hold_corner_, 1));
   }
+  bool changed = false;
+  if (const auto readers = netlist_->sinks_of(net).size(); !behind_.empty() && readers) {
+    for (size_t k = 0; k < C; ++k) {
+      const double metal = wire_.net_cap_ff.empty() ? 0. : wire_.net_cap_ff[net * C + k];
+      const auto behind = static_cast<float>(wire_.sharing.metal_behind(metal, readers) + wire_.sharing.pins * sum[k]);
+      changed = changed || behind_[net * C + k] != behind;
+      store(behind_, net * C + k, behind);
+    }
+  }
   if (!wire_.net_cap_ff.empty()) {
     for (size_t k = 0; k < C; ++k) {
       sum[k] += wire_.net_cap_ff[net * C + k];
@@ -2556,7 +2582,6 @@ bool Engine::compute_net_load(uint32_t net) {
     early = virt_stage_load_[(static_cast<size_t>(net) * C + hold_corner_) *
                              stride];
   }
-  bool changed = false;
   for (size_t k = 0; k < C; ++k) {
     changed = changed || load_[net * C + k] != sum[k];
     store(load_, net * C + k, sum[k]);
@@ -2664,6 +2689,22 @@ void Engine::predict_gate_insertion() {
           continue;
         }
         const auto net = netlist_->net_of(out);
+        // A net with more loads than a cell of the tree may have is timed as
+        // the tree it becomes. The driver has as many loads as there are
+        // branches, and each level behind it a full leaf. A stage has its
+        // share of the loads, and of their wire.
+        const auto loads = netlist_->sinks_of(net).size();
+        if (loads == 0) {
+          continue;
+        }
+        const size_t limit = options_.clock_fanout > 1 ? options_.clock_fanout : loads;
+        size_t branches = loads;
+        unsigned more = 0;  // levels
+        for (; branches > limit; ++more) {
+          branches = (branches + limit - 1) / limit;
+        }
+        const auto all = static_cast<float>(loads);
+        const float share = static_cast<float>(branches) / all, leaf = static_cast<float>(limit) / all;
         for (const auto &[from, to] : combos_of(arc)) {
           if (static_cast<unsigned>(from) != step.transition ||
               !transition_enabled(cell, arc, from, to)) {
@@ -2673,10 +2714,9 @@ void Engine::predict_gate_insertion() {
           if (table == no_index) {
             return 0.f;
           }
-          const Query query{step.slew, transition_loads(net, k, false)[to], 0,
-                            0};
-          const auto delay =
-              types_.lookup(table, query) * constraints_.clock_derates.cell[1];
+          const auto load = transition_loads(net, k, false)[to];
+          const Query query{step.slew, load * share, 0, 0}, leaf_query{step.slew, load * leaf, 0, 0};
+          const auto delay = (types_.lookup(table, query) + (more ? more * types_.lookup(table, leaf_query) : 0)) * constraints_.clock_derates.cell[1];
           const auto st = types_.table(arc, k, 1, to);
           const auto slew = st == no_index
                                 ? step.slew
@@ -2685,8 +2725,8 @@ void Engine::predict_gate_insertion() {
             if (!clock_pin_[sink] || pin_clock_[sink] != domain) {
               continue;
             }
-            const auto [wire, ramp] = ramp_through_pole(
-                slew, wire_delay(sink, k), types_.slew_measure(k));
+            const auto whole = wire_delay(sink, k);
+            const auto [wire, ramp] = (*ramp_[k])(slew, whole * (share * share + more * leaf * leaf));
             work.push_back({sink, static_cast<unsigned>(to),
                             step.arrival + delay +
                                 wire * constraints_.clock_derates.net[1],
@@ -2928,7 +2968,7 @@ bool Engine::recompute_arrival(uint32_t p, bool reuse_arcs, Tree_delays *trees) 
       const float wd = wire_delay(p, k);
       for (unsigned t = 0; t < 2; ++t) {
         const auto from = index(driver, s, t), to = index(p, s, t);
-        const auto [d, sl] = !virt   ? ramp_through_pole(slew_[from], wd, types_.slew_measure(k))
+        const auto [d, sl] = !virt   ? (*ramp_[k])(slew_[from], wd)
                              : trees ? trees->get(*this, net, p, k, t, wd, slew_[from])
                                      : virtual_sink(net, p, k, t, slew_[from]);
         if (!virt_delay_.empty()) {
@@ -3781,11 +3821,7 @@ void Engine::forward_early(bool trace_origins) {
       }
       for (size_t g = 0; g < G; ++g) {
         for (unsigned t = 0; t < 2; ++t) {
-          const auto [d, sl] =
-              virtual_net(net)
-                  ? virtual_sink(net, p, h, t, early_slew_[at(driver, g, t)])
-                  : ramp_through_pole(early_slew_[at(driver, g, t)], wd,
-                                      types_.slew_measure(h));
+          const auto [d, sl] = virtual_net(net) ? virtual_sink(net, p, h, t, early_slew_[at(driver, g, t)]) : (*ramp_[h])(early_slew_[at(driver, g, t)], wd);
           early_arrival_[at(p, g, t)] = early_arrival_[at(driver, g, t)] + d;
           if (!early_port_.empty()) {
             early_port_[at(p, g, t)] = early_port_[at(driver, g, t)];
@@ -4581,7 +4617,8 @@ size_t Engine::bytes() const {
          + of(contributing_arcs_) + of(timed_combinational_) + of(hold_launch_) + of(clock_index_) + of(clock_sources_) + of(clock_late_) + of(clock_early_)
          + of(depth_) + of(predecessor_) + of(clock_pin_) + of(pin_clock_) + of(load_) + of(early_load_) + of(edit_samples_) + of(arc_delay_) + of(cell_base_)
          + of(port_input_) + of(electrical_pins_) + of(arc_offset_) + of(case_value_) + of(case_rows_) + of(port_load_) + of(endpoints_) + of(cut_)
-         + of(excluded_);
+         + of(behind_) + of(excluded_) + of(wire_.net_cap_ff) + of(wire_.sink_delay_ps) + of(wire_.sink_slew_ps) + of(wire_.sink_res_kohm) + of(key_)
+         + of(queued_) + of(virt_delay_) + of(virt_stage_load_) + of(direct_load_) + of(endpoint_required_);
 }
 
 // ---- Edit sessions
@@ -5051,6 +5088,8 @@ void Engine::rollback(size_t to) {
     case Undo_kind::wire_slew:
       wire_.sink_slew_ps[u.index] = bits_to_float(u.old_bits);
       break;
+    case Undo_kind::wire_res: wire_.sink_res_kohm[u.index] = bits_to_float(u.old_bits); break;
+    case Undo_kind::behind  : behind_[u.index] = bits_to_float(u.old_bits); break;
     case Undo_kind::endpoint_required:
       endpoint_required_[u.index] = bits_to_float(u.old_bits);
       break;
@@ -5122,49 +5161,36 @@ void Engine::squash(size_t from) {
   if (!journal_on_ || from >= journal_.size()) {
     return;
   }
-  // (kind, slot) and position of every plain value entry. The entries with a
+  // The first plain value of every slot takes the slot back. The entries with a
   // side stack or an effect on the netlist stay, all in their order.
-  std::vector<std::pair<uint64_t, size_t>> slots;
-  slots.reserve(journal_.size() - from);
-  for (size_t i = from; i < journal_.size(); ++i) {
-    const auto &u = journal_[i];
-    switch (u.kind) {
-    case Undo_kind::arrival:
-    case Undo_kind::slew:
-    case Undo_kind::required:
-    case Undo_kind::depth:
-    case Undo_kind::predecessor:
-    case Undo_kind::arc_delay:
-    case Undo_kind::load:
-    case Undo_kind::early_load:
-    case Undo_kind::wire_cap:
-    case Undo_kind::wire_delay:
-    case Undo_kind::wire_slew:
-    case Undo_kind::endpoint_required:
-    case Undo_kind::endpoint_slack:
-    case Undo_kind::virtual_delay:
-      slots.emplace_back((static_cast<uint64_t>(u.kind) << 56U) | u.index, i);
-      break;
-    default:
-      break;
+  const auto plain = [](Undo_kind kind) {
+    switch (kind) {
+      case Undo_kind::arrival          :
+      case Undo_kind::slew             :
+      case Undo_kind::required         :
+      case Undo_kind::depth            :
+      case Undo_kind::predecessor      :
+      case Undo_kind::arc_delay        :
+      case Undo_kind::load             :
+      case Undo_kind::early_load       :
+      case Undo_kind::wire_cap         :
+      case Undo_kind::wire_delay       :
+      case Undo_kind::wire_slew        :
+      case Undo_kind::wire_res         :
+      case Undo_kind::behind           :
+      case Undo_kind::endpoint_required:
+      case Undo_kind::endpoint_slack   :
+      case Undo_kind::virtual_delay    : return true;
+      default                          : return false;
     }
-  }
-  std::ranges::sort(slots);
-  std::vector<bool> repeated(journal_.size() - from);
-  bool found = false;
-  for (size_t i = 1; i < slots.size(); ++i) {
-    if (slots[i].first == slots[i - 1].first) {
-      repeated[slots[i].second - from] = true;
-      found = true;
-    }
-  }
-  if (!found) {
-    return;
-  }
+  };
+  absl::flat_hash_set<uint64_t> stored;  // kind and slot
+  stored.reserve((journal_.size() - from) / 2);
   size_t out = from;
   for (size_t i = from; i < journal_.size(); ++i) {
-    if (!repeated[i - from]) {
-      journal_[out++] = journal_[i];
+    const auto& u = journal_[i];
+    if (!plain(u.kind) || stored.insert((static_cast<uint64_t>(u.kind) << 56U) | u.index).second) {
+      journal_[out++] = u;
     }
   }
   journal_.resize(out);
@@ -5189,28 +5215,18 @@ void Engine::end_edits() {
   journal_.shrink_to_fit();
 }
 
-// The metal of the branch stays, and its resistance drives the pin of another cell.
-void Engine::resize_branch(uint32_t net, uint32_t pin, uint32_t from, uint32_t to) {
-  if (!(wire_.branch_exponent > 0) || wire_.sink_delay_ps.empty()) {
+void Engine::push_wire(uint32_t net) {
+  if (behind_.empty()) {
     return;
   }
-  const auto local = netlist_->local_of(pin);
-  const auto branches = std::pow(static_cast<float>(netlist_->sinks_of(net).size()), wire_.branch_exponent);
-  bool changed = false;
-  for (size_t k = 0; k < corners_; ++k) {
-    const auto cap = [&](uint32_t type) { return std::max(types_.pin_cap(type, local, k, 0), types_.pin_cap(type, local, k, 1)); };
-    const float metal = wire_.net_cap_ff.empty() ? 0.f : .5f * wire_.net_cap_ff[net * corners_ + k] / branches;
-    const float before = cap(from) + metal, after = cap(to) + metal;
-    if (before == after || !(before > 0)) {
-      continue;
+  bool estimated = false;
+  for (const auto sink : netlist_->sinks_of(net)) {
+    if (sink < wire_.sink_res_kohm.size() && wire_.sink_res_kohm[sink] > 0) {
+      push_forward(sink);
+      estimated = true;
     }
-    const auto at = static_cast<size_t>(pin) * corners_ + k;
-    store(wire_.sink_delay_ps, at, wire_.sink_delay_ps[at] * (after / before));
-    store(wire_.sink_slew_ps, at, wire_.sink_slew_ps[at] * (after / before));
-    changed = true;
   }
-  if (changed) {
-    push_forward(pin);
+  if (estimated) {
     push_backward(netlist_->driver_of(net));
   }
 }
@@ -5264,10 +5280,13 @@ void Engine::resize_cell(uint32_t cell, uint32_t type, bool allow_unary_flip) {
     // load.
     const auto net = netlist_->net_of(pin);
     if (net != no_index && !netlist_->is_driver(pin)) {
-      resize_branch(net, pin, old, type);
-      if (compute_net_load(net) || !clock_sources_.empty()) {
+      const bool changed = compute_net_load(net);
+      if (changed || !clock_sources_.empty()) {
         dirty_clock(netlist_->driver_of(net));
         push_forward(netlist_->driver_of(net));
+      }
+      if (changed) {
+        push_wire(net);
       }
     }
     if (replan_edits_ && net != no_index) {
@@ -5279,21 +5298,34 @@ void Engine::resize_cell(uint32_t cell, uint32_t type, bool allow_unary_flip) {
   }
 }
 
-void Engine::set_net_wire(uint32_t net, std::span<const float> cap_ff,
-                          std::span<const uint32_t> sink_pins,
-                          std::span<const float> delay_ps,
-                          std::span<const float> slew_ps) {
+void Engine::store_resistance(std::span<const uint32_t> sinks, std::span<const float> res_kohm) {
+  if (wire_.sink_res_kohm.empty()) {
+    if (std::ranges::all_of(res_kohm, [](float r) { return r == 0; })) {
+      return;
+    }
+    throw std::logic_error("Engine: an edit cannot bring the first estimated wire");
+  }
+  for (size_t i = 0; i < sinks.size(); ++i) {
+    store(wire_.sink_res_kohm, sinks[i], res_kohm.empty() ? 0.f : res_kohm[i]);
+  }
+}
+
+void Engine::set_net_wire(uint32_t net, std::span<const float> cap_ff, std::span<const uint32_t> sink_pins, std::span<const float> delay_ps,
+                          std::span<const float> slew_ps, std::span<const float> res_kohm) {
   begin_group();
   const size_t C = corners_;
-  if (cap_ff.size() != C || delay_ps.size() != sink_pins.size() * C ||
-      slew_ps.size() != sink_pins.size() * C) {
+  if (cap_ff.size() != C || delay_ps.size() != sink_pins.size() * C || slew_ps.size() != sink_pins.size() * C
+      || (!res_kohm.empty() && res_kohm.size() != sink_pins.size())) {
     throw std::invalid_argument(
         "Engine::set_net_wire: sizes do not match the corners and pins");
   }
   for (size_t k = 0; k < C; ++k) {
     store(wire_.net_cap_ff, net * C + k, cap_ff[k]);
   }
-  compute_net_load(net);
+  store_resistance(sink_pins, res_kohm);
+  if (compute_net_load(net)) {
+    push_wire(net);
+  }
   dirty_clock(netlist_->driver_of(net));
   push_forward(netlist_->driver_of(net));
   push_backward(netlist_->driver_of(net));
@@ -5407,6 +5439,9 @@ uint32_t Engine::add_cell(uint32_t type) {
   }
   wire_.sink_delay_ps.resize((pins + n) * C, 0.f);
   wire_.sink_slew_ps.resize((pins + n) * C, 0.f);
+  if (!wire_.sink_res_kohm.empty()) {
+    wire_.sink_res_kohm.resize(pins + n, 0.f);
+  }
   port_load_.push_back(0.f);
   port_delay_.push_back(0.f);
   port_input_.push_back(no_index);
@@ -5440,6 +5475,9 @@ void Engine::shrink_cells(size_t cells, uint32_t pins) {
   }
   wire_.sink_delay_ps.resize(static_cast<size_t>(pins) * C);
   wire_.sink_slew_ps.resize(static_cast<size_t>(pins) * C);
+  if (!wire_.sink_res_kohm.empty()) {
+    wire_.sink_res_kohm.resize(pins);
+  }
   port_load_.resize(cells);
   port_delay_.resize(cells);
   port_input_.resize(cells);
@@ -5449,6 +5487,9 @@ void Engine::shrink_cells(size_t cells, uint32_t pins) {
 
 void Engine::shrink_nets(size_t nets) {
   load_.resize(nets * corners_);
+  if (!behind_.empty()) {
+    behind_.resize(nets * corners_);
+  }
   early_load_.resize(nets);
   wire_.net_cap_ff.resize(nets * corners_);
   if (!virt_levels_.empty()) {
@@ -5528,14 +5569,12 @@ void Engine::inherit_tree(uint32_t net, uint32_t from) {
   replan_tree(net);
 }
 
-uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
-                         std::span<const float> cap_ff,
-                         std::span<const float> delay_ps,
-                         std::span<const float> slew_ps) {
+uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::span<const float> cap_ff, std::span<const float> delay_ps,
+                         std::span<const float> slew_ps, std::span<const float> res_kohm) {
   begin_group();
   const size_t C = corners_;
-  if (cap_ff.size() != C || delay_ps.size() != sinks.size() * C ||
-      slew_ps.size() != sinks.size() * C) {
+  if (cap_ff.size() != C || delay_ps.size() != sinks.size() * C || slew_ps.size() != sinks.size() * C
+      || (!res_kohm.empty() && res_kohm.size() != sinks.size())) {
     throw std::invalid_argument(
         "Engine::set_net: sizes do not match the corners and sinks");
   }
@@ -5552,7 +5591,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
         same = before == after;
       }
       if (same) {
-        set_net_wire(net, cap_ff, sinks, delay_ps, slew_ps);
+        set_net_wire(net, cap_ff, sinks, delay_ps, slew_ps, res_kohm);
         return net;
       }
     }
@@ -5703,6 +5742,9 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
     load_.resize(netlist_->nets() * C, 0.f);
     early_load_.resize(netlist_->nets(), 0.f);
     wire_.net_cap_ff.resize(netlist_->nets() * C, 0.f);
+    if (!behind_.empty()) {
+      behind_.resize(netlist_->nets() * C, 0.f);
+    }
     if (!virt_levels_.empty()) {
       grow_virtual(netlist_->nets());
     }
@@ -5718,6 +5760,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
             slew_ps[i * C + k]);
     }
   }
+  store_resistance(sinks, res_kohm);
   compute_net_load(net);
   push_forward(driver);
   push_backward(driver);
@@ -5730,7 +5773,9 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
   // Pins that left a net: the nets they left, and they themselves (nothing
   // arrives any more).
   for (const auto other : touched) {
-    compute_net_load(other);
+    if (compute_net_load(other)) {
+      push_wire(other);
+    }
     push_forward(netlist_->driver_of(other));
     push_backward(netlist_->driver_of(other));
   }

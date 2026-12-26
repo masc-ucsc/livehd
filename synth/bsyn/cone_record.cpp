@@ -78,8 +78,12 @@ bool Cone_record::move(Clock_aim& aim, std::string_view stage, const timing::fas
   while (now_.aims.contains(key)) {  // the stage runs again
     key += '+';
   }
-  const auto last = last_.aims.find(key);
-  const bool moved = aim.move(reached, fraction, enlist, last == last_.aims.end() ? nullptr : &last->second);
+  // A stage that starts from the edits of the last run is ahead of where that run first moved the aim.
+  std::vector<timing::fast::Clock_periods> last;
+  for (auto [name, at] = std::pair(std::string(stage), last_.aims.find(stage)); at != last_.aims.end(); at = last_.aims.find(name += '+')) {
+    last.push_back(at->second);
+  }
+  const bool moved = aim.move(reached, fraction, enlist, last);
   now_.aims.emplace(std::move(key), aim.periods());
   return moved;
 }
@@ -157,7 +161,7 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view nam
   auto rest = std::make_shared<synth::Cone_plan>(*next->rest);
   keep(rest->regions);
   for (auto& group : rest->groups) {
-    Group request{.members = {}, .target = group.target, .price = group.price, .wire_share = group.wire_share, .spare = group.spare, .late = {}, .due = {}};
+    Group request{.members = {}, .target = group.target, .price = group.price, .spare = group.spare, .late = {}, .due = {}};
     std::map<synth::Source_pin, std::pair<std::string, std::string>> ports;
     for (const auto& [region, place] : first_) {
       if (place.definition == group.definition && std::ranges::contains(group.colors, place.color)) {
@@ -189,13 +193,11 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view nam
     };
     if (old != last.groups.end() && old->spare == request.spare
         && std::ranges::none_of(request.members, [&](const auto& region) { return edits_.changed().contains(region); })
-        && near(request.wire_share, old->wire_share, 2 * static_cast<float>(window)) && near_request(request, *old, window, inverter_ps)
-        && std::ranges::all_of(old->late, still_bound)) {
+        && near_request(request, *old, window, inverter_ps) && std::ranges::all_of(old->late, still_bound)) {
       ++settled_.kept;
       request = *old;
       group.target = old->target;
       group.price = old->price;
-      group.wire_share = old->wire_share;
       const auto by_pin = [&](const auto& from, auto& to) {
         to.clear();
         for (const auto& [where, units] : from) {
@@ -354,7 +356,6 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::repeat(std::string_view nam
                             .colors = {},
                             .target = old.target,
                             .price = old.price,
-                            .wire_share = old.wire_share,
                             .spare = old.spare,
                             .late = {},
                             .due = {}};
@@ -471,7 +472,7 @@ std::string Cone_record::print(const Run& run) {
       for (const auto& member : group.members) {
         out << ' ' << std::quoted(member);
       }
-      out << std::format(" {} {} {} {:d}", group.target, group.price, group.wire_share, group.spare);
+      out << std::format(" {} {} {:d}", group.target, group.price, group.spare);
       const auto port = [&](const Port& p) { out << std::quoted(std::get<0>(p)) << ' ' << std::quoted(std::get<1>(p)) << ' ' << std::get<2>(p); };
       times(group.late, port);
       times(group.due, port);
@@ -568,7 +569,7 @@ std::optional<Cone_record::Run> Cone_record::parse(const std::string& text) {
       if (group.members.empty()) {
         return {};
       }
-      in >> group.target >> group.price >> group.wire_share >> group.spare;
+      in >> group.target >> group.price >> group.spare;
       times(group.late, port);
       times(group.due, port);
     } else {

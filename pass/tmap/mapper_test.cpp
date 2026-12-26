@@ -548,9 +548,9 @@ TEST(Mapper, PricesAGateAtTheLoadOfFewReaders) {
   }
 }
 
-TEST(Mapper, TheWireOfABlockFollowsItsArea) {
-  // The slow cell with the strong output pays from three units of load on. The wire that brings it there comes with
-  // the area of the region: unrelated logic changes the cells of every output.
+TEST(Mapper, TheWireOfANetFollowsTheSizeOfItsCells) {
+  // The slow cell with the strong output pays from three units of load on. The wire that brings it there is as long as the
+  // cells of the region are wide: unrelated logic does not change the cells of an output.
   auto text = test::sized_library();
   text.insert(text.rfind('}'),
               test::timed_cell("XOR2", 4, 1, {"A", "B"}, {10, 10}, 4, "A^B") + test::timed_cell("XOR3", 9, 1, {"A", "B", "C"}, {36, 36, 36}, 1, "A^B^C"));
@@ -563,11 +563,12 @@ TEST(Mapper, TheWireOfABlockFollowsItsArea) {
     }
     Map_options options;
     options.output_load_ff.assign(g.outputs.size(), 1);
-    EXPECT_EQ(count_cells(map(g, lib, options), lib, "XOR3"), 0U);
-    options.color_wire = .1F;
-    const auto mapped = map(g, lib, options);
-    expect_equivalent(g, mapped, lib, 0);
-    EXPECT_EQ(count_cells(mapped, lib, "XOR3"), copies > 1 ? copies : 0U);
+    for (const float um : {0.F, .1F, 1.5F}) {
+      options.color_wire = um;
+      const auto mapped = map(g, lib, options);
+      expect_equivalent(g, mapped, lib, 0);
+      EXPECT_EQ(count_cells(mapped, lib, "XOR3"), um > 1 ? copies : 0U) << um << " with " << copies;
+    }
   }
 }
 

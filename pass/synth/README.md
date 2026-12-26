@@ -459,13 +459,28 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   branches the planner takes the first smaller cell in area order that
   meets the first branch's delay and input capacitance limits.
 
-- **Synthesis-only run.** The trees are built from the cell delays. Each cell
-  is a line over its load (`Cell_library::characterize_trees`: unloaded delay
-  and slope from the Liberty). A net is looked at when it is over
-  `synth.fanout.max`, or when its load alone costs its driver half a buffer
-  delay. The builder compares the net as is, one level of cells, a funnel of
-  two levels, a larger drive of the root and copies of a small root; the most
-  urgent loads stay next to the root. The fanout of a primary data input is a
+- **Trees of a region.** They are built from the delays of the cells and the
+  wires of the unplaced estimate. Each cell is a line over its load
+  (`Cell_library::characterize_trees`: unloaded delay and slope from the
+  Liberty, behind an unloaded edge). The wire of a net grows with its loads.
+  Its metal loads the driver, and its resistance delays everything behind it,
+  so a resistive technology gets more and shorter branches. A register drives
+  with the slope of the library's median register, which is weaker than a gate
+  (`Tree_context`). A net is looked at when it is over `synth.fanout.max`, or
+  when its load alone costs its driver half a buffer delay. The builder
+  compares the net as is, one level of cells, a funnel of two levels, a larger
+  drive of the root and copies of a small root. It tries every number of
+  branches the cap allows, so a higher cap never gives a slower tree. The most
+  urgent loads stay next to the root.
+- **Time to spare in a tree.** The trees of a region are built twice. The first
+  time each is made as fast as it gets. With the arrivals of the region's
+  inputs and the times its outputs are due, that shows how much later every
+  net may be. The second time a net within 10% of the slowest path gets a tree
+  that is fast for its area: under area x delay², a region of area A and delay D
+  gives 2A/D of area for a ps, and a plan that is a little faster but needs
+  many more buffers loses. Another net may use half of what it has to spare, and
+  takes the smallest buffers that keep to it, or none.
+- **Primary inputs in a synthesis-only run.** The fanout of a primary data input is a
   virtual buffer tree realized at the last stage the run reaches
   (`synth.place.virtual_buffers.realize=auto`): a synthesis-only run has no
   later stage, so synthesis builds it (the mappers' INTERNAL `input_trees`
@@ -552,13 +567,24 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   replaces two buffer levels. A region port reads the root of its tree, not a leaf: the
   read-back steps back over kept buffers and over pairs of inverters
   (`Registers::port_bypass`).
-- **Placed run** (`synth.place`). Only the nets over the cap get a tree
-  (`fanout_cap_only`), of buffers alone and with no root copied or
-  complemented, and placement treats each one as a virtual buffer-tree
+- **Placed run** (`synth.place`). BSYN with an SDC builds the trees of a
+  synthesis-only run. Most of them are on nets under the cap, where a buffer
+  takes the loads that can wait off a slow gate, and the netlist meets its
+  clock because of them. The placement keeps these buffers and adds what its
+  wires need. In any other placed run, and with
+  `synth.place.virtual_buffers.realize=false`, only the nets over the cap get
+  a tree (`fanout_cap_only`), of buffers alone and with no root copied or
+  complemented. The placement then treats each one as a virtual buffer-tree
   node (driver, loads, fanout cap) that it realizes from sink positions after
   global placement -- see "Virtual buffer trees" in `pass/place/README.md`.
-  What a net under the cap gains from a buffer depends on its wires, which
-  synthesis does not have.
+- **Output ports** (`synth.fanout.output_buffers`, on by default). An output
+  bit whose net internal logic reads too gets a buffer of its own at the top
+  of the design. The load of the port and its wire then stay off that logic,
+  from the first mapping on. The buffers are ordinary cells (`xo_<port>_<bit>`), and
+  later steps remove those that do not pay. An output that nothing else reads
+  gets none here, since its buffer would only add a stage. If its driver
+  is too weak for the load, the last realization puts a buffer behind it.
+  Clock and reset outputs keep their trees.
 
 - **Nets that cross regions.** Count local pins separately. One remote
   color contributes one input load, even if several cells read that bit.

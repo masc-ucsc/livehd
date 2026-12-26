@@ -12,12 +12,14 @@
 
 #include "core/physical_rc.hpp"
 #include "inou/lefdef/physical.hpp"
+#include "steiner_net.hpp"
 
 namespace livehd::placement {
 std::pair<double, double> placement_pin_offset(const physical::Macro&, const std::string& pin, physical::Orientation, int64_t dbu);
 struct Wire_rc {
   double horizontal_r = 0, horizontal_c = 0, vertical_r = 0, vertical_c = 0;
   std::string source;
+  Pin_access access{};
   bool operator==(const Wire_rc&) const = default;
 };
 // Horizontal R, horizontal C, vertical R, vertical C per micron: the layout of
@@ -88,4 +90,6 @@ physical::Parasitics estimate_floorplan_rc(const physical::Floorplan&, const phy
 // junction independently of pin positions (post-synthesis timing seeds).
 physical::Rc_net steiner_rc(std::string driver, const std::vector<std::pair<std::string, std::pair<double, double>>>& pins, const Wire_rc& wire, double dbu,
                             bool* approximate = nullptr);
+// Put the pins of cells below their access stacks, even the ones at a junction of the tree: each pin has a leaf edge of its own.
+void add_pin_access(physical::Rc_net& tree, const Pin_access& access);
 }  // namespace livehd::placement

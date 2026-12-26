@@ -29,7 +29,8 @@ std::shared_ptr<hhds::GraphIO> stage(Library& library, const std::string& name, 
   io->set_bits(output, 1);
   return io;
 }
-// A module that passes `A` through a chain of cells and modules.
+// A module that passes `A` through a chain of cells and modules. The instances of colors have no names.
+bool named_instances = true;
 void chain(Library& library, const std::string& name, const std::vector<std::string>& cells, const std::string& output = "Y") {
   auto io = stage(library, name, output);
   auto graph = io->create_graph();
@@ -38,7 +39,11 @@ void chain(Library& library, const std::string& name, const std::vector<std::str
     auto node = gu::create_typed_node(*graph, Ntype_op::Sub);
     const auto type = stage(library, cells[i]);
     node.set_subnode(type);
-    node.attr(hhds::attrs::name).set(type->has_graph() ? "u_" + cells[i] : std::format("g{}", i));
+    if (!type->has_graph()) {
+      node.set_name(std::format("g{}", i));
+    } else if (named_instances) {
+      node.set_name("u_" + cells[i]);
+    }
     wire.connect_sink(node.create_sink_pin("A"));
     wire = node.create_driver_pin("Y");
     gu::set_ubits(wire, 1);
@@ -319,9 +324,11 @@ TEST_F(Carried_modules, ModulesThatEditsLinkComeBackTogether) {
 }
 
 // The edit let `two` read the input of `one` past it, through a new port.
-class Rewired_modules : public Carried_modules {
+class Rewired_modules : public Carried_modules, public testing::WithParamInterface<bool> {
 protected:
+  void TearDown() override { named_instances = true; }
   void SetUp() override {
+    named_instances = GetParam();
     Library last;
     chain(last, "one", {"INVx4", "BUF", "INVx2"});
     chain(last, "two", {"INVx8"});
@@ -335,7 +342,7 @@ protected:
     chain(last, "top", {"BUF", "one", "two"});
     auto top = last.find_io("top")->get_graph();
     for (const auto node : top->body().nodes()) {
-      if (node.get_name() == "u_two") {
+      if (node.get_subnode_io() && node.get_subnode_io()->get_name() == "two") {
         for (const auto from : top->body().nodes()) {
           if (from.get_name() == "g0") {
             from.get_driver_pin("Y").connect_sink(node.create_sink_pin("bsx"));
@@ -349,7 +356,7 @@ protected:
              {"top", {7, 0}}
     }, &last);
   }
-  // The driver of an input of `two` in the top, behind its trees.
+  // The driver of an input of `two` in the top, behind its trees: a port or a module.
   static std::string driver(Library& library, const std::string& port) {
     for (const auto node : library.find_io("top")->get_graph()->body().nodes()) {
       if (node.get_subnode_io() && node.get_subnode_io()->get_name() == "two") {
@@ -357,14 +364,16 @@ protected:
         while (!gu::is_graph_input_pin(pin) && pin.get_master_node().get_subnode_io()->get_name() == "BUF") {
           pin = pin.get_master_node().get_sink_pin("A").get_driver_pin();
         }
-        return gu::is_graph_input_pin(pin) ? std::string(pin.get_pin_name()) : std::string(pin.get_master_node().get_name());
+        return std::string(gu::is_graph_input_pin(pin) ? pin.get_pin_name() : pin.get_master_node().get_subnode_io()->get_name());
       }
     }
     return {};
   }
 };
 
-TEST_F(Rewired_modules, TheModuleAroundThemGetsTheWiresAgain) {
+INSTANTIATE_TEST_SUITE_P(Finished, Rewired_modules, testing::Bool(), [](const auto& test) { return test.param ? "Named" : "Unnamed"; });
+
+TEST_P(Rewired_modules, TheModuleAroundThemGetsTheWiresAgain) {
   EXPECT_EQ(carry().whole, (Names{"one", "top", "two"}));
   // The top has more in it this time.
   Library design;
@@ -374,14 +383,14 @@ TEST_F(Rewired_modules, TheModuleAroundThemGetsTheWiresAgain) {
   auto mapped = Finished::digests(design);
   const auto carried = record_.carry(design, mapped, cells_);
   EXPECT_EQ(carried.part.modules, (Names{"one", "two"}));
-  EXPECT_EQ(driver(design, "A"), "u_one");
+  EXPECT_EQ(driver(design, "A"), "one");
   EXPECT_EQ(driver(design, "bsx"), "A");
   EXPECT_EQ(cells_of(design, "two"), Cells{"INVx8"});
   EXPECT_NE(mapped.at("top").edits, 0U);
   EXPECT_NE(mapped.at("top").edits, 7U);
 }
 
-TEST_F(Rewired_modules, NotWhereTheyReadOtherNets) {
+TEST_P(Rewired_modules, NotWhereTheyReadOtherNets) {
   // `one` reads another net than before.
   Library design;
   chain(design, "one", {"INV", "INV"});
@@ -394,7 +403,7 @@ TEST_F(Rewired_modules, NotWhereTheyReadOtherNets) {
   EXPECT_EQ(mapped.at("two").edits, 0U);
 }
 
-TEST_F(Rewired_modules, NotForAnotherReader) {
+TEST_P(Rewired_modules, NotForAnotherReader) {
   // The net between them has a third reader now: the edit may have sent another signal through it.
   Library design;
   chain(design, "one", {"INV", "INV"});
@@ -405,7 +414,7 @@ TEST_F(Rewired_modules, NotForAnotherReader) {
   io->set_bits("Z", 1);
   auto top = io->get_graph();
   for (const auto node : top->body().nodes()) {
-    if (node.get_name() == "u_one") {
+    if (node.get_subnode_io() && node.get_subnode_io()->get_name() == "one") {
       node.get_driver_pin("Y").connect_sink(top->get_output_pin("Z"));
     }
   }
@@ -413,7 +422,7 @@ TEST_F(Rewired_modules, NotForAnotherReader) {
   EXPECT_EQ(record_.carry(design, mapped, cells_).part.modules, Names{});
 }
 
-TEST_F(Rewired_modules, NotForAnotherInstance) {
+TEST_P(Rewired_modules, NotForAnotherInstance) {
   Library design;
   chain(design, "one", {"INV", "INV"});
   chain(design, "two", {"INV"});

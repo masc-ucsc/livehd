@@ -40,6 +40,7 @@ uint64_t timing_key(const Report_inputs& in, const Design_size_options& options)
   key = fnv1a64(
       std::format(" {} {} {} {} {} {} {}", w.cap_ff_um, w.res_ohm_um, w.utilization, w.color, w.slope_um, w.reference_area_um2, w.reference_liberty_area),
       key);
+  key = fnv1a64(std::format(" {} {} {} {} {} {}", w.way_ohm, w.turn_ohm, w.access_um, w.turn_length, w.sharing.pins, w.sharing.metal), key);
   for (const auto& name : in.virtual_input_strengths) {
     key = combine64(key, fnv1a64(name));
   }

@@ -53,11 +53,11 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::synth_region_id).set(uint32_t{11});
   livehd::graph_util::Color_group::set(src, std::string{"color_group_A"});
   src.attr(la::synth_policy).set(std::string{"color=ex0"});
-  src.attr(la::wire_share).set(0.25F);
   src.attr(la::pcrs_clock_buffer).set(la::pcrs_clock_buffer_t::value_type{});
   src.attr(la::resynth).set(la::resynth_t::value_type{});
   src.attr(la::native_comb_boundary).set(la::native_comb_boundary_t::value_type{});
   src.attr(la::user_cell).set(la::user_cell_t::value_type{});
+  src.attr(la::timed_buffers).set(la::timed_buffers_t::value_type{});
   src.attr(la::place).set(Ann_place{1.0F, 2.0F, 3.0F, 4.0F});
   src.attr(la::coloring_info).set(std::string{"info_blob"});
   src.attr(la::region_nesting).set(std::string{"nesting_blob"});
@@ -105,11 +105,11 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   EXPECT_EQ(dst.attr(la::synth_region_id).get(), 11u);
   EXPECT_EQ(livehd::graph_util::Color_group::text(dst), "color_group_A");
   EXPECT_EQ(dst.attr(la::synth_policy).get(), "color=ex0");
-  EXPECT_EQ(dst.attr(la::wire_share).get(), 0.25F);
   EXPECT_TRUE(dst.attr(la::resynth).has());
   EXPECT_TRUE(dst.attr(la::pcrs_clock_buffer).has());
   EXPECT_TRUE(dst.attr(la::native_comb_boundary).has());
   EXPECT_TRUE(dst.attr(la::user_cell).has());
+  EXPECT_TRUE(dst.attr(la::timed_buffers).has());
   EXPECT_TRUE(dst.attr(la::place).has());
   EXPECT_EQ(dst.attr(la::place).get(), Ann_place(1.0F, 2.0F, 3.0F, 4.0F));
   EXPECT_EQ(dst.attr(la::coloring_info).get(), "info_blob");

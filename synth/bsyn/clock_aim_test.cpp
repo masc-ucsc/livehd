@@ -84,16 +84,14 @@ TEST(Clock_aim, StaysThroughSmallChanges) {
 }
 
 TEST(Clock_aim, StaysWhereAnEarlierRunHadIt) {
-  const livehd::timing::fast::Clock_periods last{
-      {"clk", 460}
-  };
+  std::vector<livehd::timing::fast::Clock_periods> last{{{"clk", 460}}};
   const auto towards = [&](float requested, float shortest) {
     Clock_aim aim;
     aim.move(
         {
             {"clk", {requested, shortest}}
     },
-        0.9, true, &last);
+        0.9, true, last);
     return aim.active() ? aim.periods().at("clk") : requested;
   };
   EXPECT_FLOAT_EQ(towards(1, 500), 460);
@@ -103,6 +101,12 @@ TEST(Clock_aim, StaysWhereAnEarlierRunHadIt) {
   // It never replaces the requested period, nor keeps a run from it.
   EXPECT_FLOAT_EQ(towards(455, 500), 455);
   EXPECT_FLOAT_EQ(towards(470, 480), 470);
+  // Of the aims that the earlier run went through there, it takes the closest one.
+  last.push_back({
+      {"clk", 440}
+  });
+  EXPECT_FLOAT_EQ(towards(1, 500), 440);  // 448
+  EXPECT_FLOAT_EQ(towards(1, 520), 460);  // 464
 }
 
 TEST(Clock_aim, OnlySomeStagesEnlistAClock) {

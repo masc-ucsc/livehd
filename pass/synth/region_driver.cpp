@@ -880,6 +880,7 @@ bool Region_driver::over_budget(std::string_view region, uint64_t rss_before, si
 }
 
 namespace {
+// A worker over this gives its region up.
 uint64_t parallel_memory_limit() {
   const auto half = cost::physical_ram_bytes() / 2;
   const auto configured = cost::configured_budget_bytes();
@@ -919,6 +920,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
   const auto ware_begin = ware_regions_.size();
   parallel_stats_.limit = limit;
   parallel_stats_.memory_limit = parallel_memory_limit();
+  parallel_stats_.memory_target = std::min(parallel_stats_.memory_limit, cost::parallel_ram_bytes());
   if (limit == 1 || regions.size() < 2 || parallel_stats_.memory_limit == 0) {
     for (const auto& rb : regions) {
       map_region(rb);
@@ -1075,7 +1077,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
         }
         const uint64_t actual = cost::process_footprint_bytes();
         const auto projection = projections[job_next];
-        if (!admit_abc_worker(parallel_stats_.memory_limit, actual, baseline, reserved, projection)) {
+        if (!admit_abc_worker(parallel_stats_.memory_target, actual, baseline, reserved, projection)) {
           ++parallel_stats_.memory_waits;
           if (active == 0) {
             order_of.erase(next);
@@ -1116,7 +1118,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
         }
         // Creating the worker's graph state may have waited for translation
         // under graph_mutex_. Recheck actual memory immediately before launch.
-        if (!admit_abc_worker(parallel_stats_.memory_limit, cost::process_footprint_bytes(), baseline, reserved, projection)) {
+        if (!admit_abc_worker(parallel_stats_.memory_target, cost::process_footprint_bytes(), baseline, reserved, projection)) {
           ++parallel_stats_.memory_waits;
           if (active == 0) {
             order_of.erase(next);
@@ -1334,6 +1336,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   if (!coordinator_) {
     parallel_stats_.limit = synthesis_thread_limit(opts_.threads, std::thread::hardware_concurrency());
     parallel_stats_.memory_limit = parallel_memory_limit();
+    parallel_stats_.memory_target = std::min(parallel_stats_.memory_limit, cost::parallel_ram_bytes());
   }
   if (incr_of_) {
     incr_ = incr_of_(rb.module_name);
@@ -2139,7 +2142,13 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
         lower(cells->outputs[k], output_share[blast.po_order[k].first]);
       }
     }
-    realize_fanout_trees(*cells, backend_->cells(), opts_.post_fanout, exempt, opts_.post_cap_only, root_caps);
+    auto context = opts_.trees;
+    backend_->boundary_times(context);
+    if (dff_) {
+      context.register_slope = backend_->register_slope(*dff_);
+      context.register_area = dff_->area;
+    }
+    realize_fanout_trees(*cells, backend_->cells(), opts_.post_fanout, exempt, opts_.post_cap_only, root_caps, context);
   }
   qor_.push_back(std::move(q));
 

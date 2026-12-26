@@ -9,10 +9,18 @@
 namespace livehd::rcx {
 namespace ph = physical;
 
+namespace {
+ph::Unplaced_wire wire_of(const bsyn::Wire_fit& fit) {
+  ph::Unplaced_wire wire;
+  fit.apply(wire, true);
+  return wire;
+}
+}  // namespace
+
 TEST(Rcx, UnequalPinLoadsMatchPrediction) {
   const bsyn::Wire_fit fit{.5, 1, 4, 2, 3};
   const std::vector<std::string> sinks{"q:A", "r:B"};
-  auto tree = predict(fit, 10 * std::sqrt(2.), "d:Y", sinks);
+  auto tree = predict(wire_of(fit), 10 * std::sqrt(2.), "d:Y", sinks);
   tree.nodes[2].capacitance_ff += 1;
   tree.nodes[3].capacitance_ff += 3;
   const auto actual = placement::late::analyze_rc_tree(tree, 0);
@@ -21,16 +29,46 @@ TEST(Rcx, UnequalPinLoadsMatchPrediction) {
   EXPECT_EQ(fit.predict(0, 0, 5, 5, 3, 2).delay_ps, fit.delay_like(fit.length(15), 2, 3));
 }
 
+// The estimate that the optimization steps use, and the net in the SPEF.
+TEST(Rcx, TheTreeHasTheDelaysOfTheEstimate) {
+  bsyn::Wire_fit fit{.5, 1, 4, 2, 3};
+  fit.k_turn = 1;
+  fit.access_tracks = 2;
+  const auto wire = wire_of(fit);
+  for (const size_t readers : {1, 2, 5, 30, 200}) {
+    std::vector<std::string> sinks;
+    double pins = 0;
+    for (size_t i = 0; i < readers; ++i) {
+      sinks.push_back("cell" + std::to_string(i) + ":A");
+      pins += 1 + i % 3;
+    }
+    const double metal = wire.metal_um(12, readers);
+    auto tree = predict(wire, metal, "d:Y", sinks);
+    const size_t first = tree.nodes.size() - readers;
+    for (size_t i = 0; i < readers; ++i) {
+      tree.nodes[first + i].capacitance_ff += 1 + i % 3;
+    }
+    const auto actual = placement::late::analyze_rc_tree(tree, 0);
+    const double way = wire.way_resistance(metal / wire.sharing.ways(readers), readers);
+    for (size_t i = 0; i < readers; ++i) {
+      const double behind = wire.sharing.metal_behind(metal * wire.cap_ff_um, readers) + wire.sharing.pins_behind(1 + i % 3, pins);
+      EXPECT_NEAR(actual.elmore_ps[first + i][0], .001 * way * behind, 1e-9) << readers << " readers, " << i;
+    }
+  }
+}
+
 TEST(Rcx, FanoutTurnsAndAccessAgreeWithPerLoadDelay) {
   bsyn::Wire_fit fit{.5, .5, 2, .25, 10};
   fit.k_via = 2;
   fit.k_turn = 1;
   fit.access_tracks = 4;
   const std::vector<std::string> sinks{"a:A", "b:A", "c:A", "d:A"};
-  auto tree = predict(fit, 8, "src:Y", sinks);
+  auto wire = wire_of(fit);
+  wire.turn_length = 0;  // the hop is the shortest way
+  auto tree = predict(wire, wire.metal_um(8, sinks.size()), "src:Y", sinks);
   const auto hop = fit.predict(0, 0, 2, 2, 1, sinks.size());
   EXPECT_DOUBLE_EQ(hop.resistance_ohm, 30 + 2 * (4 + .99 * 8));
-  EXPECT_DOUBLE_EQ(tree.wire_length_um, .99 * 8 + 4);
+  EXPECT_DOUBLE_EQ(.99 * tree.wire_length_um, .99 * 8 + 4);
   for (unsigned i = 2; i < tree.nodes.size(); ++i) {
     tree.nodes[i].capacitance_ff += 1;
   }
@@ -45,7 +83,7 @@ TEST(Rcx, ConservesMetalLoadAcrossFanout) {
     for (size_t i = 0; i < fanout; ++i) {
       sinks.push_back("cell" + std::to_string(i) + ":A");
     }
-    const auto tree = predict(fit, 10, "d:Y", sinks);
+    const auto tree = predict(wire_of(fit), 10, "d:Y", sinks);
     double total = 0;
     for (const auto& node : tree.nodes) {
       EXPECT_GE(node.capacitance_ff, 0);
@@ -344,6 +382,8 @@ TEST(Rcx, CellAccessIsChargedOnceAtBothEnds) {
   fit.c = .25;
   fit.access_tracks = 4;
   p.model.rules = &rules;
+  rules.calibrate(p.model.wire);
+  EXPECT_EQ(p.model.wire.horizontal_c, .25);
   p.fp.nets.push_back({
       "n", {{"u", "Y"}, {"v", "A"}}
   });
@@ -355,9 +395,12 @@ TEST(Rcx, CellAccessIsChargedOnceAtBothEnds) {
                                                 {"v:A", {900, 500}}
   },
                                             p.model.wire, p.fp.dbu));
+  const auto estimate = p.rc.nets.front();
   auto snap = p.placement_rc();
   ASSERT_EQ(snap.nets.size(), 1U);
   const auto& t = snap.nets.front().tree;
+  EXPECT_EQ(estimate.edges, t.edges);  // the steps of the placement time the same vias
+  EXPECT_DOUBLE_EQ(capacitance(estimate), .25 * .8 + 1);
   ASSERT_EQ(t.edges.size(), 3U);
   EXPECT_DOUBLE_EQ(t.edges[0].resistance_ohm, 10 + 1e-9);
   EXPECT_DOUBLE_EQ(t.edges[1].resistance_ohm, 10 + 1e-9);

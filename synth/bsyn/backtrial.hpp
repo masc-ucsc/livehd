@@ -100,7 +100,7 @@ private:
   absl::flat_hash_map<std::string, std::shared_ptr<const Names>> names_;
   absl::flat_hash_map<std::vector<uint32_t>, std::shared_ptr<const Cut>> cuts_;
   std::shared_ptr<Read> read_;
-  std::vector<Floor> floors_;
+  std::shared_ptr<const std::vector<Floor>> floors_;     // by place
   std::shared_ptr<const std::vector<uint32_t>> limits_;  // readers per net of the graph. Null: nets over them are trees.
   std::shared_ptr<const absl::flat_hash_map<uint32_t, Excess>> over_;                // for each pin of such a net of the graph
   std::shared_ptr<const absl::flat_hash_map<uint32_t, Timer::Crossing>> crossings_;  // null outside the cell rounds
@@ -111,15 +111,20 @@ private:
   double area_ = 0;  // standard cells
   size_t start_ = 0;
   size_t kept_ = 0;  // journal entries after the last keep() that dropped some
+  bool copy_ = false;  // of another session: its engine ends with it, and nobody takes the kept edits back
   std::mutex* graph_ = nullptr;
 };
+
+// Of `lanes`, those that fit: each one after the first takes `size` bytes of the room.
+size_t lanes_within(size_t lanes, uint64_t size, uint64_t room);
 
 // The same trials on several threads. Every lane holds the state of the session it was made from: a trial undoes
 // itself, and the caller repeats a kept edit on all lanes. The result of a trial depends on neither the lane nor the
 // trials before it.
 class Trial_pool {
 public:
-  // At most `threads` lanes. One whose timing is not exactly that of the timer is dropped.
+  // At most `threads` lanes, and those that fit in the memory for parallel work. One whose timing is not exactly that of the
+  // timer is dropped.
   Trial_pool(Timer& timer, const Score& seed, const Score& current, size_t threads);
   Trial_pool(const Trial_pool&) = delete;
   Trial_pool& operator=(const Trial_pool&) = delete;

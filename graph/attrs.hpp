@@ -34,14 +34,6 @@ struct synth_policy_t {
 };
 inline constexpr synth_policy_t synth_policy{};
 
-// On the graph input node of a mapped region that joins several colors: the share of its area that sets the length of its
-// wires before placement. The mapper sees the colors as one region, but their cells stay where they were. Absent: all of it.
-struct wire_share_t {
-  using value_type = float;
-  using storage = hhds::flat_storage;
-};
-inline constexpr wire_share_t wire_share{};
-
 // Where an attribute legitimately lives — used by the graph_util pin setters to
 // assert (and, for `node`, statically reject) the wrong pin role at the call
 // site. The per-pin attr key folds the driver/sink bit (hhds Pin_class::attr
@@ -265,6 +257,16 @@ struct user_cell_t {
   using storage = hhds::flat_storage;
 };
 inline constexpr user_cell_t user_cell{};
+
+// On the input node of a mapped top: synthesis chose its buffers and inverter pairs against the timing of the whole design.
+// The placement keeps them. Without the marker they only bound the fanout, and it plans new ones from the positions.
+struct timed_buffers_t {
+  struct value_type {
+    uint8_t marker = 1;
+  };
+  using storage = hhds::flat_storage;
+};
+inline constexpr timed_buffers_t timed_buffers{};
 
 // Per-node place annotation (ArchFP / physical-design floorplan rectangle).
 // Replaces Lgraph_attributes::node_place_map.
@@ -680,7 +682,6 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, preroute_net_exclude, driver_pin, always) \
   APPLY(X, sta, node, analysis)                      \
   APPLY(X, synth_policy, node, policy)               \
-  APPLY(X, wire_share, node, always)                 \
   APPLY(X, synth_region, node, analysis)             \
   APPLY(X, synth_region_id, node, analysis)          \
   APPLY(X, synth_color_group_id, node, skip_raw)     \
@@ -690,6 +691,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, pcrs_clock_buffer, node, always)          \
   APPLY(X, native_comb_boundary, node, always)       \
   APPLY(X, user_cell, node, always)                  \
+  APPLY(X, timed_buffers, node, always)              \
   APPLY(X, hier_color, node, always)                 \
   APPLY(X, coloring_info, node, analysis)            \
   APPLY(X, region_nesting, node, analysis)           \

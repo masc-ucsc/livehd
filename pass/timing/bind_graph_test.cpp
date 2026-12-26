@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <format>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -317,16 +318,6 @@ TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
     }
   }
 
-  // The occurrences of a module have its wire share.
-  EXPECT_TRUE(hier.context_share.empty());
-  sg->get_input_node().attr(livehd::attrs::wire_share).set(.25F);
-  const auto joined = fast::bind_hier(*tg, cells.types);
-  ASSERT_EQ(joined.context_share.size(), joined.context_paths.size());
-  for (const std::string name : {"s0.u", "s1.u", "t", "nw.w", "sn.w"}) {
-    EXPECT_EQ(joined.context_share[joined.cell_context[cell_named(joined, name)]], name.ends_with(".u") ? .25F : 1.F) << name;
-  }
-  sg->get_input_node().attr(livehd::attrs::wire_share).del();
-
   // A flattened copy binds to the same design.
   auto flat = livehd::partition::flatten_hierarchy(tg.get(), &library, "top__flat");
   ASSERT_NE(flat, nullptr);
@@ -344,6 +335,52 @@ TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
 // A mapped region is an unnamed wrapper: it adds nothing to the names under it, and the gates of two regions are
 // numbered alike. Each then keeps the scope of its wrapper, as in a flattened copy with physical names, and a name
 // nothing else has stays as written.
+TEST(BindGraph, APinOfAMemoryKnowsTheClockOfItsPort) {
+  Library_fixture cells;
+  hhds::GraphLibrary library;
+  auto top = library.create_io("top");
+  hhds::Port_id id = 1;
+  for (const auto* name : {"wclk", "rclk", "addr", "data"}) {
+    top->add_input(name, id++);
+  }
+  top->add_output("q", id);
+  auto graph = top->create_graph();
+  auto memory = gu::create_typed_node(*graph, Ntype_op::Memory);
+  memory.attr(hhds::attrs::name).set("words");
+  constexpr hhds::Port_id port = Ntype::Memory_port_stride, addr = 0, clock = 2, din = 3;
+  const auto wire = [&](const char* from, hhds::Port_id to) { graph->get_input_pin(from).connect_sink(memory.create_sink_pin(to)); };
+  // Port 0 writes and port 1 reads, each with its clock. Port 2 reads without one.
+  wire("wclk", clock);
+  wire("addr", addr);
+  wire("data", din);
+  wire("rclk", port + clock);
+  wire("addr", port + addr);
+  wire("addr", 2 * port + addr);
+  const auto word = memory.create_driver_pin(0);
+  gu::set_ubits(word, 1);
+  word.connect_sink(graph->get_output_pin("q"));
+
+  fast::Fanout_binding fanout;
+  const auto plain = fast::bind_graph(*graph, cells.types), traced = fast::bind_hier(*graph, cells.types, nullptr, &fanout);
+  for (const auto* bound : {&plain, &traced}) {
+    const auto& netlist = *bound->netlist;
+    std::map<std::string, std::string> sampled;  // pin of the memory -> port that drives its clock
+    for (const auto& pin : netlist.ports()) {
+      for (const auto& source : netlist.ports()) {
+        if (pin.internal && !pin.input && netlist.pin(source.cell, 0u) == pin.clock) {
+          sampled[pin.name] = source.name;
+        }
+      }
+    }
+    EXPECT_EQ(sampled, (std::map<std::string, std::string>{
+                           {"words:in_0[0]", "wclk"},
+                           {"words:in_3[0]", "wclk"},
+                           {std::format("words:in_{}[0]", port + addr), "rclk"},
+                           {std::format("words:in_{}[0]", 2 * port + addr), "wclk"}
+    }));
+  }
+}
+
 TEST(BindGraph, CellsOfUnnamedWrappersThatShareANameKeepTheirScope) {
   Library_fixture cells;
   hhds::GraphLibrary library;

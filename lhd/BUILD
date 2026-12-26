@@ -244,6 +244,8 @@ cc_library(
         "lhd_kernel_synth.cpp",
         "sram_clock_gate.cpp",
         "sram_clock_gate.hpp",
+        "placed_sizing.cpp",
+        "placed_sizing.hpp",
         "synth_rcx.cpp",
         "synth_rcx.hpp",
         "route_checkpoint.cpp",

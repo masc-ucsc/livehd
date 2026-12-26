@@ -28,6 +28,7 @@ set_output_delay -clock clk 0.1 [all_outputs]
 settings = [
     f"synth.liberty={lib}",
     "synth.rcx_rules=",
+    "synth.backsynth.virtual_buffers=true",  # the layouts do not follow how the mapper builds trees
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",

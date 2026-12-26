@@ -282,9 +282,14 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      this numeric client). The estimate picks the pair, the timer judges the
      trade by the same rule, and it costs no area. In the graph the two
      drivers change sink pins on the definition cell.
-   - *Which tree level*. A fanout tree is planned
-     before any required time is known (`pass/synth/fanout_trees.cpp` ranks
-     its sinks by the cells after them). After the pin trade, each critical
+   - *Registers.* They go first in a sweep that is after delay, the ones that
+     launch into the window by their scores. A register tries each strength of
+     its own function and pin interface on the timer and keeps the best one by
+     the same rule. Its larger pins load the logic in front of it hardly more,
+     and the gates behind it are then sized for the edges that they get.
+   - *Which tree level*. A fanout tree is planned with the times of its own
+     region ([pass/synth](../synth/README.md)), and the rest of the design can
+     move them. After the pin trade, each critical
      input that reads a tree buffer, or the second inverter of a pair, may
      read the net in front of that cell instead, when the net stays at or
      under `synth.fanout.max`; above a lone inverter the cell takes its
@@ -324,9 +329,21 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      the net in front of it under `synth.fanout.max` hands them to that net
      and is deleted, by the same guard and without losing worst slack: a
      tree keeps only the cells the timer needs.
+     The timer judges the cells of one logic level together, and up to 256
+     buffers that share no net. When it refuses them, the edit goes on
+     without the cells that got late.
    - *Hierarchy.* The occurrences of one cell of a module instantiated several
      times change together, judged on all of them. The cell keeps its node and
      its connections; only its type and its `g<n>_<cell>` name change.
+   - *When a pass is undone.* A pass that ends with less setup slack than it
+     started with, or with more electrical violations, leaves the netlist as it
+     was. So does one that breaks hold, but not for a few ps: clocks are ideal
+     before the clock tree exists, and every short path then misses hold by a
+     little and waits for padding. A deficit counts as new when it grows by more
+     than 5% of the longest path.
+   - *On a placement.* `Unplaced_wire::places` gives the sizer the position of
+     each cell. A net is then as long as its pins are apart
+     ([the sizing step of the placement](../place/README.md)).
    - The mapped-region cache keeps the bodies as mapped. The step runs on
      every `lhd synth`, cache hit or not, and is recorded in the recipe as
      `synth.tmap.size.up=N.down=M`.
@@ -579,8 +596,8 @@ sizing line after sizing, area the design area after sizing.
   the peephole on the whole design (it rewrites one region at a time, so its
   slack is the region's, and the inverters of the synthesis fanout trees and
   of design sizing are never seen). An inverter on a register output is not
-  absorbed into a QN pin (registers are chosen in `pass/synth`). Design
-  sizing only changes drive strengths and input pins.
+  absorbed into a QN pin (their function is chosen in `pass/synth`). Design
+  sizing changes drive strengths, input pins and levels of a fanout tree.
 - Depth. After design sizing no stage of the worst paths is overloaded:
   minion's is 70 cells for 1,362 ps and ibex's 64 cells for 1,179 ps, the two
   registers included. A larger cell does not shorten them; a delay-oriented structure does (choices, step
@@ -614,7 +631,7 @@ sizing line after sizing, area the design area after sizing.
   even number of inverters.
 - Design sizing through `Region_backend::refine`. It is a step of
   `lhd synth` instead, where the SDC and the wire estimate are; `refine`
-  still returns 0. Registers and macros are not sized.
+  still returns 0. Macros are not sized.
 - The load-slew delay model of the cover rounds (step 3).
 - General multi-output cuts, including full and half adders. The paired-cell pass handles the cases listed in 6c.
 - One pin assignment per function, input order and negation in the cover

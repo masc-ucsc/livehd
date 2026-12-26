@@ -2,12 +2,17 @@
 
 #include "pass_opentimer.hpp"
 
+#include <unistd.h>
+
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <list>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -18,8 +23,48 @@
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/str_split.h"
 #include "core/diag.hpp"
+#include "core/file_utils.hpp"
+#include "pass/liberty/liberty_text.hpp"
 #include "pass/timing/sdc.hpp"
 #include "str_tools.hpp"
+
+namespace {
+// OpenTimer opens a library itself and reads plain text. A compressed one has a plain copy for as long as this lives.
+class Plain_library {
+public:
+  explicit Plain_library(const std::string& file) : path_(file) {
+    if (!file.ends_with(".gz")) {
+      return;
+    }
+    const auto text = livehd::liberty::read_liberty_file(file);
+    copy_ = (std::filesystem::temp_directory_path() / "lhd-liberty-XXXXXX").string();
+    const int fd = text ? ::mkstemp(copy_.data()) : -1;
+    const auto error = fd < 0 ? std::error_code{errno, std::generic_category()} : livehd::file_utils::write_all(fd, *text);
+    if (fd < 0) {
+      copy_.clear();
+    } else {
+      ::close(fd);
+    }
+    if (error || copy_.empty()) {
+      drop();
+      livehd::diag::err("pass.opentimer", "bad-option", "io").msg("cannot unpack the library '{}'", file).fatal();
+    }
+    path_ = copy_;
+  }
+  Plain_library(const Plain_library&) = delete;
+  Plain_library& operator=(const Plain_library&) = delete;
+  ~Plain_library() { drop(); }
+  const std::string& path() const { return path_; }
+
+private:
+  void drop() {
+    if (!copy_.empty()) {
+      ::unlink(copy_.c_str());
+    }
+  }
+  std::string path_, copy_;
+};
+}  // namespace
 
 static Pass_plugin sample("pass_opentimer", Pass_opentimer::setup);
 
@@ -88,7 +133,7 @@ Pass_opentimer::Pass_opentimer(const Eprp_var& var) : Pass("pass.opentimer", var
     if (!f.empty()) {
       timing_file_list.emplace_back(f);
     }
-    if (str_tools::ends_with(f, ".lib")) {
+    if (str_tools::ends_with(f, ".lib") || str_tools::ends_with(f, ".lib.gz")) {
       // DEFERRED to ensure_libs(): a STA cache hit needs neither the library nor the timer.
       lib_file_list.emplace_back(f);
       n_lib_read++;
@@ -183,17 +228,19 @@ void Pass_opentimer::ensure_libs() {
   libs_loaded_ = true;
   // One library times both splits. A pair is max (setup) then min (hold), each read into its own split: reading
   // the first into both would keep its cells in the min split too (a merge never replaces a cell).
+  std::list<Plain_library> plain;  // the timer reads them in update_netlist()
   for (size_t i = 0; i < lib_file_list.size(); ++i) {
     std::print("opentimer using liberty file '{}'\n", lib_file_list[i]);
+    const auto& path = plain.emplace_back(lib_file_list[i]).path();
     if (lib_file_list.size() == 1) {
-      timer.read_celllib(lib_file_list[i]);
+      timer.read_celllib(path);
     } else {
-      timer.read_celllib(lib_file_list[i], i == 0 ? ot::MAX : ot::MIN);
+      timer.read_celllib(path, i == 0 ? ot::MAX : ot::MIN);
     }
   }
   for (const auto& file : extra_lib_file_list) {
     std::print("opentimer using extra liberty file '{}'\n", file);
-    timer.read_celllib(file);
+    timer.read_celllib(plain.emplace_back(file).path());
   }
   // Flush the (lineage-queued) read_celllib so build_circuit can validate cell
   // names against the loaded library at queue time. The design is still empty,

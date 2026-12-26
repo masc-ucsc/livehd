@@ -93,14 +93,19 @@ std::vector<Buffer_stage> buffer_stages(const Strength& strength, uint32_t drive
   return stages;
 }
 
-double wire_length(const synth::Ware_environment& env, unsigned fanout, unsigned terminals, double footprint, double area) {
+double wire_length(const synth::Ware_environment& env, unsigned fanout, unsigned terminals, double footprint, Block block) {
   if (!env.wire || !fanout) {
     return 0;
   }
   const auto region = physical::endpoint_footprint(footprint, fanout + 1 - terminals, terminals, env.wire->reference_area_um2);
   const double length = env.wire->length(fanout, region);
   // The block is about all that is known of its color.
-  return env.wire->color ? std::max(length, physical::color_wire_length(fanout, physical::kColorEscape * area * env.area_scale)) : length;
+  if (!env.wire->color || !block.cells) {
+    return env.wire->metal_um(length, fanout);
+  }
+  const double area = block.area * env.area_scale;
+  const double spread = physical::color_wire_length(fanout, area, area / block.cells, env.wire->utilization, physical::Net_reach::color);
+  return env.wire->metal_um(std::max(length, spread), fanout);
 }
 
 Price price(hhds::Graph& graph, const tmap::Match_library& tech, const synth::Ware_environment& env, const synth::Physical_record::Region* profile, double area,
@@ -215,11 +220,15 @@ Price price(hhds::Graph& graph, const tmap::Match_library& tech, const synth::Wa
       // Price unplaced candidates on the same fanout table or footprint
       // estimate as design timing. A crowded compressor slot must not set
       // the pitch of every other column in an unplaced product.
-      length = wire_length(env, fanout, terminals, footprint, area);
+      length = wire_length(env, fanout, terminals, footprint, {area, elements.size()});
     }
     const auto wire = env.cap_ff_um * length;
-    const double wire_branches = env.wire && !profile ? std::max(1u, fanout) : 1;
-    const double flight = 0.001 * env.res_ohm_um * length * (load + 0.5 * wire) / (wire_branches * wire_branches);
+    double flight = 0.001 * env.res_ohm_um * length * (load + 0.5 * wire);
+    if (env.wire && !profile && fanout) {
+      const auto& share = env.wire->sharing;
+      flight
+          = 0.001 * env.wire->way_resistance(length / share.ways(fanout), fanout) * (share.pins_behind(load / fanout, load) + share.metal_behind(wire, fanout));
+    }
     load += wire;
     double tree = 0;
     if (auto buffer = tech.buffer(); buffer && fanout > 1 && !sized) {

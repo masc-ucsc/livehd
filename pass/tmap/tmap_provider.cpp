@@ -166,6 +166,7 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   options.post_fanout = request.post_trees ? request.max_fanout : 0;
   options.virtual_data = request.virtual_data;
   options.post_cap_only = request.post_cap_only;
+  options.trees = {.wire = request.ware_env.wire, .area_um2 = request.ware_env.area_scale};
   options.primary_input_trees = request.input_trees;
   options.icg_fanout = request.icg_fanout;
   options.input_clock_min = request.input_clock_min;
@@ -211,6 +212,17 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   }
   if (request.virtual_data) {
     options.backend_recipe += "|virtual-data";
+  }
+  if (const auto& wire = options.trees.wire; wire && options.post_fanout) {
+    options.backend_recipe
+        += std::format("|tree-wire={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}", wire->cap_ff_um, wire->res_ohm_um, wire->way_ohm, wire->turn_ohm, wire->access_um,
+                       wire->turn_length, wire->sharing.pins, wire->sharing.metal, wire->utilization, wire->color, options.trees.area_um2);
+    for (const auto& [readers, um] : wire->fanout_um) {
+      options.backend_recipe += std::format("/{}:{}", readers, um);
+    }
+    if (!wire->fanout_um.empty()) {
+      options.backend_recipe += std::format("/{}", wire->slope_um);
+    }
   }
   {
     auto recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.backend_recipe, request.backsynth_seed, static_cast<unsigned>(request.seed_flatten),
@@ -266,7 +278,6 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   seeds->available.rest = plan ? plan->rest : nullptr;
   // Keep the original cache salt above. Only a changed region gets a
   // different recipe, and this speculative view never replaces the baseline.
-  std::vector<std::pair<std::string, float>> wire_shares;  // of the regions that join colors
   options.configure_region = [&, seeds](const partition::Region_body& rb, synth::Driver_options& o) {
     const bool balanced = request.backsynth_seed == "balanced";
     const auto available = available_choices(rb, o, balanced);
@@ -324,11 +335,6 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
       const auto& groups = plan->rest->groups;
       const auto group
           = std::ranges::find_if(groups, [&](const auto& g) { return g.definition == place.definition && std::ranges::contains(g.colors, rb.color); });
-      if (group != groups.end() && group->wire_share < 1) {
-        o.wire_share = group->wire_share;
-        o.backend_recipe += std::format("|wires={}", group->wire_share);
-        wire_shares.emplace_back(rb.module_name, group->wire_share);
-      }
       if (group != groups.end() && !request_of) {
         joined = available;
         joined.target = group->target;
@@ -484,11 +490,6 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   output->top = io ? io->get_graph() : nullptr;
   if (!output->top) {
     return {Tmap_status::invalid, {}, "technology mapping produced no top definition"};
-  }
-  for (const auto& [name, share] : wire_shares) {
-    if (const auto region = output->library.find_io(name)) {
-      region->get_graph()->get_input_node().attr(attrs::wire_share).set(share);
-    }
   }
   if (generator) {
     if (auto missing = generator->unbound(output->library); !missing.empty()) {

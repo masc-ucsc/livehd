@@ -21,7 +21,7 @@ std::optional<Instances> instances_of(hhds::Graph& graph, const Cross_wires::Nam
   Instances result;
   for (const auto node : graph.body().nodes()) {
     if (gu::type_op_of(node) == Ntype_op::Sub && node.get_subnode_io() && children.contains(node.get_subnode_io()->get_name())
-        && (node.get_name().empty() || node.is_loop_subnode() || !result.emplace(node.get_name(), node).second)) {
+        && (node.is_loop_subnode() || !result.emplace(instance_name(node), node).second)) {
       return {};
     }
   }
@@ -39,11 +39,11 @@ std::optional<std::set<std::pair<std::string, hhds::Port_id>>> private_readers(c
   if (pin.is_valid()) {
     for (const auto& edge : pin.out_edges()) {
       const auto node = edge.sink.get_master_node();
-      const auto child = instances.find(node.get_name());
+      const auto child = instances.find(instance_name(node));
       if (child == instances.end() || child->second != node) {
         return {};
       }
-      readers.emplace(node.get_name(), edge.sink.get_port_id());
+      readers.emplace(child->first, edge.sink.get_port_id());
     }
   }
   return readers;
@@ -126,7 +126,7 @@ std::optional<Cross_wires> Cross_wires::find(hhds::Graph& now_graph, hhds::Graph
       }
       Wire wire{.to = node, .port = port.name, .from = {}, .child = {}, .child_port = {}, .bits = port.bits};
       const auto master = from.get_master_node();
-      if (const auto child = finished->find(master.get_name()); child != finished->end() && child->second == master) {
+      if (const auto child = finished->find(instance_name(master)); child != finished->end() && child->second == master) {
         const auto& ports = master.get_subnode_io()->get_output_pin_decls();
         const auto out = std::ranges::find(ports, from.get_port_id(), [](const auto& p) { return p.port_id; });
         if (out == ports.end()) {

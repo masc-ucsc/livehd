@@ -45,20 +45,23 @@ lhd = 'lhd/lhd'
   assign acc = r;
 endmodule
 ''')
-(root / 'alu.sdc').write_text('create_clock -name clk -period 1.5 [get_ports clk]\n')
+period_ps = 1200  # well out of reach, so that the placement measures roots which miss the clock
+(root / 'alu.sdc').write_text(f'create_clock -name clk -period {period_ps / 1000} [get_ports clk]\n')
 work = root / 'W'
 shard = work / 'bsyn_cache' / 'physical_record.json'
 
 
 # The record is measured on the final placement whatever spread it: the routability gate (covered by the placement
 # smokes) is off, or its resumes on the 40-step placement of four cold runs take the test past its limit in a debug build.
+# So are the cell rounds of the search, for the same reason.
 def place(tag, *extra):
     result = root / f'{tag}.json'
     completed = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',
                                 f'synth.liberty={lib}', '--set', 'synth.mapper=bsyn',
                                 '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.place=true', '--set', 'synth.rcx_rules=', '--set',
                                 f'synth.lef={data_dir}/sky130hd.tlef,{data_dir}/sky130hd.lef', '--set',
-                                'synth.place.iterations=40', '--set', 'synth.place.legroute=false', *extra,
+                                'synth.place.iterations=40', '--set', 'synth.place.legroute=false', '--set',
+                                'synth.backsynth.cell_work=0', *extra,
                                 '--result-json', str(result)],
                                capture_output=True, text=True, timeout=240)
     assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
@@ -77,7 +80,7 @@ def recorded(data):
 
 def check(record, roots, ports):
     assert record['timing'] == 'fast', record['timing']
-    assert len(record['relations']) == 1 and abs(record['relations'][0][0] - 1500) < 1e-3, record['relations']
+    assert len(record['relations']) == 1 and abs(record['relations'][0][0] - period_ps) < 1e-3, record['relations']
     # Direct adders have measured boundary ports without mapped cover literals.
     measured = [r for r in record['regions'].values() if r['roots'] or r['ports']]
     assert all(r['roots'] or r['structure'].startswith('ware/') for r in measured)
@@ -97,7 +100,7 @@ def check(record, roots, ports):
     assert {'y[0]', 'y[7]', 'r[0]', 'r[7]'} <= names, sorted(names)
     # a port bit on a timed path keeps its boundary time: period, arrival (input) or required time (output), slack
     timed = [at for r in measured for at in r['ports'].values() if len(at) == 5]
-    assert len(timed) >= 16 and all(abs(at[2] - 1500) < 1e-3 and -1500 < at[3] < 3000 for at in timed), timed[:4]
+    assert len(timed) >= 16 and all(abs(at[2] - period_ps) < 1e-3 and -period_ps < at[3] < 2 * period_ps for at in timed), timed[:4]
     return measured
 
 
@@ -115,6 +118,7 @@ assert all(record['regions'][name]['ports'] for name in generated_modules)
 assert any(delay > 0 for r in measured for delay in r['wire_delays'])
 assert all(len(r['wire_delays']) == len(r['roots']) for r in measured)
 assert any(row[7] > 0 for r in measured for row in r['roots'])  # the placement gave the nets wire
+sizing = [s for s in data['recipe'] if s.startswith('synth.tmap.size')]
 
 # B: nothing changed: the placement is restored and the record stays.
 data = place('warm')
@@ -139,7 +143,6 @@ def again(tag, *extra):
 
 
 # C: the same logic maps again. The record is there and no mapping reads it: the mapping of A, the sizing of A.
-sizing = [s for s in data['recipe'] if s.startswith('synth.tmap.size')]
 data, wired = again('again')
 assert not wired, wired
 assert [s for s in data['recipe'] if s.startswith('synth.tmap.size')] == sizing, (data['recipe'], sizing)
@@ -147,7 +150,8 @@ assert recorded(data) == [regions, roots, ports], (recorded(data), regions, root
 
 # D: on request the regions that map again are sized with the measured wires.
 data, wired = again('wires', '--set', 'pass.bsyn.record_wires=true')
-assert wired and int(wired[-1]) >= roots, (wired, roots)  # every measured root, and the mean wire for the other cells
+# Every measured root, and the mean wire for the other cells. The mappings that lose can have fewer cells.
+assert wired and max(map(int, wired)) >= roots and min(map(int, wired)) > 0, (wired, roots)
 regions, roots, ports = recorded(data)
 check(json.loads(shard.read_text()), roots, ports)
 subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(lib), '--emit-dir', f'lg:{root}/cells', '--workdir',

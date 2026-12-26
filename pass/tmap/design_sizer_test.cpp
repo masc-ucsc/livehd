@@ -761,6 +761,75 @@ TEST(DesignSizer, RegisterResizeRequiresMovableCellAndCompatiblePortIds) {
   }
 }
 
+TEST(DesignSizer, ARegisterThatLaunchesASlowPathGetsAStrongerCell) {
+  // Two registers with the same gate behind them. One path ends at a port with 100 fF and misses the clock by 6 ps.
+  Design d(130);
+  d.inputs.sdc_text = "create_clock -name clk -period 130 [get_ports clk]\n";
+  std::vector<liberty::Dff_cell> ladder;
+  for (const auto& [name, area, slope] : {
+           std::tuple{"FF1", 4, 4},
+           std::tuple{"FF2", 5, 1}
+  }) {
+    liberty::Dff_cell cell;
+    cell.name = name;
+    cell.d_pin = "D";
+    cell.clk_pin = "CLK";
+    cell.q_pin = "Q";
+    ladder.push_back(cell);
+    const auto row = std::format("10, {}", 10 + 100 * slope);
+    d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), std::format(R"(
+      cell({0}) {{ area : {1}; ff(IQ,IQN) {{ next_state : "D"; clocked_on : "CLK"; }}
+        pin(CLK) {{ direction : input; clock : true; capacitance : 1; }}
+        pin(D) {{ direction : input; capacitance : 1; }}
+        pin(Q) {{ direction : output; function : "IQ"; timing() {{ related_pin : "CLK"; timing_type : rising_edge;
+          cell_rise(t) {{ values("{2}", "{2}"); }} cell_fall(t) {{ values("{2}", "{2}"); }}
+          rise_transition(t) {{ values("5, 5", "5, 5"); }} fall_transition(t) {{ values("5, 5", "5, 5"); }} }} }} }}
+    )",
+                                                                               name, area, row));
+  }
+  auto io = d.library.create_io("top");
+  io->add_input("clk", 1);
+  io->add_input("a", 2);
+  io->add_output("y", 3);
+  auto g = io->create_graph();
+  const auto dff = liberty::create_dff_io(d.library, ladder.front());
+  const auto flop = [&](const char* name) {
+    auto node = gu::create_typed_node(*g, Ntype_op::Sub);
+    node.set_subnode(dff);
+    node.attr(hhds::attrs::name).set(name);
+    g->get_input_pin("clk").connect_sink(node.create_sink_pin("CLK"));
+    return node;
+  };
+  const auto slow = flop("slow"), fast = flop("fast");
+  const auto last = d.cell(*g, "INVx4", "g0_INVx4"), middle = d.cell(*g, "INVx4", "g1_INVx4");
+  g->get_input_pin("a").connect_sink(slow.create_sink_pin("D"));
+  slow.create_driver_pin("Q").connect_sink(last.create_sink_pin("A"));
+  last.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+  fast.create_driver_pin("Q").connect_sink(middle.create_sink_pin("A"));
+  middle.create_driver_pin("Y").connect_sink(fast.create_sink_pin("D"));
+  const std::array ladders{ladder};
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.area_sweeps = 0, .cross_boundary = true, .register_ladders = ladders});
+  EXPECT_FLOAT_EQ(stats.wns_before_ps, -6);
+  EXPECT_FLOAT_EQ(stats.wns_after_ps, 6);
+  EXPECT_EQ(stats.registers, 1u);
+  EXPECT_EQ(cell_of(*g, "slow"), "FF2");
+  EXPECT_EQ(cell_of(*g, "fast"), "FF1");
+}
+
+TEST(DesignSizer, ThePlacedCellsKeepTheirNames) {
+  for (const bool placed : {false, true}) {
+    Design d(100);
+    d.inputs.io_load_ff = 40;
+    if (placed) {
+      d.inputs.wire.places = std::make_shared<physical::Places>();
+    }
+    const auto graph = d.chain("INVx1", "INVx1");
+    tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+    EXPECT_EQ(cell_of(*graph, "g1_"), "INVx4");
+    EXPECT_TRUE(has(*graph, placed ? "g1_INVx1" : "g1_INVx4"));
+  }
+}
+
 TEST(DesignSizer, TimingAliasIsNotADirectBufferEdge) {
   Design d(300);
   const auto g = buffered(d, true);
@@ -923,6 +992,40 @@ TEST(DesignSizer, ABufferOutsideTheWindowIsDissolved) {
   EXPECT_EQ(stats.removed, 1u);
   EXPECT_FALSE(has(*g, "t0_"));
   EXPECT_GT(stats.wns_after_ps, 200);
+}
+
+TEST(DesignSizer, OnlyTheBufferThatMakesAPathLateStays) {
+  // Four times an inverter with one load of its own and a tree buffer for six more. Without the buffer it drives all seven,
+  // and its own load waits 20 ps longer. Only the path through z1, 12 ps beyond the guard band, has no time for that.
+  Design d(2000);
+  d.inputs.sdc_text += "set_output_delay 1360 -clock v [get_ports z1]\n";
+  const auto io = d.library.create_io("top");
+  const auto g = io->create_graph();
+  hhds::Port_id port = 1;
+  const auto leaf = [&](const auto& from, const std::string& name) {
+    const auto inv = d.cell(*g, "INVx1", "g_" + name);
+    from.connect_sink(inv.create_sink_pin("A"));
+    io->add_output(name, port++);
+    inv.create_driver_pin("Y").connect_sink(g->get_output_pin(name));
+  };
+  for (int i = 0; i < 4; ++i) {
+    io->add_input(std::format("a{}", i), port++);
+    const auto root = d.cell(*g, "INVx1", std::format("r{}", i)), buffer = d.cell(*g, "BUFx1", std::format("t{}", i));
+    g->get_input_pin(std::format("a{}", i)).connect_sink(root.create_sink_pin("A"));
+    const auto net = root.create_driver_pin("Y"), branch = buffer.create_driver_pin("Y");
+    leaf(net, std::format("z{}", i));
+    net.connect_sink(buffer.create_sink_pin("A"));
+    for (int j = 0; j < 6; ++j) {
+      leaf(branch, std::format("y{}_{}", i, j));
+    }
+  }
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 1, .max_fanout = 16});
+  EXPECT_EQ(stats.dissolved, 3u);
+  EXPECT_EQ(stats.trials, 2u);  // all four at once, then without the one that made its path late
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_EQ(has(*g, std::format("t{}", i)), i == 1) << i;
+  }
+  EXPECT_NEAR(stats.wns_after_ps, 212, .5);
 }
 
 TEST(DesignSizer, ABufferWhoseLoadsPassTheCapStays) {
@@ -1524,6 +1627,21 @@ TEST(DesignSizer, RealizationCombinesDriverSizingAndBypassBeforeAnySweep) {
       EXPECT_TRUE(tmap::check_design_fanout(*graph, d.inputs, d.cells, cap, published).error.empty());
       EXPECT_GT(tmap::check_design_fanout(*graph, d.inputs, d.cells, cap - 1, published).over, 0u);
     }
+  }
+}
+
+TEST(DesignSizer, AShortPathMayMissHoldByAShareOfTheLongestOne) {
+  // Stronger cells bring the path from 184 ps down to 76. Its value has to stay for `hold` ps after the edge. Clocks are ideal
+  // here, so a small miss is left to the clock tree. A large one takes the sizing back.
+  for (const int hold : {50, 80, 100}) {
+    Design d(100);
+    d.inputs.io_load_ff = 40;
+    d.inputs.sdc_text += std::format("set_output_delay -clock v -max 0 [all_outputs]\nset_output_delay -clock v -min -{} [all_outputs]\n", hold);
+    const auto graph = d.chain("INVx1", "INVx1");
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16, .cross_boundary = true, .realized = true});
+    EXPECT_EQ(sized.lost, hold == 100 ? "hold" : "") << hold;
+    EXPECT_EQ(sized.reverted, hold == 100) << hold;
+    EXPECT_EQ(cell_of(*graph, "g1_"), hold == 100 ? "INVx1" : "INVx4") << hold;
   }
 }
 

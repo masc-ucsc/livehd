@@ -125,10 +125,6 @@ public:
     out_.context_paths.reserve(contexts_.size());
     for (size_t ctx = 0; ctx < contexts_.size(); ++ctx) {
       out_.context_paths.push_back(contexts_[ctx].steps);
-      if (const auto share = contexts_[ctx].graph->get_input_node().attr(attrs::wire_share); share.has()) {
-        out_.context_share.resize(contexts_.size(), 1);
-        out_.context_share[ctx] = share.get();
-      }
     }
     if (out_.unmapped_nodes != 0) {
       out_.unsupported.push_back(std::format("{} logic nodes are not mapped to cells: the pins behind them are undriven", out_.unmapped_nodes));
@@ -206,21 +202,39 @@ public:
     // Memory endpoints: every runtime bit a memory samples (address, write data, enable, whole-array update,
     // its enable and the reset), checked like an output with no delay. A constant bit has nothing to check.
     for (const auto& [ctx, node] : memories_) {
+      const bool reg = gu::type_op_of(node) == Ntype_op::Flop;
+      const auto port_of = [&](hhds::Port_id pid) { return reg ? 0 : pid / Ntype::Memory_port_stride; };
+      const auto is_clock = [&](hhds::Port_id pid) {
+        return reg ? pid == Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin")
+                   : pid % Ntype::Memory_port_stride == Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin");
+      };
+      std::map<uint32_t, uint32_t> clocks;  // port of the memory -> driver of its clock
       absl::flat_hash_set<uint32_t> memory_clocks;
       for (const auto sink : node.inp_sorted_pins()) {
+        const auto pid = sink.get_port_id();
+        const auto drivers = sink.get_driver_pins();
+        if (!is_clock(pid) || drivers.size() != 1 || drivers.front().is_const()) {
+          continue;
+        }
+        Terminal source;
+        try {
+          source = resolve(ctx, drivers.front(), 0, 0);
+        } catch (const std::exception&) {
+          ++out_.unresolved_sinks;
+          continue;
+        }
+        if (source.kind != Terminal::Kind::driver) {
+          continue;
+        }
+        clocks.emplace(port_of(pid), source.pin);
+        if (fanout_ && memory_clocks.insert(source.pin).second) {
+          fanout_->roles[source.pin] |= attrs::signal_clock;
+          fanout_->memory_clocks[source.pin].push_back({std::format("{}:clock_{}", name_of(ctx, node), pid), gu::node_color_of(node), ctx});
+        }
+      }
+      for (const auto sink : node.inp_sorted_pins()) {
         const auto off = sink.get_port_id() % Ntype::Memory_port_stride;
-        const bool reg = gu::type_op_of(node) == Ntype_op::Flop;
-        const bool clock
-            = reg ? sink.get_port_id() == Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin") : off == Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin");
-        if (fanout_ && clock) {
-          const auto drivers = sink.get_driver_pins();
-          if (drivers.size() == 1 && !drivers.front().is_const()) {
-            const auto source = resolve(ctx, drivers.front(), 0, 0);
-            if (source.kind == Terminal::Kind::driver && memory_clocks.insert(source.pin).second) {
-              fanout_->roles[source.pin] |= attrs::signal_clock;
-              fanout_->memory_clocks[source.pin].push_back({std::format("{}:clock_{}", name_of(ctx, node), sink.get_port_id()), gu::node_color_of(node), ctx});
-            }
-          }
+        if (fanout_ && is_clock(sink.get_port_id())) {
           continue;
         }
         if (!reg && off != 0 && off != 3 && off != 4 && off != 12 && off != 13 && off != 14) {
@@ -230,6 +244,9 @@ public:
         if (drivers.size() != 1 || drivers.front().is_const()) {
           continue;
         }
+        // A port without a clock (an asynchronous read) is in the domain of another port.
+        const auto own = clocks.find(port_of(sink.get_port_id()));
+        const auto clock = own != clocks.end() ? own->second : clocks.empty() ? no_index : clocks.begin()->second;
         const int bits = std::max(1, gu::bits_of(drivers.front()));
         for (int b = 0; b < bits; ++b) {
           Terminal terminal;
@@ -243,7 +260,7 @@ public:
             continue;
           }
           const auto name = std::format("{}:in_{}[{}]", name_of(ctx, node), sink.get_port_id(), b);
-          const auto cell = netlist.add_output_port(name, true);
+          const auto cell = netlist.add_output_port(name, true, clock);
           add_port_row(name, ctx, gu::node_color_of(node));
           if (!reg) {
             out_.memory_pins.push_back({cell, node, static_cast<uint32_t>(sink.get_port_id()), b, true});

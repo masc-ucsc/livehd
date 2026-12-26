@@ -65,7 +65,8 @@ Physical_rewire connect_bit(hhds::Graph& graph, const Physical_sink& sink, Pin d
 void undo_bit_connections(std::vector<Physical_rewire>& edits);
 // The accepted state's qor after an optimization engine: the `carried` blocks
 // of the prior qor that its re-placement dropped, then `adjust`, then `key`
-// set to the engine's JSON report; also written to <output_dir>/qor.json.
+// (null: none) set to the engine's JSON report; also written to
+// <output_dir>/qor.json.
 void publish_engine_qor(Result& placed, const std::string& prior_qor, std::initializer_list<const char*> carried,
                         const std::function<void(rapidjson::Document&)>& adjust, const char* key, const std::string& report, const std::string& output_dir);
 // Re-target timing weights after an accepted repair trial. Untimed placements

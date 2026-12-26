@@ -44,9 +44,9 @@ uint32_t Netlist::add_input_port(std::string name, bool internal) {
   return cell;
 }
 
-uint32_t Netlist::add_output_port(std::string name, bool internal) {
+uint32_t Netlist::add_output_port(std::string name, bool internal, uint32_t clock) {
   const auto cell = add_cell(Cell_types::output_port_type);
-  ports_.push_back({cell, std::move(name), false, internal});
+  ports_.push_back({cell, std::move(name), false, internal, clock});
   return cell;
 }
 

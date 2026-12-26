@@ -126,12 +126,18 @@ error instead of a crash, and a SIGSEGV with the address space at the cap
 prints a `TIMEOUT-memory` diagnosis (exit 7) instead of "a livehd bug".
 
 `qor.json` includes `parallel.requested`, `limit`, `peak_workers`, `peak_abc`,
-`memory_limit_bytes`, and `memory_waits`. `peak_abc` counts overlapping ABC
-optimization phases. Process peak RSS remains meaningful with threads;
-`color_peak_rss_kb` is omitted for concurrently scheduled regions because a
-process-wide sample cannot attribute memory to an individual thread. Region
-reports keep partition order, and changing the thread cap does not invalidate
-otherwise reusable region-cache entries.
+`memory_limit_bytes`, `memory_target_bytes` and `memory_waits`. No other region
+starts beside the running ones when the process would pass the target: 16 GiB, or
+three quarters of `lhd.ram_max_gb` when it is set, and at most half of the RAM.
+The next region then waits, or runs alone, and the result is the same. The last
+sizing rounds of BSYN time their trials on copies of the design, and keep the
+number of copies within the same target and within the address space that the
+RLIMIT_AS backstop leaves. A concurrent region that passes the limit is refused.
+`peak_abc` counts overlapping ABC optimization phases. Process peak RSS remains
+meaningful with threads; `color_peak_rss_kb` is omitted for concurrently
+scheduled regions because a process-wide sample cannot attribute memory to an
+individual thread. Region reports keep partition order, and changing the thread
+cap does not invalidate otherwise reusable region-cache entries.
 
 ## Flow
 

@@ -551,7 +551,11 @@ struct Builder {
       gates.emplace(tech.gate(id).name, id);
     }
     const Strength strength(tech);
-    const double block = qor.area;
+    size_t cells = 0;
+    for ([[maybe_unused]] auto n : graph.body().nodes()) {
+      ++cells;
+    }
+    const Block block{qor.area, cells};
     const auto known = [&](const Node& n) {
       const auto it = gu::type_op_of(n) == Ntype_op::Sub ? gates.find(n.get_subnode_io()->get_name()) : gates.end();
       return it == gates.end() ? std::nullopt : std::optional(it->second);

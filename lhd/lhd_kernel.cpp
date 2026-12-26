@@ -223,7 +223,9 @@ std::vector<Set_option> list_set_options() {
                            "2026-12-02: no result may depend on what else runs): checked against the MEASURED footprints "
                            "(never a prediction) and armed as the RLIMIT_AS backstop; work over it stops with a clean "
                            "TIMEOUT-memory. auto = min(80% of physical (or cgroup) RAM, 96 GiB: 2.5x the largest recorded "
-                           "P&R peak, 38.2 GiB). lhd.ram_host_share=true makes it the old host-wide budget shared with other lhd processes"});
+                           "P&R peak, 38.2 GiB). Synthesis starts no other region beside the running ones when the process would "
+                           "pass 16 GiB, or this value when it is set, and at most half of the RAM: that target costs time, "
+                           "never a result. lhd.ram_host_share=true makes it the old host-wide budget shared with other lhd processes"});
   out.push_back(Set_option{"lhd.ram_host_share", "lhd", "false",
                            "true: lhd.ram_max_gb becomes HOST-WIDE again, shrinking as other live lhd processes of this user "
                            "grow (and re-arming the soft RLIMIT_AS), so concurrent runs stop cleanly instead of swapping -- "

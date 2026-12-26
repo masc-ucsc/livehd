@@ -52,7 +52,8 @@ Rc_cache::Snapshot Rc_cache::update(std::shared_ptr<const Rc_layout> layout, std
     const auto old = entries.find(net.driver);
     const bool same_geometry = old != entries.end() && old->second->layout == layout && old->second->geometry.pins == net.pins
                                && old->second->policy.per_um == policy.per_um && old->second->policy.dbu == policy.dbu
-                               && old->second->policy.identity == policy.identity && old->second->policy.geometry_generation == policy.geometry_generation;
+                               && old->second->policy.identity == policy.identity && old->second->policy.access == policy.access
+                               && old->second->policy.geometry_generation == policy.geometry_generation;
     const bool same_load = old != entries.end() && old->second->geometry.clock == net.clock && old->second->geometry.load_identity == net.load_identity
                            && old->second->policy.timing_generation == policy.timing_generation;
     std::shared_ptr<const Entry> entry;

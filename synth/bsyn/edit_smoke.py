@@ -55,6 +55,12 @@ def goes_on():
     return found and (found[1], int(found[2]))
 
 
+def published():
+    """The last mapping that a full run kept: the second one works against measured times and the third one joins colors."""
+    kept = re.findall(r"mapping (\d+): area \S+ clock \S+ kept", log)
+    return {2: "reachable", 3: "joined"}[int(kept[-1])]
+
+
 def carried():
     """The modules that took back their finished netlist, all modules, the cells that the others kept of theirs, all of their
     cells, and if the run ended there: without a search."""
@@ -71,45 +77,53 @@ def prove():
 
 missed = lambda mapping: {region for region, cache in mapping.items() if cache != "hit"}
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
-first, _, net = synth(source)
-assert missed(first[0]) == set(first[0]), first
+shard, shards = int(os.environ.get("TEST_SHARD_INDEX", 0)), int(os.environ.get("TEST_TOTAL_SHARDS", 1))
+if shards > 1:
+    Path(os.environ["TEST_SHARD_STATUS_FILE"]).touch()
 
-# Without an edit nothing is mapped, and every color takes back its finished netlist.
-same, rounds, again = synth(source)
-assert goes_on() == ("joined", 0) and carried()[0] == carried()[1] and carried()[-1], log
-assert not any(map(missed, same)) and not rounds and again == net, (same, rounds)
+if shard == 0:
+    first, _, net = synth(source)
+    assert missed(first[0]) == set(first[0]), first
 
-# Beside the slow path: its own color, in each mapping.
-beside = source.replace("rd + re", "rd - re")
-mappings, rounds, _ = synth(beside)
-assert not goes_on(), "that color is more than a quarter of the design"
-own, group = missed(mappings[0]), set(mappings[2]) - missed(mappings[0])  # the group can have the name of a color in it
-assert len(own) == 1 and len(group) == 1 and all(missed(mapping) <= own for mapping in mappings), (own, group, mappings)
-assert rounds and max(rounds) == 1, rounds
-prove()
+    # Without an edit nothing is mapped, and every color takes back its finished netlist.
+    same, rounds, again = synth(source)
+    assert goes_on() == ("joined", 0) and carried()[0] == carried()[1] and carried()[-1], log
+    assert not any(map(missed, same)) and not rounds and again == net, (same, rounds)
 
-# On the slow path: its own color and the group. The color of the earlier edit comes from the cache now.
-mappings, rounds, _ = synth(beside.replace("mix + rc", "mix + ~rc"))
-assert len(missed(mappings[0])) == 1 and not any(own & missed(mapping) for mapping in mappings), (own, mappings)
-assert group & missed(mappings[-1]), (group, mappings)
-assert rounds and all(rounds), rounds
-prove()
+    # Beside the slow path: its own color, in each mapping.
+    beside = source.replace("rd + re", "rd - re")
+    mappings, rounds, _ = synth(beside)
+    assert not goes_on(), "that color is more than a quarter of the design"
+    own, group = missed(mappings[0]), set(mappings[2]) - missed(mappings[0])  # the group can have the name of a color in it
+    assert len(own) == 1 and len(group) == 1 and all(missed(mapping) <= own for mapping in mappings), (own, group, mappings)
+    assert rounds and max(rounds) == 1, rounds
+    prove()
 
-# In a design of many colors an edit is a small part, so the run also starts from the last mapping. Its result does not depend
-# on the number of threads.
-sums = "".join(f"  always @(posedge clk) q{i} <= rs[0] ? (rs[1] ? rd & re : rd | re) : rd + (re ^ 16'd{i * 2741});\n" for i in range(12))
-many = source.replace("output reg p)", "output reg p" + "".join(f", output reg [15:0] q{i}" for i in range(12)) + ")").replace("endmodule", sums + "endmodule")
-work = root / "many"
-first, _, net = synth(many)
-assert len(first[0]) > 10, first
-changed, options = many.replace("rd + (re ^ 16'd2741)", "rd - (re ^ 16'd2741)"), ("--set", "lhd.jobs=1")
-mappings, rounds, _ = synth(changed)
-assert goes_on() == ("joined", 1) and all(len(missed(mapping)) <= 1 for mapping in mappings), (log, mappings)
-# It starts from the finished netlist: all other modules as they were, and the edited one keeps the cells that the edit left alone.
-same, modules, kept, cells, _ = carried()
-assert modules - 2 <= same < modules and 0 < kept < cells, log
-prove()
-mappings, _, edited = synth(changed)
-assert goes_on() == ("joined", 1) and not any(map(missed, mappings)), (log, mappings)
-work = root / "serial"
-assert synth(many, *options)[2] == net
+    # On the slow path: its own color and the group. The color of the earlier edit comes from the cache now.
+    mappings, rounds, _ = synth(beside.replace("mix + rc", "mix + ~rc"))
+    assert len(missed(mappings[0])) == 1 and not any(own & missed(mapping) for mapping in mappings), (own, mappings)
+    assert group & missed(mappings[-1]), (group, mappings)
+    assert rounds and all(rounds), rounds
+    prove()
+
+if shard == shards - 1:
+    # In a design of many colors an edit is a small part, so the run also starts from the last mapping. Its result does not depend
+    # on the number of threads.
+    sums = "".join(f"  always @(posedge clk) q{i} <= rs[0] ? (rs[1] ? rd & re : rd | re) : rd + (re ^ 16'd{i * 2741});\n" for i in range(12))
+    ports = "".join(f", output reg [11:0] q{i}" for i in range(12))
+    many = source.replace("output reg p)", f"output reg p{ports})").replace("endmodule", sums + "endmodule")
+    work = root / "many"
+    first, _, net = synth(many)
+    last = published()
+    assert len(first[0]) > 10, first
+    changed, options = many.replace("rd + (re ^ 16'd2741)", "rd - (re ^ 16'd2741)"), ("--set", "lhd.jobs=1")
+    mappings, rounds, _ = synth(changed)
+    assert goes_on() == (last, 1) and all(len(missed(mapping)) <= 1 for mapping in mappings), (log, mappings)
+    # It starts from the finished netlist: all other modules as they were, and the edited one keeps the cells that the edit left alone.
+    same, modules, kept, cells, _ = carried()
+    assert modules - 2 <= same < modules and 0 < kept < cells, log
+    prove()
+    mappings, _, edited = synth(changed)
+    assert goes_on() == (last, 1) and not any(map(missed, mappings)), (log, mappings)
+    work = root / "serial"
+    assert synth(many, *options)[2] == net

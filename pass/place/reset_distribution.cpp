@@ -65,15 +65,60 @@ Multirow_report anchor_late_multirow_cells(const ph::Technology& tech, Result& p
   return packed;
 }
 
+// Build the reset trees of `graph` for the places of `frame`.
+static pcrs::Stats distribute(hhds::Graph& graph, const physical::Floorplan& frame, const ph::Technology& tech, const Options& options,
+                              const pcrs::Urgent& urgent, std::map<std::string, std::string>* owners, pcrs::Centers* centers) {
+  const auto& cells = options.technology().cells;
+  const auto rc = options.signal_wire(tech);
+  pcrs::Stage_ties stage_ties;
+  if (cells.dffs.empty() && !frame.rows.empty()) {
+    const auto ties = find_tie_cells(options, tech, frame.rows.front().site);
+    for (size_t i = 0; i < ties.size(); ++i) {
+      if (ties[i]) {
+        stage_ties[i] = {constant_cell_io(*graph.get_io()->get_library(), ties[i]->cell.name, &ties[i]->cell), ties[i]->output};
+      }
+    }
+  }
+  return pcrs::distribute_resets(graph, tech, cells,
+                                 {.fanout = options.reset_fanout,
+                                  .depth = options.pcrs_depth.get(),
+                                  .seed = &frame,
+                                  .no_gp = false,
+                                  .wire_ff_per_unit = std::max(rc.horizontal_c, rc.vertical_c) / tech.dbu,
+                                  .minted_owners = owners,
+                                  .minted_centers = centers,
+                                  .stage_ties = &stage_ties,
+                                  .route_layers = options.legroute_options.route_layers,
+                                  .urgent = urgent});
+}
+
+pcrs::Centers regroup_resets(hhds::Graph& edited, const Result& placed, const Options& options, const pcrs::Urgent& urgent) {
+  pcrs::Centers centers;
+  if (!pcrs_active(options) || !options.pcrs_depth) {
+    return centers;
+  }
+  const auto& tech = options.technology().lef;
+  distribute(edited, placed.floorplan, tech, options, urgent, nullptr, &centers);
+  for (auto node : edited.body().nodes()) {
+    const auto center = centers.find(std::string(node.get_name()));
+    if (center == centers.end()) {
+      continue;
+    }
+    const auto& macro = tech.macros.at(std::string(node.get_subnode_io()->get_name()));
+    const auto width = std::llround(macro.width * tech.dbu), height = std::llround(macro.height * tech.dbu);
+    Ann_place seed(std::llround(center->second.first) - width / 2, std::llround(center->second.second) - height / 2, width, height);
+    seed.status = Status::PLACED;
+    node.attr(attrs::place).set(seed);
+  }
+  return centers;
+}
+
 void realize_reset_distribution(Result& placed, const Options& options) {
   if (!placed.stable_global_route || !pcrs_active(options) || !options.reset_fanout) {
     return;
   }
   auto& frame = placed.floorplan;
-  const auto& cells = options.technology().cells;
   auto tech = options.technology().lef;
-  const auto rc = technology_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
-                                     cells.contents);
   // PCRS may retire the upstream reset logic. Keep the accepted frame and graph together until the distribution is rebound.
   auto library = std::make_shared<hhds::GraphLibrary>();
   auto graph = copy_with_callees(*library, *placed.graph);
@@ -81,25 +126,8 @@ void realize_reset_distribution(Result& placed, const Options& options) {
     throw std::runtime_error("cannot clone the accepted graph for reset distribution");
   }
   const auto reset_memories = memory_proxies(*graph, tech, options.liberty, options.legroute_options.route_layers);
-  pcrs::Stage_ties stage_ties;
-  if (cells.dffs.empty() && !frame.rows.empty()) {
-    const auto ties = find_tie_cells(options, tech, frame.rows.front().site);
-    for (size_t i = 0; i < ties.size(); ++i) {
-      if (ties[i]) {
-        stage_ties[i] = {constant_cell_io(*library, ties[i]->cell.name, &ties[i]->cell), ties[i]->output};
-      }
-    }
-  }
   std::map<std::string, std::string> owners;
-  auto stats = pcrs::distribute_resets(*graph, tech, cells,
-                                       {.fanout = options.reset_fanout,
-                                        .depth = options.pcrs_depth.get(),
-                                        .seed = &frame,
-                                        .no_gp = false,
-                                        .wire_ff_per_unit = std::max(rc.horizontal_c, rc.vertical_c) / tech.dbu,
-                                        .minted_owners = &owners,
-                                        .stage_ties = &stage_ties,
-                                        .route_layers = options.legroute_options.route_layers});
+  auto stats = distribute(*graph, frame, tech, options, {}, &owners, nullptr);
   placed.pcrs_stats = std::make_shared<const pcrs::Stats>(stats);
   if (!stats.networks) {
     return;

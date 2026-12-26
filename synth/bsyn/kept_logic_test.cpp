@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -33,6 +34,7 @@ struct Netlist {
   Names inputs;
   std::vector<std::pair<std::string, std::string>> outputs;  // port, wire
   std::vector<Cell> cells;
+  std::vector<std::pair<std::string, Names>> buses = {};  // port, wires with the highest bit first
 };
 
 const tmap::Match_library& gates() {
@@ -101,6 +103,10 @@ std::shared_ptr<hhds::Graph> build(Library& library, const std::string& name, co
     io->add_output(output.first, port++);
     io->set_bits(output.first, 1);
   }
+  for (const auto& bus : netlist.buses) {
+    io->add_output(bus.first, port++);
+    io->set_bits(bus.first, static_cast<int32_t>(bus.second.size()));
+  }
   auto graph = io->create_graph();
   std::map<std::string, hhds::Pin_class> wires;
   for (const auto& input : netlist.inputs) {
@@ -131,6 +137,16 @@ std::shared_ptr<hhds::Graph> build(Library& library, const std::string& name, co
   for (const auto& [output, wire] : netlist.outputs) {
     wires.at(wire).connect_sink(graph->get_output_pin(output));
   }
+  for (const auto& [output, bits] : netlist.buses) {
+    auto collect = gu::create_typed_node(*graph, Ntype_op::Concat);
+    for (size_t i = 0; i < bits.size(); ++i) {
+      wires.at(bits[i]).connect_sink(collect.create_sink_pin(static_cast<hhds::Port_id>(2 * i)));
+      gu::create_const(*graph, *Dlop::create_integer(1)).connect_sink(collect.create_sink_pin(static_cast<hhds::Port_id>(2 * i + 1)));
+    }
+    auto bus = collect.create_driver_pin(0);
+    gu::set_ubits(bus, static_cast<int32_t>(bits.size()));
+    bus.connect_sink(graph->get_output_pin(output));
+  }
   return graph;
 }
 
@@ -142,7 +158,16 @@ std::map<std::string, std::vector<bool>> behavior(hhds::Graph& graph) {
   }
   std::map<std::string, hhds::Pin_class> observed;
   for (const auto& output : graph.get_io()->get_output_pin_decls()) {
-    observed[output.name] = graph.get_output_pin(output.name).get_driver_pin();
+    const auto driver = graph.get_output_pin(output.name).get_driver_pin();
+    if (driver.is_const() || gu::is_graph_input_pin(driver) || gu::type_op_of(driver.get_master_node()) != Ntype_op::Concat) {
+      observed[output.name] = driver;
+      continue;
+    }
+    const auto lanes = gu::concat_lanes(driver.get_master_node());
+    EXPECT_EQ(static_cast<int32_t>(lanes.size()), graph.get_io()->get_bits(output.name)) << output.name;
+    for (const auto& lane : lanes) {
+      observed[std::format("{}[{}]", output.name, lane.offset)] = lane.value;
+    }
   }
   const auto name_of = [](const hhds::Node_class& node) { return "register " + std::string(node.get_name()); };
   for (const auto node : graph.body().nodes()) {
@@ -410,6 +435,28 @@ TEST(KeptLogic, PortsAndRegistersCanComeAndGo) {
 }
 
 // Two gates became one master with two outputs.
+TEST(KeptLogic, EveryBitOfABusKeepsItsDriver) {
+  // The cells in front of the bus are read by nothing else, the one of the highest bit too.
+  auto mapped = kMapped, finished = kFinished;
+  mapped.outputs.clear();
+  mapped.buses = {
+      {"y", {"g4", "g2", "g1"}}
+  };
+  finished.outputs.clear();
+  finished.buses = {
+      {"y", {"g4", "bs1_1", "g1"}}
+  };
+  const auto same = run(mapped, finished, mapped);
+  ASSERT_TRUE(same.kept);
+  EXPECT_EQ(same.kept->fresh, 0u);
+  auto now = mapped;
+  now.cells[3].type = "NAND2";
+  const auto result = run(mapped, finished, now);
+  ASSERT_TRUE(result.kept);
+  EXPECT_EQ(result.kept->fresh, 1u);
+  EXPECT_EQ(result.cells.at("g3"), "NAND2");
+}
+
 TEST(KeptLogic, AMasterWithTwoOutputsStaysWhole) {
   const Netlist mapped{
       {"a", "b", "c", "d"},
@@ -449,8 +496,13 @@ TEST(KeptLogic, AMasterWithTwoOutputsStaysWhole) {
 // Any netlist, any change of its form and any edit: the module computes what the mapper gave it.
 TEST(KeptLogic, KeepsTheFunctionOfRandomEdits) {
   const std::vector<std::pair<std::string, unsigned>> types{{"INV", 1}, {"NAND2", 2}, {"NOR2", 2}, {"AND2", 2}, {"XOR2", 2}, {"AOI21", 3}, {"MUX2", 3}, {"NAND4", 4}};
+#ifdef NDEBUG
+  constexpr unsigned seeds = 300;
+#else
+  constexpr unsigned seeds = 60;  // debug containers are far slower
+#endif
   size_t kept = 0, fresh = 0, runs = 0;
-  for (unsigned seed = 0; seed < 300; ++seed) {
+  for (unsigned seed = 0; seed < seeds; ++seed) {
     std::mt19937 random(seed);
     const auto below = [&](size_t n) { return static_cast<size_t>(random() % n); };
     Netlist mapped{{"a", "b", "c", "d", "e", "f", "g", "h"}, {}, {}};
@@ -528,7 +580,7 @@ TEST(KeptLogic, KeepsTheFunctionOfRandomEdits) {
       fresh += result.kept->fresh;
     }
   }
-  EXPECT_GT(runs, 280u);
+  EXPECT_GT(runs, seeds - seeds / 15);
   EXPECT_GT(kept, 6 * fresh) << kept << " kept, " << fresh << " fresh";
 }
 

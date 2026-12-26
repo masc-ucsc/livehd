@@ -70,6 +70,7 @@ cc_library(
         "//core",
         "//graph",
         "//pass/liberty:liberty_dff",
+        "//pass/liberty:liberty_text",
         "//pass/common:pass",
         "//pass/partition:pass_partition",
         "//pass/semdiff:semdiff",
@@ -86,7 +87,7 @@ cc_test(
     name = "pass_opentimer_test",
     srcs = ["pass_opentimer_test.cpp"],
     copts = COPTS,
-    deps = [":pass_opentimer", "//inou/lefdef:inou_lefdef", "//pass/partition:flatten", "@googletest//:gtest_main"],
+    deps = [":pass_opentimer", "//inou/lefdef:inou_lefdef", "//pass/partition:flatten", "@googletest//:gtest_main", "@zlib//:zlib"],
 )
 
 cc_test(

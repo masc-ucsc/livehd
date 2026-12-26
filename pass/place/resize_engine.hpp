@@ -57,6 +57,12 @@ struct Resize_trial {
 };
 Resize_trial run_resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits, const Evaluate& evaluate,
                               const std::string& output_dir, const std::string& floorplan);
+// The same trial for a copy of state's netlist that somebody else edited: every cell it shares with state keeps its place,
+// except for what the legalization of the cells with another master moves.
+Resize_trial place_edited(const Result& state, const Options& options, hhds::Graph& edited, const Evaluate& evaluate, const std::string& output_dir,
+                          const std::string& floorplan);
+// For edits of a finished placement: write its frame, and keep what the final solve reported with it (`prior_qor`).
+void publish_edited(Result& placed, const std::string& prior_qor, const Options& options);
 // The engine's smallest repeater buffer (its inventory order); empty without one.
 std::string smallest_buffer(const Options& options);
 // Every repeater buffer of the engine's inventory, ascending area.

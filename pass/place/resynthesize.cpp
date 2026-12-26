@@ -476,8 +476,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
   Cone_plan plan;
   auto& graph = *state.graph;
   const auto& technology = options.technology();
-  const auto wire = technology_wire_rc(technology.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                       options.rc_pessimism, technology.cells.contents);
+  const auto wire = options.signal_wire(technology.lef);
   // The nets and pin positions as the timer has them, kept in step with the cones that are accepted.
   std::map<std::string, std::vector<std::string>> nets;  // driver label -> sink labels
   std::map<std::string, std::string> net_of;             // sink label -> driver label
@@ -2227,8 +2226,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
             }
           }
           if (!lengths.empty()) {
-            const auto rc = technology_wire_rc(technology.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                               options.rc_pessimism, technology.cells.contents);
+            const auto rc = options.signal_wire(technology.lef);
             cone.boundary.wire.capacitance_ff_um = (rc.horizontal_c + rc.vertical_c) / 2;
             cone.boundary.wire.resistance_ohm_um = (rc.horizontal_r + rc.vertical_r) / 2;
             for (const auto& [fanout, sum] : lengths) {

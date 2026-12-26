@@ -10,6 +10,7 @@
 #include <tuple>
 #include <utility>
 
+#include "core/wire_estimate.hpp"
 #include "pass/timing/virtual_tree.hpp"
 #include "peephole.hpp"
 #include "sizer.hpp"
@@ -730,7 +731,7 @@ private:
 
   std::vector<float> pin_load_, slew_, branch_delay_, placed_wire_, placed_delay_;
   void refresh_prices();
-  // Map_options::color_wire at the area of the current cover, and Gate::delay behind that wire.
+  // Map_options::color_wire at the mean cell of the current cover, and Gate::delay behind that wire.
   float color_wire_ff_ = 0;
   std::vector<std::array<float, kMaxGatePins>> color_delay_;
   bool price_color(double area);
@@ -1378,8 +1379,7 @@ void Mapper::refresh_prices() {
       }
       const auto [cap, res] = it->second;
       placed_wire_[v] = cap;
-      const float sinks = refs_[v];
-      placed_delay_[v] = .001f * res * (.5f * cap + pin_load_[v]) / (sinks * sinks);
+      placed_delay_[v] = static_cast<float>(livehd::physical::Wire_sharing{}.delay(res, cap, pin_load_[v], refs_[v]));
     }
     const auto price = price_tree(lib_, branch_cap_, refs_[v], pin_load_[v], wire_load(v, color_wire_ff_));
     pin_load_[v] = price.load;
@@ -1416,7 +1416,7 @@ void Mapper::refresh_prices() {
 }
 
 // False when the wire is close to the one already priced.
-bool Mapper::price_color(double area) {
+bool Mapper::price_color(double area) {  // of a mean cell
   const auto wire = static_cast<float>(opt_.color_wire * std::sqrt(area));
   if (opt_.color_wire <= 0 || !lib_.timed() || std::abs(wire - color_wire_ff_) <= .02F * color_wire_ff_) {
     return false;
@@ -1432,18 +1432,20 @@ bool Mapper::price_color(double area) {
   return true;
 }
 
-// The wires of a cover follow its area, and the arrival of every node follows the wires.
+// The wires of a cover follow the size of its cells, and the arrival of every node follows the wires.
 void Mapper::stretch_color() {
   if (opt_.color_wire <= 0 || !lib_.timed()) {
     return;
   }
   double area = 0;
+  size_t cells = 0;
   for (uint32_t v = 2; v < refs_.size(); ++v) {
-    if (refs_[v]) {
-      area += impl_[v].kind == Kind::inverter ? inv_.area : impl_[v].kind == Kind::gate ? lib_.gate(impl_[v].match->gate).area : 0.;
+    if (refs_[v] && (impl_[v].kind == Kind::inverter || impl_[v].kind == Kind::gate)) {
+      area += impl_[v].kind == Kind::inverter ? inv_.area : lib_.gate(impl_[v].match->gate).area;
+      ++cells;
     }
   }
-  if (!price_color(area)) {
+  if (!cells || !price_color(area / cells)) {
     return;
   }
   for (uint32_t first = 2; first < refs_.size(); first += 2) {
@@ -1690,9 +1692,8 @@ Mapper::Cover_wires Mapper::cover_wires(const Map_result& result) const {
         --it;
       }
       const auto [cap, res] = it->second;
-      const double n = count[id];
       wire[i] = cap;
-      delays[i] = .001 * res * (.5 * cap + pins[id]) / (n * n);
+      delays[i] = livehd::physical::Wire_sharing{}.delay(res, cap, pins[id], count[id]);
     }
     return wires;
   }
@@ -1702,7 +1703,7 @@ Mapper::Cover_wires Mapper::cover_wires(const Map_result& result) const {
     for (const auto& cell : result.netlist.cells) {
       area += lib_.cells().type(cell.type).area;
     }
-    block = static_cast<float>(opt_.color_wire * std::sqrt(area));
+    block = static_cast<float>(opt_.color_wire * std::sqrt(area / std::max<size_t>(1, result.netlist.cells.size())));
   }
   const bool load = !opt_.wire_ff.empty() || opt_.wire_default_ff > 0 || block > 0;
   if (!load && opt_.wire_delay_ps.empty()) {
@@ -1996,11 +1997,9 @@ Map_result Mapper::run() {
     }
   }
   const auto is_gate = [&](uint32_t node) { return g_.nodes[node].kind == Subject::Kind::and2 || g_.nodes[node].kind == Subject::Kind::xor2; };
-  size_t gate_count = 0;
   for (uint32_t node = 1; node < nodes; ++node) {
     const auto& n = g_.nodes[node];
     if (is_gate(node)) {
-      ++gate_count;
       for (const auto lit : n.in) {
         if (lit >> 1U >= node || lit < 2) {
           result.reason = "the subject graph is not in topological order";
@@ -2027,7 +2026,7 @@ Map_result Mapper::run() {
     est_[2 * node + 1] = est_[2 * node];
   }
   // Price the initial cover before computing the inverted phases of the inputs.
-  price_color(2. * inv_.area * gate_count);
+  price_color(3. * inv_.area);
   for (size_t i = 0; i < g_.sources.size(); ++i) {
     const auto v = 2 * g_.sources[i];
     impl_[v] = {Kind::source, kNone, nullptr};

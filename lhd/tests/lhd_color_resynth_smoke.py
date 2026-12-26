@@ -31,7 +31,9 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
         # Cheap placement (as the other placement smokes): the subject is the color resynthesis call, not placement
         # quality. Full-effort placement made the seven runs ~220 s in -c dbg.
         '--set', 'synth.place.iterations=20', '--set', 'synth.place.grid.density=8',
-        '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.repair.iterations=1']
+        '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.repair.iterations=1',
+        # Many full runs: a short synthesis keeps the debug build within its limit.
+        '--set', 'synth.covers=false', '--set', 'synth.backsynth.cell_work=0']
 
 
 def run(name, extra=(), success=True):

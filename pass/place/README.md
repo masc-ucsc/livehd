@@ -308,6 +308,12 @@ This limits the cost of traveling through tile centers for pins that
 nearly touch across a boundary. Only the shared fraction of a crossing
 contributes mutual C. The balance stays on its own net as ground C.
 
+Every step of a placement estimates its nets with the same signal wire
+(`Options::signal_wire`): timing-driven placement, sizing, buffering and
+resynthesis. With a deck it has the C that synthesis assumes, next to one
+neighbor, and the pin access above. What the steps optimize and what the
+report times then differ only in how many neighbors a wire really has.
+
 DR splits exposed lengths at wire and via enclosure boundaries. On each
 interval, the nearest conductor on either side screens more distant
 neighbors. Perpendicular crossings select OVER and UNDER contexts for
@@ -659,9 +665,10 @@ and can misstate the length of nets that cross chunk boundaries.
 GP timing feedback is approximate critical-path ranking. It uses characterized
 gate delay at total load and a closed-form Elmore wire estimate, updates the
 existing timing graph for changed RC and gate strengths, and exports only pin
-slacks and clock flags. Every timed non-clock net gets a weight from its slack rank
-(worst `synth.place.timing_max_weight=2`, median exactly 1, best `synth.place.timing_min_weight=0.5`, linear in rank);
-the sign and scale of the slack never matter, so designs where every net fails or every net passes are still ordered. The existing smoothing controls how quickly weights
+slacks and clock flags. The weight of a timed non-clock net follows its slack over the clock period of its own domain. A net with a fifth
+of the period to spare weighs 1. The weight rises to the midpoint between 1 and `synth.place.timing_max_weight` (2) at zero slack, and the failing nets
+share the other half by how far each one is toward the worst. `synth.place.timing_exponent` shapes the rise. Without a clock period the nets are weighted
+by the rank of their slack, down to `synth.place.timing_min_weight` (0.5) for the best one. The existing smoothing controls how quickly weights
 change. This feedback does not claim WNS, electrical validity or a certified
 period. Resynthesis obtains detailed timing for its selected placement frame;
 physical repair validation and final STA retain the detailed waveform model.
@@ -774,6 +781,24 @@ gate's enable and test pins are data (timed in the "gated clock" group) and do n
 the enable cone and its buffers (Sky130 NVDLA a: minimum-size buffers on 0.6-1.1 mm, 16-load nets on every worst
 path). `LHD_PROTECT_ICG_ENABLE=1` restores the old seeds for A/B runs.
 
+**Sizing for the placed wires** (`final_plan.size`, `lhd/placed_sizing.hpp`). Synthesis sizes a netlist for the wires that it
+expects. Before the repair below, the same [sizer](../tmap/README.md) goes over the netlist again and takes every cell where
+the placement put it: a net is as long as its pins are apart, and a trial that changes a load or a strength is timed on those
+wires. Gates, registers and the buffers of synthesis are sized together. The cells that changed are then fitted in around the
+others, and the whole design is timed. A round is kept when neither WNS nor TNS gets worse. While the clock is met, slack may
+pay for area. Up to three rounds run, and the step ends with one that is refused or gains little. A round starts with the
+reset loads that hold the clock back: they get small branches of their own ([reset](pcrs/README.md#reset)). `qor.place.sizing`
+reports each round. The step runs with a native mapper, an SDC, LiveHD's timer and known layer RC, whenever placement sizing
+is enabled.
+
+The final solve may still place every cell again, for example to leave more room for the router. The strengths then fit wires
+that no longer exist, so the step runs once more on the placement that is delivered (`global_router.size`, `"step":"final_size"`
+in the report). It is not needed when that solve keeps the wires, and it is left out with a physical clock tree and in routed
+runs that realize their data buffers after the global route: `global_router.resize` sizes for the wires of that route.
+
+Only the cells that are new move out of a crowded bin. A cell with another strength, or with other nets, stays where it was
+unless its bin is over full: it is on a slow path more often than not, and the sizing was computed for its place.
+
 **Repair loop** (`synth.place.repair.iterations`, default 3; 0 = a single pass). After the first sizing and buffering
 pass the placement those edits were computed for is stale, so the flow re-places warm with the timing weights of the
 repaired result (a new buffer is a timed net: its slack rank pulls it to its loads), then sizes and buffers again. An
@@ -868,12 +893,22 @@ physical copy and bypasses internal, scalar, non-inverting Liberty buffers.
 `synth.place.buffer_cleanup` (`auto`, the default) runs it only then: timing-
 driven placement and resynthesis do not re-buffer, so without resize (for
 example `synth.timing=false`) the synthesis buffers stay; `true` forces the
-cleanup and `false` never runs it. The design's input/output binding cells, fixed cells and clock/reset
+cleanup and `false` never runs it. BSYN chooses, places in the netlist and sizes
+its buffers by timing. A netlist that it finished for a constrained clock says so
+(`attrs::timed_buffers` on the top), and `auto` keeps the data buffers and
+inverter pairs of such a netlist: without them the placement would start from a
+design that is far slower than the one synthesis handed over. The design's input/output binding cells, fixed cells and clock/reset
 distribution cones remain, including controls crossing region boundaries; without virtual buffer trees the
 buffers at inner module boundaries remain too. Logical mapped
 definitions and their resynthesis identities/history are unchanged. The cleanup
 also runs on the new physical copy after an accepted color restart, but never
 on repair/ECO trials. `buffer_cleanup.jsonl` records removed and retained counts.
+
+`wire_ledger.json` compares the wires that synthesis expected with those of the
+first placement (`synthesis_estimate`): the length and the delay of all data nets
+that kept their readers, also by the number of readers. The estimate is in
+[wire_estimate.hpp](../../core/wire_estimate.hpp). `LHD_WIRE_CHECK=1` also writes
+a line for each net to `wire_check.tsv`.
 
 ### Cascaded clock gates (`synth.clock.gate_flatten`, default on)
 
@@ -1000,7 +1035,10 @@ exists, so its buffers' loads end up scattered and global placement cannot
 untangle them (HighTide: 1.4-2.5x OpenROAD's HPWL with the trees, 1.06-1.3x
 without). With virtual buffer trees the cleanup above converts every tree into
 one *virtual node* instead of keeping wide trees whole
-(`buffer_cleanup.max_fanout` then does not apply):
+(`buffer_cleanup.max_fanout` then does not apply). This is about trees that only
+keep a fanout limit. The ones that BSYN built for timing stay real cells, and only
+what the placement adds itself is virtual until the global route.
+`synth.place.virtual_buffers.realize=false` keeps those virtual too:
 
 - **Representation.** The tree's root driver, its final loads and the mapper's
   fanout cap (`synth.fanout.max`) plus the root buffer's master, keyed by the root
@@ -2056,8 +2094,8 @@ placement requires constrained data nets (normally from `synth.sdc`). The first 
 A net with unplaced cells uses endpoint footprints, fanout and target utilization to estimate wire length.
 Once all endpoints have positions, timing uses the pin-based Steiner tree.
 The seed prepares native memories and tie cells without running placement or
-publishing a placement cache or DEF. Every timed data net gets a rank-based weight (worst 2, median 1, best 0.5)
-with 0.5 smoothing; clock and reset networks are excluded.
+publishing a placement cache or DEF. The weights of the timed data nets follow their slack, as described for the GP
+feedback above, with 0.5 smoothing; clock and reset networks are excluded.
 
 `synth.place.timing_rounds` allows 1–8 refinement attempts (default 3). They are
 skipped when setup is already met; electrical repair remains a separate phase. Each attempt uses

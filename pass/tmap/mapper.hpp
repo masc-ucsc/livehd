@@ -113,8 +113,8 @@ struct Map_options {
   std::map<unsigned, std::pair<float, float>> wire_by_fanout;
   bool depth_protect = false;
   bool adaptive_cuts = false;
-  // The wire of a cell without a measured one, in fF per square root of the area of the cover. The color is placed as
-  // one region, so its nets stretch with the side of the region. 0: none.
+  // The wire of a cell without a measured one, in fF per square root of the area of a mean cell of the cover: its readers
+  // are a few cells away. 0: none.
   float color_wire = 0;
   uint32_t wire_cost = 0;  // price of a live net in percent of minimum inverter area
   // After the cover, rewrite small cones of mapped cells across cover boundaries with one or two cells, and absorb

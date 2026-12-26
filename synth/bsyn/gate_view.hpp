@@ -56,6 +56,9 @@ private:
   absl::flat_hash_map<std::string_view, std::pair<uint32_t, uint32_t>> names_;
 };
 
+// The name of an instance. That of a color has none of its own, so it goes by its module.
+[[nodiscard]] std::string instance_name(const hhds::Node_class& node);
+
 // A module as gates between nets. All that is no combinational cell of the library stands at the ends: it drives sources, and
 // reads the nets of the ends. Both have names that are the same in every netlist of the module: those of the ports, registers,
 // memories and instances. What only selects or collects bits has no name of its own, so that of its operands or readers tells.

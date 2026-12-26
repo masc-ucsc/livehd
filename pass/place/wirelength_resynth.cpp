@@ -180,8 +180,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
       drivers.emplace(pin, name);
     }
   }
-  const auto rc = technology_wire_rc(tech.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                     options.rc_pessimism, tech.cells.contents);
+  const auto rc = options.signal_wire(tech.lef);
   Layer_rc layer{std::max(rc.horizontal_r, rc.vertical_r), std::max(rc.horizontal_c, rc.vertical_c)};
   const auto long_wire = (layer.r > 0 && layer.c > 0) ? Repeater_proposer(options, tech.lef).length_limit_um(layer) * dbu : INFINITY;
   std::map<std::string, std::vector<Wire_factor>> factors;

@@ -144,8 +144,7 @@ std::shared_ptr<Library> build_library(const Options& options) {
     lib->buffers.push_back(&c);
   }
   std::sort(lib->buffers.begin(), lib->buffers.end(), [](const auto* a, const auto* b) { return std::tie(a->area, a->name) < std::tie(b->area, b->name); });
-  lib->wire = technology_wire_rc(lib->tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
-                                 options.technology().cells.contents);
+  lib->wire = options.signal_wire(lib->tech);
   lib->r_dbu = (lib->wire.horizontal_r + lib->wire.vertical_r) / 2 / lib->tech.dbu;
   lib->c_dbu = (lib->wire.horizontal_c + lib->wire.vertical_c) / 2 / lib->tech.dbu;
   return lib;
@@ -159,8 +158,8 @@ std::shared_ptr<const Library> library(const Options& options) {
   for (const auto& p : options.resize_dont_use) {
     key += "|!" + p;
   }
-  key += std::format("|{}|{}|{}|{}|{}", options.resize_vt_swap, pcrs_active(options), options.resistance_ohm_um, options.capacitance_ff_um,
-                     options.rc_pessimism);
+  key += std::format("|{}|{}|{}|{}|{}|{}", options.resize_vt_swap, pcrs_active(options), options.resistance_ohm_um, options.capacitance_ff_um,
+                     options.rc_pessimism, static_cast<const void*>(options.rcx_rules.get()));
   (void)options.technology();
   if (options.resize_library_cache && options.resize_library_cache->snapshot == options.technology_cache && options.resize_library_cache->key == key) {
     return options.resize_library_cache;
@@ -2724,12 +2723,14 @@ void detail::publish_engine_qor(Result& placed, const std::string& prior_qor, st
     if (adjust) {
       adjust(qor);
     }
-    rapidjson::Document block;
-    block.Parse(report.c_str());
-    if (qor.HasMember(key)) {
-      qor.RemoveMember(key);
+    if (key) {
+      rapidjson::Document block;
+      block.Parse(report.c_str());
+      if (qor.HasMember(key)) {
+        qor.RemoveMember(key);
+      }
+      qor.AddMember(rapidjson::Value(key, qor.GetAllocator()), rapidjson::Value(block, qor.GetAllocator()), qor.GetAllocator());
     }
-    qor.AddMember(rapidjson::Value(key, qor.GetAllocator()), rapidjson::Value(block, qor.GetAllocator()), qor.GetAllocator());
     rapidjson::StringBuffer out;
     rapidjson::Writer<rapidjson::StringBuffer> qw(out);
     qor.Accept(qw);
@@ -2741,6 +2742,39 @@ void detail::publish_engine_qor(Result& placed, const std::string& prior_qor, st
 // non_growing: a trial past the growth allowance is still placed when it adds no
 // charged cell and no charged area (polish_placed: the final repair may already
 // have spent the allowance).
+static Resize_trial place_trial(const Result& state, const Options& options, hhds::Graph& graph, std::map<std::string, double> weights,
+                                std::vector<std::string> changed, const Evaluate& evaluate, const std::string& output_dir, const std::string& floorplan,
+                                bool non_growing) {
+  auto trial_options = options;
+  trial_options.cache_dir = {};
+  trial_options.legalize_cells = true;
+  trial_options.net_weights = std::move(weights);
+  trial_options.previous = std::make_shared<physical::Floorplan>(state.floorplan);
+  trial_options.changed_cells = std::move(changed);
+  trial_options.output_dir = output_dir;
+  trial_options.own_frame = options.own_frame || options.floorplan.empty();
+  trial_options.floorplan = floorplan;
+  detail::write_eco_floorplan(state.floorplan, trial_options.floorplan);
+  Resize_trial trial;
+  if (!growth_admissible(graph, trial_options)) {
+    bool shrinks = false;
+    if (const auto* budget = options.growth_budget.get(); non_growing && budget) {
+      const auto now = physical_size(*state.graph, options.technology().lef, nullptr, {}, &budget->constants);
+      const auto then = physical_size(graph, options.technology().lef, nullptr, {}, &budget->constants);
+      shrinks = then.charged_cells() <= now.charged_cells() && budget->charged_area(then) <= budget->charged_area(now) + 1e-9;
+    }
+    if (!shrinks) {
+      trial.rejected = "physical cell/area growth budget exceeded";
+      return trial;
+    }
+  }
+  trial.owner = std::make_unique<hhds::GraphLibrary>();
+  trial.placed = place(graph, *trial.owner, trial_options);
+  trial.placed.gp_density_weight = state.gp_density_weight;
+  trial.timing = evaluate(trial.placed);
+  return trial;
+}
+
 static Resize_trial resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits, const Evaluate& evaluate,
                                  const std::string& output_dir, const std::string& floorplan, bool non_growing) {
   hhds::GraphLibrary draft;
@@ -2750,35 +2784,37 @@ static Resize_trial resize_trial(const Result& state, const Options& options, co
   }
   auto inherited_weights = state.net_weights;
   apply_resize_edits(*graph, options, edits, nullptr, &inherited_weights);
-  auto trial_options = options;
-  trial_options.cache_dir = {};
-  trial_options.legalize_cells = true;
-  trial_options.net_weights = std::move(inherited_weights);
-  trial_options.previous = std::make_shared<physical::Floorplan>(state.floorplan);
-  trial_options.changed_cells = changed_names(edits);
-  trial_options.output_dir = output_dir;
-  trial_options.own_frame = options.own_frame || options.floorplan.empty();
-  trial_options.floorplan = floorplan;
-  detail::write_eco_floorplan(state.floorplan, trial_options.floorplan);
-  Resize_trial trial;
-  if (!growth_admissible(*graph, trial_options)) {
-    bool shrinks = false;
-    if (const auto* budget = options.growth_budget.get(); non_growing && budget) {
-      const auto now = physical_size(*state.graph, options.technology().lef, nullptr, {}, &budget->constants);
-      const auto then = physical_size(*graph, options.technology().lef, nullptr, {}, &budget->constants);
-      shrinks = then.charged_cells() <= now.charged_cells() && budget->charged_area(then) <= budget->charged_area(now) + 1e-9;
-    }
-    if (!shrinks) {
-      trial.rejected = "physical cell/area growth budget exceeded";
-      return trial;
+  return place_trial(state, options, *graph, std::move(inherited_weights), changed_names(edits), evaluate, output_dir, floorplan, non_growing);
+}
+
+Resize_trial place_edited(const Result& state, const Options& options, hhds::Graph& edited, const Evaluate& evaluate, const std::string& output_dir,
+                          const std::string& floorplan) {
+  std::map<std::string_view, std::string_view> masters;
+  for (const auto& c : state.floorplan.components) {
+    masters.emplace(c.name, c.macro);
+  }
+  std::vector<std::string> changed;
+  for (auto n : edited.body().nodes()) {
+    if (gu::type_op_of(n) == Ntype_op::Sub) {
+      const auto old = masters.find(n.get_name());
+      if (old == masters.end() || old->second != n.get_subnode_io()->get_name()) {
+        changed.emplace_back(n.get_name());
+      }
     }
   }
-  trial.owner = std::make_unique<hhds::GraphLibrary>();
-  trial.placed = place(*graph, *trial.owner, trial_options);
-  trial.placed.gp_density_weight = state.gp_density_weight;
-  trial.timing = evaluate(trial.placed);
-  return trial;
+  // Only cells move here, whatever the options say about macros.
+  return place_trial(state, final_cell_options(options), edited, state.net_weights, std::move(changed), evaluate, output_dir, floorplan, false);
 }
+
+// An ECO on the final solve: what that solve reported (its routing verdict too) stays with the placement.
+static void publish_final(Result& placed, const std::string& prior_qor, const char* key, const std::string& report, const Options& options) {
+  physical::write_def(placed.floorplan, options.output_dir + "/out.def");
+  detail::publish_engine_qor(placed, prior_qor,
+                             {"timing_driven", "satlegalize", "resynth_final", "legroute", "before_final_legalization", "final_legalization"}, {}, key, report,
+                             options.output_dir);
+}
+
+void publish_edited(Result& placed, const std::string& prior_qor, const Options& options) { publish_final(placed, prior_qor, nullptr, {}, options); }
 
 Resize_trial run_resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits, const Evaluate& evaluate,
                               const std::string& output_dir, const std::string& floorplan) {
@@ -3084,11 +3120,7 @@ Repair_result polish_placed(Result initial, const Options& requested, const Eval
                     feedback_json(score), plan.report.empty() ? std::string("null") : plan.report, trials, accepted, elapsed(start));
   std::ofstream(options.output_dir + "/resize_polish.json") << result.report << '\n';
   if (accepted) {
-    physical::write_def(result.placed.floorplan, options.output_dir + "/out.def");
-    // an ECO on the final solve: what that solve reported (its routing verdict too) stays with the placement
-    publish_engine_qor(result.placed, prior_qor,
-                       {"timing_driven", "satlegalize", "resynth_final", "legroute", "before_final_legalization", "final_legalization"}, {}, "resize_polish",
-                       result.report, options.output_dir);
+    publish_final(result.placed, prior_qor, "resize_polish", result.report, options);
   }
   result.timing = std::move(score);
   return result;

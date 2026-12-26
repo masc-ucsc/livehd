@@ -729,6 +729,46 @@ TEST_F(Pcrs, NeighboursShareADriver) {
   }
 }
 
+// The logic behind some loads limits the clock. Their flops get few loads, none of them of another kind, and a place between them.
+TEST_F(Pcrs, UrgentLoadsShareTheirFlopWithFewOthers) {
+  std::map<std::string, std::pair<double, double>, std::less<>> at;
+  for (int i = 0; i < 32; ++i) {
+    const auto name = std::format("u{}.r", i);
+    flop(name, reset, clock);
+    at[name] = {10.0 * i, 5};
+  }
+  const auto urgent = [](std::string_view label) { return label.starts_with("u3.r:") || label == "u20.r:SETN"; };
+  const auto lib = cells();
+  Centers centers;
+  const auto stats = build_reset(*graph, tech, lib, {.fanout = 16, .regroup = true, .minted_centers = &centers, .urgent = urgent}, depth(1),
+                                 [&](std::string_view instance) -> std::optional<std::pair<double, double>> {
+                                   const auto it = at.find(instance);
+                                   return it == at.end() ? std::nullopt : std::optional{it->second};
+                                 });
+  EXPECT_EQ(stats.sinks, 64u);
+  expect_uniform(1, 0);
+  size_t served = 0;
+  for (auto node : graph->body().nodes()) {
+    if (!is_pcrs_cell(std::string(node.get_name())) || node.get_subnode_io()->get_name() != "DFFx1") {
+      continue;
+    }
+    size_t loads = 0, early = 0;
+    for (const auto& e : node.get_driver_pin("Q").out_edges()) {
+      const auto load = e.sink.get_master_node();
+      ++loads;
+      early += urgent(std::format("{}:{}", std::string(load.get_name()), e.sink.get_pin_name()));
+    }
+    if (early) {
+      EXPECT_EQ(early, loads) << node.get_name() << " also has loads that can wait";
+      EXPECT_LE(loads, 2u);
+      served += early;
+    }
+    EXPECT_TRUE(centers.contains(std::string(node.get_name())));
+  }
+  EXPECT_EQ(served, 3u);
+  EXPECT_TRUE(std::ranges::any_of(centers, [](const auto& cell) { return cell.second == std::pair{30., 5.}; })) << "the flop of both pins of u3.r";
+}
+
 TEST_F(Pcrs, BypassTurnsTheTreeIntoWiresAndKeepsPolarity) {
   add_flops(40, clock);
   const auto lib = cells();

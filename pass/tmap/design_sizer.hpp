@@ -78,8 +78,8 @@ struct Design_size_options {
   // needed a new tree.
   bool realized = false;
   std::span<const std::pair<hhds::Gid, hhds::Nid>> realized_cells{};  // newly realized tree stages, before normal sweeps
-  // Registers of one function and pin interface, at least two strengths each. With them a register can grow to take over
-  // the loads of a buffer behind it.
+  // Registers of one function and pin interface, at least two strengths each. With them a register on a slow path takes the
+  // strength it needs, and one can grow to take over the loads of a buffer behind it.
   std::span<const std::vector<liberty::Dff_cell>> register_ladders{};
   // Cells that are finished: they keep their sizes, pins and buffers.
   const timing::fast::Design_part* settled = nullptr;
@@ -115,7 +115,7 @@ struct Design_size_stats {
   uint32_t swapped = 0;  // pin pairs of a definition cell that traded nets
   uint32_t hoisted = 0;  // inputs of a definition cell that moved above a tree buffer or an inverter pair
   uint32_t removed = 0;  // tree cells left without a load by those moves, deleted
-  uint32_t registers = 0;  // definition registers that took a stronger cell in place of a buffer
+  uint32_t registers = 0;  // definition registers that took another strength
   uint32_t dissolved = 0;  // buffers outside the window whose loads all moved to the net in front, deleted
   uint32_t flipped = 0;    // of the moves, those above a lone inverter, the cell taking its input-complemented twin
   uint64_t occurrences = 0;

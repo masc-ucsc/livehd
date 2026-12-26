@@ -39,6 +39,12 @@ struct Stage_tie {
 };
 using Stage_ties = std::array<Stage_tie, 2>;
 
+// Whether the logic behind a load (`instance:pin`) limits the clock. Such a load shares its flop with few others, all of them
+// urgent too, so its flop launches sooner.
+using Urgent = std::function<bool(std::string_view label)>;
+// New cells, and the middle of the loads each drives, in the unit of the positions.
+using Centers = std::map<std::string, std::pair<double, double>, std::less<>>;
+
 struct Options {
   unsigned fanout = 32;  // loads on any driver of the tree (>= 2)
   // Rebuild every network, also one whose domains all keep their depth: the first call that knows where the
@@ -49,8 +55,10 @@ struct Options {
   // 0 counts the pins only.
   double wire_ff_per_unit = 0;
   std::map<std::string, std::string>* minted_owners = nullptr;
+  Centers* minted_centers = nullptr;
   const Stage_ties* stage_ties = nullptr;
   std::string_view route_layers;  // synth.route.layers: minted cells need pins at or below its top (routing::Row_pin_access)
+  Urgent urgent;
 };
 
 // How deep one clock domain's tree is. `domain` names the (reset root, root clock) pair, `sinks` is
@@ -158,8 +166,10 @@ struct Place_call {
   bool no_gp = false;
   double wire_ff_per_unit = 0;
   std::map<std::string, std::string>* minted_owners = nullptr;
+  Centers* minted_centers = nullptr;
   const Stage_ties* stage_ties = nullptr;
   std::string_view route_layers;  // synth.route.layers (Options::route_layers)
+  Urgent urgent{};                // loads known to be urgent: every tree is grouped again
 };
 Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, const Place_call& call);
 

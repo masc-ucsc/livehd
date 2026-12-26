@@ -3718,6 +3718,17 @@ sh_test(
     ],
 )
 
+# A placed run keeps the netlist of a synthesis-only run, with its buffers, and sizes it for the placed wires.
+sh_test(
+    name = "lhd_placed_sizing_smoke",
+    size = "small",
+    srcs = ["lhd_placed_sizing_smoke.py"],
+    data = [
+        "//tech/lhdfake2n:base",
+        "//lhd",
+    ],
+)
+
 # Flow steps, group 4 (front end and early placement): restarts at fp_plan.boundary_resynth, final_plan.virtual_buffers,
 # final_plan.optimize, the restart point of a step without its own entry, and the front-end rerun.
 sh_test(

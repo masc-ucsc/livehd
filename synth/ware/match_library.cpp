@@ -240,6 +240,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
         return slew;
       };
       lib.slew_ps_ = settled(lib.load_ff_);
+      lib.unloaded_slew_ps_ = settled(0);
       lib.unit_ps_ = worst(inv.arcs[0].delay, lib.slew_ps_, lib.load_ff_);
       lib.price_load_ff_ = lib.load_ff_ / 2;
       lib.price_slew_ps_ = settled(lib.price_load_ff_);

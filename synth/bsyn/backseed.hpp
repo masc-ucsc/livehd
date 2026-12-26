@@ -111,7 +111,6 @@ struct Cone_group {
   std::string definition;
   std::vector<int> colors;
   float target = 0, price = 0;  // as in Cone_choice
-  float wire_share = 1;         // attrs::wire_share of the region they form
   bool spare = false;           // to save area, away from the slowest paths
   // The times at the ports, as in Cone_choice. The name of a port depends on the logic around it, so they go by the source pin
   // that drives the port, and its bit.

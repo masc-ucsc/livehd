@@ -1066,7 +1066,9 @@ Constraints resolve_phases(const Sdc& sdc, const Netlist& netlist, const Design_
 
 void Netlist_design::ports(const std::function<void(std::string_view, bool)>& visit) const {
   for (const auto& port : netlist_.ports()) {
-    visit(port.name, port.input);
+    if (!port.internal) {  // a pin of a memory is no port of the top
+      visit(port.name, port.input);
+    }
   }
 }
 

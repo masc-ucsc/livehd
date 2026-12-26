@@ -143,8 +143,15 @@ if sys.argv[1:] == ["controls"]:
         "set_input_delay -clock clk 0.245 [get_ports valid_in]\n"
         "set_output_delay -clock clk 0.01 [all_outputs]\n"
     )
-    # Two leaves of six registers each: one shared gate may shift their clocks more than the default share of a period.
-    mixed = compare("short", "--set", "synth.backsynth.replay=off", "--set", "synth.clock.tree.skew_period_fraction=0.2", bits=12, iterations=80)
+    # Two leaves of six registers each: one shared gate may shift their clocks more than the default share of a period. The late
+    # input passes more gates here, so the search gets the steps to shorten that path.
+    mixed = compare(
+        "short",
+        *("--set", "synth.backsynth.replay=off", "--set", "synth.backsynth.calls=100"),
+        *("--set", "synth.clock.tree.skew_period_fraction=0.2"),
+        bits=12,
+        iterations=80,
+    )
     members = mixed["keep"]["gate_members"]
     assert len(members) == 2 and mixed["keep"]["donor_groups"] == 2
     assert mixed["short"]["late_loads"] == mixed["short"]["data"]

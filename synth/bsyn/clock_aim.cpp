@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace livehd::bsyn {
@@ -17,18 +18,24 @@ double rounded(double period) {
 }
 }  // namespace
 
-bool Clock_aim::move(const timing::fast::Clock_reaches& reached, double fraction, bool enlist, const timing::fast::Clock_periods* last) {
+bool Clock_aim::move(const timing::fast::Clock_reaches& reached, double fraction, bool enlist, std::span<const timing::fast::Clock_periods> last) {
   bool moved = false;
   for (const auto& [name, clock] : reached) {
     const auto at = periods_.find(name);
     if (at == periods_.end() && !(enlist && clock.shortest_ps * fraction > clock.requested_ps)) {
       continue;
     }
-    auto next = std::max(clock.requested_ps, static_cast<float>(rounded(clock.shortest_ps * fraction)));
-    if (last && next > clock.requested_ps) {
-      const auto old = last->find(name);
-      if (old != last->end() && old->second > clock.requested_ps && std::abs(next - old->second) <= 0.05F * old->second) {
-        next = old->second;
+    const auto measured = std::max(clock.requested_ps, static_cast<float>(rounded(clock.shortest_ps * fraction)));
+    auto next = measured;
+    if (measured > clock.requested_ps) {
+      auto closest = std::numeric_limits<float>::infinity();
+      for (const auto& aims : last) {
+        const auto old = aims.find(name);
+        const auto off = old == aims.end() ? closest : std::abs(measured - old->second);
+        if (off < closest && old->second > clock.requested_ps && off <= 0.05F * old->second) {
+          closest = off;
+          next = old->second;
+        }
       }
     }
     if (at == periods_.end() ? next > clock.requested_ps : at->second != next) {

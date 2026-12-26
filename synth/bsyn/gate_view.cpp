@@ -55,6 +55,16 @@ std::optional<bool> Cell_functions::inverts(uint32_t id) const {
   return value(id, 0);
 }
 
+std::string instance_name(const hhds::Node_class& node) {
+  std::string name(node.get_name());
+  if (name.empty() && gu::type_op_of(node) == Ntype_op::Sub) {
+    if (const auto io = node.get_subnode_io()) {
+      name = io->get_name();
+    }
+  }
+  return name;
+}
+
 Gate_view::Gate_view(hhds::Graph& graph, const Cell_functions& functions) {
   std::vector<Node> others;
   for (const auto node : graph.body().nodes()) {
@@ -84,7 +94,7 @@ Gate_view::Gate_view(hhds::Graph& graph, const Cell_functions& functions) {
     }
   };
   for (const auto& node : others) {
-    for (const auto& sink : node.inp_pins()) {
+    for (const auto sink : node.inp_sorted_pins()) {  // inp_pins() leaves out port 0
       end(sink);
     }
   }
@@ -183,7 +193,7 @@ const std::string& Gate_view::name(const Pin& pin, bool sink, unsigned depth) {
     text = std::format("port {}", pin.get_pin_name());
   } else if (!sink && gate_of(pin) != no_net) {
     // unknown
-  } else if (const auto own = node.get_name(); !own.empty()) {
+  } else if (const auto own = instance_name(node); !own.empty()) {
     const auto port = port_of(node, pin, sink);
     text = port.empty() ? std::format("{}/{}", own, pin.get_port_id()) : std::format("{}/{}", own, port);
   } else if (!sink) {
@@ -202,7 +212,7 @@ const std::string& Gate_view::name(const Pin& pin, bool sink, unsigned depth) {
   } else {
     // The first of its readers in the order of the names.
     std::string first;
-    for (const auto& out : node.out_pins()) {
+    for (const auto out : node.out_sorted_pins()) {
       for (const auto& edge : out.out_edges()) {
         const auto& to = name(edge.sink, true, depth + 1);
         if (!to.empty() && (first.empty() || to < first)) {

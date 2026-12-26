@@ -33,6 +33,9 @@ struct Rules {
   static Rules read(std::istream&, const physical::Technology&, const placement::Route_technology_rc* rc = nullptr);
   static Row sample(const Table&, double gap);
   void configure(placement::Route_technology_rc&) const;
+  // The signal wires of an estimate, with the capacitance that this characterization gives them next to one neighbor and with the
+  // pins of the cells. `scale` pessimizes both. Unchanged without a characterized signal pair.
+  void calibrate(placement::Wire_rc&, double scale = 1) const;
 };
 
 struct Metal {

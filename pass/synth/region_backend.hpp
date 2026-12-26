@@ -18,6 +18,7 @@
 #include "arith.hpp"
 #include "cell_netlist.hpp"
 #include "cone_map.hpp"
+#include "fanout_trees.hpp"
 #include "io_resynth.hpp"
 #include "liberty_dff.hpp"
 #include "memory_module.hpp"
@@ -55,6 +56,7 @@ struct Driver_options {
   // synth.fanout.trees=post: a mapped region's data nets past this many loads are dealt out through a balanced tree of the
   // library's smallest buffer after mapping (fanout_trees.hpp), and the mapper builds none. 0: the mapper's own buffering.
   uint32_t post_fanout = 0;
+  Tree_context trees;  // what they are planned with. The wire is part of the backend's recipe
   Region_fanout region_fanout;
   bool virtual_data = false;  // Retain post_fanout for pricing but defer data tree construction.
   // A placement follows and realizes these trees from positions: synthesis only bounds the nets past the cap.
@@ -158,7 +160,6 @@ struct Driver_options {
   std::map<std::string, uint32_t, std::less<>> late_inputs;  // Cone_choice::late of the region
   float late_target = 0;  // Cone_choice::target of the region
   std::map<std::string, int32_t, std::less<>> due_outputs;  // Cone_choice::due of the region
-  float wire_share = 1;                                     // Cone_group::wire_share of the region
   std::map<std::string, float, std::less<>> spare_outputs;  // Cone_choice::spare of the region
   std::vector<std::pair<float, float>> limits;              // Region_qor::limits of the settled form, for the forms after it
   float form_price = 0;                                     // Cone_choice::price of the region
@@ -287,6 +288,10 @@ public:
   // (diagnosed).
   [[nodiscard]] virtual std::optional<Cell_netlist> map(const Region_ctx& ctx, const Region_blast& blast, Region_qor& q) = 0;
   [[nodiscard]] virtual const Cell_library& cells() const = 0;
+  // The times the region was mapped for last, when both ends of its paths have any.
+  virtual void boundary_times(Tree_context&) const {}
+  // Of a register, as Cell_library::Tree_drive has it for the gates. Zero: unknown.
+  [[nodiscard]] virtual float register_slope(const liberty::Dff_cell&) const { return 0; }
   // Release the region's workspace once it is written.
   virtual void end_region() = 0;
 

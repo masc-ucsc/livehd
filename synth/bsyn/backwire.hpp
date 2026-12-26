@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <optional>
 
+#include "core/wire_estimate.hpp"
+
 namespace livehd::bsyn {
 // rcpred: one wire delay model for every technology. Equation, inputs and
 // validation in rcpred.md next to this file.
@@ -33,6 +35,20 @@ struct Wire_fit {
   double length(double distance) const { return stretch * std::max(0., distance) + access_tracks; }
   double turn_stacks(size_t fanout) const { return k_turn > 0 && fanout > 1 ? k_turn * (std::sqrt(double(fanout)) - 1) : 0.; }
   double via_ohm(size_t fanout) const { return (k_via + turn_stacks(fanout)) * via; }
+  // Give the estimate of unplaced nets the vias of a way and what the readers of a net share. `wires`: and the metal, when
+  // this fit knows it better than the RC settings of the synthesis.
+  void apply(physical::Unplaced_wire& wire, bool wires) const {
+    wire.way_ohm = k_via * via;
+    wire.turn_ohm = k_turn * via;
+    wire.turn_length = std::max(0., 1 - k_other) * k_turn;
+    wire.sharing = {k_other, k_branch};
+    if (wires) {
+      const double tracks_um = stretch * .5 * (1 / pitch_x + 1 / pitch_y);
+      wire.res_ohm_um = r * tracks_um;
+      wire.cap_ff_um = c * tracks_um;
+      wire.access_um = tracks_um > 0 ? access_tracks / tracks_um : 0;
+    }
+  }
   struct Prediction {
     double tracks, resistance_ohm, wire_ff, delay_ps;
   };

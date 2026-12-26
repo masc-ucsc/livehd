@@ -21,6 +21,10 @@ filegroup(
         "netlist.hpp",
         "report.cpp",
         "report.hpp",
+        "wire_check.cpp",
+        "wire_check.hpp",
+        "placed_wire.cpp",
+        "placed_wire.hpp",
         "physical_rank.cpp",
         "physical_rank.hpp",
         "si.cpp",
@@ -86,7 +90,7 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = [":virtual_tree", ":window", "@abseil-cpp//absl/container:inlined_vector", "//core", "//pass/liberty:timing_model", "//pass/liberty:clock_function"],
+    deps = [":virtual_tree", ":window", "@abseil-cpp//absl/container:flat_hash_set", "@abseil-cpp//absl/container:inlined_vector", "//core", "//pass/liberty:timing_model", "//pass/liberty:clock_function"],
 )
 
 # The constraint reader also feeds pass.opentimer, whose reuse cache is salted by these sources.
@@ -99,6 +103,38 @@ filegroup(
         "sdc_tcl.hpp",
     ],
     visibility = ["//pass/opentimer:__pkg__"],
+)
+
+# The wires of a placement on a bound netlist.
+cc_library(
+    name = "placed_wire",
+    srcs = ["placed_wire.cpp"],
+    hdrs = ["placed_wire.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":bind_graph",
+        ":fast_timing",
+        "//core",
+        "@abseil-cpp//absl/container:flat_hash_map",
+    ],
+)
+
+cc_test(
+    name = "placed_wire_test",
+    size = "small",
+    srcs = [
+        "placed_wire_test.cpp",
+        "test_library.hpp",
+    ],
+    copts = COPTS,
+    deps = [
+        ":placed_wire",
+        "//graph",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
 )
 
 # The binding of a flat mapped graph to the numeric netlist.
@@ -202,13 +238,21 @@ cc_binary(
 # (bind_hier, no flattened copy) and evaluated once; a placed design goes through the Physical_ranker (pin labels).
 cc_library(
     name = "timing_report",
-    srcs = ["report.cpp"],
-    hdrs = ["report.hpp"],
+    srcs = [
+        "report.cpp",
+        "wire_check.cpp",
+    ],
+    hdrs = [
+        "report.hpp",
+        "wire_check.hpp",
+    ],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        ":bind_graph",
         ":physical_rank",
+        ":placed_wire",
         ":critical_targets",
         ":fast_timing",
         "//core",
@@ -226,11 +270,14 @@ cc_test(
     srcs = [
         "report_test.cpp",
         "test_library.hpp",
+        "wire_check_test.cpp",
     ],
     copts = COPTS,
     deps = [
         ":timing_report",
+        "//graph",
         "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
     ],
 )
 
@@ -253,6 +300,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":bind_graph",
+        ":placed_wire",
         ":critical_targets",
         ":fast_timing",
         "//core",

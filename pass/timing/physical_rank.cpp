@@ -86,6 +86,41 @@ void field(A& a, Wire_model& v) {
   binary_message::fields(a, v.net_cap_ff, v.sink_delay_ps, v.sink_slew_ps);
 }
 
+namespace {
+// The clock that reaches a driver, through buffers and clock gates: the first one where several do, no_index where none does.
+uint32_t clock_behind(const Constraints& constraints, const Netlist& netlist, uint32_t driver) {
+  const auto& types = netlist.types();
+  absl::flat_hash_map<uint32_t, uint32_t> sources;
+  for (uint32_t clock = 0; clock < constraints.clocks.size(); ++clock) {
+    for (const auto pin : constraints.clocks[clock].source_pins) {
+      sources[pin] = clock;  // the last clock made on a pin owns it
+    }
+  }
+  uint32_t found = no_index;
+  std::vector<uint32_t> work{driver};
+  absl::flat_hash_set<uint32_t> seen{driver};
+  while (!work.empty()) {
+    const auto pin = work.back();
+    work.pop_back();
+    if (const auto source = sources.find(pin); source != sources.end()) {
+      found = std::min(found, source->second);
+      continue;
+    }
+    const auto cell = netlist.cell_of(pin);
+    const auto type = netlist.type_of(cell);
+    for (const auto& arc : types.arcs_into(type, netlist.local_of(pin))) {
+      const auto from = netlist.pin(cell, static_cast<uint32_t>(arc.from));
+      const auto net = netlist.net_of(from);
+      if (arc.kind == Arc_kind::combinational && net != no_index && (!types.type(type).clock_gate || netlist.pin_type(from).clock)
+          && seen.insert(netlist.driver_of(net)).second) {
+        work.push_back(netlist.driver_of(net));
+      }
+    }
+  }
+  return found;
+}
+}  // namespace
+
 void complete_constraints(Constraints& constraints, const Netlist& netlist, bool sdc_empty, bool default_constraints, float default_period_ps,
                           float output_load_ff) {
   absl::flat_hash_map<std::string, uint32_t> port_pin;
@@ -157,7 +192,7 @@ void complete_constraints(Constraints& constraints, const Netlist& netlist, bool
   if (default_constraints && !constraints.clocks.empty()) {
     // An output the constraints leave unchecked is checked against the first clock with a zero output delay
     // (an unconstrained input already arrives at 0): a constraint file that only creates the clock still times
-    // its input-to-output paths, as the OpenTimer flow did.
+    // its input-to-output paths, as the OpenTimer flow did. A pin of a memory is sampled by the clock of the memory.
     absl::flat_hash_set<std::string> constrained;
     for (const auto& out : constraints.outputs) {
       if (out.check || out.min_delay_ps) {
@@ -172,9 +207,17 @@ void complete_constraints(Constraints& constraints, const Netlist& netlist, bool
         constrained.insert(out.port);
       }
     }
+    absl::flat_hash_map<uint32_t, uint32_t> sampled_by{
+        {no_index, 0}
+    };  // driver of a clock pin -> clock
     for (const auto& port : netlist.ports()) {
       if (!port.input && !constrained.contains(port.name)) {
-        constraints.outputs.push_back({port.name, constraints.clocks.front().name, 0.f, port.internal ? 0.f : output_load_ff});
+        const auto [clock, fresh] = sampled_by.try_emplace(port.clock, 0);
+        if (fresh) {
+          const auto found = clock_behind(constraints, netlist, port.clock);
+          clock->second = found == no_index ? 0 : found;
+        }
+        constraints.outputs.push_back({port.name, constraints.clocks[clock->second].name, 0.f, port.internal ? 0.f : output_load_ff});
       }
     }
   }
@@ -462,84 +505,13 @@ void Physical_ranker::build_layout(Mapping& m, std::vector<std::pair<Pin_label, 
   m.layout = std::move(layout);
 }
 
-// The Elmore solution of one RC net at every corner: the wire capacitance (the tree's total without the pin
-// capacitances the engine adds itself), and the delay and slew at every node ([node][corner]). `node_pins` are the
-// engine pins of the nodes (no_index for a junction). False: the tree is not a tree.
-bool Physical_ranker::solve_net(const physical::Rc_net& net, std::span<const uint32_t> node_pins, uint32_t root, uint32_t driver, Solved& out) {
-  edges_.clear();
-  for (const auto& e : net.edges) {
-    edges_.push_back({e.from, e.to, static_cast<float>(e.resistance_ohm)});
-  }
-  node_wire_cap_.clear();
-  for (const auto& node : net.nodes) {
-    node_wire_cap_.push_back(static_cast<float>(node.capacitance_ff));
-  }
-  return solve_arrays(node_wire_cap_, edges_, node_pins, root, driver, out);
-}
-
-// The Elmore solution of one RC tree at every corner: the wire capacitance (the tree's total without the pin
-// capacitances the engine adds itself), and the delay and slew at every node ([node][corner]). `node_pins` are the engine
-// pins of the first nodes (no_index for a junction; nodes past its end are junctions). False: it is not a tree.
-bool Physical_ranker::solve_arrays(std::span<const float> wire_cap, std::span<const Wire_edge> edges, std::span<const uint32_t> node_pins, uint32_t root,
-                                   uint32_t driver, Solved& out) {
-  const auto& netlist = *bound_->netlist;
-  const auto& types = netlist.types();
-  const size_t C = types.corners();
-  const size_t count = wire_cap.size();
-  out.cap.assign(C, 0.f);
-  out.delay.assign(count * C, 0.f);
-  out.slew.assign(count * C, 0.f);
-  std::vector<float>& cap = node_cap_;
-  for (size_t k = 0; k < C; ++k) {
-    cap.assign(count, 0.f);
-    float sink_pins = 0;
-    for (size_t i = 0; i < count; ++i) {
-      float c = wire_cap[i];
-      if (i < node_pins.size() && node_pins[i] != no_index) {
-        const auto pin = node_pins[i];
-        const auto cell = netlist.cell_of(pin);
-        const float input = netlist.is_driver(pin) || pin == driver ? 0.f
-                                                                    : std::max(types.pin_cap(netlist.type_of(cell), netlist.local_of(pin), k, 0),
-                                                                               types.pin_cap(netlist.type_of(cell), netlist.local_of(pin), k, 1));
-        c += input;
-        sink_pins += input;
-      }
-      cap[i] = c;
-    }
-    if (!solver_.solve(cap, edges, root)) {
-      return false;
-    }
-    out.cap[k] = std::max(0.f, solver_.total_cap_ff() - sink_pins);
-    for (size_t i = 0; i < count; ++i) {
-      out.delay[i * C + k] = solver_.delay_ps(static_cast<uint32_t>(i));
-      out.slew[i * C + k] = std::sqrt(solver_.impulse_ps2(static_cast<uint32_t>(i)));
-    }
-  }
-  return true;
-}
-
 void Physical_ranker::install_net(Wire_model& wire, const physical::Rc_net& net, std::span<const uint32_t> pins, uint32_t root, uint32_t driver,
-                                  Solved& solved) {
-  const auto& netlist = *bound_->netlist;
-  const auto C = types_.corners();
-  if (!solve_net(net, pins, root, driver, solved)) {
+                                  Net_solver::Solved& solved) {
+  if (!solver_.solve(*bound_->netlist, net, pins, root, driver, solved)) {
     ++stats_.bad_trees;
     return;
   }
-  const auto engine_net = netlist.net_of(driver);
-  for (size_t k = 0; k < C; ++k) {
-    wire.net_cap_ff[engine_net * C + k] = solved.cap[k];
-  }
-  for (size_t i = 0; i < net.nodes.size(); ++i) {
-    const auto pin = pins[i];
-    if (pin == no_index || pin == driver) {
-      continue;
-    }
-    for (size_t k = 0; k < C; ++k) {
-      wire.sink_delay_ps[static_cast<size_t>(pin) * C + k] = solved.delay[i * C + k];
-      wire.sink_slew_ps[static_cast<size_t>(pin) * C + k] = solved.slew[i * C + k];
-    }
-  }
+  fast::set_wire(wire, *bound_->netlist, pins, driver, solved);
 }
 
 void Physical_ranker::record_virtual_model(physical::Parasitics& rc) const {
@@ -614,7 +586,7 @@ Wire_model Physical_ranker::wire_model(const physical::Parasitics& rc) {
   wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
   wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
   const auto& m = mapping_;
-  Solved solved;
+  Net_solver::Solved solved;
   for (size_t n = 0; n < rc.nets.size(); ++n) {
     const auto driver = m.net_driver[n];
     const auto& net = rc.nets[n];
@@ -669,7 +641,7 @@ Wire_model Physical_ranker::wire_model_trees(const Wire_trees& trees) {
   wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
   wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
   const auto& m = mapping_;
-  Solved solved;
+  Net_solver::Solved solved;
   for (size_t n = 0; n < trees.node_start.size() - 1; ++n) {
     const auto driver = m.net_driver[n];
     if (driver == no_index || netlist.net_of(driver) == no_index) {
@@ -678,26 +650,13 @@ Wire_model Physical_ranker::wire_model_trees(const Wire_trees& trees) {
     const auto pin_first = m.net_start[n], pins = m.net_start[n + 1] - pin_first;
     const auto nodes = trees.node_start[n + 1] - trees.node_start[n];
     const auto edges_n = trees.edge_start[n + 1] - trees.edge_start[n];
-    if (!solve_arrays(std::span<const float>(trees.node_cap_ff.data() + trees.node_start[n], nodes),
-                      std::span<const Wire_edge>(trees.edges.data() + trees.edge_start[n], edges_n), std::span<const uint32_t>(m.pin.data() + pin_first, pins),
-                      m.net_root[n], driver, solved)) {
+    const std::span<const uint32_t> node_pins(m.pin.data() + pin_first, pins);
+    if (!solver_.solve(netlist, std::span<const float>(trees.node_cap_ff.data() + trees.node_start[n], nodes),
+                       std::span<const Wire_edge>(trees.edges.data() + trees.edge_start[n], edges_n), node_pins, m.net_root[n], driver, solved)) {
       ++stats_.bad_trees;
       continue;
     }
-    const auto engine_net = netlist.net_of(driver);
-    for (size_t k = 0; k < C; ++k) {
-      wire.net_cap_ff[engine_net * C + k] = solved.cap[k];
-    }
-    for (size_t i = 0; i < pins; ++i) {
-      const auto pin = m.pin[pin_first + i];
-      if (pin == no_index || pin == driver) {
-        continue;
-      }
-      for (size_t k = 0; k < C; ++k) {
-        wire.sink_delay_ps[static_cast<size_t>(pin) * C + k] = solved.delay[i * C + k];
-        wire.sink_slew_ps[static_cast<size_t>(pin) * C + k] = solved.slew[i * C + k];
-      }
-    }
+    fast::set_wire(wire, netlist, node_pins, driver, solved);
   }
   fill_virtual(wire);
   stats_.wire_seconds += since(start);
@@ -1261,8 +1220,8 @@ public:
         sinks.push_back(pins[i]);
       }
     }
-    Solved solved;
-    if (!o_.solve_net(net, pins, root, driver, solved)) {
+    Net_solver::Solved solved;
+    if (!o_.solver_.solve(*o_.bound_->netlist, net, pins, root, driver, solved)) {
       throw std::invalid_argument("what-if net is not an RC tree");
     }
     std::vector<float> delay, slew;
@@ -1527,8 +1486,8 @@ private:
         root = i;
       }
     }
-    Solved solved;
-    if (!o_.solve_net(*rc, pins, root, driver, solved)) {
+    Net_solver::Solved solved;
+    if (!o_.solver_.solve(*o_.bound_->netlist, *rc, pins, root, driver, solved)) {
       return;
     }
     std::vector<uint32_t> sinks;
@@ -1690,7 +1649,7 @@ livehd::timing::Feedback Physical_ranker::evaluate_frozen(const std::vector<phys
   if (!changed.empty()) {
     auto wire = engine_->wire();
     const auto& netlist = *bound_->netlist;
-    Solved solved;
+    Net_solver::Solved solved;
     for (const auto& net : changed) {
       const auto driver = resolve_label(net.driver);
       if (driver == no_index || netlist.net_of(driver) == no_index) {

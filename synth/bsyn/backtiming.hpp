@@ -34,7 +34,8 @@ struct Score {
   float max_arrival = 0;  // final cell search guards the reported maximum as well as setup slack
   bool operator==(const Score&) const = default;
 };
-// Setup floor before the independent spacing allowance, also used to explain a rejected generator.
+// Setup floor before the independent spacing allowance, also used to explain a rejected generator. Never above the slack that
+// the endpoint has in `ref`, and never above zero.
 float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next, const Options& options);
 bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
             std::string* reason = nullptr);
@@ -182,6 +183,9 @@ public:
   // cover again. Neither this nor clock_reach() spends the budget of the trials.
   void work_towards(fast::Clock_periods periods);
   float shortest_period() { return timer.shortest_period(); }
+  // The share of the period that logic on slow paths aims at. While the design works towards longer periods than the requested
+  // ones this is `share`. A requested clock within reach needs no more than the timing window: speed beyond it only costs area.
+  double path_share(double share) const;
   // A plan with every region of the baseline in `rest`: the times measured there and the form it has. Mapped so, a region
   // spends the delay the design has to spare around it, and the ones on the critical paths stay fast. `mapped` has the
   // seeds of the baseline.

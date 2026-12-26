@@ -617,8 +617,8 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
   }
   j += std::format(
       ",\"parallel\":{{\"requested\":{},\"limit\":{},\"peak_workers\":{},\"peak_abc\":{},\"memory_limit_bytes\":{},\"memory_"
-      "waits\":{}}}",
-      opts.threads, parallel.limit, parallel.peak_workers, parallel.peak_abc, parallel.memory_limit, parallel.memory_waits);
+      "target_bytes\":{},\"memory_waits\":{}}}",
+      opts.threads, parallel.limit, parallel.peak_workers, parallel.peak_abc, parallel.memory_limit, parallel.memory_target, parallel.memory_waits);
   j += ",\"memories\":[";
   for (size_t i = 0; i < memories.size(); ++i) {
     const auto& m = memories[i];

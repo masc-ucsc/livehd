@@ -46,13 +46,19 @@ for name, op in pairs:
         assert len(instances) == 1, text
         ports = dict(re.findall(r"\.(\w+)\((\w+)\)", instances[0]))
         assert ports["Z0"] != ports["Z1"], ports
+        # The XOR reads the nets of both ports, so each of these has a buffer.
+        buffers = {}
+        for pins in re.findall(r"^BUFx1\s+\w+\s*\((.*?)\);", text, re.M | re.S):
+            pins = dict(re.findall(r"\.(\w+)\((\w+)\)", pins))
+            buffers[pins["Y"]] = pins["A"]
+        assert len(buffers) == 2, text
         for i in range(16):
             inputs = {pin: (i >> k) & 1 for k, pin in enumerate("abcd")}
             combine = (lambda a, b: 1 - (a & b)) if op == "&" else (lambda a, b: 1 - (a | b))
             values = {ports[out]: combine(inputs[ports[a]], inputs[ports[b]]) for out, a, b in [("Z0", "A", "B"), ("Z1", "C", "D")]}
             for out, a, b in [("x", "a", "b"), ("y", "c", "d")]:
                 wire = re.search(rf"assign {out} = (\w+);", text).group(1)
-                assert values[wire] == combine(inputs[a], inputs[b]), (i, text)
+                assert values[buffers[wire]] == combine(inputs[a], inputs[b]), (i, text)
 
 # Exercise the production Liberty reader, cut selection, STA and Verilog writer together.
 # With the last arc absent, the same wide function must fall back to narrower gates.

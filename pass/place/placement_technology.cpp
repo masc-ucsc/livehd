@@ -108,6 +108,25 @@ void Technology::check_clock_sinks(const std::map<std::string, std::string>& ins
   }
 }
 
+Net_wire_rc Options::net_wire(const physical::Technology& tech) const { return net_wire(tech, {}); }
+
+Net_wire_rc Options::net_wire(const physical::Technology& tech, const Clock_wire_context& context) const {
+  auto wire = technology_net_wire_rc(tech, liberty, tech_rc_file, resistance_ohm_um, capacitance_ff_um, rc_pessimism, technology().cells.contents,
+                                     clock_rc_layers(), context);
+  if (rcx_rules) {
+    rcx_rules->calibrate(wire.signal, std::sqrt(rc_pessimism));
+  }
+  return wire;
+}
+
+Wire_rc Options::signal_wire(const physical::Technology& tech) const {
+  auto wire = technology_wire_rc(tech, liberty, tech_rc_file, resistance_ohm_um, capacitance_ff_um, rc_pessimism, technology().cells.contents);
+  if (rcx_rules) {
+    rcx_rules->calibrate(wire, std::sqrt(rc_pessimism));
+  }
+  return wire;
+}
+
 rcx::Early_rc Options::placement_rcx(const Wire_rc& signal) const {
   rcx::Early_rc model;
   model.wire = signal;

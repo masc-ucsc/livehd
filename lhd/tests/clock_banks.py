@@ -48,6 +48,7 @@ def search(bits, optional, late=1, fraction=0.20):
     settings = [
         f"synth.liberty={lib}",
         "synth.rcx_rules=",
+        "synth.backsynth.virtual_buffers=true",  # the layouts do not follow how the mapper builds trees
         f"synth.lef={tech},{lef}",
         f"synth.sdc={sdc}",
         "synth.covers=false",

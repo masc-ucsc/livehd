@@ -1,7 +1,10 @@
 # rcpred: the BSYN wire delay model
 
-BSYN (`synth.backsynth.def`) estimates the wire delay from a driver to each
-sink before anything is routed. Every technology uses the same equation and
+BSYN estimates the wire delay from a driver to each sink before anything is
+routed: at the positions of an earlier placement (`synth.backsynth.def`), and
+without one from the [estimated length](../../pass/timing/README.md#wire-sdc-and-placement-ranking)
+of each net. The timer, the sizers and `synth.map.spef` see the same equation
+(`Wire_sharing` and `Wire_trunk` in `core/wire_estimate.hpp`). Every technology uses it with
 the same four constants. Only the technology inputs change, and LiveHD reads
 them from the files the flow already has: the LEF files, the Liberty and the
 RC file (`synth.wire_rc`, `set_layer_rc` lines). No table in the repo is
@@ -10,7 +13,10 @@ keyed by technology.
 Code: [backwire.hpp](backwire.hpp) (`Wire_fit`, `Path_wire`),
 [wire_profile.cpp](wire_profile.cpp) (derivation and the JSON file),
 [geometry.cpp](geometry.cpp) (use on placed nets) and `backsynth_wire_fit`
-in [lhd_kernel_synth.cpp](../../lhd/lhd_kernel_synth.cpp).
+in [lhd_kernel_synth.cpp](../../lhd/lhd_kernel_synth.cpp). An unplaced net takes the
+resistance and capacitance per track only when an extraction deck or `synth.wire_fit`
+gives them. The ones derived from the LEF alone are no better than `synth.wire_rc`,
+which it keeps then.
 
 ## Distances in tracks
 
@@ -138,8 +144,8 @@ it needs to be in LiveHD.
 * Any other member, a negative or non-finite value, or a pitch that is not
   positive is an error.
 
-Every run writes the fit it used to `<workdir>/synth/wire_fit.json`. That
-file is a starting point for a custom fit and records where each value came
+A run with `synth.map.spef` or `synth.backsynth.def` writes the fit it used to
+`<workdir>/synth/wire_fit.json`. That file is a starting point for a custom fit and records where each value came
 from (`_source`, `_pin_layer`, `_pair`). The `backsynth-wire-fit` outcome
 record reports the source, the pair and the technology values.
 

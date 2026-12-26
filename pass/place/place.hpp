@@ -68,6 +68,8 @@ inline constexpr double max_net_weight = 100;  // physical net weight ceiling sh
 inline constexpr double default_timing_margin = 0.2;
 struct Technology;
 struct Wire_coupling;
+struct Clock_wire_context;
+struct Net_wire_rc;
 struct Wire_rc;
 struct Chunk_predictor;
 struct Growth_budget;
@@ -203,6 +205,11 @@ struct Options {
   // Resolve an explicit IO range within the active signal stack. Empty leaves the stage's default intact.
   std::vector<std::string> io_layer_names(const physical::Technology& tech) const;
   rcx::Early_rc placement_rcx(const Wire_rc& signal) const;
+  // The wires that every step estimates its nets with. With extraction rules they are those of the synthesis estimate, so that the
+  // steps and the extraction of the finished placement differ only in the neighbors that a wire really has.
+  Wire_rc signal_wire(const physical::Technology& tech) const;
+  Net_wire_rc net_wire(const physical::Technology& tech) const;
+  Net_wire_rc net_wire(const physical::Technology& tech, const Clock_wire_context& context) const;
 
   // Experimental native fixed-footprint checkpoint binding; absent preserves
   // the existing flow. Requires the native per-pin timing dependency API.
@@ -429,6 +436,8 @@ struct Options {
   std::string control_ports;  // override optional roots; recognized resets stay excluded
   // Synthesis buffer cleanup keeps a buffer tree whole when its root net reaches more final loads than this (0: no cap).
   unsigned buffer_cleanup_max_fanout = 256;
+  // It leaves a design alone whose buffers synthesis chose by timing (attrs::timed_buffers). false: those go as well.
+  bool keep_timed_buffers = true;
   // With buffer cleanup: a clock-gating AND whose input is another clock-gating AND's output takes that gate's inputs
   // instead (AND(AND(clk, q0), q1) -> AND3(clk, q0, q1)), so every gated domain is one gate below its root clock and
   // a downstream CTS balances the cascaded domains (synth.clock.gate_flatten).
@@ -456,10 +465,6 @@ struct Options {
   // final solve legalizes once, to deliver the placed DEF. route_handoff implies it and leaves that one
   // legalization to the router.
   bool wished = false;
-  // synth.place.wished_spread_new_only: on wished positions, the spread of an edit's pile (spread_wished_edits) moves only
-  // the cells the edit added, not a cell of the previous placement that it lists as changed with its master unchanged (a
-  // buffer tree's driver flop). This keeps an existing flop close to its data driver.
-  bool wished_spread_new_only = false;
   bool clock_tree = false;
   // A retained clock sink (one that must see its gate's edge on the existing source) farther than this from the source
   // joins the tree as an ordinary sink; 0 keeps every retained sink on the source.
@@ -924,6 +929,9 @@ struct Result {
 // flat_library must outlive the returned graph. Source graphs are read-only.
 Result place(hhds::Graph& source, hhds::GraphLibrary& flat_library, const Options& options);
 void realize_reset_distribution(Result&, const Options&);
+// Build the reset trees of `edited`, a copy of the placed netlist, again: few loads per flop where a load is urgent.
+// Each new cell gets a place in the middle of its loads. Returns those places, in DBU.
+pcrs::Centers regroup_resets(hhds::Graph& edited, const Result& placed, const Options&, const pcrs::Urgent& urgent);
 // Generate global-route gcell hints for the detailed router using the plan rounds' grid and capacity model.
 gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report = nullptr,
                                 const Timing_feedback& timing = {});

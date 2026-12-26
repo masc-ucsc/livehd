@@ -11,9 +11,11 @@ TECH = Path("tech/lhdfake2n/sized")
 
 def placement(data_fanout=16, hold=1):
     """Fanout limits change the buffer trees and the clock leaves, so they stay
-    fixed along with the core and its capacity. The hold reserve follows the
-    gate delays, which are a few ps here."""
+    fixed along with the core and its capacity. The data trees stay virtual, so
+    the layouts do not follow how the mapper builds them. The hold reserve
+    follows the gate delays, which are a few ps here."""
     return (
+        "synth.backsynth.virtual_buffers=true",
         f"synth.clock.fallback.hold_ps={hold}",
         "synth.place.utilization=0.30",
         "synth.place.legroute.plan.dense=false",

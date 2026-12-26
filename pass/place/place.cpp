@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "place_internal.hpp"
+#include "rcx_rules.hpp"
 #include "synth/ware/layout.hpp"
 
 // The placement of one stage (place_single_frame): frame, seed, DREAMPlace GP, the legroute gate, verdict and repair.
@@ -506,6 +507,11 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text(std::format("mutation-policy:{}:{}:{}", mutations.no_resynthesis, mutations.no_sizing, mutations.no_buffer_edits), h);
   }
   h = hash_text(std::format("rc_pessimism:{}", o.rc_pessimism), h);
+  if (o.rcx_rules && o.rcx_rules->signal) {
+    Wire_rc wire;
+    o.rcx_rules->calibrate(wire);
+    h = hash_text(std::format("signal_wire:{}:{}:{}:{}", wire.horizontal_c, wire.access.landing_ff, wire.access.stack_ohm, wire.access.turn_ohm), h);
+  }
   if (!o.tech_rc_file.empty()) {
     h = hash_text(file_text(o.tech_rc_file), h);
   }
@@ -866,6 +872,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   if (o.post_density_factor) {
     // The native default patience selects which post-density iterate survives.
     h = hash_text(std::format("gp-post-density:{}:{}:{}", o.post_density_factor, o.convergence_tolerance, dp::Options{}.post_density_patience), h);
+  }
+  if (!o.keep_timed_buffers) {
+    h = hash_text("drop-timed-buffers", h);
   }
   if (!o.flatten_clock_gates) {
     h = hash_text("no-clock-gate-flatten", h);
@@ -4512,9 +4521,7 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
     std::vector<std::array<double, 2>> windows;
     std::array<double, 4> wire_rc{};
     if (options.gp_rank && source.graph) {
-      const auto rc = technology_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                         options.rc_pessimism, options.technology().cells.contents);
-      wire_rc = {rc.horizontal_r, rc.horizontal_c, rc.vertical_r, rc.vertical_c};
+      wire_rc = per_um(options.signal_wire(tech));
       const auto parasitics = estimate_rc(Geometry_view{v, d}, tech, options, nullptr, nullptr, nullptr, false);
       const auto& timer = options.chunk_timing ? options.chunk_timing : options.gp_rank;
       const auto fb = prects_data_timing(timer({source.graph, parasitics, v.ignored}), v.ignored);
@@ -5888,8 +5895,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   if (options.allow_missing_wire_rc && !options.timing_seed && !options.fp_evaluate && !options.gp_rank && !options.gui_rank && !options.native_gp_timing
       && !options.after_stage && !options.gp_observer) {
     try {
-      (void)technology_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
-                               options.technology().cells.contents);
+      (void)options.signal_wire(tech);
     } catch (const std::runtime_error& e) {
       if (std::string_view(e.what()) != "technology has no characterized signal or horizontal/vertical wire RC; supply synth.wire_rc") {
         throw;
@@ -5899,8 +5905,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   }
   if (use_pcrs) {
     // The tree's cells are sized by pcrs for the pins and the wire they drive (positions are in DBU).
-    const auto reset_wire = technology_wire_rc(tech, options.liberty, options.tech_rc_file, missing_wire_rc ? 0 : options.resistance_ohm_um,
-                                               missing_wire_rc ? 0 : options.capacitance_ff_um, options.rc_pessimism, options.technology().cells.contents);
+    const auto reset_wire = missing_wire_rc ? Wire_rc{} : options.signal_wire(tech);
     pcrs_stats = pcrs::distribute_resets(graph, tech, options.technology().cells,
                                          {.fanout = options.reset_fanout,
                                           .depth = options.pcrs_depth.get(),
@@ -8466,21 +8471,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     } else if (defer_multirow_edits || options.route_handoff || (options.wished && options.legalize_cells)) {
       // Wished positions: the base is not legal, so the edit keeps its seed and the cells it did not touch stay where
       // they are. Nothing legalizes here; the router does.
-      if (options.wished_spread_new_only) {  // synth.place.wished_spread_new_only: a kept cell is not part of the pile
-        std::unordered_map<std::string_view, std::string_view> before;
-        for (const auto& c : previous->components) {
-          before.emplace(c.name.view(), c.macro.view());
-        }
-        std::unordered_map<std::string_view, std::string_view> master;
-        for (const auto& c : v.cells) {
-          master.emplace(c.name.view(), c.macro.view());
-        }
-        std::erase_if(changed, [&](const std::string& name) {
-          const auto old = before.find(name), now = master.find(name);
-          return old != before.end() && now != master.end() && old->second == now->second;
-        });
-      }
-      spread_wished_edits(v, tech, changed, options.density);
+      spread_wished_edits(v, tech, *previous, changed, options.density);
       // A tie cell an edit added has no position of its own yet (seeded at the origin): it goes to its load.
       localize_tie_sites(v, tech, options.technology().cells, options.preserve_imported_ties, true);
       make_arrays(v, tech);
@@ -9725,8 +9716,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       if (options.native_gp_buffering && options.native_gp_buffering->start >= control.max_iterations) {
         throw std::invalid_argument("joint native buffering starts beyond the fixed GP budget");
       }
-      const auto wire = technology_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                           options.rc_pessimism, options.technology().cells.contents);
+      const auto wire = options.signal_wire(tech);
       auto session = native_session
           = std::make_shared<timeclosure::Gp_timing_session>(*result.graph, config, Rc_policy{per_um(wire), double(tech.dbu), wire.source});
       // Bind every weighted timing sink to its physical pin and net driver;

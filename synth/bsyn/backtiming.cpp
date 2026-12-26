@@ -42,11 +42,12 @@ bool less_timed(const Score& next, const Score& ref) {
 // `trade`: a design that meets setup gives slack away for area. It has to keep meeting setup and may otherwise get slower.
 bool protects(const Score& ref, const Score& stretched, const Score& next, const Options& options, std::string* reason = nullptr, float allowance = 0,
               bool trade = false) {
-  const auto worst_floor = (trade ? std::min(ref.worst, 0.f) : ref.worst) - allowance;
+  const bool yields = !options.strict && ref.worst < 0 && next.total > ref.total + eps;
+  const auto worst_floor = std::min(trade ? std::min(ref.worst, 0.f) : ref.worst, yields ? options.least_worst : ref.worst) - allowance;
   const auto tns_floor = allowance > 0 ? ref.total * (1 + options.critical_band) : ref.total;
-  // Ideal clocks leave every direct register transfer at the same small hold deficit, and a later stage pads them
-  // all. An edit may add a transfer of that kind, or move one within the band. It may not go below the worst
-  // deficit the reference already has. Measured only when an endpoint needs it.
+  // Clocks are ideal here. Any short path misses hold by a few ps, whatever drives it, and is padded once the clock tree is
+  // known. The worst hold slack may fall by the critical band of the longest path, so that only a new kind of violation, like
+  // one against the skew of a clock, refuses an edit. Measured only when an endpoint needs it.
   std::optional<float> envelope;
   const auto hold_envelope = [&] {
     if (!envelope) {
@@ -56,7 +57,7 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
           worst = std::min(worst, e.hold);
         }
       }
-      envelope = worst * static_cast<float>(1 + options.critical_band);
+      envelope = worst - static_cast<float>(options.critical_band) * std::max(ref.max_arrival, -worst);
     }
     return *envelope;
   };
@@ -198,6 +199,9 @@ float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next,
     const float edge = ref.worst + static_cast<float>(options.critical_band * endpoint.budget_ps);
     return std::min(held, edge);
   }
+  if (!options.strict && held < 0 && next.total > ref.total + eps && next.worst + eps >= options.least_worst) {
+    return held - options.yield;
+  }
   return held;
 }
 
@@ -245,7 +249,8 @@ double trade_cost(float worst, float total, double area, const Options& options)
 }
 
 bool trade_pays(float worst, float total, double area, float next_worst, float next_total, double next_area, const Options& options) {
-  if (!options.cell_trade || options.trade_period <= 0 || !std::isfinite(next_worst) || !std::isfinite(next_total) || next_worst + eps < std::min(worst, 0.f)
+  const float least = worst < 0 ? std::min(worst, options.least_worst) : 0.f;
+  if (!options.cell_trade || options.trade_period <= 0 || !std::isfinite(next_worst) || !std::isfinite(next_total) || next_worst + eps < least
       || next_total + eps < total) {
     return false;
   }
@@ -349,6 +354,9 @@ void Timer::space(fast::Wire_model& wires) const {
   }
   for (auto& c : wires.net_cap_ff) {
     c *= load;
+  }
+  for (auto& r : wires.sink_res_kohm) {
+    r *= load;
   }
   for (auto& d : wires.sink_delay_ps) {
     d *= delay;
@@ -726,15 +734,21 @@ std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint
         contexts.resize(nl.cells());
         contexts[clone] = contexts[cell];
       }
-      const auto wires = fast::star_wire(nl, in.wire, contexts, timing.bound().context_share);
+      auto places = timing.bound().cell_place;
+      if (!places.empty()) {
+        places.resize(nl.cells());
+        places[clone] = places[cell];
+      }
+      const auto wires = fast::star_wire(nl, in.wire, contexts, places);
       const double factor = spread(area);
       for (const auto& [driver, pins] : changed) {
         auto n = nl.net_of(driver);
-        std::vector<float> delays;
+        std::vector<float> resistance;
         for (auto p : pins) {
-          delays.push_back(wires.sink_delay_ps[p] * factor * (1 + options.quadratic * (factor - 1)));
+          resistance.push_back(static_cast<float>(wires.sink_res_kohm[p] * factor));
         }
-        engine.set_net_wire(n, std::array{static_cast<float>(wires.net_cap_ff[n] * factor)}, pins, delays, delays);
+        const std::vector<float> none(pins.size());
+        engine.set_net_wire(n, std::array{static_cast<float>(wires.net_cap_ff[n] * factor)}, pins, none, none, resistance);
       }
     }
     Rank result{engine.wns(), engine.tns()};
@@ -1008,19 +1022,15 @@ void Cover_search::add_arrivals(Library& library, synth::Cone_plan& plan, const 
       }
     }
   }
-  // The pins of a memory are no ports of the region around it. What its inputs leave belongs to that region alone.
+  // The pins of a memory are no ports of the region around it. The words it reads are there at the clock edge. What its
+  // inputs leave belongs to that region alone.
   for (const auto& bit : binding.memory_pins) {
-    const auto at = regions.find(bit.memory.get_definition_index().gid);
-    const auto port = at == regions.end() ? std::string{} : synth::memory_port(bit.memory, bit.port, bit.input);
+    const auto at = bit.input ? regions.find(bit.memory.get_definition_index().gid) : regions.end();
+    const auto port = at == regions.end() ? std::string{} : synth::memory_port(bit.memory, bit.port, true);
     if (port.empty()) {
       continue;
     }
-    const auto name = std::format("{}[{}]", port, bit.bit);
     const auto pin = nl.pin(bit.cell, 0);
-    if (!bit.input) {
-      keep_late(*at->second.choice, name, pin);
-      continue;
-    }
     float deadline = std::numeric_limits<float>::infinity();
     for (size_t group = 0; group < engine.groups(); ++group) {
       for (unsigned t = 0; t < 2; ++t) {
@@ -1030,7 +1040,7 @@ void Cover_search::add_arrivals(Library& library, synth::Cone_plan& plan, const 
       }
     }
     if (std::isfinite(deadline)) {
-      keep_due(*at->second.choice, name, deadline);
+      keep_due(*at->second.choice, std::format("{}[{}]", port, bit.bit), deadline);
     }
   }
 }
@@ -1167,6 +1177,11 @@ fast::Clock_reaches Cover_search::clock_reach() {
   timer.measure(*(winner ? bound : baseline)->find_io(top)->get_graph(), 0, Timer::Loads::defer);
   stats.calls = calls;
   return timer.clock_reach();
+}
+
+double Cover_search::path_share(double share) const {
+  const double window = limits.match_window_percent / 100;
+  return window > 0 && !timer.timing.aimed() ? std::max(share, 1 - window) : share;
 }
 
 std::shared_ptr<const synth::Cone_plan> Cover_search::whole_design(const synth::Backsynth_seeds& mapped) {
@@ -1425,9 +1440,6 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::spare_time(const synth::Ba
     }
   }
   if (!groups.empty()) {
-    for (const auto& name : grouped) {
-      rest->regions.erase(std::string(name));
-    }
     join(mapped, groups, 1, true, *rest);
     any = true;
   }
@@ -1439,61 +1451,6 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::spare_time(const synth::Ba
   plan->register_file = mapped.available.register_file;
   return plan;
 }
-
-namespace {
-// Cone_group::wire_share for these regions. The mapper sees them as one, but none of their cells moves. So the nets between
-// their cells keep the length they are estimated at now, in total.
-float wire_share(const fast::Bound_graph& bound, const physical::Region_areas* areas, std::span<const std::string> members) {
-  if (!areas) {
-    return 1;
-  }
-  const auto& nl = *bound.netlist;
-  enum class Place : uint8_t { unknown, outside, inside };
-  std::vector<Place> places(areas->colors.size(), Place::unknown);
-  std::set<std::string_view> counted;
-  double area = 0;
-  const auto inside = [&](uint32_t cell) {
-    const auto& node = bound.cell_node[cell];
-    if (node.is_invalid()) {
-      return false;
-    }
-    const auto context = bound.cell_context[cell];
-    if (places[context] == Place::unknown) {
-      const auto member = std::ranges::find(members, node.get_graph()->get_name());
-      places[context] = member == members.end() ? Place::outside : Place::inside;
-      if (member != members.end() && counted.insert(*member).second) {
-        area += areas->colors[context];
-      }
-    }
-    return places[context] == Place::inside;
-  };
-  double length = 0, unit = 0;
-  std::vector<uint32_t> colors;
-  for (uint32_t net = 0; net < nl.nets(); ++net) {
-    const auto sinks = nl.sinks_of(net);
-    const auto driver = nl.driver_of(net);
-    if (driver == fast::no_index || sinks.empty() || !inside(nl.cell_of(driver))
-        || !std::ranges::all_of(sinks, [&](uint32_t pin) { return inside(nl.cell_of(pin)); })) {
-      continue;
-    }
-    colors.assign(1, bound.cell_context[nl.cell_of(driver)]);
-    double span = areas->colors[colors.front()];
-    for (const auto pin : sinks) {
-      if (const auto color = bound.cell_context[nl.cell_of(pin)]; !std::ranges::contains(colors, color)) {
-        colors.push_back(color);
-        span += areas->colors[color];
-      }
-    }
-    length += physical::color_wire_length(sinks.size(), std::min(areas->cells, physical::kColorEscape * span));
-    unit += physical::color_wire_length(sinks.size(), 1);
-  }
-  if (!(unit > 0 && area > 0)) {
-    return 1;
-  }
-  const double span = length / unit * (length / unit);
-  return static_cast<float>(std::min(1., rounded(span / (physical::kColorEscape * area), 5)));
-}
-}  // namespace
 
 std::vector<Cover_search::Crossing> Cover_search::critical_crossings(const synth::Backsynth_seeds& mapped) {
   const auto& binding = timer.timing.bound();
@@ -1659,16 +1616,15 @@ void Cover_search::join(const synth::Backsynth_seeds& mapped, const std::vector<
   }
   add_arrivals(*baseline, measured, together);
   const auto price = price_of_a_ps(period, 5);
-  const auto areas = timer.timing.wire_regions();
   for (const auto& members : groups) {
     synth::Cone_group next{.definition = mapped.places.at(members.front()).definition,
                            .target = static_cast<float>(fraction * period),
                            .price = price,
-                           .wire_share = wire_share(timer.timing.bound(), areas.get(), members),
                            .spare = spare};
     for (const auto& name : members) {
       const auto& place = mapped.places.at(name);
       next.colors.push_back(place.color);
+      rest.regions.erase(name);  // the joined region can have the name of a member, whose form and times are not the group's
       const auto source_bit = [&](const std::string& bit) -> std::optional<std::pair<synth::Source_pin, int>> {
         if (const auto at = place.drivers.find(bit); at != place.drivers.end()) {
           return std::pair{at->second, 0};

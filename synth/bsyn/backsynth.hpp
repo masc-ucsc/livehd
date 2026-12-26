@@ -26,6 +26,10 @@ struct Options {
   double trade_period = 0;
   size_t trade_failing = 1;
   double trade_floor = 0;  // a delay below this one is worth no area: the requested clock less the timing window
+  // The worst path can have nothing left to gain while an edit of another one adds a load to a net that both start from. In a
+  // cell round a failing endpoint may then lose `yield` ps for more total slack, down to a worst slack of `least_worst`. Set by
+  // optimize().
+  float yield = 0, least_worst = std::numeric_limits<float>::infinity();
   tmap::Design_fanout_options fanout;
   double quadratic = 0.4, max_area = 0;
   double delay_exponent = 2;  // whole-cover ranking only, -1 selects automatic weighting
@@ -62,11 +66,17 @@ struct Options {
   // the sweeps pass them, and only a path that is too slow gives them another one.
   timing::fast::Design_part finished;
   std::string mapper_directory;  // of the modules as the mapper left them (Finished)
+  // optimize_cells: whether the caller takes a design with this worst slack. One that it refuses leaves no record: the steps
+  // that it goes on with would find the refused netlists there and take them for finished ones.
+  std::function<bool(float)> accepts;
   // SRAM modeling consumes the memory bodies. Apply it to timing copies only.
   std::function<void(hhds::GraphLibrary&)> prepare_timing;
   // The first sized cover sets the unplaced spacing reference for this invocation.
   const Cover_selection* covers = nullptr;
   bool measure_clocks = false;  // report how fast each clock can be when the published design misses one or works towards an aim
+  // The periods to go on with when every path meets the present ones and the clocks can be this fast by now, or none to stay
+  // with them. Asked ahead of each round of the search.
+  std::function<std::optional<timing::fast::Clock_periods>(const timing::fast::Clock_reaches&)> next_aim;
 };
 struct Stats {
   unsigned calls = 0, trials = 0, commits = 0, splits = 0, upstream = 0, paired = 0, windows = 0;
@@ -98,6 +108,7 @@ struct Stats {
   double area_before = 0, area_after = 0;
   timing::fast::Clock_reaches clocks;  // measure_clocks: of the published design. Empty when it meets its clocks
   float period = 0;                    // the shortest one that setup was checked against
+  unsigned aims = 0;                   // how often Options::next_aim moved the target
   uint64_t work = 0, tie_work = 0;
   bool recorded = false;  // optimize_cells: the last run left a record of these rounds
   std::string report_json;

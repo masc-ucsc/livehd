@@ -610,7 +610,8 @@ std::map<std::string, uint64_t> block_hashes(const View& v);                    
 CacheInfo restore_cache(View& v, const ph::Technology& tech, const std::string& path, const std::string& environment,
                         const std::map<std::string, uint64_t>& hashes);                                                  // gp_cache.cpp
 bool eco_dirty(const std::map<std::string, const ph::Component*>& reference, const Cell& c);                             // place_eco.cpp
-void spread_wished_edits(View& v, const ph::Technology& tech, const std::vector<std::string>& changed, double density);  // place_eco.cpp
+void spread_wished_edits(View& v, const ph::Technology& tech, const ph::Floorplan& reference, const std::vector<std::string>& changed,
+                         double density);  // place_eco.cpp
 bool legalize_edits(View& v, const ph::Technology& tech, const ph::Floorplan& reference, const std::vector<std::string>& forced, Eco_stats& stats,
                     const std::vector<std::string>& trace_cells, double connectivity_weight, unsigned multirow_padding_sites = 0);         // place_eco.cpp
 std::shared_ptr<const gui::Scene> gui_scene(const View& v, const ph::Technology& tech, const std::string& phase, const Options& options);  // place_gui.cpp

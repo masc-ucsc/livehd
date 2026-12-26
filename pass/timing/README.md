@@ -50,6 +50,12 @@ cell, the cut is at the output of that cell: it takes the feedback alone and lea
 
 Characterized asynchronous memory reads follow their Liberty address-to-output arcs. Clocked macro writes retain their sampled setup/hold checks. Uncharacterized native memory inputs carry zero assumed capacitance. A characterized pin supplies its library value.
 
+The pins of a native memory are no ports of the design. `[all_inputs]`, `[all_outputs]` and `[get_ports ..]` select ports of the
+top only, so an input or output delay on all of them leaves the memories alone. The word that a memory reads starts at its
+clock edge, without an access time. Each pin that it samples has until the next rising edge of the clock of its memory
+port, whichever clock the constraints name first. A port without a clock (an asynchronous read) uses the clock of another
+port. A memory that samples on the falling edge is timed as if it did on the rising one.
+
 ### The shortest clock
 
 `Synth_timing::clock_reach` gives the shortest period of each clock that a netlist passes setup with. The edges a clock
@@ -153,7 +159,10 @@ existing marked clock branches, characterized delays, loads, output slew
 and wire delay for each transition and corner. A recognized noninverting
 discrete fork applies its branch estimate to the latch check. Propagated
 clocks and scheduled pin latencies take precedence. An ambiguous traversal
-or missing delay table gives zero reserve. No future buffers are assumed.
+or missing delay table gives zero reserve. A net with more loads than
+`Options::clock_fanout` is timed as the tree that the clock step will build.
+The gate then drives the branches alone, and every level of the tree adds the
+delay of one full leaf. With zero every net is timed as it is.
 Only the setup requirement moves. Hold gets no credit for the prediction.
 See [BSYN gate controls](../../synth/bsyn/README.md#gate-controls).
 
@@ -196,6 +205,10 @@ each engine also keeps up to 16,384 delay and slew results. A hit requires both 
 input slew and the output load to match exactly. The tables are immutable, so rollback can keep
 these results. Parallel timing sweeps bypass the cache.
 
+A reader sees the ramp of its driver through one pole, the Elmore delay of its wire. Relative to the ramp, the delay and
+the slew behind that pole depend only on the ratio of the two. The engine solves them once per set of thresholds, on a grid
+of that ratio, and interpolates to within a millionth of the ramp.
+
 ## Criticality
 
 Per clock, the achievable period is the period minus the worst setup slack over the setup corners. When the
@@ -237,28 +250,50 @@ longest endpoints are all behind them. Without the cut those pins were untimed a
 ## Wire, SDC and placement ranking
 
 Before placement, a net has one estimated length. The driver sees the capacitance of all of it plus the Liberty pin
-loads. The pin loads are not part of the estimate: they follow the size of the cells. Every sink is behind the mean
-distance `length / sqrt(fanout)` (`length / fanout` for `none`) and its own pin. A placed net uses its pin-based
+loads. The pin loads are not part of the estimate: they follow the size of the cells. A placed net uses its pin-based
 Steiner tree and directional routing-layer RC.
 
-An edit session keeps the estimates of the nets it does not change. A resized load changes the delay of its own branch: the
-metal of the branch stays, and its resistance drives the new pin (`Wire_model::branch_exponent`). Whoever gives a net other
-loads estimates it again with `Star_estimate`, as the next full evaluation will.
+**The readers of a net share its wire.** They hang on a common trunk, so the resistance on the way to one reader also
+charges the others. `Wire_sharing` in `core/wire_estimate.hpp` has the equation, with the constants of
+[the BSYN wire model](../../synth/bsyn/rcpred.md):
 
-`synth.wire_spread=color` (the default) gives the net a share of the side of a region that is half cells: `0.158 ×
-sqrt(area / 0.5) × fanout^0.75`. The area is twice the cells of the colors the net connects, because a color mixes with
-its neighbors, and never more than all the cells. Macros do not count: they do not come between the cells of a color. A
-net that reaches a port of the design can go anywhere around it and takes the area of the whole design, macros
-included. The constants are means over placed netlists of 100 to 15,000 cells. They leave about a factor of two on a
-single net.
+```
+delay  = R × (metal + pins)
+R      = the resistance of the way to a reader: length / ways(n) of wire, and the vias on it
+metal  = the capacitance of one way × (0.5 + 0.083 (n - 1))
+pins   = 0.83 × all pins of the net + 0.17 × the reader's own pin
+```
 
-BSYN can map several colors as one region. That changes their logic and moves none of their cells. The region then has a
-wire share (`attrs::wire_share` on its module): the part of its area that gives the nets between its cells the total
-length they had as separate colors. A saved LGraph keeps it. A netlist read back from Verilog has none, so its joined
-regions get longer estimated wires.
+`ways(n)` is the square root of the number of readers, or more for a net so wide that the metal at its leaves needs it. A
+net with 64 readers has nearly all of its pins behind the resistance of each way. With a private branch for every reader
+such a net would look many times faster than it is. The timer, the sizers, the backward search, the generated blocks, the
+fanout trees, the cells of a placement that have no place yet and `synth.map.spef` all use this equation. In the SPEF a net
+is a trunk with one branch per reader (`Wire_trunk`) that has the same Elmore delays, so an external timer agrees.
+
+An edit session keeps the estimated metal of the nets it does not change. A resized cell changes the pin load of its input
+nets, and so the delay to every reader of them. Whoever gives a net other loads estimates it again with `Star_estimate`, as
+the next full evaluation will.
+
+**Length.** `synth.wire_spread=color` (the default) follows what a placement does: it keeps connected cells together, so a
+reader is a few cells away from its driver, however large the color is. Only the readers of a wide net, those in other
+colors and the ports of the design are further away:
+
+```
+length = min(2.6 n w + spread, 0.75 sqrt(n) S)      w = sqrt(mean cell area / utilization), S = sqrt(area / utilization)
+```
+
+| The net | `spread` | `area` |
+|---|---|---|
+| stays in one color | `0.045 n min(1, (n - 1) / 12) S` | the cells of the color |
+| reaches other colors | `0.045 n S` | the cells of all its colors |
+| reaches a port of the design | `0.25 S` | the whole design with its macros |
+
+Macros count only for the ports: they do not come between the cells of a color. BSYN can map several colors as one region,
+which then counts with all of its cells. The constants are means over placed netlists of 10,000 to 65,000 cells. They
+leave about a factor of two on a single net.
 
 `synth.wire_spread=none` packs the cells of the net together: `(2/3) × sqrt(fanout × endpoint_area / utilization)`,
-where each distinct connected cell contributes its LEF footprint once. Placement is several times longer. It is also
+where each distinct connected cell contributes its LEF footprint once. Placement is longer. It is also
 the floor of the color estimate, for a net that takes most of a small color, and so is a Liberty wire-load curve.
 Without cell LEF, the color estimate reads Liberty cell areas as square microns when the reference inverter has a
 positive area. The report calls this `liberty_footprints` when there is no wire-load curve.
@@ -269,7 +304,10 @@ When the library omits area ratios, it estimates relative cell size from the inp
 The node comes from `synth.tech_node_nm` when set, else `technology_node_nm` or `process_node_nm` in the library
 header, else a library name containing an explicit nm value. Without any length scale or characterized curve it reports pin loads only.
 
-Per-length RC comes from an explicit `synth.wire_rc`, routing-layer characterization, or the Liberty wire-load model.
+Per-length RC comes from an explicit `synth.wire_rc`, routing-layer characterization, or the Liberty wire-load model. With
+cell and routing LEF the estimate also has the vias of a way. An extraction deck (`synth.rcx_rules`) or the metal of
+`synth.wire_fit` is better than all of these: its resistance and capacitance per track then replace them, with the metal at
+the pins and the extra vias of each branching level. Every step of the synthesis sees the same wires as the final report.
 With only a node, synthesis approximates a copper local wire of width and spacing two node lengths, thickness two
 wire widths, with oxide dielectric. The timing report records the length and RC sources separately.
 
@@ -360,7 +398,7 @@ next top-level command.
 | `set_timing_derate -clock -early/-late [ -cell_delay / -net_delay ] factor` | Multiplies propagated clock cell or wire delay. Omitting the delay type selects both. The default factor is 1. Data, check, transition-specific and object-scoped derates are reported as unsupported. |
 | `set_propagated_clock [get_clocks ...]` | Propagates clock insertion delay and transition for setup and hold. Setup credit follows the shared clock path for each competing launch. A launch from an external input gets zero common-path credit. |
 | `set_max_fanout N [current_design]` | The fanout limit, counted with the electrical violations. |
-| `get_ports`, `get_pins`, `get_nets`, `get_cells`, `get_clocks` (`-quiet`, `-regexp`, `-nocase`, `-hierarchical`), `all_inputs [-no_clocks]`, `all_outputs`, `all_clocks`, `current_design` | Object queries; an object in a Tcl value compares by its name. |
+| `get_ports`, `get_pins`, `get_nets`, `get_cells`, `get_clocks` (`-quiet`, `-regexp`, `-nocase`, `-hierarchical`), `all_inputs [-no_clocks]`, `all_outputs`, `all_clocks`, `current_design` | Object queries (ports are those of the top, never the pins of a memory); an object in a Tcl value compares by its name. |
 | `current_design`, `set_ideal_network`, `set_ideal_latency`, `set_ideal_transition`, `set_wire_load_*`, `set_units`, `set_operating_conditions`, `group_path`, `set_dont_touch`, `set_dont_use` | Accepted without effect. |
 | `set_multicycle_path [-setup|-hold] [-start|-end]`, `set_min_delay` | Clock collections select launch/capture pairs. Setup and hold shifts use the selected period. False paths and asynchronous groups take precedence. |
 | Pin-scoped multicycle or minimum-delay exceptions, `set_max_delay` with `-through`, without `-from` and `-to`, general clock latency, `set_max_transition`, `set_max_capacitance`, transition-specific options (`-rise_from`, `-rise`, ..), `-through` together with `-from`/`-to`, `set_load` on a net | Listed as unsupported. |

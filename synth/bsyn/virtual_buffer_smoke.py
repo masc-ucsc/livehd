@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 root = Path(os.environ["TEST_TMPDIR"])
@@ -107,23 +108,46 @@ prove("default")
 assert synth("auto", "only") == default
 assert synth() == cold
 
-# Placement receives the unexpanded nets. The same case can be costed
-# from placement RC or realized at the selected global route.
-for route in (False, True):
-    name = "global" if route else "placed"
+def stages(netlist):
+    """The buffers and inverters: with loads this alike the trees can be of either."""
+    return len(re.findall(rb"^\s*\w+__(?:clk)?(?:buf|inv)\w*_\d+ ", netlist, re.MULTILINE))
+
+
+# Placement gets the trees that synthesis built by timing and adds none. Asked for virtual trees it gets the unexpanded nets:
+# they are costed from placement RC, or realized at the selected global route.
+def place(trees, route):
+    name = f"{trees}_{'global' if route else 'placed'}"
     report = root / (name + ".json")
+    settings = ["--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
+                "--set", "synth.fanout.max=4", "--set", "synth.fanout.audit=true",
+                "--set", "synth.rcx_rules=", "--set", f"synth.backsynth.virtual_buffers={trees}",
+                "--set", f"synth.lef={lib.with_suffix('.tlef')},{lib.with_suffix('.lef')}"]
+    if trees == "auto":
+        run("synth", rtl, "--top", "fan", "--workdir", root / f"{name}_mapped", "--emit", f"verilog:{root}/mapped.v", *settings)
     run("synth", rtl, "--top", "fan", "--workdir", root / name, "--result-json", report, "--stats",
-        "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
-        "--set", "synth.fanout.max=4", "--set", "synth.fanout.audit=true",
-        "--set", "synth.rcx_rules=",
-        "--set", "synth.place=true", "--set", f"synth.lef={lib.with_suffix('.tlef')},{lib.with_suffix('.lef')}",
+        "--emit", f"verilog:{root}/placed.v", *settings, "--set", "synth.place=true",
         "--set", "synth.place.grid.density=8", "--set", "synth.place.iterations=80",
         *(["--set", "synth.route=true", "--set", "lhd.steps=light", "--until", "detail_router.preroute"] if route else []))
     result = json.loads(report.read_text())
+    cleanup = json.loads((root / name / "synth/place/buffer_cleanup.jsonl").read_text().splitlines()[0])
+    if trees == "auto":
+        assert not cleanup["removed"] and not cleanup["inverter_pairs"] and not cleanup["virtual_trees"], cleanup
+        built = [stages((root / f"{step}.v").read_bytes()) for step in ("mapped", "placed")]
+        print(name, "stages", built)
+        assert built[0] == built[1] > 24 / 4, (built, cleanup)
+        assert any(step.startswith("synth.fanout.realized ") for step in result["recipe"]), result["recipe"]
+    else:
+        assert not cleanup["kept"], cleanup
     if route:
-        assert any(step.startswith("global_router.realize_buffers.expanded=2.buffers=")
-                   and int(step.split("=")[-1]) > 0 for step in result["recipe"]), result["recipe"]
+        realized = [step for step in result["recipe"] if step.startswith("global_router.realize_buffers.expanded=")]
+        if trees == "true":
+            assert any(".expanded=2.buffers=" in step and int(step.split("=")[-1]) > 0 for step in realized), result["recipe"]
         assert "synth.fanout.placed.over=0" in result["recipe"], result["recipe"]
     else:
         estimate = result["qor"]["sta"]["designs"][0]["virtual_buffers"]
-        assert estimate["all_data_nets"] and estimate["timed_as_trees"] == 2, estimate
+        assert estimate["all_data_nets"] and estimate["timed_as_trees"] == (2 if trees == "true" else 0), estimate
+
+
+for trees in ("auto", "true"):
+    for route in (False, True):
+        place(trees, route)

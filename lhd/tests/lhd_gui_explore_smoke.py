@@ -443,16 +443,20 @@ with temp as long_temp, log.open('w') as output:
                         all(row['state'] == 'done' for row in event['payload']['branches'].values())]
             assert len(observed) == 1, observed
             assert call('discard', trial=timing_only['trial'])['closed'] == 2
-            cell = call('find', scope='cells', regex='.', limit=1)['names'][0]
             # try: where + action -> the same fork, its matched control and one verdict. The criteria come first.
             assert len(json.dumps(call('state', full=False))) < 500
             assert call('find', where='cells & !regs', by='kind')['groups'][0]['key'] == 'comb'
-            verdict = call('try', where=[cell], action='move', dx_um=2.0, keep_if='hpwl<=-1000', maps=False,
-                           hypothesis='A small shift cannot remove a millimetre of wire')
-            assert verdict['ok'] and verdict['engine'] == 'trial' and verdict['state'] == 'done', verdict
-            assert verdict['target'] == {'count': 1} and verdict['estimator'], verdict
-            moved = verdict['candidates']['b']
-            assert moved['state'] == 'done' and moved['pass'] is False and moved['missed'], verdict
+            # A cell between all that it connects to moves without a change of the wire, so this takes the first other one.
+            for cell in call('find', scope='cells', regex='.', limit=8)['names']:
+                verdict = call('try', where=[cell], action='move', dx_um=2.0, keep_if='hpwl<=-1000', maps=False,
+                               hypothesis='A small shift cannot remove a millimetre of wire')
+                assert verdict['ok'] and verdict['engine'] == 'trial' and verdict['state'] == 'done', verdict
+                assert verdict['target'] == {'count': 1} and verdict['estimator'], verdict
+                moved = verdict['candidates']['b']
+                assert moved['state'] == 'done' and moved['pass'] is False and moved['missed'], verdict
+                if moved['delta'].get('hpwl_um'):
+                    break
+                assert call('drop')['dropped']
             assert 'wns_ps' in verdict['control'] and 'hpwl_um' in moved['delta'] and moved['delta']['hpwl_um'] != 0, verdict
             refused = call('keep')
             assert not refused['ok'] and 'criteria fixed' in refused['error'], refused

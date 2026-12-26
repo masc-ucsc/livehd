@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <span>
 #include <utility>
@@ -20,6 +21,14 @@ struct Steiner_net {
   std::vector<Edge> edges;
   double wire_length_um = 0;
   bool operator==(const Steiner_net&) const = default;
+};
+// What a wire has at the pin of a cell: the metal that lands on it and the vias up to the routing layers.
+struct Pin_access {
+  double landing_ff = 0, stack_ohm = 0;
+  double turn_ohm = 0;  // the vias of each further change of direction on the way through a net with many readers
+  [[nodiscard]] bool any() const { return landing_ff > 0 || stack_ohm > 0 || turn_ohm > 0; }
+  [[nodiscard]] double ohm(size_t readers) const { return stack_ohm + (readers > 1 ? turn_ohm * (std::sqrt(double(readers)) - 1) : 0); }
+  bool operator==(const Pin_access&) const = default;
 };
 // `pins` are positions in DBU, `driver_index` indexes them, `per_um` is {horizontal R, horizontal C, vertical R,
 // vertical C} per micron (ohm, fF). Throws on a bad driver or coordinates out of the FLUTE range. `approximate` is

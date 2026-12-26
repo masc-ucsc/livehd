@@ -273,4 +273,19 @@ uint64_t default_ram_max_bytes() {
   return std::min(phys / 5 * 4, kDefaultProcessCeilingBytes);
 }
 
+uint64_t parallel_ram_bytes(uint64_t requested, uint64_t physical) {
+  return std::min(physical / 2, requested != 0 ? requested / 4 * 3 : kDefaultParallelBytes);
+}
+
+uint64_t parallel_ram_bytes() { return parallel_ram_bytes(ram_max_bytes.load(std::memory_order_relaxed), physical_ram_bytes()); }
+
+uint64_t parallel_ram_room(uint64_t target, uint64_t footprint, uint64_t address_limit, uint64_t mapped) {
+  const auto left = [](uint64_t limit, uint64_t used) { return limit == 0 ? UINT64_MAX : limit > used ? limit - used : 0; };
+  return std::min(left(target, footprint), left(address_limit, mapped) / 4 * 3);
+}
+
+uint64_t parallel_ram_room() {
+  return parallel_ram_room(parallel_ram_bytes(), process_footprint_bytes(), address_space_limit_bytes(), process_virtual_bytes());
+}
+
 }  // namespace livehd::cost

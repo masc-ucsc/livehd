@@ -53,7 +53,7 @@ public:
 };
 }  // namespace
 
-Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physical::Unplaced_wire& estimate, const bsyn::Wire_profile& profile) {
+Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physical::Unplaced_wire& estimate, const bsyn::Ware_stretch& ware_stretch) {
   using namespace timing::fast;
   Snapshot snapshot;
   Names names;
@@ -144,16 +144,10 @@ Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physic
     for (const auto sink : nl.sinks_of(index)) {
       sinks.push_back(label(sink));
     }
-    if (estimate.fanout_um.empty()) {
-      // The density estimate assumes ideal sharing. Budget the unshared
-      // fraction once per expected turn, capped at one extra tree. An
-      // explicit wire-length table already includes its own detours.
-      length *= 1 + std::clamp((1 - profile.fit.k_other) * profile.fit.turn_stacks(sinks.size()), 0., 1.);
-    }
     // Only the generator owns both ends of a local wire. A wrapper net,
     // inserted buffer, or another occurrence of the same definition breaks locality.
     const auto& node = bound.cell_node[cell];
-    if (!profile.ware_stretch.empty() && node.is_valid() && node.attr(attrs::ware_slot).has() && std::ranges::all_of(nl.sinks_of(index), [&](auto sink) {
+    if (!ware_stretch.empty() && node.is_valid() && node.attr(attrs::ware_slot).has() && std::ranges::all_of(nl.sinks_of(index), [&](auto sink) {
           const auto dest = nl.cell_of(sink);
           return bound.cell_context[dest] == bound.cell_context[cell] && bound.cell_node[dest].is_valid() && bound.cell_node[dest].attr(attrs::ware_slot).has();
         })) {
@@ -166,12 +160,12 @@ Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physic
       if (sinks.size() > 1) {
         role += "_multi";
       }
-      if (auto it = profile.ware_stretch.find(role); it != profile.ware_stretch.end()) {
+      if (auto it = ware_stretch.find(role); it != ware_stretch.end()) {
         length *= it->second;
       }
     }
-    snapshot.nets.push_back({std::move(name), predict(profile.fit, length, source, sinks)});
-  }, bound.cell_context, bound.context_share);
+    snapshot.nets.push_back({std::move(name), predict(estimate, length, source, sinks)});
+  }, bound.cell_context);
   return snapshot;
 }
 }  // namespace livehd::rcx

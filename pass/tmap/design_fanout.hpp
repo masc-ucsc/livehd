@@ -55,6 +55,7 @@ struct Design_fanout_stats {
   uint32_t splits = 0;   // copies of wiring nodes (a bus read by more instances than the cap) that took a group of its uses
   uint32_t inputs = 0;  // over-cap primary data bits included in nets
   uint32_t resets = 0;  // over-cap reset nets (can include inputs)
+  uint32_t outputs = 0;  // output port bits that got a buffer. Not part of `buffers`
   // With `realize`, what the virtual trees promised: compare it with the timing of the built ones.
   float estimated_wns_ps = 0, estimated_tns_ps = 0;
   double estimated_tree_area = 0;
@@ -77,6 +78,9 @@ struct Design_fanout_options {
   bool color_edges = false;         // plan the boundary of the selected cover, including narrow nets
   bool direct_data = false;         // after timed cleanup, retain direct data crossings within the fanout limit
   bool virtual_all = false;         // placement owns realization
+  // A data output bit of the design gets a buffer of its own when logic reads the net too. The load of a port is large and its
+  // wire long and unknown: neither then slows down that logic. Later steps may remove the buffer where it does not pay.
+  bool output_buffers = false;
   bool area_priority = false;       // allow slack-rich nets to use minimum trees even on the worst path
   // Cells that are finished, with their trees. A net among them stays as it is. One that they share with others keeps its
   // direct crossings like after a timed cleanup.

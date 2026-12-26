@@ -21,37 +21,37 @@ namespace livehd::timing::fast {
 
 class Engine;
 // The same footprint and load estimate is used by full and journaled trials.
-// `context` is Bound_graph::cell_context: the color occurrence of each cell. Without it the design is one color. `share` is
-// Bound_graph::context_share.
+// `context` is Bound_graph::cell_context: the color occurrence of each cell. Without it the design is one color.
+// `places` is Bound_graph::cell_place.
 Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {},
-                     std::span<const float> share = {});
+                     std::span<const physical::Place> places = {});
 
 // The same estimate one net at a time, for a net an edit session changes. The areas of the colors are the ones of the
 // netlist given to the constructor. `sinks` in pin order gives the value star_wire computes.
 class Star_estimate {
 public:
-  Star_estimate(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {}, std::span<const float> share = {});
-  // Assign each appended trial cell to the color it replaces. The baseline color areas stay fixed during a trial.
+  Star_estimate(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {},
+                std::span<const physical::Place> places = {});
+  // Assign each appended trial cell to the color and the place of the one it replaces. The baseline color areas stay fixed during a trial.
   void inherit_color(uint32_t cell, uint32_t original);
   // Unplaced_wire::regions for a later estimate that must not see the area of an edit. Empty without the color model.
   [[nodiscard]] std::shared_ptr<const physical::Region_areas> regions() const { return estimate_.regions; }
   double length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks);
-  // Wire_model::branch_exponent of these estimates.
-  [[nodiscard]] float branch_exponent() const { return estimate_.color ? .5F : 1.F; }
-  // cap_ff: one value per corner. delay_ps: [sink][corner], also the slew.
-  void net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> delay_ps);
+  // cap_ff: one value per corner. res_kohm: Wire_model::sink_res_kohm of each sink.
+  void net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> res_kohm);
 
 private:
   physical::Unplaced_wire estimate_;
   std::vector<double> area_;       // per type, um2
   std::vector<uint32_t> context_;  // per cell, including trial cells
+  std::vector<physical::Place> places_;
   std::vector<uint32_t> color_stamp_;
   std::vector<uint32_t> stamp_;
   uint32_t mark_ = 0;
 };
 // The same lengths as star_wire, without evaluating timing or reading placed attributes.
 void visit_wire_lengths(const Netlist& netlist, const physical::Unplaced_wire& estimate, const std::function<void(uint32_t, double)>& visit,
-                        std::span<const uint32_t> context = {}, std::span<const float> share = {});
+                        std::span<const uint32_t> context = {});
 struct Bound_graph;
 struct Fanout_binding;
 struct Report_inputs;
@@ -159,7 +159,11 @@ struct Report_inputs {
   double fo4_ps = 0;
   std::shared_ptr<Synth_library_cache> library_cache;
   bool predict_gate_insertion = false;
+  uint32_t clock_fanout = 0;  // for that estimate, the most loads of a cell in the clock tree
   std::shared_ptr<const Clock_plan> clock_plan;
+  // The placement of this netlist, for a Synth_timing. Its nets have the wires they have there, and `wire.places` gives those
+  // that change since.
+  std::shared_ptr<const physical::Parasitics> placed;
   unsigned threads = 1;  // Options::threads of the engine
 };
 // Structural report only, without evaluating STA or inventing a clock.

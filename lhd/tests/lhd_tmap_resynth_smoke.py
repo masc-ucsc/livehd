@@ -51,7 +51,7 @@ lhd = 'lhd/lhd'
   assign acc = r;
 endmodule
 ''')
-(root / 'alu.sdc').write_text('create_clock -name clk -period 1.5 [get_ports clk]\n')
+(root / 'alu.sdc').write_text('create_clock -name clk -period 1.3 [get_ports clk]\n')
 
 
 def place(tag, *extra):
@@ -64,7 +64,8 @@ def place(tag, *extra):
                                 '--set', 'synth.place.legalize=true', '--set', 'synth.place.utilization=0.30',
                                 '--set', 'synth.rcx_rules=',
                                 '--set', f'synth.lef={data_dir}/sky130hd.tlef,{lef}', '--set',
-                                'synth.place.iterations=40', *extra, '--result-json', str(result)],
+                                'synth.place.iterations=40', '--set', 'synth.backsynth.cell_work=0', *extra,
+                                '--result-json', str(result)],
                                capture_output=True, text=True, timeout=240)
     assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
     data = json.loads(result.read_text())

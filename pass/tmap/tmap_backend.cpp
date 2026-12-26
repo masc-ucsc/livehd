@@ -64,6 +64,7 @@ synth::Region_backend::Start Tmap_backend::start(const synth::Region_ctx&) {
   if (base_.post_fanout >= 2 && library_->timed()) {
     // The library reference load is four typical inverter inputs.
     const float load = library_->reference_load_ff() * 0.25F * static_cast<float>(base_.post_fanout);
+    const float edge = library_->unloaded_slew_ps();  // the model of the trees charges the edge of a loaded driver itself
     cells_.characterize_trees(
         // The cell list ends with the types that are no gate of the mapper (a constant, a register): no drive.
         [&](uint32_t id, float at) {
@@ -71,8 +72,7 @@ synth::Region_backend::Start Tmap_backend::start(const synth::Region_ctx&) {
             return std::numeric_limits<float>::infinity();
           }
           const auto& gate = library_->gate(id);
-          return gate.pins == 0 || gate.arcs[0].delay.empty() ? std::numeric_limits<float>::infinity()
-                                                               : gate.loaded_delay(0, library_->reference_slew_ps(), at);
+          return gate.pins == 0 || gate.arcs[0].delay.empty() ? std::numeric_limits<float>::infinity() : gate.loaded_delay(0, edge, at);
         },
         [&](uint32_t id) {
           float cap = 0;
@@ -127,6 +127,34 @@ synth::Region_plan Tmap_backend::plan(const synth::Region_ctx& ctx) {
 }
 
 const synth::Cell_library& Tmap_backend::cells() const { return cells_; }
+
+void Tmap_backend::boundary_times(synth::Tree_context& trees) const {
+  trees.arrival = arrival_;
+  trees.required = required_;
+}
+
+float Tmap_backend::register_slope(const liberty::Dff_cell& cell) const {
+  const auto* models = library_->timing();
+  const auto model = models ? models->cells.find(cell.name) : std::map<std::string, liberty::timing::Cell>::const_iterator{};
+  if (!models || model == models->cells.end()) {
+    return 0;
+  }
+  const auto pin = model->second.pins.find(cell.q_pin);
+  const double load = cells_.tree_stage_load_ff();
+  if (pin == model->second.pins.end() || !(load > 0)) {
+    return 0;
+  }
+  double unloaded = 0, loaded = 0;
+  for (const auto& arc : pin->second.arcs) {
+    for (const auto& table : arc.delay) {
+      if (arc.related_pin == cell.clk_pin && table) {
+        unloaded = std::max(unloaded, table->lookup({.input_slew_ps = library_->reference_slew_ps()}));
+        loaded = std::max(loaded, table->lookup({.input_slew_ps = library_->reference_slew_ps(), .output_load_ff = load}));
+      }
+    }
+  }
+  return static_cast<float>(std::max(0., loaded - unloaded) / load);
+}
 
 uint64_t Tmap_backend::projected_memory(uint64_t aig_nodes) const {
   // Per subject node: its cuts (13 of 40 bytes) and the per-phase tables. The library is shared by every lane.
@@ -200,7 +228,7 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
   options.depth_protect = base_.depth_protect;
   options.adaptive_cuts = base_.adaptive_cuts;
   options.wire_cost = base_.wire_cost;
-  options.color_wire = base_.color_wire * std::sqrt(ctx.options.wire_share);
+  options.color_wire = base_.color_wire;
   options.peephole = use_peephole(base_, ctx);
   options.admit = [&] { return !ctx.admission || ctx.admission("native-map"); };
   // A delay target means picoseconds: an untimed library maps for depth and then for area.
@@ -407,6 +435,13 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
         }
       }
     }
+  }
+  arrival_.clear();
+  required_.clear();
+  if (library_->timed() && !options.arrival.empty() && (!options.required.empty() || options.target > 0)) {
+    arrival_.assign(options.arrival.begin(), options.arrival.end());
+    required_.assign(options.required.begin(), options.required.end());
+    required_.resize(subject.outputs.size(), static_cast<float>(options.target));
   }
   if (!options.admit()) {
     Map_result refused;

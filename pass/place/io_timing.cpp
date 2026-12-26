@@ -61,8 +61,7 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
   std::map<std::string, synth::Io_environment> result;
   const auto modules = regions(*source_);
   const auto& tech = options_.technology().lef;
-  const auto rc = technology_wire_rc(tech, options_.liberty, options_.tech_rc_file, options_.resistance_ohm_um, options_.capacitance_ff_um,
-                                     options_.rc_pessimism, options_.technology().cells.contents);
+  const auto rc = options_.signal_wire(tech);
   const auto controls = detail::scan_special_pins(options_.technology().cells, /*protect_reset=*/true);
   // Instance paths are used only for matching the measured physical pins. The
   // persisted key is the stable region module + port bit, never a flat net name.

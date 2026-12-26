@@ -26,6 +26,19 @@ struct Numeric_rc_snapshot {
   }
 };
 uint64_t rc_double_bits(double value) { return std::bit_cast<uint64_t>(value == 0 ? 0.0 : value); }
+// The pins of cells below their access stacks (add_pin_access). `cell` says of a pin whether it is one.
+template <class Cell>
+void add_access(Steiner_net& tree, const Pin_access& access, size_t pins, Cell&& cell) {
+  const double ohm = access.ohm(pins - 1);
+  for (auto& edge : tree.edges) {
+    for (const auto i : {edge.from, edge.to}) {
+      if (i < pins && cell(i)) {
+        tree.node_cap_ff[i] += access.landing_ff;
+        edge.resistance_ohm += ohm;
+      }
+    }
+  }
+}
 Numeric_rc_snapshot estimate_numeric_rc(const Geometry_view& geometry, const Rc_policy& policy, const Rc_policy& clock_policy, bool use_clock_rc, bool full,
                                         Rc_cache* cache, double unplaced_utilization) {
   const auto& v = geometry.view;
@@ -59,7 +72,7 @@ Numeric_rc_snapshot estimate_numeric_rc(const Geometry_view& geometry, const Rc_
   if (unplaced_utilization > 0) {
     counted.assign(design.node_x.size(), std::numeric_limits<Rc_pin_id>::max());
   }
-  const auto build = [&](const Rc_geometry& g, const Rc_policy& p) {
+  const auto wires = [&](const Rc_geometry& g, const Rc_policy& p) {
     if (unplaced_utilization > 0 && std::ranges::any_of(p.per_um, [](double value) { return value > 0; }) && std::ranges::any_of(g.pins, [&](const auto& pin) {
           const auto node = size_t(design.pin2node[pin.first]);
           return node < v.cells.size() ? v.cells[node].place.status == Status::UNPLACED : v.fp.terminals.at(node - v.terminal_begin).status == Status::UNPLACED;
@@ -86,11 +99,18 @@ Numeric_rc_snapshot estimate_numeric_rc(const Geometry_view& geometry, const Rc_
       result.approximate = true;
       auto& tree = result.rc;
       tree.wire_length_um = ph::footprint_wire_length(fanout, ph::endpoint_footprint(area, cells, ports, row * row), unplaced_utilization);
-      const auto branch = ph::estimated_branch(tree.wire_length_um, fanout, (p.per_um[0] + p.per_um[2]) * .5, (p.per_um[1] + p.per_um[3]) * .5);
-      tree.node_cap_ff.assign(g.pins.size(), branch.half_cap_ff);
-      tree.node_cap_ff[0] = fanout * branch.half_cap_ff;
+      const ph::Wire_sharing share;
+      const double ohm_um = (p.per_um[0] + p.per_um[2]) * .5, ff_um = (p.per_um[1] + p.per_um[3]) * .5;
+      const ph::Wire_trunk trunk(tree.wire_length_um / share.ways(fanout) * ohm_um, tree.wire_length_um * ff_um, fanout, share);
+      const auto junction = static_cast<unsigned>(fanout > 1 ? g.pins.size() : 0);
+      tree.node_cap_ff.assign(g.pins.size(), trunk.reader_ff);
+      tree.node_cap_ff[0] = trunk.driver_ff;
+      if (junction) {
+        tree.node_cap_ff.push_back(trunk.junction_ff);
+        tree.edges.push_back({0, junction, trunk.trunk_ohm});
+      }
       for (unsigned i = 1; i < g.pins.size(); ++i) {
-        tree.edges.push_back({0, i, branch.resistance_ohm});
+        tree.edges.push_back({junction, i, trunk.branch_ohm});
       }
       return result;
     }
@@ -105,6 +125,13 @@ Numeric_rc_snapshot estimate_numeric_rc(const Geometry_view& geometry, const Rc_
     }
     Rc_cache::Built result;
     result.rc = steiner_net(xy, driver, p.per_um, p.dbu, &result.approximate);
+    return result;
+  };
+  const auto build = [&](const Rc_geometry& g, const Rc_policy& p) {
+    auto result = wires(g, p);
+    if (p.access.any()) {
+      add_access(result.rc, p.access, g.pins.size(), [&](size_t i) { return size_t(design.pin2node[g.pins[i].first]) < v.cells.size(); });
+    }
     return result;
   };
   initialize_flute_tables();
@@ -215,8 +242,7 @@ Net_wire_rc placement_wire_rc(const View& view, const dp::Design& design, const 
               && std::ranges::none_of(view.fp.terminals, [](const auto& t) { return t.status == Status::UNPLACED; })))) {
     context.placed_span = placed_wire_span(design, design.node_x.data(), design.node_y.data());
   }
-  auto wire = technology_net_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
-                                     options.technology().cells.contents, options.clock_rc_layers(), context);
+  auto wire = options.net_wire(tech, context);
   wire.clock = Wire_rc(dominant_clock_rc(wire, view.fp));  // one clock model, with the clock nets' NDR spacing
   return wire;
 }
@@ -276,8 +302,8 @@ std::shared_ptr<ph::Parasitics> estimate_rc_with(const Geometry_view& geometry, 
   if (provenance) {
     write_wire_provenance(wire, options);
   }
-  const Rc_policy policy{per_um(wire.signal), double(tech.dbu), wire.signal.source};
-  const Rc_policy clock_policy{per_um(wire.clock), double(tech.dbu), wire.clock.source};
+  const Rc_policy policy{per_um(wire.signal), double(tech.dbu), wire.signal.source, wire.signal.access};
+  const Rc_policy clock_policy{per_um(wire.clock), double(tech.dbu), wire.clock.source, wire.clock.access};
   const auto numeric = estimate_numeric_rc(geometry, policy, clock_policy, options.clock_tree, full, cache, options.timing_seed ? options.utilization : 0);
   if (reuse) {
     *reuse = numeric.cache.stats;
@@ -361,6 +387,7 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
   initialize_flute_tables();
   std::vector<std::pair<double, double>> xy;
   std::vector<float> criticality, pin_caps_ff;
+  Steiner_net accessed;
   for (size_t k = 0; k < cache.tree_net.size(); ++k) {
     const auto net = cache.tree_net[k];
     const int begin = design.flat_net2pin_start[net], end = design.flat_net2pin_start[net + 1];
@@ -379,8 +406,14 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
       }
     }
     const auto driver = cache.topology->driver_index[k];
-    const auto& tree = cache.nets[k].update(xy, driver, per_um(options.clock_tree && v.ignored.clock_nets.at(net) ? wire.clock : wire.signal), tech.dbu,
-                                            criticality, pin_caps_ff);
+    const auto& used = options.clock_tree && v.ignored.clock_nets.at(net) ? wire.clock : wire.signal;
+    const auto* moved = &cache.nets[k].update(xy, driver, per_um(used), tech.dbu, criticality, pin_caps_ff);
+    if (used.access.any()) {
+      accessed = *moved;
+      add_access(accessed, used.access, xy.size(), [&](size_t i) { return size_t(design.pin2node[begin + i]) < v.cells.size(); });
+      moved = &accessed;
+    }
+    const auto& tree = *moved;
     if (named) {
       const auto label = [&](size_t pin) { return cache.topology->pin_label[cache.topology->net_pin_start[k] + pin]; };
       named->nets.push_back(export_tree(tree, label(driver), xy.size(), label));

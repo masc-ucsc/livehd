@@ -51,6 +51,8 @@ public:
   [[nodiscard]] synth::Region_plan plan(const synth::Region_ctx& ctx) override;
   [[nodiscard]] std::optional<synth::Cell_netlist> map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, synth::Region_qor& q) override;
   [[nodiscard]] const synth::Cell_library& cells() const override;
+  [[nodiscard]] float register_slope(const liberty::Dff_cell& cell) const override;
+  void boundary_times(synth::Tree_context& trees) const override;
   void end_region() override {}
   [[nodiscard]] uint64_t projected_memory(uint64_t aig_nodes) const override;
   // Whole-design sizing against the exact boundary is the sizing engine's (step 6): nothing changes here.
@@ -67,6 +69,7 @@ private:
   synth::Cell_library cells_;
   Backend_options base_;
   uint64_t measured_occurrences_ = 0;
+  std::vector<float> arrival_, required_;  // of the last map()
   std::shared_ptr<const Match_library> library_;
 };
 

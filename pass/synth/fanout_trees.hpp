@@ -4,9 +4,11 @@
 // Post-mapping data fanout trees. The tree bounds each driver's electrical fanout
 // before placement. Placement can virtualize it and choose physical buffer sites.
 #include <cstdint>
+#include <memory>
 #include <span>
 
 #include "cell_netlist.hpp"
+#include "core/wire_estimate.hpp"
 
 namespace livehd::synth {
 
@@ -18,6 +20,17 @@ struct Fanout_tree_stats {
   uint32_t resized = 0;       // tree roots that took another drive strength
   uint32_t complemented = 0;  // tree roots replaced by their complement cell, over an odd inverter tree
   uint32_t copies = 0;        // cells added as copies of a tree root
+};
+
+// What a tree meets besides the cells of the region.
+struct Tree_context {
+  std::shared_ptr<const physical::Unplaced_wire> wire;  // of the design timing. Null: the wires cost nothing
+  double area_um2 = 1;                                  // per unit of Liberty area
+  float register_slope = 0;                             // Cell_library::Tree_drive::slope of a register. Zero: that of a median cell
+  double register_area = 0;                             // Liberty area of a register
+  // When the inputs of the region switch, and when its outputs have to, in ps and in the order of the netlist. The registers follow
+  // each of them. Empty: all inputs switch at once, and the longest path of the region sets the time for all outputs.
+  std::vector<float> arrival, required;
 };
 
 // Bound cell and latch-data loads. Long downstream paths get the shallow branches,
@@ -33,7 +46,9 @@ struct Fanout_tree_stats {
 // `root_caps` (by signal, 0 or past the end = max_fanout) lowers the loads a tree root itself may take: a net that also
 // feeds other regions keeps only its share of the cap here (fanout_budget.hpp), and the levels below the root use the
 // whole cap.
+//
+// With the wires of `context` a branch is as wide as its metal allows too, not only its pins.
 Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& library, uint32_t max_fanout, std::span<const uint8_t> exempt_sources = {},
-                                       bool cap_only = false, std::span<const uint32_t> root_caps = {});
+                                       bool cap_only = false, std::span<const uint32_t> root_caps = {}, const Tree_context& context = {});
 
 }  // namespace livehd::synth

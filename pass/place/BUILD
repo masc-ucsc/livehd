@@ -1135,7 +1135,10 @@ cc_test(
         "place_test_fixture.hpp",
     ],
     copts = COPTS,
-    data = ["//inou/lefdef:test_data"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//tech/lhdfake2n:base",
+    ],
     deps = [
         "//inou/lefdef:test_policy",
         ":place",

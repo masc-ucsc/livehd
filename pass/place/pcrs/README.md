@@ -249,6 +249,9 @@ call**: the previous buffers, inverters and pass flops are stripped, the loads a
   once (`Options::regroup`) so a tree made before placement does not keep its name-order groups. The root serves
   every clock domain of its network; when the domains together put more than the cap on it (many small gated-clock
   domains), its loads go behind one buffer tree. A graph output behind a buffer returns to the root undelayed. A graph output behind an inverting chain is served by one inverter from the root, so the block's interface keeps the undelayed reset in its own polarity and the loads behind the chain still become tree sinks (a chain with such an output used to stay one opaque sink, however many pins hung behind it). A buffer or inverter that still stays a plain sink with more than `fanout` loads behind it is listed under `opaque_sinks` in the PCRS QoR block, with the loads behind it and what stopped the strip.
+* **Urgent loads.** A leaf flop with many loads launches late, and the logic behind each of them starts with that delay. The
+  sizing of the placement (`regroup_resets`) says which loads hold the clock back (`Options::urgent`). Those share their flop
+  with at most an eighth of the cap, all of them urgent too, and the flop goes to the middle of its loads.
 * **Cells.** The plain posedge flop, identity buffer and inverter families of the Liberty that the LEF can place. A
   cell is the smallest of its family that the pins and the wire it drives leave at half its capacitance limit
   (`Options::wire_ff_per_unit` and the positions give the wire; before a placement only the pins count), and the

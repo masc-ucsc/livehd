@@ -492,8 +492,9 @@ TEST(AbcIncr, ARenamedRegionFollowsTheRowThatLostItsRegion) {
     cache.save();
   }
 
-  auto f = make_region("lgdb_follow_s4", out, "top__a_3");
-  auto kept = make_region("lgdb_follow_s5", out, "top__a_2");
+  auto& next = livehd::Hhds_graph_library::instance("lgdb_follow_next");
+  auto f = make_region("lgdb_follow_s4", next, "top__a_3");
+  auto kept = make_region("lgdb_follow_s5", next, "top__a_2");
   // The form that a region gets when `shared` of its four ports keep their names.
   const auto followed = [&](const std::string& name, int shared, const char* offers = "late") -> int {
     Region_cache cache("lgdb_follow_cache", 7);

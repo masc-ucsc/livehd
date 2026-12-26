@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <span>
 #include <utility>
 
 #include "pass/timing/sdc.hpp"
@@ -19,9 +20,9 @@ public:
   [[nodiscard]] const timing::fast::Clock_periods& periods() const { return periods_; }
   [[nodiscard]] bool active() const { return !periods_.empty(); }
   // Work towards `fraction` of the shortest periods the design passes. True when that moves an aim. Without `enlist`,
-  // only the clocks already found out of reach move. An aim within 5% of its value in `last`, the aims of an earlier run at
-  // this point, takes that value: a small edit then leaves what follows from the aim alone.
-  bool move(const timing::fast::Clock_reaches& reached, double fraction, bool enlist, const timing::fast::Clock_periods* last = nullptr);
+  // only the clocks already found out of reach move. An aim within 5% of its values in `last`, the aims of an earlier run at
+  // this point, takes the closest one: a small edit then leaves what follows from the aim alone.
+  bool move(const timing::fast::Clock_reaches& reached, double fraction, bool enlist, std::span<const timing::fast::Clock_periods> last = {});
 
   // Go on with the aims of an earlier run.
   void resume(timing::fast::Clock_periods periods) { periods_ = std::move(periods); }

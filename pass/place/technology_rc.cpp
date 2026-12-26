@@ -768,7 +768,23 @@ physical::Rc_net steiner_rc(std::string driver, const std::vector<std::pair<std:
   for (const auto& edge : net.edges) {
     rc.edges.push_back({edge.from, edge.to, edge.resistance_ohm});
   }
+  add_pin_access(rc, wire.access);
   return rc;
+}
+void add_pin_access(physical::Rc_net& tree, const Pin_access& access) {
+  const auto pins = std::ranges::count_if(tree.nodes, [](const auto& node) { return !node.pin.empty(); });
+  if (!access.any() || pins < 2) {
+    return;
+  }
+  const double ohm = access.ohm(pins - 1);
+  for (auto& edge : tree.edges) {
+    for (const auto i : {edge.from, edge.to}) {
+      if (const auto& pin = tree.nodes[i].pin; !pin.empty() && !pin.bare()) {
+        tree.nodes[i].capacitance_ff += access.landing_ff;
+        edge.resistance_ohm += ohm;
+      }
+    }
+  }
 }
 namespace {
 struct Floorplan_pins {

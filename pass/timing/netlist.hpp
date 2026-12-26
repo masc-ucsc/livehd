@@ -33,6 +33,7 @@ struct Port {
   // An endpoint inside the design (a bit a native memory samples), checked like an output: it is not a port of the
   // top, so it sees no external load (synth.io_load is the load of a primary output).
   bool internal = false;
+  uint32_t clock = no_index;  // of such an endpoint: the driver of the clock that samples it, where that is known
 };
 
 struct Discrete_clock_gate {
@@ -47,7 +48,7 @@ public:
   // Building. A pin has at most one driver; a second one is reported by `diagnostics` and ignored.
   uint32_t add_cell(uint32_t type);
   uint32_t add_input_port(std::string name, bool internal = false);
-  uint32_t add_output_port(std::string name, bool internal = false);
+  uint32_t add_output_port(std::string name, bool internal = false, uint32_t clock = no_index);
   void connect(uint32_t driver_pin, uint32_t sink_pin);
   void finalize();
   void set_constant(uint32_t pin, bool value) { constants_[pin] = value; }

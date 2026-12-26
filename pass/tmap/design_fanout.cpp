@@ -15,6 +15,9 @@
 #include <set>
 #include <span>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -25,9 +28,9 @@
 #include "cell_netlist.hpp"
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
-#include "synth_policy.hpp"
 #include "pass/timing/bind_graph.hpp"
 #include "pass/timing/virtual_tree.hpp"
+#include "synth_policy.hpp"
 
 namespace livehd::tmap {
 namespace {
@@ -254,6 +257,25 @@ uint32_t limit_shield(const fast::Netlist& nl, const fast::Engine& engine, const
       if (ratio <= 1) {
         break;
       }
+    }
+  }
+  return best;
+}
+
+// The strength of a buffer in front of an output port with this load: the fastest one behind a driver like the usual buffer.
+uint32_t output_stage(const Match_library& cells, uint32_t usual, float load) {
+  const auto& front = cells.gate(usual);
+  auto best = usual;
+  float fastest = std::numeric_limits<float>::infinity();
+  for (const auto id : cells.sizes(usual)) {
+    const auto& stage = cells.gate(id);
+    if (stage.arcs[0].delay.empty() || (stage.max_fanout && *stage.max_fanout < 1)) {
+      continue;
+    }
+    const float slew = cells.reference_slew_ps(), delay = front.loaded_delay(0, slew, stage.cap[0]) + stage.loaded_delay(0, slew, load);
+    if (delay < fastest) {
+      fastest = delay;
+      best = id;
     }
   }
   return best;
@@ -930,6 +952,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   // A buffer or inverter already distributes one phase. Prefer it over adding
   // another level in front when dealing out the root's direct slots.
   std::set<Key> distribution;
+  std::map<std::string, std::map<int, uint32_t>> outputs;  // port -> bit -> the buffer it gets
   {
     fast::Fanout_binding binding;
     std::optional<fast::Synth_timing> session;
@@ -1748,6 +1771,33 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       settled = bound.cells_of(*options.settled, top);
     }
     const auto in_settled = [&](uint32_t pin) -> bool { return !settled.empty() && settled[netlist.cell_of(pin)]; };
+    if (options.output_buffers && !options.virtual_all) {
+      std::unordered_map<std::string_view, uint32_t> ports;
+      for (const auto& port : netlist.ports()) {
+        if (!port.input && !port.internal) {
+          ports.emplace(port.name, port.cell);
+        }
+      }
+      for (const auto& decl : io->get_output_pin_decls()) {
+        const int bits = std::max<int>(1, static_cast<int>(decl.bits));
+        for (int bit = 0; bit < bits; ++bit) {
+          const auto port = ports.find(bits > 1 ? std::format("{}[{}]", decl.name, bit) : decl.name);
+          const auto net = port == ports.end() ? kNone : netlist.net_of(netlist.pin(port->second, 0U));
+          const auto driver = net == kNone ? kNone : netlist.driver_of(net);
+          if (driver == kNone) {
+            continue;  // a constant
+          }
+          // Clocks wait for their tree, and a reset has its own. On a net that only goes to ports the buffer takes no load off
+          // any logic. Whether a weak driver needs one is for the shields of loaded drivers to decide.
+          const auto source = binding.sources.find(driver);
+          if ((source != binding.sources.end() && source->second.primary) || (roles[net] & (attrs::signal_clock | attrs::signal_reset))
+              || std::ranges::all_of(netlist.sinks_of(net), [&](uint32_t sink) { return bound.cell_node[netlist.cell_of(sink)].is_invalid(); })) {
+            continue;
+          }
+          outputs[decl.name].emplace(bit, output_stage(cells, *buffer, session ? session->engine().output_load_ff(port->second) : inputs.io_load_ff));
+        }
+      }
+    }
     for (uint32_t net = 0; net < netlist.nets(); ++net) {
       const auto driver = netlist.driver_of(net);
       const auto sinks = netlist.sinks_of(net);
@@ -2591,6 +2641,66 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     for (const auto &sink : sinks) {
       first.connect_sink(sink);
     }
+  }
+  // The buffers of the output ports, on whatever drives each port by now.
+  for (const auto& [name, bits] : outputs) {
+    auto& graph = *io->get_graph();
+    auto port = graph.get_output_pin(name);
+    const auto from = port.get_driver_pin();
+    int width = 1;
+    for (const auto& decl : io->get_output_pin_decls()) {
+      if (decl.name == name) {
+        width = std::max<int>(1, static_cast<int>(decl.bits));
+      }
+    }
+    const auto lane = [&](int lo, int hi) {
+      if (width == 1) {
+        return from;
+      }
+      auto value = gu::create_get_mask(graph, from, lo, hi).create_driver_pin(0);
+      gu::set_ubits(value, hi - lo);
+      return value;
+    };
+    std::vector<std::pair<hhds::Pin_class, int>> lanes;  // least significant first, with their widths
+    for (int bit = 0; bit < width;) {
+      const auto at = bits.find(bit);
+      if (at == bits.end()) {
+        const auto next = bits.lower_bound(bit);
+        const int end = next == bits.end() ? width : next->first;
+        lanes.emplace_back(lane(bit, end), end - bit);
+        bit = end;
+        continue;
+      }
+      const auto& type = cells.cells().type(at->second);
+      const auto decl = synth::declare_cell(library, type);
+      auto node = gu::create_typed_node(graph, Ntype_op::Sub);
+      node.set_subnode(decl.io);
+      if (const auto owner = gu::node_color_of(from.get_master_node()); owner != 0) {
+        gu::set_color(node, owner);
+      }
+      node.attr(hhds::attrs::name).set(std::format("xo_{}_{}", name, bit));
+      lane(bit, bit + 1).connect_sink(node.create_sink_pin(decl.input_names.front()));
+      auto output = node.create_driver_pin(decl.output_name);
+      gu::set_ubits(output, 1);
+      lanes.emplace_back(output, 1);
+      stats.tree_area += type.area;
+      ++stats.outputs;
+      ++bit;
+    }
+    port.del_sink(from);
+    if (width == 1) {
+      lanes.front().first.connect_sink(port);
+      continue;
+    }
+    auto bus = gu::create_typed_node(graph, Ntype_op::Concat);
+    for (size_t i = 0; i < lanes.size(); ++i) {  // the most significant lane has the lowest ports
+      const auto pid = static_cast<hhds::Port_id>(2 * (lanes.size() - 1 - i));
+      gu::create_const(graph, *Dlop::create_integer(lanes[i].second)).connect_sink(bus.create_sink_pin(pid + 1));
+      lanes[i].first.connect_sink(bus.create_sink_pin(pid));
+    }
+    auto value = bus.create_driver_pin(0);
+    gu::set_ubits(value, width);
+    value.connect_sink(port);
   }
   // The clock pins of a memory that read one net read it from one cell again:
   // the one a tree moved a clock pin to (the pins a tree did not take still

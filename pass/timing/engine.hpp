@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/wire_estimate.hpp"
 #include "netlist.hpp"
 
 // The propagation of the fast timing engine: arrival and slew forward, required
@@ -172,9 +173,10 @@ struct Wire_model {
       sink_delay_ps; // [pin * corners + corner], on the sink pins of a net
   std::vector<float>
       sink_slew_ps; // same; added to the driver slew in quadrature
-  // Estimated nets: each of the n loads is behind a branch with 1 / n^branch_exponent of the metal, so resizing a load
-  // changes the delay of its branch. Zero when the delays come from placed pins and their owner updates them.
-  float branch_exponent = 0;
+  // [pin] Estimated nets: the resistance on the way to a sink in kOhm. It charges what the net has by then (`sharing`), so
+  // the delay follows every load of the net. That comes on top of sink_delay_ps, which stays as its owner set it.
+  std::vector<float> sink_res_kohm;
+  physical::Wire_sharing sharing;
   // Virtual buffer trees (placement, synth.place.virtual_buffers): a net whose
   // driver stands for a synthesis fanout tree that placement has not rebuilt
   // yet. When the direct net would break the driver's Liberty limits (the same
@@ -253,6 +255,8 @@ struct Options {
   // Pre-CTS only. Reserve the delay from a gate to its receiving
   // registers on setup. Never credit this estimate to hold.
   bool predict_gate_insertion = false;
+  // The most loads that the clock tree will give one of its cells. The estimate times a net with more as such a tree. 0: as it is.
+  uint32_t clock_fanout = 0;
   // Threads of the levelized walks of rank() and evaluate(). The result is the
   // same for every count. Edit sessions use one.
   unsigned threads = 1;
@@ -310,6 +314,8 @@ public:
   // timing is stale until the next rank() or evaluate(). Ends an edit session.
   void set_si_caps(std::vector<float> late_ff, std::vector<float> early_ff);
   [[nodiscard]] const Wire_model &wire() const { return wire_; }
+  // From the driver of its net to a sink, without a virtual tree.
+  [[nodiscard]] float wire_delay(uint32_t pin, size_t corner) const;
   [[nodiscard]] const Constraints &constraints() const { return constraints_; }
   // Setup only: late walk, endpoint slacks and optional setup targets. Legacy
   // pin slacks can read rebased requirements. Setup targets always use true
@@ -579,15 +585,12 @@ public:
   void end_edits();
   // The same cell with another type of the same interface (Netlist::retype), at
   // the engine's corners.
-  // The branch to a resized load follows its capacitance (Wire_model::branch_exponent).
   void resize_cell(uint32_t cell, uint32_t type, bool allow_unary_flip = false);
   // Replace the wire of a net: its capacitance per corner, and for each listed
-  // sink pin its delay and slew per corner ([pin][corner]). Sinks not listed
-  // keep theirs.
-  void set_net_wire(uint32_t net, std::span<const float> cap_ff,
-                    std::span<const uint32_t> sink_pins,
-                    std::span<const float> delay_ps,
-                    std::span<const float> slew_ps);
+  // sink pin its delay and slew per corner ([pin][corner]) and its resistance
+  // (Wire_model::sink_res_kohm, none when empty). Sinks not listed keep theirs.
+  void set_net_wire(uint32_t net, std::span<const float> cap_ff, std::span<const uint32_t> sink_pins, std::span<const float> delay_ps,
+                    std::span<const float> slew_ps, std::span<const float> res_kohm = {});
   // A new combinational cell of `type` (not a flip-flop), without connections:
   // connect its inputs with set_net, in any order, before its output. Returns
   // its index.
@@ -603,10 +606,8 @@ public:
   // std::domain_error
   // and the netlist is unchanged except for the keys of new pins (the caller
   // rolls back, or evaluates from scratch). Returns the net.
-  uint32_t set_net(uint32_t driver, std::span<const uint32_t> sinks,
-                   std::span<const float> cap_ff,
-                   std::span<const float> delay_ps,
-                   std::span<const float> slew_ps);
+  uint32_t set_net(uint32_t driver, std::span<const uint32_t> sinks, std::span<const float> cap_ff, std::span<const float> delay_ps,
+                   std::span<const float> slew_ps, std::span<const float> res_kohm = {});
   // Group the edits until the next query: without it each edit call propagates
   // the one before it. The caller may set it only while the edits of a group
   // leave every pin with a place in the order (add_cell and set_net do).
@@ -811,7 +812,9 @@ private:
   std::vector<Clock_edge> clock_early_, clock_late_;
   void compute_loads();
   bool compute_net_load(uint32_t net);
-  void resize_branch(uint32_t net, uint32_t pin, uint32_t from, uint32_t to);
+  // After another load on it: its sinks behind an estimated resistance have another wire delay.
+  void push_wire(uint32_t net);
+  void store_resistance(std::span<const uint32_t> sinks, std::span<const float> res_kohm);
   void seed_late();
   void forward_late();
   void seed_endpoints(bool rebased, bool refresh = false);
@@ -842,7 +845,7 @@ private:
   void electrical_excess(uint32_t pin, double &slew_excess,
                          double &cap_excess) const;
   void mark_start_points();
-  [[nodiscard]] float wire_delay(uint32_t pin, size_t corner) const;
+  [[nodiscard]] float sink_cap(uint32_t pin, size_t corner) const;
   [[nodiscard]] float net_load(uint32_t net, size_t corner, bool early) const;
   [[nodiscard]] std::array<float, 2>
   transition_loads(uint32_t net, size_t corner, bool early) const;
@@ -907,6 +910,7 @@ private:
   bool unsupported_ideal_phase_ = false;
   // Per net, per corner.
   std::vector<float> load_, early_load_;
+  std::vector<float> behind_;  // what the resistance to each sink charges but for the sink's own share; empty: no estimated wire
   // Virtual buffer trees, planned once per wire model: per net the buffer
   // levels (0: timed direct) and per net, corner and stage 0..levels the load
   // each driver of that stage sees (stage 0 is the root).
@@ -930,8 +934,7 @@ private:
                                        // (max_virtual_levels + 1) + stage]
   std::vector<float> direct_load_; // [net * corners + corner] the direct net's
                                    // load (pins and wire)
-  std::vector<const Ramp_curve *>
-      virt_ramp_; // [corner] the wire of an estimated stage
+  std::vector<const Ramp_curve*> ramp_;  // [corner] what a wire makes of the transition of its driver
   std::vector<Electrical_pin> electrical_pins_;
   std::vector<uint32_t> port_input_; // per cell: the index of its input
                                      // constraint, no_index without one
@@ -972,6 +975,8 @@ private:
     wire_cap,
     wire_delay,
     wire_slew,
+    wire_res,
+    behind,
     endpoint_required,
     endpoint_slack,
     virtual_delay,

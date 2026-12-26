@@ -32,7 +32,8 @@ struct Snapshot {
   // once at unit Miller factor. Windowed SI adjusts only the delta.
   void apply(physical::Parasitics& rc, physical::Parasitics::Stage stage) const;
 };
-physical::Rc_net predict(const bsyn::Wire_fit&, double total_um, const std::string& driver, std::span<const std::string> sinks);
+// The net of an unplaced estimate with this much metal, with the delays that the timer gives it.
+physical::Rc_net predict(const physical::Unplaced_wire&, double metal_um, const std::string& driver, std::span<const std::string> sinks);
 struct Early_rc {
   placement::Wire_rc wire;
   placement::Route_technology_rc layers;

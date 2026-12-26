@@ -815,6 +815,27 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupPreservesBoundaryBindingsAndSource) 
   hhds::GraphLibrary repeated;
   EXPECT_EQ(remove_synthesis_buffers(*state.graph, repeated, options).removed, 0U);
 }
+// Synthesis met the clock of this design with its buffers, so they are part of the logic.
+TEST_F(Buffer_repair, BuffersChosenByTimingStay) {
+  auto inv = gate("sky130_fd_sc_hd__inv_1", "logic", graph->get_input_pin("a"));
+  auto shield = gate("sky130_fd_sc_hd__buf_1", "shield", inv);
+  auto first = gate("sky130_fd_sc_hd__inv_1", "first", shield);
+  auto second = gate("sky130_fd_sc_hd__inv_1", "second", first);
+  graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__buf_1", "output_binding", second));
+  graph->get_input_node().attr(attrs::timed_buffers).set({});
+  const auto kept = remove_synthesis_buffers(*graph, flat, options);
+  EXPECT_EQ(kept.kept, 2U);
+  EXPECT_EQ(kept.removed + kept.inverter_pairs, 0U);
+  EXPECT_TRUE(kept.virtual_trees.empty());
+  Result state;
+  state.graph = kept.graph;
+  equivalent(state);
+  options.keep_timed_buffers = false;
+  hhds::GraphLibrary second_library;
+  const auto cleaned = remove_synthesis_buffers(*graph, second_library, options);
+  EXPECT_EQ(cleaned.kept, 0U);
+  EXPECT_EQ(cleaned.removed, 1U);
+}
 TEST_F(Buffer_repair, SynthesisBufferCleanupKeepsTreesWiderThanTheCap) {
   auto inv = gate("sky130_fd_sc_hd__inv_1", "logic", graph->get_input_pin("a"));
   auto b1 = gate("sky130_fd_sc_hd__buf_1", "internal", inv);

@@ -1817,14 +1817,15 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "Supply R,C in ohm/um,fF/um, 0 for ideal wires, or a set_layer_rc/set_wire_rc file. Unplaced lengths use cell footprints and utilization, "
      "the Liberty fanout curve, or node-scaled inverter footprints in that order"},
     {"wire_fit", "", Synth_set_option::Kind::file,
-     "BSYN wire delay model with synth.backsynth.def (synth/bsyn/rcpred.md): a JSON fit whose members override the model derived from "
-     "synth.lef and synth.wire_rc. For synth.map.spef, ware_stretch scales local generated wire lengths by role and fanout. "
-     "A fit with every per-technology input skips the derivation. Each run writes the fit it used to "
+     "wire delay model of unplaced nets and of synth.backsynth.def (synth/bsyn/rcpred.md): a JSON fit whose members override the model "
+     "derived from synth.lef and synth.wire_rc. The timer takes the resistance and capacitance of a fit that names them, or else those of "
+     "synth.wire_rc. For synth.map.spef, ware_stretch scales local generated wire lengths by role and fanout. A fit with every "
+     "per-technology input skips the derivation. A run with synth.map.spef or synth.backsynth.def writes the fit it used to "
      "<workdir>/synth/wire_fit.json"},
     {"wire_spread", "color", Synth_set_option::Kind::file,
-     "unplaced length of a net. color gives a net a share of the side of its region, which grows with its fanout: twice the area of the "
-     "colors it connects, or the whole design when it reaches a port. It also applies to a Liberty fanout curve that is shorter. "
-     "none packs the cells of the net together, several times short of placement"},
+     "unplaced length of a net. color: every reader is a few cells away from the driver, plus a share of the side of the colors the net "
+     "connects for a wide net or one that leaves its color, or of the whole design when it reaches a port. It also applies to a Liberty "
+     "fanout curve that is shorter. none packs the cells of the net together, short of placement"},
     {"timing.work_per_pin", "auto", Synth_set_option::Kind::file,
      "incremental timing work per bound pin per whole-design sizing pass, auto for BSYN, 0 for unlimited. Final checks always run"},
     {"timing.targets", "false", Synth_set_option::Kind::boolean, "enable the shared native setup criticality selector"},
@@ -2145,10 +2146,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "one legalization: global placement, sizing, buffering and the resynthesis steps keep "
      "the positions global placement wished for, with no legalization or legal local move between them, and the final "
      "solve legalizes once when place.legalize=true. Otherwise the router owns the cell sites"},
-    {"place.wished_spread_new_only", "false", Synth_set_option::Kind::boolean,
-     "on wished positions, an edit's pile is spread out of over-full bins moving only the cells the edit added: a cell of the "
-     "previous placement the edit lists with its master unchanged (a buffer tree's driver) stays where it is; false also "
-     "moves those"},
     {"place.color_resynth", "false", Synth_set_option::Kind::boolean,
      "whole-color resynthesis inside the final phase: after the first sizing and buffering, a color (one placement block) "
      "on a failing path is mapped again against the arrival and required times placement measured at its boundary, proved "
@@ -2160,10 +2157,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "whole-color placement-aware resynthesis: critical margin and tightening threshold as percent of the clock period; "
      "0 disables. ABC runs by default with an SDC clock. For native mapping an explicit positive value tries one failing "
      "color before buffer realization. Requires a resolvable SDC clock, full placement with timing and --workdir"},
-    {"place.resize", "true", Synth_set_option::Kind::boolean, "timing-checked gate sizing, buffer removal and Steiner repair with single-cell legalization"},
+    {"place.resize", "true", Synth_set_option::Kind::boolean,
+     "timing-checked gate sizing, buffer removal and Steiner repair with single-cell legalization. The native mapper's netlist "
+     "is first sized as a whole for the placed wires (final_plan.size), and once more when the final solve changed those wires"},
     {"place.buffer_cleanup", "auto", Synth_set_option::Kind::file,
-     "auto|true|false: bypass internal non-inverting synthesis buffers on the physical copy before full placement; auto "
-     "when placement resize or the gcell planner rebuilds the buffer trees"},
+     "auto|true|false: bypass internal non-inverting synthesis buffers on the physical copy before full placement. auto: "
+     "when placement resize or the gcell planner rebuilds the buffer trees, except in a netlist whose timing they are part of "
+     "(BSYN built its trees against the SDC, see virtual_buffers.realize). true: there too"},
     {"place.buffer_cleanup.max_fanout", "256", Synth_set_option::Kind::integer,
      "with buffer_cleanup: keep a synthesis buffer tree whole when its root net reaches more final loads than this (very wide "
      "decode/enable nets that location-based repair does not rebuild); 0 bypasses every tree"},
@@ -2178,10 +2178,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "global placement sees as one net and every timing (reports included) estimates as the tree its realization builds; "
      "realized late (see virtual_buffers.realize); buffer_cleanup.max_fanout then does not apply. false: wide trees stay whole (the cap)"},
     {"place.virtual_buffers.realize", "auto", Synth_set_option::Kind::auto_boolean,
-     "auto: realize the virtual buffers only on the stable global route (virtual_buffers.after_gr); a run without it "
-     "(synth.route off, or --until before the gate) keeps them virtual, holds buffer repair, and reports timing estimated "
-     "with the virtual-tree model (timing.json designs[0].virtual_buffers). true: also realize them after GP when there "
-     "is no global-route realization (the earlier flow). false: never (an error with after_gr). A synthesis-only run has no "
+     "auto: BSYN with an SDC builds the data trees in synthesis, as part of how it meets the clock, and the placement keeps "
+     "them. The buffers that the placement adds, and all of them after another mapper, are virtual until the stable global "
+     "route (virtual_buffers.after_gr); a run without it (synth.route off, or --until before the gate) keeps them virtual, "
+     "holds buffer repair, and reports timing estimated with the virtual-tree model (timing.json designs[0].virtual_buffers). "
+     "true: also realize them after GP when there is no global-route realization (the earlier flow). false: never (an error "
+     "with after_gr), nor in synthesis. A synthesis-only run has no "
      "later stage: auto and true build data and reset trees, including primary inputs, when its netlist is final; "
      "false keeps them virtual and times them with the same model. Early realization buffers derived clocks under "
      "clock.icg_fanout and leaves primary clocks for CTS by default"},
@@ -2301,6 +2303,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "maximum cell and register data loads per driver: the synthesis fanout trees (any mapped driver, logic gates "
      "included), the virtual buffer trees and their realization, including primary inputs. 0 leaves data nets flat "
      "through synthesis and placement. Reset has its own limit (fanout.reset_max)"},
+    {"fanout.output_buffers", "true", Synth_set_option::Kind::boolean,
+     "a buffer in front of each output port bit of the design whose net internal logic reads too, from the first mapping on. The "
+     "load of the port (synth.io_load or the constraints) and its wire then stay off that logic. Later steps remove the buffers "
+     "that do not pay. Clock and reset outputs keep their trees"},
     {"fanout.deadline", "false", Synth_set_option::Kind::boolean,
      "time an unplaced virtual buffer tree with its most urgent loads on the driver, as its realization builds it. false times "
      "every load behind all the levels of a balanced tree"},
@@ -2335,14 +2341,16 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads. Post-mapping buffer trees always contribute area"},
     {"backsynth.virtual_buffers", kDefaultBsynVirtualBuffers, Synth_set_option::Kind::auto_boolean,
      "true keeps the data buffers of BSYN virtual through synthesis, charged in timing and area, until placement builds them or a "
-     "synthesis-only run writes its netlist (place.virtual_buffers.realize). false builds them before sizing. auto is true with "
-     "placement and false without. Needs fast timing and post-mapping trees"},
+     "synthesis-only run writes its netlist (place.virtual_buffers.realize). auto builds them before sizing, and shields the "
+     "loaded drivers in a last step. A placed run without an SDC, or with place.virtual_buffers.realize=false, then leaves them "
+     "to the placement. false is auto without that last step. true needs fast timing and post-mapping trees"},
     {"backsynth.cone_target", kDefaultBsynConeTarget, Synth_set_option::Kind::file,
      "remap the critical regions against their measured times with this fraction of the clock period as the target, and repeat while it "
-     "pays (0 = one remap against the ordinary budgets)"},
+     "pays. A clock within reach takes only timing.window_percent off the period (0 = one remap against the ordinary budgets)"},
     {"backsynth.aim", kDefaultBsynAim, Synth_set_option::Kind::file,
-     "reachable|requested: the clock an unplaced search works towards while the requested one is out of reach. reachable: "
-     "synth.timing.window_percent below the shortest period the design passes, moving on as it gets faster. requested: always the one of the SDC"},
+     "reachable|requested: the clock that the search works towards while the requested one is out of reach. reachable: "
+     "synth.timing.window_percent below the shortest period the design passes, moving on each time the design gets there. "
+     "requested: always the one of the SDC"},
     {"backsynth.join", kDefaultBsynJoin, Synth_set_option::Kind::integer,
      "map several colors as one region of up to this many subject nodes when that makes a better design: those along the slowest paths, "
      "and those with time to spare that share the most logic (0 = every color by itself)"},
@@ -2375,7 +2383,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.clock_feedback", "false", Synth_set_option::Kind::boolean,
      "plan one PCRS tree before BSYN refinement and reprice all clock sinks and gate controls before rebuilding placement"},
     {"backsynth.predict_clock", "false", Synth_set_option::Kind::boolean,
-     "reserve downstream clock insertion on ideal-clock BSYN gate setup checks using characterized cell and wire delays"},
+     "reserve downstream clock insertion on ideal-clock BSYN gate setup checks using characterized cell and wire delays. A gate "
+     "with more registers than fanout.clock_max counts with the clock tree that they get"},
     {"backsynth.quadratic_percent", "40", Synth_set_option::Kind::file, "quadratic fraction of synthesis wire delay, in percent"},
     {"backsynth.max_area", "0", Synth_set_option::Kind::file, "optional standard-cell Liberty area ceiling (0 disabled)"},
     {"backsynth.delay_exponent", kDefaultBsynDelayExponent, Synth_set_option::Kind::file,
@@ -2400,9 +2409,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"design_size", "auto", Synth_set_option::Kind::file,
      "auto|true|false: whole-design gate sizing after mapping, on the native timer with the SDC (needs synth.sdc): the drive "
      "strength of the cells in the setup window, judged on the real endpoints across region boundaries. auto: after the "
-     "native mapper (synth.mapper=bsyn with synth.timing.targets), and in any synthesis-only run that has an SDC (a "
-     "placed run sizes from positions). Only the cells in the window are sized, at most synth.timing.max_cell_percent of "
-     "them in one sweep"},
+     "native mapper, and in any synthesis-only run that has an SDC. A placed run sizes the native mapper's netlist once "
+     "more for the wires of its placement (synth.place.resize). Only the cells in the window are sized, at most "
+     "synth.timing.max_cell_percent of them in one sweep"},
     {"covers", "auto", Synth_set_option::Kind::file,
      "auto|full|false: try alternative mappings when the sized, unplaced design misses timing. Auto targets critical "
      "regions in partitioned direct BSYN. Full compares whole-design recipes. BSYN prices covers at any "
@@ -2581,6 +2590,8 @@ inline constexpr Synth_set_rename kSynthSetRenames[] = {
     {"flatten", "remove this setting to preserve colors or use --set synth.flatten_debug_only=true for a single debug region"},
     {"reduce", "the repeated-cone extraction was removed (2026-12-16); drop the setting"},
     {"grow", "an explicit synth.color group always takes the cones next to it (2026-12-16); drop the setting"},
+    {"place.wished_spread_new_only",
+     "a pile of edited cells is always spread by moving the new ones, and the others only when their bin is full (2026-12-25); drop the setting"},
     // Every memory and disk limit is in GiB, fractions included (2026-12-16).
     {"place.explore.memory_mb", "use --set synth.place.explore.memory_gb=<GiB>|auto (the old value / 1024)"},
     {"place.explore.session_memory_mb", "use --set synth.place.explore.session_memory_gb=<GiB>|auto (the old value / 1024)"},

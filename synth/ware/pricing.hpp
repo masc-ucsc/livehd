@@ -43,8 +43,12 @@ struct Buffer_stage {
 std::vector<Buffer_stage> buffer_stages(const Strength& strength, uint32_t driver, double pins_ff, unsigned fanout, unsigned max_fanout,
                                         const std::function<double(unsigned)>& wire_ff);
 
-// Length of an unplaced net as design timing estimates it, in a block of this Liberty area. Zero without a wire model.
-double wire_length(const synth::Ware_environment& env, unsigned fanout, unsigned terminals, double footprint, double area);
+struct Block {
+  double area;  // Liberty
+  size_t cells;
+};
+// Length of an unplaced net inside this block as design timing estimates it. Zero without a wire model.
+double wire_length(const synth::Ware_environment& env, unsigned fanout, unsigned terminals, double footprint, Block block);
 
 // Local setup estimate for one candidate. The design timer still owns the
 // verdict on the assembled netlist, including the actual loads at its ports.

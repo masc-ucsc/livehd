@@ -104,11 +104,11 @@ sizing. The per-region diagnostics describe the earlier mapping.
 
 ## Choosing an architecture
 
-In a synthesis-only run the cover search also maps the logic as elaborated, without
+While the clock is missed, the cover search also maps the logic as elaborated, without
 restructuring, as a `native` candidate. It competes
 after the local trials and before generated arithmetic, within the same
-timer budget. Its distribution trees stay virtual through sizing and
-backward search. Explicit seed selection suppresses this extra trial.
+timer budget and with the same trees as the other candidates. Explicit seed
+selection suppresses this extra trial.
 
 ABC and BSYN take the same architecture options. Leave the
 choice at `auto` to let each flow choose, or pin a family for a comparison.
@@ -234,9 +234,9 @@ Otherwise search defaults to `off`.
 | Option | Meaning |
 | --- | --- |
 | `seed` | `balanced`: associative balance and shared prefix chains. `clean`: also the SAT sweep, four-input rewriting, per-chain mux balance and resubstitution. `native`: the logic as elaborated, with the configured peephole pass. |
-| `virtual_buffers` | `auto` keeps data trees virtual when the run places, and builds them before sizing in a synthesis-only run. Such a run then adds the stages that shield loaded registers, puts a buffer behind each gate over its transition or capacitance limit, leaves a crossing between regions direct while it is within its limits, and sizes the netlist once more (a stronger gate replaces the buffer where it costs less). Covers are ranked with the area of those repairs, and a passing design with some also tries two mappings that share more logic. `true` keeps the trees virtual until placement or the end of synthesis. `false` is the ordinary fanout flow without that last step. |
-| `cone_target` | Defaults to `0.8`: remap the critical regions against the times the design gives them, with this fraction of the longest clock period as the target, and repeat while it pays. `0` maps them once against their ordinary budgets instead. |
-| `aim` | `reachable` by default: while a requested clock is out of reach, an unplaced design works towards one it can reach, see [below](#a-clock-out-of-reach). `requested` always works towards the clock of the SDC. |
+| `virtual_buffers` | `auto` builds the data trees before sizing, whether or not a placement follows. The last step of the search then adds the stages that shield loaded registers, puts a buffer behind each gate over its transition or capacitance limit, leaves a crossing between regions direct while it is within its limits, and sizes the netlist once more (a stronger gate replaces the buffer where it costs less). Covers are ranked with the area of those repairs, and a passing design with some also tries two mappings that share more logic. A placed run without an SDC, or with `synth.place.virtual_buffers.realize=false`, leaves the trees to the placement. `true` keeps them virtual until placement or the end of synthesis. `false` is the ordinary fanout flow without that last step. |
+| `cone_target` | Defaults to `0.8`: remap the critical regions against the times the design gives them, with this fraction of the longest clock period as the target, and repeat while it pays. A requested clock [within reach](#a-clock-out-of-reach) takes `synth.timing.window_percent` off the period instead when that is less. `0` maps them once against their ordinary budgets. |
+| `aim` | `reachable` by default: while a requested clock is out of reach, the search works towards one that the design can reach, see [below](#a-clock-out-of-reach). `requested` always works towards the clock of the SDC. |
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `upstream` runs the backward search. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
 | `calls`, `rounds`, `work` | 110 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
@@ -245,7 +245,7 @@ Otherwise search defaults to `off`.
 | `cell_gates` | Defaults to 9, from 2. Gates that a window of the cell rounds may replace, and that its new form may use. |
 | `cell_trade` | Defaults to true. Lets the cell rounds exchange area and delay where area × delay^`delay_exponent` falls. The other endpoints then keep the slack of `critical_band_percent`. With `false` none of the late ones may lose any. |
 | `clock_priority` | Default `false`. Offer the first path slot to the worst failing checked gate control. Keep the same path count and work and timing budgets. |
-| `predict_clock` | Default `false`. Reserve the predicted clock branch delay on ideal-clock gate checks during BSYN timing. See [gate controls](#gate-controls). |
+| `predict_clock` | Default `false`. Reserve the predicted clock branch delay on ideal-clock gate checks during BSYN timing. A gate with more registers than `synth.fanout.clock_max` gets a tree, and is timed with it. See [gate controls](#gate-controls). |
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
 | `strict` | Protect unstretched failing setup slacks. |
 | `delay_exponent` | Rank whole covers that miss timing by area × delay^C. The default `2` gives extra weight to delay. Use `0` for area, `1` for area-delay product, or `inf` for timing first. Covers that both close timing compare by area, since slack past the constraint buys nothing. Only `inf` keeps ranking them by slack. The optional `auto` mode uses C = 2 for close failing alternatives and timing priority for the rest. |
@@ -279,7 +279,7 @@ controls. Rejections count failed comparisons and acceptances count
 installed winning transactions. Cached edits appear under `replayed`.
 
 BSYN ranks timed enables with data endpoints by setup slack. For a long
-sequence of conditional assignments, the synthesis-only cover search can
+sequence of conditional assignments, the cover search can
 try a priority tree in the `clean` seed before the mapped window search.
 The tree preserves the last matching assignment even when several requests
 are true. This works with `clock_balance` off. The control report's `seed`
@@ -340,12 +340,24 @@ edge: one endpoint with little slack must not refuse a cover that is far better
 for the design. With `critical_band_passing=false` no passing endpoint can
 become late. Use `--set synth.backsynth.critical_band_percent=0` to disable the trade. Strict mode takes precedence.
 
-Hold has its own floor. With ideal clocks every direct register transfer
-sits at the same small hold deficit, and a later stage pads all of them.
-An edit may therefore bring an endpoint down to the worst hold slack the
-reference already has, extended by the same band percentage. It may not
-dig a deeper violation, and a reference with no hold violation accepts
-none. Strict mode keeps each endpoint at its own hold slack.
+Hold has its own floor. With ideal clocks every short path misses hold by
+a few ps, whatever drives it, and a later stage pads all of them. A sizing
+pass that makes the design faster nearly always moves one of these paths
+by a small fraction of a ps. An edit may therefore bring an endpoint down
+to the worst hold slack the reference already has, or to zero, less the
+band percentage of the longest path. A deeper violation is of another
+kind, like one against a clock with skew, and refuses the edit. Sizing the
+realized fanout trees follows the same rule. Strict mode keeps each
+endpoint at its own hold slack.
+
+A stuck path must not hold up the others. The slowest endpoint can have
+no edit left that helps it, while every edit of the paths around it adds
+a load to a net that they start from too. In a cell round a failing
+endpoint may therefore lose 0.05% of the longest delay when the total
+slack gains and the area is worth it. The worst slack stays within that
+distance of the best one that the design has had, so many edits together
+cost no more than one. The backward search and strict mode have no such
+allowance.
 
 The existing spacing allowance remains independent. Coverage,
 fanout and explicit area checks still apply. The comparison uses the
@@ -374,12 +386,14 @@ splits dropped (`priced_out`).
 
 ## Virtual data trees
 
-With placement, or with `--set synth.backsynth.virtual_buffers=true`, synthesis keeps data connections intact and times each wide net as a tree. The unplaced
-run requires a Liberty buffer, fast STA, the usual post-mapping fanout
-policy and a cap of at least two. With placement, use the all-data
-virtual repeater model.
+With `--set synth.backsynth.virtual_buffers=true`, synthesis keeps data
+connections intact and times each wide net as a tree. So does a placed run
+that leaves its trees to the placement (`synth.place.virtual_buffers.realize=false`,
+or no SDC). The unplaced run requires a Liberty buffer, fast STA, the usual
+post-mapping fanout policy and a cap of at least two. With placement, use the
+all-data virtual repeater model.
 
-A synthesis-only run builds the trees as its last step, so its netlist has no net
+A synthesis-only run then builds the trees as its last step, so its netlist has no net
 over `synth.fanout.max`. Each tree follows the plan it was timed with: the buffer
 strength, the loads per stage and a stage that shields a weak driver. The loads of
 a net in one color are behind one cell of that color, so the driver sees one load
@@ -579,8 +593,9 @@ alternative mappings with the same BSYN timer at any design size. No
 alternative flattens the design. The call budget bounds BSYN timing evaluations only. Set `synth.covers=false` to
 skip these alternatives while retaining local backward edits.
 
-Two rules keep the list short. A follow-up that would remap the critical cones with the forms an earlier
-one already used is not run again. In a design with at least 16 regions, when fewer than a tenth of them hold critical paths and
+Three rules keep the list short. A follow-up that would remap the critical cones with the forms an earlier
+one already used is not run again. `native` is left out when the design goes on from regions that join the colors of the slow
+paths: it keeps the colors apart and does not catch up. In a design with at least 16 regions, when fewer than a tenth of them hold critical paths and
 a remapping of those cones is kept, the whole-design alternatives (`native` and the first `ware` round) are left out: they
 rebuild every region to repair a few. Asking for a ware option by name still runs it. `--stats` reports both as
 `selection already tried` and `skipped, few regions are critical`.
@@ -653,7 +668,7 @@ in that region can also change. There is no claim of optimality inside a color.
 
 A clock that no netlist of the design can meet, such as the 1 ps period that asks for the best frequency, makes nearly
 every path fail. Every region is then mapped and sized for speed, although only the slowest paths decide the clock. With
-`aim=reachable`, the default, an unplaced search works towards a period that the design can reach:
+`aim=reachable`, the default, the search works towards a period that the design can reach:
 
 1. The first mapping is made for the requested clock. `Synth_timing::clock_reach` finds the shortest period it passes.
    The clock is out of reach when the request is below `cone_target` of that period, which becomes the first aim.
@@ -662,7 +677,9 @@ every path fail. Every region is then mapped and sized for speed, although only 
    second mapping stays when it has the lower area × delay², with the shortest period it passes as the delay.
 3. The covers, the backward search and the sizing work against the aim. After each one the aim moves to
    `synth.timing.window_percent` below the shortest period the design passes by then, and never below the request.
-   Covers compete by area × delay². The final cell rounds end where they meet their aim, and go on while it moves.
+   Covers compete by area × delay². The backward search and the final cell rounds go on where they meet their aim: it
+   moves by the same step below what they have reached, and they time the design again for it. So the first aim may be far
+   off. A tight one from the start would make too many paths late to tell which of them matter.
 4. The [fanout trees](#virtual-data-trees) can gain far more than one step, for example with a buffer that takes a heavy
    port off a slow register. The design then meets its aim before the next paths had a turn. So the trees are built and
    sized again for the next aim while the last one is met. A round stays when it lowers area × delay². The first one that
@@ -672,7 +689,7 @@ every path fail. Every region is then mapped and sized for speed, although only 
 Each clock has its own aim, and a clock within reach keeps the requested one. Rounds that map the critical regions keep
 the requests of the other regions (`Cone_plan::rest`). The aim is rounded to about 2%, so a small edit finds the cached
 regions of an incremental run. `--stats` prints every move, `works_towards_ps` in `qor.bsyn` names the clocks behind its slacks,
-and the final timing always uses the SDC. A placed run, `cone_target=0` and `aim=requested` keep the requested clock.
+and the final timing always uses the SDC. `cone_target=0` and `aim=requested` keep the requested clock.
 
 ### Time to spare
 
@@ -698,7 +715,7 @@ subject nodes in one group (0 turns it off):
   from the logic of one color to that of another within `synth.timing.window_percent` of the slowest path, and merges the two
   colors, least slack first. The worst path of an endpoint is not enough to tell which colors belong together. A color beside
   that path can be almost as slow, and its border would set the clock once the rest of the path is fast. The target of the
-  group is `synth.backsynth.cone_target` of the period, as for the regions below.
+  group is a share of the period, as for the regions below.
 - **To save area.** `Cover_search::join_spare` joins the colors with the most bits in common, over their size
   ([`color_groups.hpp`](color_groups.hpp)). Colors that read the same signals or the logic of each other need parts of the
   same functions. The outputs of such a group may use half of the slack they have. When the design misses its clocks, only
@@ -713,12 +730,9 @@ The next mapping cuts the source with these colors merged (`Cone_plan::groups`):
   them. An output waits only for its readers outside the group.
 - A memory in the region stays a box. The time its outputs come and the time its inputs are needed count like those at the
   ports.
-- None of its cells moves, so the nets inside a group keep the total length they had as separate colors. The region and
-  its module get a wire share for that (`Cone_group::wire_share`, see [the timing README](../../pass/timing/README.md)).
-  Estimated as one color of that size, a large group would look slower than the pieces it replaces.
 
 The new mapping stays when it has the lower area × delay², or as described above when the clocks are met. `--stats` prints
-the colors and the wire share of every group. [After an edit](#after-an-rtl-edit) a group is one unit too, so a larger limit
+the colors of every group. [After an edit](#after-an-rtl-edit) a group is one unit too, so a larger limit
 saves area and makes an edit map more logic again.
 
 ### Remapping the critical regions
@@ -730,7 +744,10 @@ The colors fix what one mapper run sees, so the regions of a path have to agree 
   the region take the clock-to-output delay and the setup time of the library's register out of the period. Each launch
   group and transition contributes a deadline based on its own arrival. An output gets half the time it has to spare,
   because another region on its path may ask for the same time. The tightest deadline wins.
-- a target of `synth.backsynth.cone_target` of the longest period the design works towards;
+- a target below the longest period the design works towards (`Cover_search::path_share`). For a clock out of reach that is
+  `synth.backsynth.cone_target` of the period, 20% less: a slow path that stays in the way of the others has to gain as much
+  as it can. For a requested clock within reach it is `synth.timing.window_percent` less, 10%. The path only has to pass, and
+  speed beyond the window costs area that the last sizing does not get back;
 - a price: the area one ps is worth to the design under area × delay².
 
 The region then maps its forms one knob at a time from the best so far (`Region_driver::map_region`). With time to spare it
@@ -871,9 +888,9 @@ that graph alone. The comparison reserves room for publication and skips
 alternatives if fewer than eight calls are available at entry with virtual
 data buffers, or six without them. Ordinary mapping and sizing keep their own budgets.
 
-This comparison uses the existing synthesis-only cover limits. Placement,
-prior DEF feedback, explicit depth recovery and runs with backward search
-disabled retain their existing selection paths.
+A run that places its netlist compares the same candidates. Explicit depth
+recovery and runs with backward search disabled retain their existing
+selection paths.
 
 Every seed maps the blast after its own cleanup. The region driver
 honors explicit adder, block size, multiplier, barrel and per-region

@@ -391,6 +391,35 @@ set_false_path -from [get_ports nothere]
   EXPECT_TRUE(listed(c.unsupported, "nothere")) << all(c.unsupported);
 }
 
+// A constraint on all inputs or outputs is for the ports of the top. The pins of a memory inside start and end paths, but
+// they are no ports.
+TEST(Sdc, ThePinsOfAMemoryAreNoPorts) {
+  Design d;
+  d.in("clk");
+  const auto a = d.in("a"), z = d.out("z");
+  auto& net = *d.netlist;
+  const auto read = net.pin(net.add_input_port("mem:out_0[0]", true), 0u), written = net.pin(net.add_output_port("mem:in_3[0]", true), 0u);
+  d.wire(a, written);
+  d.wire(read, z);
+  net.finalize();
+  const auto c = d.read(R"(
+create_clock -name clk -period 1000 [get_ports clk]
+set_input_delay 200 -clock clk [all_inputs -no_clocks]
+set_output_delay 300 -clock clk [all_outputs]
+set_input_transition 50 [get_ports m*]
+set_load 4 [all_outputs]
+)");
+  const auto ports = [](const auto& delays) {
+    std::vector<std::string> names;
+    for (const auto& delay : delays) {
+      names.push_back(delay.port);
+    }
+    return names;
+  };
+  EXPECT_EQ(ports(c.inputs), std::vector<std::string>{"a"});
+  EXPECT_EQ(ports(c.outputs), std::vector<std::string>{"z"});
+}
+
 TEST(Sdc, AnUnmatchedQueryCountsOnlyForACommandWithEffect) {
   Ports ports;
   // set_ideal_network is accepted without effect, so a net it names that synthesis removed loses nothing.

@@ -105,7 +105,7 @@ private:
   using Port = std::tuple<std::string, std::string, int>;
   struct Group {
     std::vector<std::string> members;
-    float target = 0, price = 0, wire_share = 1;
+    float target = 0, price = 0;
     bool spare = false;
     std::map<Port, uint32_t> late;
     std::map<Port, int32_t> due;

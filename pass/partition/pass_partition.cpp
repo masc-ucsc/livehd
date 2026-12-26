@@ -175,6 +175,41 @@ uint64_t producer_shape(const hhds::Pin_class& pin) {
   return sig_mix(node, (static_cast<uint64_t>(static_cast<uint32_t>(gu::bits_of(pin))) << 1U) | static_cast<uint64_t>(gu::is_unsign(pin) ? 0U : 1U));
 }
 
+// The signature of a pin from a few levels of the logic that drives it, down to the same named anchors.
+class Near_producers {
+public:
+  explicit Near_producers(const livehd::partition::Admission& admission) : admission_(admission) {}
+
+  uint64_t operator()(const hhds::Pin_class& pin, int depth) {
+    if (const auto anchor = producer_anchor(pin)) {
+      return *anchor;
+    }
+    if (depth <= 0) {
+      return sig_mix(producer_shape(pin), 0xb0d0U);  // the bounded frontier: shape only
+    }
+    const auto key = std::make_pair(pin, depth);
+    if (const auto it = memo_.find(key); it != memo_.end()) {
+      return it->second;
+    }
+    absl::flat_hash_map<int, std::vector<uint64_t>> by_bank;  // per sink bank, as producer_signatures
+    for (const auto& in_pin : pin.get_master_node().inp_sorted_pins()) {
+      check_admission(admission_, "name_ports-step");
+      const auto bank = static_cast<int>(Ntype::sink_bank(gu::type_op_of(in_pin.get_master_node()), in_pin.get_port_id()));
+      for (const auto& in_drv : in_pin.get_driver_pins()) {
+        by_bank[bank].push_back((*this)(in_drv, depth - 1));
+      }
+    }
+    const uint64_t node = sig_mix(producer_shape(pin), hhds::group_fold(0, by_bank));
+    const uint64_t v = sig_mix(node, static_cast<uint64_t>(pin.get_port_id()));
+    memo_.emplace(key, v);
+    return v;
+  }
+
+private:
+  const livehd::partition::Admission& admission_;
+  absl::flat_hash_map<std::pair<hhds::Pin_class, int>, uint64_t> memo_;
+};
+
 // Resolve producer cones without recursion or a depth cutoff. The former
 // depth-512 cutoff disabled memoization for every ancestor of a deep cone,
 // making reconvergent DAGs exponential (EPFL hyp spent minutes naming ports).
@@ -996,32 +1031,8 @@ void Partitioner::name_ports() {
   // stopping early at the same named anchors. A port is deepened (the rungs
   // below, then the full cone) only while it TIES with another port of its
   // region, so an edit renames only ports within a few levels of it.
-  absl::flat_hash_map<std::pair<hhds::Pin_class, int>, uint64_t> prod_k_memo, fwd_k_memo;
-  std::function<uint64_t(const hhds::Pin_class&, int)> prod_k;
-  prod_k = [&](const hhds::Pin_class& pin, int k) -> uint64_t {
-    if (auto anchor = producer_anchor(pin)) {
-      return *anchor;
-    }
-    if (k <= 0) {
-      return sig_mix(producer_shape(pin), 0xb0d0U);  // the bounded frontier: shape only
-    }
-    const auto key = std::make_pair(pin, k);
-    if (auto it = prod_k_memo.find(key); it != prod_k_memo.end()) {
-      return it->second;
-    }
-    absl::flat_hash_map<int, std::vector<uint64_t>> by_bank;  // per sink bank, as producer_signatures
-    for (const auto& in_pin : pin.get_master_node().inp_sorted_pins()) {
-      admit("name_ports-step");
-      const auto bank = static_cast<int>(Ntype::sink_bank(gu::type_op_of(in_pin.get_master_node()), in_pin.get_port_id()));
-      for (const auto& in_drv : in_pin.get_driver_pins()) {
-        by_bank[bank].push_back(prod_k(in_drv, k - 1));
-      }
-    }
-    const uint64_t node = sig_mix(producer_shape(pin), hhds::group_fold(0, by_bank));
-    const uint64_t v = sig_mix(node, static_cast<uint64_t>(pin.get_port_id()));
-    prod_k_memo.emplace(key, v);
-    return v;
-  };
+  Near_producers prod_k(admission_);
+  absl::flat_hash_map<std::pair<hhds::Pin_class, int>, uint64_t> fwd_k_memo;
   std::function<uint64_t(const hhds::Pin_class&, int)> fwd_k;
   fwd_k = [&](const hhds::Pin_class& driver, int k) -> uint64_t {
     const auto key = std::make_pair(driver, k);
@@ -1705,7 +1716,9 @@ void Partitioner::collect_region_files(uint32_t r) {
 // What the last run knows about a region (its request, the group it was joined to, its finished netlist) is found by name.
 // So an edit that adds or drops a few registers or outputs must not rename it: a single one gives the name, the smallest by
 // hash of those that no other region has. A register or memory stays through more edits than an output, and an output with a
-// name of its own through more than one that is named by its logic.
+// name of its own through more than one that is named by its logic. Regions that share all of these, like an array of
+// unnamed adders, go by their operators and constants too, and by the logic that drives them. An edit of one then leaves the
+// names of the others alone.
 void Partitioner::name_regions(const std::vector<uint32_t>& regs) {
   admit("name_regions", 0);
   constexpr uint64_t seed = 0xcbf29ce484222325ULL;
@@ -1740,6 +1753,7 @@ void Partitioner::name_regions(const std::vector<uint32_t>& regs) {
     }
   }
   region_names_.resize(region_nodes_.size());
+  Near_producers drivers(admission_);
   for (const auto r : regs) {
     const auto& list = anchors[r];
     const auto own = std::ranges::find_if(list, [&](const auto& anchor) { return regions_with.at(anchor.second) == 1; });
@@ -1749,6 +1763,26 @@ void Partitioner::name_regions(const std::vector<uint32_t>& regs) {
     } else {
       for (const auto& anchor : list) {
         key = sig_mix(key, anchor.second);
+      }
+      std::vector<uint64_t> content;
+      for (const auto& node : region_nodes_[r]) {
+        admit("name_regions-step");
+        const auto op = gu::type_op_of(node);
+        auto& at = content.emplace_back(sig_mix(seed, static_cast<uint64_t>(op)));
+        for (const auto& pin : node.inp_sorted_pins()) {
+          for (const auto& driver : pin.get_driver_pins()) {
+            if (driver.is_const()) {
+              at = sig_str(sig_mix(at, static_cast<uint64_t>(Ntype::sink_bank(op, pin.get_port_id()))), gu::const_of(driver).serialize());
+            }
+          }
+        }
+      }
+      for (const auto& port : module_inputs_[r]) {
+        content.push_back(drivers(port.driver, 4));
+      }
+      std::ranges::sort(content);
+      for (const auto node : content) {
+        key = sig_mix(key, node);
       }
     }
     region_names_[r] = std::format("{}__a_{:016x}", top_, key);
