@@ -1,0 +1,8 @@
+const shapes = import("lib_record_value")
+
+pub type Item = (tag:U8, pair:shapes.Pair)
+pub const initial:Item = (pair=shapes.initialPair, tag=3)
+
+pub comb pack(item:Item) -> (word:U24) {
+  word = (item.tag << 16) | (item.pair.x << 8) | item.pair.y
+}

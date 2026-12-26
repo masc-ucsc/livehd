@@ -10041,9 +10041,9 @@ bool uPass_runner::try_stream_tuple_port_copy_store() {
     const auto bundle = symbol_table_.get_bundle(rhs);
     if (bundle && bundle->has_named_top()) {
       std::vector<std::pair<std::string, Lnast_node>> fields;
+      // Nested records use the same dotted leaf paths as input port copies below.
       for (const auto& [key, entry] : bundle->non_attr_entries()) {
-        if (!entry.trivial.is_numeric() || entry.trivial.has_unknowns() || key.empty() || key.find('.') != std::string::npos
-            || (key.front() >= '0' && key.front() <= '9')) {
+        if (!entry.trivial.is_numeric() || entry.trivial.has_unknowns() || key.empty() || (key.front() >= '0' && key.front() <= '9')) {
           return false;
         }
         fields.emplace_back(key, Lnast_node::create_const(entry.trivial.to_pyrope()));
@@ -18260,10 +18260,10 @@ bool uPass_runner::gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& 
       if (auto aliased = value_bound_func_name(lm->current_text(), lm->current_raw_text()); !aliased.empty()) {
         return aliased;
       }
-      // An ordinary runtime scalar in the caller shadows a library function
+      // A local value (including an array) shadows a library function
       // of the same spelling. Bind the value so inline expansion emits the
       // formal's driver, including for a call inside a conditional.
-      if (lm->unit_lnast()->io_meta().find(lm->current_raw_text()) || declared_typed_.contains(std::string(lm->current_text()))) {
+      if (has_local_value(lm->current_text(), lm->current_raw_text())) {
         return {};
       }
       if (const auto k = value_kind_of(lm->current_node()); k == upass::Kind::integer || k == upass::Kind::boolean) {

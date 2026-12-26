@@ -1,0 +1,32 @@
+/*
+:name: loop_carried_bit_index
+:type: simulation
+*/
+// The first port sees rank zero. Each subsequent request examines the
+// next available slot, even if a lower numbered port had no request.
+pub comb loop_carried_bit_index(available:U3, requests:U3) -> (count:U2, grants:U3) {
+  mut rank:U2 = 0
+  grants = 0
+  for port in 0..<3 {
+    if requests#[port] != 0 and available#[rank] != 0 {
+      grants#[port] = 1
+      rank += 1
+    }
+  }
+  count = rank
+}
+
+test loop_carried_bit_index.capacity {
+  mut d = loop_carried_bit_index
+  d.requests = 7
+  d.available = 3
+  step
+  assert(d.count == 2 and d.grants == 3)
+  d.requests = 6
+  d.available = 1
+  step
+  assert(d.count == 1 and d.grants == 2)
+  d.available = 7
+  step
+  assert(d.count == 2 and d.grants == 6)
+}
