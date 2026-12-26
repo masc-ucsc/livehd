@@ -157,6 +157,7 @@ cc_test(
         "tests/bundle_test.cpp",
         "tests/symbol_table_test.cpp",
     ],
+    copts = COPTS,
     deps = [
         ":upass",
         "@googletest//:gtest_main",

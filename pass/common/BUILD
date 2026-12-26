@@ -24,6 +24,7 @@ cc_library(
 cc_test(
     name = "eprp_test",
     srcs = ["tests/eprp_test.cpp"],
+    copts = COPTS,
     deps = [
         ":pass",
         "@googletest//:gtest_main",

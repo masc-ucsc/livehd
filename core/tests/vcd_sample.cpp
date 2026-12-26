@@ -16,7 +16,7 @@ Vcd_sample::~Vcd_sample() {
   }
 }
 
-void Vcd_sample::on_value(const std::string& hier_name, std::string_view val) {
+void Vcd_sample::on_value(const std::string& hier_name, std::string_view /*val*/) {
   //  only for signals whose name begins with "foo,"
   if (hier_name.find("uart") != std::string_view::npos) {
     // toggle parity

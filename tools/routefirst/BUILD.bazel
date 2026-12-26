@@ -1,10 +1,12 @@
 load("//tools:regression.bzl", "cc_test", "py_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+load("//tools:copt_default.bzl", "COPTS")
 
 cc_binary(
     name = "pin_options",
     srcs = ["pin_options.cpp"],
+    copts = COPTS,
     tags = ["manual"],
     deps = ["//inou/lefdef:inou_lefdef", "//tools:frame_policy"],
 )
@@ -18,6 +20,7 @@ filegroup(
 cc_binary(
     name = "check_connections",
     srcs = ["check_connections.cpp"],
+    copts = COPTS,
     tags = ["manual"],
     deps = ["//inou/lefdef:inou_lefdef"],
 )
@@ -25,6 +28,7 @@ cc_binary(
 cc_binary(
     name = "frame_trees",
     srcs = ["frame_trees.cpp"],
+    copts = COPTS,
     tags = ["manual"],
     deps = [
         "//inou/lefdef:inou_lefdef",
@@ -36,6 +40,7 @@ cc_library(
     name = "row_solve",
     srcs = ["row_solve.cpp"],
     hdrs = ["row_solve.hpp"],
+    copts = COPTS,
     deps = ["@dreamplace_lemon//:graph"],
 )
 
@@ -43,6 +48,7 @@ cc_test(
     name = "row_solve_test",
     size = "small",
     srcs = ["row_solve_test.cpp"],
+    copts = COPTS,
     deps = [
         ":row_solve",
         "//inou/lefdef:inou_lefdef",
@@ -53,6 +59,7 @@ cc_test(
 cc_binary(
     name = "row_probe",
     srcs = ["row_probe.cpp"],
+    copts = COPTS,
     tags = ["manual"],
     deps = [":row_solve"],
 )
@@ -60,6 +67,7 @@ cc_binary(
 cc_binary(
     name = "retained_metal",
     srcs = ["retained_metal.cpp"],
+    copts = COPTS,
     tags = ["manual"],
     deps = ["//inou/lefdef:inou_lefdef"],
 )

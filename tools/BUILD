@@ -46,6 +46,7 @@ exports_files([
 cc_binary(
     name = "rudy_metrics",
     srcs = ["rudy_metrics.cpp"],
+    copts = COPTS,
     visibility = ["//visibility:public"],
     deps = ["//pass/place:steiner_topology", "@dreamplace//dreamplace/native:placer"],
 )
@@ -90,6 +91,7 @@ cc_binary(
 cc_binary(
     name = "timing_probe",
     srcs = ["timing_probe.cpp"],
+    copts = COPTS,
     deps = ["//pass/opentimer:pass_opentimer", "@rapidjson"],
 )
 
@@ -135,6 +137,7 @@ py_test(
 cc_binary(
     name = "physical_repair",
     srcs = ["physical_repair.cpp"],
+    copts = COPTS,
     deps = [
         "//graph",
         "//inou/lefdef:inou_lefdef",
@@ -174,6 +177,7 @@ py_test(
 cc_binary(
     name = "terminal_legalize",
     srcs = ["terminal_legalize.cpp"],
+    copts = COPTS,
     deps = ["//pass/place:terminal_legalize", "//inou/lefdef:inou_lefdef", "@rapidjson"],
 )
 

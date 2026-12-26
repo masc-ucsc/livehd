@@ -1,5 +1,6 @@
 load("//tools:regression.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//tools:copt_default.bzl", "COPTS")
 
 filegroup(
     name = "route_tech_srcs",
@@ -22,6 +23,7 @@ cc_library(
     name = "route_tech",
     srcs = ["route_tech.cpp", "row_pin_access.cpp", "track_rules.cpp"],
     hdrs = ["route_tech.hpp", "track_rules.hpp"],
+    copts = COPTS,
     visibility = ["//lhd:__pkg__", "//pass/place:__subpackages__", "//tools:__pkg__", "//tools/routefirst:__pkg__"],
     deps = ["//inou/lefdef:inou_lefdef"],
 )
@@ -30,6 +32,7 @@ cc_library(
     name = "route",
     srcs = ["route.cpp", "pin_windows.cpp", "window_choices.cpp", "route_identity.hpp"],
     hdrs = ["route.hpp", "pin_windows.hpp", "window_choices.hpp", "window_choices_solver.hpp"],
+    copts = COPTS,
     visibility = ["//lhd:__pkg__"],
     deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:technology_rc", "//pass/liberty:liberty_dff", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints", "@abseil-cpp//absl/container:inlined_vector", "@rapidjson"],
 )
@@ -46,6 +49,7 @@ cc_library(
 cc_test(
     name = "route_test",
     srcs = ["route_test.cpp"],
+    copts = COPTS,
     data = ["//inou/lefdef:test_data"],
     deps = [":route_internal", "@googletest//:gtest_main"],
 )
@@ -53,6 +57,7 @@ cc_test(
 cc_test(
     name = "route_tech_test",
     srcs = ["route_tech_test.cpp"],
+    copts = COPTS,
     data = ["//inou/lefdef:test_data"],
     deps = ["//inou/lefdef:test_policy", ":route_tech", "@googletest//:gtest_main"],
 )
@@ -60,12 +65,14 @@ cc_test(
 cc_test(
     name = "track_rules_test",
     srcs = ["track_rules_test.cpp"],
+    copts = COPTS,
     deps = [":route_tech", "//inou/lefdef:inou_lefdef", "@googletest//:gtest_main"],
 )
 
 cc_test(
     name = "pin_windows_test",
     srcs = ["pin_windows_test.cpp"],
+    copts = COPTS,
     data = ["//inou/lefdef:test_data"],
     deps = [":route", "//inou/lefdef:inou_lefdef", "@googletest//:gtest_main"],
 )
@@ -73,6 +80,7 @@ cc_test(
 cc_test(
     name = "verify_spacing_test",
     srcs = ["verify_spacing_test.cpp"],
+    copts = COPTS,
     data = ["//inou/lefdef:test_data"],
     deps = [":route", "@googletest//:gtest_main"],
 )
@@ -81,6 +89,7 @@ cc_test(
 cc_test(
     name = "cut_rules_route_test",
     srcs = ["cut_rules_route_test.cpp"],
+    copts = COPTS,
     data = ["//inou/lefdef:test_data"],
     deps = [":route", ":route_tech", "//inou/lefdef:inou_lefdef", "@googletest//:gtest_main"],
 )
@@ -89,6 +98,7 @@ cc_test(
     name = "lhdfake2n_smoke",
     size = "small",
     srcs = ["lhdfake2n_smoke.cpp"],
+    copts = COPTS,
     data = ["//tech/lhdfake2n:base", "//tech/lhdfake2n:mixed", "//tech/lhdfake2n:renamed"],
     deps = [":route", ":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:multirow", "@googletest//:gtest_main"],
 )

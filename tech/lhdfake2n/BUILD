@@ -1,5 +1,6 @@
 load("@rules_python//python:defs.bzl", "py_binary", "py_library")
 load("//tools:regression.bzl", "cc_test", "py_test")
+load("//tools:copt_default.bzl", "COPTS")
 
 py_binary(
     name = "generate",
@@ -70,6 +71,7 @@ cc_test(
     name = "views_smoke",
     size = "small",
     srcs = ["views_smoke.cpp"],
+    copts = COPTS,
     data = [":base", ":mixed", ":renamed", ":single", ":sized", ":tall", ":tracks"],
     deps = [
         "//inou/lefdef:inou_lefdef",

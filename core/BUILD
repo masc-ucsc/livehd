@@ -22,7 +22,7 @@ cc_library(
     name = "file_name",
     srcs = ["file_name.cpp"],
     hdrs = ["file_name.hpp"],
-    copts = ["-std=c++23"] + COPTS,
+    copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = ["@llvm-project//llvm:Support"],
@@ -195,7 +195,7 @@ cc_library(
             "wide_decimal.hpp",
         ],
     ),
-    copts = ["-std=c++23"] + COPTS,
+    copts = COPTS,
     defines = select({
         ":opt_build": [],
         "//conditions:default": ["LIVEHD_LOGGING=1"],
@@ -266,6 +266,7 @@ cc_binary(
     srcs = [
         "tests/vcd_sample.cpp", "tests/vcd_sample.hpp"
     ],
+    copts = COPTS,
     deps = [
         ":core",
     ],
@@ -313,6 +314,7 @@ cc_test(
         "tests/util_smoke.cpp",
         "tests/worker_pool_test.cpp",
     ],
+    copts = COPTS,
     tags = ["cpu:8"],  # bench measures eight busy worker threads concurrently
     deps = [
         ":core",
@@ -332,6 +334,7 @@ cc_test(
     srcs = [
         "tests/file_output_test.cpp",
     ],
+    copts = COPTS,
     deps = [
         ":core",
         "@googletest//:gtest_main",
@@ -343,6 +346,7 @@ cc_test(
     srcs = [
         "tests/pin_tracker_smoke.cpp",
     ],
+    copts = COPTS,
     deps = [
         ":core",
         "@googletest//:gtest_main",
@@ -354,6 +358,7 @@ cc_test(
     srcs = [
         "tests/diag_test.cpp",
     ],
+    copts = COPTS,
     deps = [
         ":core",
         "@googletest//:gtest_main",
@@ -365,6 +370,7 @@ cc_test(
     srcs = [
         "tests/log_test.cpp",
     ],
+    copts = COPTS,
     deps = [
         ":core",
         "@googletest//:gtest_main",

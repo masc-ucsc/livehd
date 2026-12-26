@@ -24,6 +24,7 @@ cc_library(
 cc_test(
     name = "sample_test2",
     srcs = ["sample_test2.cpp"],
+    copts = COPTS,
     deps = [
         ":pass_sample",
         "@googletest//:gtest_main",
