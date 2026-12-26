@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TODO 2z-bus — Verilog high impedance and shared nets</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a>
+<a href="#evidence">Reproducer</a><a href="#resolution">Bus semantics</a><a href="#checks">Acceptance tests</a></nav>
+<main>
+<h1><strong class="item-id">2z</strong> Preserve Verilog high impedance and resolve shared nets</h1>
+<p>Slang currently loses the first of two conditional writers even when their enables are complementary.
+Handle wildcard comparisons separately from net resolution and keep Pyrope <code>?</code> and its
+single-driver wires unchanged.</p>
+
+<h2>Depends on</h2>
+<p>None.</p>
+
+<h2>Subtasks — pending</h2>
+<p>Start with A. B can proceed independently of the bus work. For the first bus milestone, take the
+<a href="#evidence">scalar example</a> through C, D and Verilog emission in E, including save and reload of
+both IRs. Require all 16 rows to match in both writer orders before extending to slices and hierarchy.</p>
+<ul class="subtasks">
+<li id="a"><strong>A — Separate literal, pattern and drive handling in Slang.</strong>
+  <ul>
+  <li>Extract width, sign, data, X mask and Z mask from the
+  elaborated <code>SVInt</code> before <a href="../../inou/slang/slang_context.cpp">const_text</a> maps both
+  states to <code>?</code>. In a Verilog numeric literal, the digit <code>?</code> means Z.
+  The current <code>Dlop</code> binary parser also encodes X and Z identically, so changing the spelling
+  alone loses the distinction. Use the context-sized value for
+  <code>'z</code>, parameters, casts, replication, concatenation and selected bits. Handle arbitrarily wide values.</li>
+  <li>Route patterns to B and net drives to C. In <a href="../../inou/slang/slang_expr.cpp">lower_rvalue</a>,
+  check both constant folding and structural lowering, including <code>?:</code>. Follow aliases and preserve
+  masks through bit moves. Honor explicit two-state conversions. Diagnose unsupported observable Z uses at their
+  source span, including storage or operations without defined lowering. Leave ordinary X fills alone.</li>
+  </ul>
+</li>
+<li id="b"><strong>B — Share one pattern analysis between matching, exclusivity and coverage.</strong>
+  <ul>
+  <li>Unify the narrow and wide masks in <a href="../../inou/slang/slang_stmt.cpp">case_item_match,
+  lower_case and case_is_exhaustive</a>. For binary selectors, retain the masked compares. In <code>casez</code>
+  an item X cannot match a binary bit. In <code>casex</code> both X and Z are wildcards.</li>
+  <li>For a four-state selector, ignore Z positions on <em>either</em> side of <code>casez</code> and X/Z
+  positions on either side of <code>casex</code>. Compare remaining states exactly, including X against X.
+  Plain <code>case</code> and <code>===</code>/<code>!==</code> distinguish X and Z. Keep the separate
+  right-hand wildcard rules of <code>==?</code>/<code>!=?</code> and integral <code>inside</code>.</li>
+  <li>Where the masked compare is insufficient, carry an internal predicate with the comparison kind and both
+  operands through LNAST and LGraph. Use the state masks or emit a native Verilog comparison. A four-state
+  input port can receive Z even without a local writer. For a bus, <code>q === 'z</code> tests that every
+  valid bit is zero. Keep the existing unsupported diagnostic for dynamic patterns until they are modeled.</li>
+  <li>Use the existing <a href="../../lnast/lnast_nodes.def">unique_if</a> → <code>Hotmux</code> path behind
+  Pyrope <code>match</code> only for exclusive arms in the applicable domain. Preserve explicit
+  <code>unique</code>/<code>unique0</code> obligations. Otherwise use ordered <code>if/elif</code>, preserving the
+  first hit, grouped items, default and latch behavior. A selector Z can match both <code>0</code> and
+  <code>1</code>. A binary coverage proof alone cannot remove a reachable four-state fallback.</li>
+  </ul>
+</li>
+<li id="c"><strong>C — Collect concurrent writers before issuing stores.</strong>
+  <ul>
+  <li>In <a href="../../inou/slang/slang_structure.cpp">lower_members</a>, extend <code>writers_of</code>
+  before the packed-wire split and source-order accumulator. Group by elaborated net identity and bit range
+  using <a href="../../inou/slang/slang_lvalue.cpp">resolve_packed_lvalue</a>. Include whole scalar writes,
+  overlaps without literal Z, and missing lanes. Keep proven disjoint, fully driven slices on the existing
+  path. Keep ordering within a procedural variable assignment separate from net resolution.</li>
+  <li>Start with ordinary equal-strength <code>wire</code>/<code>tri</code> continuous assignments. Lower
+  <code>en ? d : 'z</code>, reversed arms and mixed lanes into independent contributions. Use the
+  <a href="#resolution">resolution table</a> even for one conditional writer. Evaluate dependencies on the
+  resolved read, including forward references. Emit a single definition per net, with each writer's location.</li>
+  <li>Extend to generated assignments, instance outputs and <code>bufif0/1</code>, <code>notif0/1</code> with
+  their primitive truth tables. Carry drive information across module ports and flattening. Diagnose unsupported
+  dynamic overlaps, strengths, pulls, wired net types, charge storage and pass switches by name. Keep
+  <code>inout</code> refused by default and preserve the explicit <code>compile.slang.inout_as_driven</code>
+  approximation. True bidirectional ports need a shared parent net and a read path back to each child.</li>
+  </ul>
+</li>
+<li id="d"><strong>D — Add the internal resolver to both IRs.</strong>
+  <ul>
+  <li>Introduce a Verilog-only LNAST operation <code>bus_resolve(width, drive0, data0, …)</code>.
+  Give the result named data and valid projections. Carry it through the builder, SSA, type checking,
+  constant propagation, dumps, serialization and <a href="../../upass/tolg/upass_tolg.cpp">tolg</a>.
+  The <a href="../../upass/prp_writer/lnast_prp_writer.cpp">Pyrope writer</a> can emit a proven ordinary
+  selection. Otherwise report an unsupported export instead of printing a lossy <code>?</code> arm.</li>
+  <li>There is no resolver in the current <a href="../../graph/cell.hpp">Ntype_op</a> list. Append
+  <code>Bus</code> without renumbering stored ops. Use separate sinks <code>2i</code> for drive and
+  <code>2i+1</code> for data, one edge per sink. Driver 0 is the resolved value, driver 1 the per-bit valid
+  mask. Stamp both widths, preserve the declared data sign and keep masks unsigned. Add shared pin helpers,
+  <a href="../../graph/cell.cpp">names</a>, combinational and multi-output classification, validation,
+  persistence and copy tests.</li>
+  <li>Teach <a href="../../pass/bitwidth/bitwidth.cpp">bitwidth</a> the fixed lane width. Treat both outputs
+  as separate opaque leaves in <a href="../../pass/aegraph/aegraph.cpp">aegraph</a> initially. Keep writer
+  pairs together through cprop, sweep, specialization, legalization and graph copies. A live valid output
+  alone keeps the resolver alive. Unknown filling must never enable a disabled lane.</li>
+  </ul>
+</li>
+<li id="e"><strong>E — Preserve resolution in Verilog, simulation and proof.</strong>
+  <ul>
+  <li>In <a href="../../inou/cgen/cgen_verilog.cpp">cgen</a>, declare a net and emit one continuous assignment
+  per writer, with a sized Z on release. For different per-bit enables, emit slices or bit assignments.
+  Connect all readers to the same net. Keep ordinary unknown literals emitting X. Preserve the conditional
+  operator's four-state merge when the enable is unknown.</li>
+  <li>Use the same resolution table for <a href="../../pass/lg2lnast/pass_lg2lnast.cpp">lg2lnast</a>,
+  <a href="../../sim/README.md">LLVM simulation</a> and <a href="../../pass/lec/encode.cpp">LEC</a>.
+  Keep explicit drive and X masks beside binary data where needed. Compare drive masks first, then X status
+  and known driven data. An ignored reference X must never hide a missing drive. Until a consumer supports
+  this model, return a located unsupported diagnostic before losing information or reporting equivalence.</li>
+  </ul>
+</li>
+<li id="f"><strong>F — Choose a physical implementation before Boolean mapping.</strong>
+  <ul>
+  <li>In <a href="../../pass/synth/design_prepare.cpp">shared synthesis preparation</a>, lower an internal
+  bus to a mux when exactly one writer is provably active per bit. Mutual exclusion alone permits idle cycles.
+  In that case retain the valid mask and allow a mux only if every data read is guarded and no observer
+  needs a physical release. Diagnose attempts to sense a floating voltage with ordinary logic.</li>
+  <li>Keep a real tri-state destination outside ordinary ABC and BSYN logic cones. Match each writer to a legal
+  cell by data function and the disable polarity of Liberty
+  <a href="../../pass/liberty/timing_model.cpp">three_state</a>. Ordinary
+  <a href="../../pass/liberty/liberty_dff.cpp">combinational cell scans</a> exclude these outputs.
+  Preserve the shared net through mapped Verilog, placement and timing. The current
+  <a href="../../pass/timing/bind_graph.cpp">timing binder</a> flags multiple drivers.
+  Reject possible contention, missing cells or unsupported downstream handling until each is covered.</li>
+  </ul>
+</li>
+</ul>
+
+<h2>Subtasks — landed</h2>
+<p>None yet.</p>
+
+<h2 id="evidence">Reproducer and current behavior</h2>
+<pre><code>module dut(input wire a,b,ea,eb,output wire q);
+  assign q = ea ? a : 1'bz;
+  assign q = eb ? b : 1'bz;
+endmodule</code></pre>
+<p>On 2026-12-25 at <code>8fb5e9fdf</code> with local changes, the post-uPass dump contained both muxes
+with <code>0ub?</code> arms. Only <code>_mux_2</code> reached <code>q</code>. Recompiling saved
+<code>ln:</code> and <code>lg:</code> produced the same one-writer Verilog. Reversing the assignments
+changed the surviving writer. With <code>a=1, b=0, ea=1, eb=0</code>, the source gave 1 and the emitted net gave X.</p>
+<p>The scalar example compiled without a warning. Overlapping packed slices emitted
+<code>overlapping-packed-drivers</code> and still took the last write. <code>bufif1</code> already failed
+with <code>unsupported-primitive</code>.</p>
+<pre><code>bazel-bin/lhd/lhd compile dut.sv --reader slang --top dut --workdir w \
+  --emit-dir lnast-dump:dump/ --emit-dir lg:lg/ --emit verilog:out.v</code></pre>
+<p>Separate Icarus Verilog runs compared the source and emitted RTL after settling each input.</p>
+<table>
+<thead><tr><th>Probe</th><th>Rows differing</th><th>What changed</th></tr></thead>
+<tbody>
+<tr><td>Two writers above, either order</td><td>10 / 16 each</td><td>Four idle rows, four with only the first writer active and two conflicts.</td></tr>
+<tr><td>Complementary enables <code>ea</code> and <code>!ea</code></td><td>8 / 16</td><td>Lost data despite exactly one active writer. The sweep includes unused <code>eb</code>.</td></tr>
+<tr><td>Two child outputs driving one wire</td><td>10 / 16</td><td>Only the second instance remained.</td></tr>
+<tr><td>Disjoint, fully driven slices</td><td>0 / 16</td><td>Existing per-bit assembly worked.</td></tr>
+<tr><td><code>4'b1zx?</code> and an undriven wire</td><td>1 / 1</td><td><code>1zxz</code> became <code>1xxx</code> and the floating wire became X.</td></tr>
+<tr><td>Four two-bit decoders together</td><td>0 / 4 binary, 11 / 16 four-state</td><td>Overlapping and disjoint <code>casez</code>, <code>casex</code> and an X item in <code>casez</code>. At <code>z1</code>, ordered items <code>1?</code>, <code>?1</code> chose the second instead of the first.</td></tr>
+</tbody>
+</table>
+<p><strong>Why a round-trip proof misses this.</strong> With <code>formal.effort=proof</code> native LEC
+reported <code>PROVEN-full</code> by structural comparison for the two-writer example. Both sides used Slang.
+For the complementary pair, using <code>assign q = ea ? a : b</code> as the independent reference instead
+gave <code>REFUTED-cex</code> at <code>a=1, b=0, ea=1, eb=0</code>. That reference agreed with the original
+source on all 16 simulated binary rows.</p>
+
+<h2 id="resolution">Bus semantics per bit</h2>
+<p>Each writer contributes a drive bit and a value. Normalize Z to drive 0, including Z arriving through an
+alias. A driven X carries drive 1. Resolve equal-strength wires independently of source order.</p>
+<table>
+<thead><tr><th>Active contributions</th><th>Valid</th><th>Read value</th></tr></thead>
+<tbody>
+<tr><td>None</td><td>0</td><td>Z</td></tr>
+<tr><td>One or more, all 0 or all 1</td><td>1</td><td>That common value</td></tr>
+<tr><td>Both 0 and 1, or any driven X</td><td>1</td><td>X</td></tr>
+</tbody>
+</table>
+<p>For each bit, reduce the active contributions to <code>has0</code>, <code>has1</code> and <code>hasX</code>.
+Then <code>valid = has0 | has1 | hasX</code> and <code>isX = hasX | (has0 &amp; has1)</code>.
+For <code>en ? d : 'z</code> with X or Z enable, a Z data bit stays Z and every other bit becomes X.
+Do this merge before resolution. A read of the whole vector is entirely floating only when the valid mask is zero.</p>
+
+<h2 id="checks">Acceptance tests</h2>
+<ul>
+<li>Add self-contained <a href="../../inou/slang/BUILD">Slang tests</a> with fixed expected results.
+Check drive/value/X masks, writer permutations, active X, unknown enables, gaps, overlapping slices,
+wide masks, aliases, hierarchy and <code>===</code> readback. Exercise both saved IRs and verify that dropping
+one writer fails against the independent mux reference.</li>
+<li>Extend the <a href="../../inou/slang/tests/const_var_casez_oracle.sh">case oracle</a> with selectors
+that can float, X versus Z items, nonconstant patterns and no-default cases. Keep the existing
+<a href="../../inou/slang/tests/inout_as_driven.sh">inout checks</a> and ordinary Pyrope X round trips.</li>
+<li>Run <code>bazel test --config=frontend</code> for reader and IR changes. Gate the independent source
+versus emitted four-state simulator comparison on <code>LHD_EXTERNAL_SIM=1</code>. For synthesis use
+<code>--config=all</code> and synthetic libraries with and without matching tri-state outputs. Require an
+equivalent mux, a preserved tri-state net or a specific unsupported diagnostic for the corresponding fixture.</li>
+</ul>
+</main>
+<footer><a href="../index.html">← All tasks</a> · LiveHD TODO</footer>
+</body>
+</html>
