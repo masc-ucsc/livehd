@@ -1,6 +1,6 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-load("//tools:regression.bzl", "cc_test")
+load("//tools:regression.bzl", "cc_test", "py_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 
@@ -175,6 +175,18 @@ cc_binary(
         "//graph",
         "//pass/liberty:liberty_text",
         "@rapidjson",
+    ],
+)
+
+py_test(
+    name = "timing_probes_smoke",
+    size = "small",
+    srcs = ["timing_probes_smoke.py"],
+    data = [
+        ":cell_types_probe",
+        ":fast_timing_probe",
+        "//lhd",
+        "//tech/lhdfake2n:base",
     ],
 )
 

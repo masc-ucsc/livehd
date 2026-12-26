@@ -21,6 +21,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "cache_annotations.hpp"
 #include "cell.hpp"  // Ntype_op
 #include "debug_env.hpp"
 #include "diag.hpp"
@@ -41,20 +42,18 @@ namespace {
 
 namespace gu = livehd::graph_util;
 
-// Logic equivalence alone does not establish correspondence of physical
-// exclusions. Annotated bodies additionally need an exact node/edge bijection
-// whose paired nodes and driver pins carry the same exclusions.
-bool has_preroute_exclusions(hhds::Graph& graph) {
-  const auto marked = [](const hhds::Node_class& node) {
-    if (node.attr(livehd::attrs::preroute_exclude).has()) {
+// Annotated bodies require an exact node/edge bijection with the same
+// annotations on corresponding cells and driver pins.
+bool has_mapping_annotations(hhds::Graph& graph) {
+  const bool pins = has_driver_annotations(graph);
+  if (!pins && !graph.has_attr(attrs::preroute_exclude) && !graph.has_attr(attrs::user_cell)) {
+    return false;
+  }
+  const auto marked = [pins](const hhds::Node_class& node) {
+    if (node_annotations(node)) {
       return true;
     }
-    for (auto pin : node.out_sorted_pins()) {
-      if (gu::preroute_net_excluded(pin)) {
-        return true;
-      }
-    }
-    return false;
+    return pins && std::ranges::any_of(node.out_sorted_pins(), driver_annotations);
   };
   if (marked(graph.get_input_node()) || marked(graph.get_output_node())) {
     return true;
@@ -70,22 +69,22 @@ bool has_preroute_exclusions(hhds::Graph& graph) {
 // Called only under the verified traversal bijection. Internal Sub outputs
 // follow their interface names; enclosing graph inputs follow the cache's IO
 // identity policy. Other outputs retain their operator-defined numeric ports.
-bool same_preroute_annotations(const hhds::Node_class& a, const hhds::Node_class& b, bool matching_io_names) {
-  if (a.attr(livehd::attrs::preroute_exclude).has() != b.attr(livehd::attrs::preroute_exclude).has()) {
+bool same_mapping_annotations(const hhds::Node_class& a, const hhds::Node_class& b, bool matching_io_names) {
+  if (node_annotations(a) != node_annotations(b) || (a.attr(attrs::user_cell).has() && a.get_name() != b.get_name())) {
     return false;
   }
-  auto excluded_outputs = [matching_io_names](const hhds::Node_class& node) {
-    std::vector<std::string> marked;
+  const auto outputs = [matching_io_names](const hhds::Node_class& node) {
+    std::vector<std::pair<std::string, unsigned>> marked;
     const bool by_name = gu::type_op_of(node) == Ntype_op::Sub || (node.is_input_node() && matching_io_names);
     for (auto pin : node.out_sorted_pins()) {
-      if (gu::preroute_net_excluded(pin)) {
-        marked.push_back(by_name ? std::string{pin.get_pin_name()} : std::to_string(static_cast<uint32_t>(pin.get_port_id())));
+      if (const auto flags = driver_annotations(pin)) {
+        marked.emplace_back(by_name ? std::string{pin.get_pin_name()} : std::to_string(static_cast<uint32_t>(pin.get_port_id())), flags);
       }
     }
     std::sort(marked.begin(), marked.end());
     return marked;
   };
-  return excluded_outputs(a) == excluded_outputs(b);
+  return outputs(a) == outputs(b);
 }
 
 // LHD_ABC_INCR_DEBUG: print, per region, which compare gate rejected a reuse. A
@@ -330,7 +329,7 @@ hhds::GraphLibrary& Region_cache::cached_pre_lib() {
 
 Region_cache::Logic Region_cache::read_logic(hhds::Graph* pre_body) {
   const auto digest = livehd::semdiff::canonical_digest(pre_body, {}, livehd::semdiff::Sub_fold::interface, /*matching_io_names=*/false);
-  return {.digest0 = digest.h0, .digest1 = digest.h1, .digest_valid = digest.valid, .annotated = has_preroute_exclusions(*pre_body)};
+  return {.digest0 = digest.h0, .digest1 = digest.h1, .digest_valid = digest.valid, .annotated = has_mapping_annotations(*pre_body)};
 }
 
 Region_cache::Proof Region_cache::prove(const Row& row, const livehd::partition::Region_body& rb, hhds::Graph* pre_body, hhds::Graph* cached_pre,
@@ -386,13 +385,13 @@ Region_cache::Proof Region_cache::prove(const Row& row, const livehd::partition:
   so.matching_io_names = !compare_ids;
   so.blackbox_subs = livehd::debug::env<"LHD_ABC_INCR_NO_BLACKBOX">() == nullptr;
   so.verbose = incr_debug() && livehd::debug::env<"LHD_ABC_INCR_VERBOSE">() != nullptr;
-  if (annotated || has_preroute_exclusions(*cached_pre)) {
+  if (annotated || has_mapping_annotations(*cached_pre)) {
     // The logical fast path deliberately ignores these physical annotations.
     // Verify every marked location under an exact graph bijection instead;
     // adding, removing, or moving a marker must invalidate the cache.
-    if (!livehd::semdiff::structural_equivalent_traversal(
-            cached_pre, pre_body, so, [&](const auto& a, const auto& b) { return same_preroute_annotations(a, b, so.matching_io_names); })) {
-      return {.why = "routing annotations or exact structural correspondence changed"};
+    if (!livehd::semdiff::structural_equivalent_traversal(cached_pre, pre_body, so,
+                                                          [&](const auto& a, const auto& b) { return same_mapping_annotations(a, b, so.matching_io_names); })) {
+      return {.why = "mapping annotations or exact structural correspondence changed"};
     }
   } else if (!livehd::semdiff::structural_identical(cached_pre, pre_body, so)) {
     bool rescued = livehd::debug::env<"LHD_ABC_INCR_NO_TRAVERSAL">() == nullptr && livehd::semdiff::structural_equivalent_traversal(cached_pre, pre_body, so);

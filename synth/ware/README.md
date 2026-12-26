@@ -29,9 +29,10 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   retain a good bank while returning arithmetic to the mapper.
   Under [relaxed setup](../bsyn/README.md#relaxed-setup), BSYN also tries
   generated arithmetic with the register file mapped as logic. The cover
-  budget limits the search to at most six generated rounds, and to two while
-  the design meets its clocks: only area is left to gain then, and a later
-  plan hardly ever finds any. Two results end the rounds early, because the next plan cannot change them. A cover
+  budget limits the search to six generated rounds. When the design meets
+  its clocks and no generated block is in the timing window, the limit is
+  two rounds. A block with small positive slack inside that window can
+  still try a faster implementation. Two results end the rounds early. A cover
   refused for its endpoint set stays refused: the generator moves no
   register. A step to `fastest` is not mapped when every
   `auto` block already selected its fastest form, since the cover would be

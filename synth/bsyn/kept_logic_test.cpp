@@ -242,6 +242,7 @@ const Netlist kFinished{
 TEST(KeptLogic, AModuleWithoutAnEditTakesBackAllOfIt) {
   const auto result = run(kMapped, kFinished, kMapped);
   ASSERT_TRUE(result.kept);
+  EXPECT_FALSE(result.kept->exceeds_area);
   EXPECT_EQ(result.kept->kept, 7u);
   EXPECT_EQ(result.kept->fresh, 0u);
   EXPECT_EQ(result.kept->settled.size(), 7u);
@@ -250,6 +251,18 @@ TEST(KeptLogic, AModuleWithoutAnEditTakesBackAllOfIt) {
     ++types[type];
   }
   EXPECT_EQ(types, (std::map<std::string, unsigned>{{"AND2", 1}, {"AOI21", 1}, {"BUF", 1}, {"INV", 2}, {"NAND2_BIG", 1}, {"XOR2", 1}}));
+}
+
+TEST(KeptLogic, ExposingAnAbsorbedGateCostsArea) {
+  // The finished AOI absorbed g0. An extra output needs a separate copy
+  // of g0 in the mixed netlist, while a new mapping already has it.
+  auto now = kMapped;
+  now.outputs.emplace_back("w", "g0");
+  const auto result = run(kMapped, kFinished, now);
+  ASSERT_TRUE(result.kept);
+  EXPECT_GT(result.kept->kept, 0u);
+  EXPECT_GT(result.kept->fresh, 0u);
+  EXPECT_TRUE(result.kept->exceeds_area);
 }
 
 TEST(KeptLogic, TheLogicBesideAnEditStaysFinished) {

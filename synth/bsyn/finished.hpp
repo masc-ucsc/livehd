@@ -49,6 +49,7 @@ public:
     timing::fast::Design_part part;  // whole modules, and cells of edited ones that no new cell is near
     size_t kept = 0, fresh = 0;      // cells of the edited modules: from the last run, and as this mapping made them
     size_t cells = 0;                // of the whole design
+    bool exceeds_area = false;       // at least one edited module needs the full search
   };
 
   static Modules digests(hhds::GraphLibrary& library);

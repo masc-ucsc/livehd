@@ -18,6 +18,7 @@
 #include <sys/resource.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -75,6 +76,17 @@ int main(int argc, char** argv) {
       }
       return argv[++i];
     };
+    const auto number = [&] {
+      const auto text = next();
+      char* end = nullptr;
+      errno = 0;
+      const auto value = std::strtod(text.c_str(), &end);
+      if (errno == ERANGE || end == text.c_str() || *end != '\0' || !std::isfinite(value)) {
+        std::fprintf(stderr, "invalid value for %s: %s\n", arg.c_str(), text.c_str());
+        std::exit(2);
+      }
+      return value;
+    };
     if (arg == "--lg") {
       lg = next();
     } else if (arg == "--top") {
@@ -84,16 +96,16 @@ int main(int argc, char** argv) {
     } else if (arg == "--clock-port") {
       clock_port = next();
     } else if (arg == "--period-ps") {
-      period = std::stod(next());
+      period = number();
     } else if (arg == "--uncertainty-ps") {
-      uncertainty = std::stod(next());
+      uncertainty = number();
     } else if (arg == "--input-slew-ps") {
-      input_slew = std::stod(next());
+      input_slew = number();
     } else if (arg == "--output-delay-ps") {
-      output_delay = std::stod(next());
+      output_delay = number();
       outputs = true;
     } else if (arg == "--output-load-ff") {
-      output_load = std::stod(next());
+      output_load = number();
       outputs = true;
     } else if (arg == "--no-input-launch") {
       input_launch = false;
@@ -294,15 +306,27 @@ int main(int argc, char** argv) {
   if (!opentimer_json.empty()) {
     rapidjson::Document doc;
     const auto text = read_file(opentimer_json);
-    doc.Parse(text.c_str());
-    if (!doc.HasParseError() && doc.HasMember("designs") && doc["designs"].IsArray() && !doc["designs"].Empty()) {
-      const auto& d = doc["designs"][0];
-      const double unit = d.HasMember("time_unit_ps") ? d["time_unit_ps"].GetDouble() : 1000.0;
-      std::printf("opentimer: max_delay %.2f ps", d.HasMember("max_delay") ? d["max_delay"].GetDouble() * unit : 0.0);
-      if (d.HasMember("wns")) {
-        std::printf(", wns %.2f ps, tns %.2f ps", d["wns"].GetDouble() * unit, d["tns"].GetDouble() * unit);
-      }
-      std::printf("\n");
+    doc.Parse(text.data(), text.size());
+    const auto invalid = [&] {
+      std::fprintf(stderr, "invalid timing report %s\n", opentimer_json.c_str());
+      return 2;
+    };
+    if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("designs") || !doc["designs"].IsArray() || doc["designs"].Empty()) {
+      return invalid();
+    }
+    const auto& d = doc["designs"][0];
+    if (!d.IsObject() || (d.HasMember("time_unit_ps") && !d["time_unit_ps"].IsNumber()) || (d.HasMember("max_delay") && !d["max_delay"].IsNumber())
+        || (d.HasMember("wns") && (!d["wns"].IsNumber() || !d.HasMember("tns") || !d["tns"].IsNumber()))
+        || (d.HasMember("endpoints") && !d["endpoints"].IsArray())) {
+      return invalid();
+    }
+    const double unit = d.HasMember("time_unit_ps") ? d["time_unit_ps"].GetDouble() : 1000.0;
+    std::printf("opentimer: max_delay %.2f ps", d.HasMember("max_delay") ? d["max_delay"].GetDouble() * unit : 0.0);
+    if (d.HasMember("wns")) {
+      std::printf(", wns %.2f ps, tns %.2f ps", d["wns"].GetDouble() * unit, d["tns"].GetDouble() * unit);
+    }
+    std::printf("\n");
+    if (d.HasMember("endpoints")) {
       // OpenTimer's longest endpoints, with the engine's arrival at the same pins.
       std::map<std::string, uint32_t> cell_by_name;
       for (uint32_t c = 0; c < bound.netlist->cells(); ++c) {
@@ -310,41 +334,46 @@ int main(int argc, char** argv) {
           cell_by_name.emplace(std::string(bound.name(c)), c);
         }
       }
-      if (d.HasMember("endpoints") && d["endpoints"].IsArray()) {
-        std::printf("  %-52s %10s %10s %8s\n", "endpoint", "opentimer", "fast", "diff");
-        double sum_diff = 0;
-        size_t counted = 0;
-        for (const auto& e : d["endpoints"].GetArray()) {
-          const std::string label = e["pin"].GetString();
-          const auto colon = label.rfind(':');
-          // OpenTimer appends a unique node id (`__n23652`) to the instance name.
-          auto owner = label.substr(0, colon);
-          if (const auto mark = owner.rfind("__n");
-              mark != std::string::npos && mark + 3 < owner.size() && owner.find_first_not_of("0123456789", mark + 3) == std::string::npos) {
-            owner.erase(mark);
-          }
-          const auto cell = cell_by_name.find(owner);
-          if (colon == std::string::npos || cell == cell_by_name.end()) {
-            continue;
-          }
-          const auto pin = bound.netlist->pin(cell->second, label.substr(colon + 1));
-          if (pin == fast::no_index) {
-            continue;
-          }
-          const double ot = e["delay"].GetDouble() * unit, mine = arrival_at(pin);
-          const auto shown = label.substr(label.size() > 52 ? label.size() - 52 : 0);
-          if (!std::isfinite(mine)) {
-            const bool loop = std::binary_search(bound.netlist->loop_pins().begin(), bound.netlist->loop_pins().end(), pin);
-            std::printf("  %-52s %10.2f %10s %8s\n", shown.c_str(), ot, "-", loop ? "(loop)" : "(none)");
-            continue;
-          }
-          std::printf("  %-52s %10.2f %10.2f %7.2f%%\n", shown.c_str(), ot, mine, 100.0 * (mine - ot) / ot);
-          sum_diff += std::abs(mine - ot) / ot;
-          ++counted;
+      std::printf("  %-52s %10s %10s %8s\n", "endpoint", "opentimer", "fast", "diff");
+      double sum_diff = 0;
+      size_t counted = 0;
+      for (const auto& e : d["endpoints"].GetArray()) {
+        if (!e.IsObject() || !e.HasMember("pin") || !e["pin"].IsString() || !e.HasMember("delay") || !e["delay"].IsNumber()) {
+          return invalid();
         }
-        if (counted) {
-          std::printf("  mean absolute difference %.2f%% over %zu endpoints\n", 100.0 * sum_diff / counted, counted);
+        const std::string label = e["pin"].GetString();
+        const auto colon = label.rfind(':');
+        // OpenTimer appends a unique node id (`__n23652`) to the instance name.
+        auto owner = label.substr(0, colon);
+        if (const auto mark = owner.rfind("__n");
+            mark != std::string::npos && mark + 3 < owner.size() && owner.find_first_not_of("0123456789", mark + 3) == std::string::npos) {
+          owner.erase(mark);
         }
+        const auto cell = cell_by_name.find(owner);
+        if (colon == std::string::npos || cell == cell_by_name.end()) {
+          continue;
+        }
+        const auto pin = bound.netlist->pin(cell->second, label.substr(colon + 1));
+        if (pin == fast::no_index) {
+          continue;
+        }
+        const double ot = e["delay"].GetDouble() * unit, mine = arrival_at(pin);
+        const auto shown = label.substr(label.size() > 52 ? label.size() - 52 : 0);
+        if (!std::isfinite(mine)) {
+          const bool loop = std::binary_search(bound.netlist->loop_pins().begin(), bound.netlist->loop_pins().end(), pin);
+          std::printf("  %-52s %10.2f %10s %8s\n", shown.c_str(), ot, "-", loop ? "(loop)" : "(none)");
+          continue;
+        }
+        if (ot == 0) {
+          std::printf("  %-52s %10.2f %10.2f %8s\n", shown.c_str(), ot, mine, "-");
+          continue;
+        }
+        std::printf("  %-52s %10.2f %10.2f %7.2f%%\n", shown.c_str(), ot, mine, 100.0 * (mine - ot) / std::abs(ot));
+        sum_diff += std::abs(mine - ot) / std::abs(ot);
+        ++counted;
+      }
+      if (counted) {
+        std::printf("  mean absolute difference %.2f%% over %zu endpoints\n", 100.0 * sum_diff / counted, counted);
       }
     }
   }

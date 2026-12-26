@@ -7907,7 +7907,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     constexpr size_t kSizerCoverCells = 100000;
     constexpr size_t kSizerStepSumCells = 20000;
     constexpr unsigned kWareRounds = 6;
-    constexpr unsigned kPassingWareRounds = 2;  // with the clock met: only area is left to gain, and a third plan does not find any
+    constexpr unsigned kPassingWareRounds = 2;  // area-only plans, outside the timing window
     constexpr unsigned kConeRounds = 4;
     constexpr size_t kManyRegions = 16;
     // Measured remaps of the critical regions: how many follow the first one, and the share of the violation a round has to
@@ -8413,7 +8413,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         std::string report;
         bool holds = same == modules;
-        if (!holds && few && !settled.empty()) {
+        if (!holds && few && !taken.exceeds_area && !settled.empty()) {
           goal = end;
           realize(*design, true);
           goal.reset();
@@ -8431,8 +8431,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         trees_built = true;
         direct_data |= size_trees();
         if (opts.stats) {
-          std::print("synth[stats]: goes on from the last netlist: {} of {} modules as they were, {} of {} cells of the others, {}\n", same, modules, taken.kept,
-                     taken.kept + taken.fresh, holds ? "kept" : few ? "slower than after the search" : "too many new ones");
+          const auto verdict = holds ? "kept" : taken.exceeds_area ? "larger than estimated" : few ? "slower than after the search" : "too many new ones";
+          std::print("synth[stats]: goes on from the last netlist: {} of {} modules as they were, {} of {} cells of the others, {}\n", same, modules,
+                     taken.kept, taken.kept + taken.fresh, verdict);
         }
         if (holds) {
           mapped_modules = std::move(rounds->mapped);
@@ -8989,7 +8990,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           std::shared_ptr<const livehd::synth::Cone_plan> ware_cones;
           using Wires = livehd::bsyn::Cover_search::Wires;
           const auto cover_wires = [&](const Cover_recipe& recipe) { return recipe.ware ? Wires::nominal : recipe.cones ? Wires::local : Wires::scaled; };
-          std::unique_ptr<Candidate> leading, native;
+          std::unique_ptr<Candidate> leading, native, passing_ware;
+          size_t passing_recipe = kNone;
           std::optional<livehd::bsyn::Score> native_score;
           size_t native_best = 0, native_kept = kNone;
           const bool compare_pass = timed_ware && direct_search && replay_mode != "only";
@@ -9276,12 +9278,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (priced && recipes[i].ware) {
               last_ware = trial.wns;
             }
-            // A cover refused for its endpoint set stays refused under every plan that keeps the generated register
-            // file, so the only plan worth mapping next is the one without it.
-            const auto allowed_rounds = tried[best].wns >= 0 ? kPassingWareRounds : kWareRounds;
+            // A passing cover can still have a block inside the timing window.
+            // Give that block its faster trial before switching to area alone.
+            const bool critical_block = priced && recipes[i].ware && std::ranges::any_of(priced->blocks, [](const auto& b) { return b.second.critical; });
+            const auto allowed_rounds = tried[best].wns >= 0 && !critical_block ? kPassingWareRounds : kWareRounds;
             if (priced && recipes[i].ware && ware_rounds < allowed_rounds && !stuck
-                && (priced->coverage || !(better && memo.holds(delay_of(priced->wns)))
-                    || std::ranges::any_of(priced->blocks, [](const auto& b) { return b.second.critical; }))) {
+                && (priced->coverage || critical_block || !(better && memo.holds(delay_of(priced->wns))))) {
+              // A refused endpoint set can only change under a plan without the generated register file.
               if (auto plan = priced->coverage ? blocks.without_bank() : blocks.next(priced->blocks, area_priority, already_fastest)) {
                 more_ware = true;
                 auto with_plan = ware_base;
@@ -9298,6 +9301,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
             if (!better) {
+              if (priced && priced->compare_after_sizing && !passing_ware) {
+                passing_ware = std::move(candidate);
+                passing_recipe = i;
+              }
               step_less();
             } else {
               const auto before = tried[best].wns;
@@ -9350,9 +9357,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
           }
-          if (kept != kNone && recipes[kept].ware) {
-            // Whichever round won, the next run starts from its plan under this name: give it the round's regions and sizes.
+          const bool ware_kept = kept != kNone && recipes[kept].ware;
+          if (ware_kept || passing_ware) {
+            // The final comparison can still select the passing plan. Recording a loss here would skip it on replay.
             losers.erase("ware");
+          }
+          if (ware_kept) {
+            // Whichever round won, the next run starts from its plan under this name: give it the round's regions and sizes.
             auto first = recipes[kept];
             first.name = "ware";
             if (!own_cache && recipes[kept].name != first.name) {
@@ -9389,19 +9400,23 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // When a ware cover closes timing, the native design can still
           // catch up in backward sizing, or become smaller after fanout
           // realization. Finish both if the timer budget allows it.
-          if (compare_pass && search && leading && kept != kNone && recipes[kept].ware && tried[best].wns >= 0 && search->can_try(Wires::nominal, 2)) {
-            generated = std::move(leading);
-            generated_cover = std::format("synth.covers.tried={}.kept={}", tried.size(), tried[best].name);
-            for (const auto& [key, value] : recipes[kept].labels) {
+          const bool ware_leads = leading && ware_kept;
+          if (compare_pass && search && (ware_leads || passing_ware) && tried[best].wns >= 0 && search->can_try(Wires::nominal, 2)) {
+            const auto& choice = recipes[ware_leads ? kept : passing_recipe];
+            generated = ware_leads ? std::move(leading) : std::move(passing_ware);
+            generated_cover = std::format("synth.covers.tried={}.kept={}", tried.size(), ware_leads ? tried[best].name : choice.name);
+            for (const auto& [key, value] : choice.labels) {
               direct_labels[key] = value;
             }
             direct_labels["out"] = generated->path + "/net";
             direct_labels["qor"] = generated->path + "/qor.json";
-            direct_labels["cache_dir"] = cache_of(recipes[kept]);
-            leading = std::move(native);
-            best = native_best;
-            kept = native_kept;
-            search->restore(std::move(native_score));
+            direct_labels["cache_dir"] = cache_of(choice);
+            if (ware_leads) {
+              leading = std::move(native);
+              best = native_best;
+              kept = native_kept;
+              search->restore(std::move(native_score));
+            }
           }
           if (best != 0) {
             // Replace the baseline's records with those of the measured winner.

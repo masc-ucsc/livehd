@@ -311,7 +311,7 @@ void each_fwd_child(const hhds::Node_class& consumer, const livehd::partition::A
 
 template <class Child_signature>
 uint64_t forward_signature(const hhds::Pin_class& driver, const livehd::partition::Admission& admission, const Child_signature& child_signature,
-                           std::string_view stage = "forward-signature-step") {
+                           std::string_view stage = "forward-signature-step", std::optional<int> color = {}) {
   // A driver's USES are a multiset: the out-edge walk order is storage order,
   // not a contract, and the combiner already folds the count in.
   constexpr uint64_t kSeed = 0x84222325cbf29ce4ULL;
@@ -319,6 +319,9 @@ uint64_t forward_signature(const hhds::Pin_class& driver, const livehd::partitio
   for (const auto& e : driver.out_edges()) {
     check_admission(admission, stage);
     const auto& snk = e.sink;
+    if (color && (gu::is_graph_output_pin(snk) || !is_partitionable(snk.get_master_node()) || node_color_of(snk.get_master_node()) != *color)) {
+      continue;
+    }
     uint64_t u;
     if (gu::is_graph_output_pin(snk)) {
       u = sig_str(sig_mix(kSeed, 1), gu::pin_name_of(snk));
@@ -1233,7 +1236,15 @@ void Partitioner::name_ports() {
         // refuse reuse below.
         const auto ext = local_signatures(tied, full);
         for (const auto& d : tied) {
-          sig[d] = sig_mix(sig[d], ext.at(d));
+          auto signature = ext.at(d);
+          if (input) {
+            // The internal walk groups operands by bank. Retain the exact
+            // consumer ports for tied lanes, without following other regions.
+            const auto local
+                = forward_signature(d, admission_, [](const auto& child) { return static_cast<uint64_t>(child.get_port_id()); }, "name_ports-step", rcol);
+            signature = sig_mix(signature, local);
+          }
+          sig[d] = sig_mix(sig[d], signature);
         }
       }
       return sig;

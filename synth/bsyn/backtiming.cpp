@@ -2025,6 +2025,10 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
     trial.reason = std::format("misses by {:.3f} ps with the wires of the report", -nominal->worst);
   } else if (!wins) {
     trial.reason = "rank";
+    // A passing generated block in the timing window can still save area
+    // after sizing. Keep it available for the final comparison only.
+    trial.compare_after_sizing = displaced && met && score.worst >= 0 && nominal->worst > incumbent.worst && (!limits.max_area || score.area <= limits.max_area)
+                                 && std::ranges::any_of(blocks, [](const auto& b) { return b.second.critical; }) && protects(base, base, *nominal, limits);
   } else if (limits.max_area > 0 && score.area > limits.max_area) {
     trial.reason = "area limit";
   } else {

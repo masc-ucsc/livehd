@@ -84,6 +84,12 @@ assert "backward cover ware2 " in narrow and "backward cover ware3 " not in narr
 # comparison must include the same data buffers as the standalone run.
 decision, = (s for s in auto["recipe"] if s.startswith("synth.ware.auto "))
 assert "kept=generated" in decision, decision
+# The early area ranking must not suppress the final winner on a warm run.
+for _ in range(2):
+    replay, replay_log = registered("near", defer, cap)
+    assert any(s.startswith("synth.ware.auto kept=generated ") for s in replay["recipe"]), replay_log[-1500:]
+    assert abs(replay["qor"]["bsyn"]["selected"]["cell_area"] - auto["qor"]["bsyn"]["selected"]["cell_area"]) < 1e-6
+    assert replay["qor"]["sta"]["designs"][0]["wns"] >= 0
 # The tree estimate describes the netlist before the cell rounds.
 native, _ = registered("native", "synth.ware.direct=false", "synth.backsynth.cell_work=0", cap)
 built, = (s for s in native["recipe"] if s.startswith("synth.fanout.realized "))

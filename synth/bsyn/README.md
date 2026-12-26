@@ -1191,7 +1191,8 @@ without an edit takes the short way.
 **The finished netlist.** Sizing, buffers, the search and the cell rounds improve what the mapper left, and after a small edit
 most of that still holds. So the run first tries to go on from the netlist that the last one ended with (`Finished::carry`):
 
-- *A color with the same logic comes back as a whole.* The logic is the same when the mapper gave the color the same netlist.
+- *A color with the same logic comes back as a whole.* The mapper must give it the same netlist, including explicit instances,
+  clock and reset roles, published clock drivers and routing exclusions. Each saved body must match its recorded digest.
   An edit of the search across two colors changed both of them, so they come back together. Its wires in the module around them
   are connected again when that module changed (`Cross_wires`). This takes the two colors to read the same nets as before, and
   no other reader on a net that they had for themselves.
@@ -1202,9 +1203,10 @@ most of that still holds. So the run first tries to go on from the netlist that 
 - The fanout trees, the sizes on top of them and the [cell rounds](cell_choices.md#after-an-edit) then work on the new cells and
   what is around them. The sizing on virtual trees and the search are left out.
 
-The result has to end like the last search did: the clocks are met, or it is at most 0.5% slower. The new cells also have to be
-at most a tenth of the design, because without the full sizing and the search they are larger. Otherwise nothing of this
-stays, and the run sizes and searches the mapping as above. Only the finished colors come back then, ahead of the fanout trees.
+The clocks must meet their targets or finish at most 0.5% slower than the last search. New cells can account for at most a
+tenth of the design. If mixing old and new logic puts an edited module more than 0.5% above its estimated area after a full
+search, the trial also fails. The statistics count cells in the trial and give the reason for a rejection. On rejection the run
+sizes and searches the mapping as above. Only the finished colors come back then, ahead of the fanout trees.
 
 A color goes by one of its registers or outputs, so its name survives an edit of anything else in it (`Partitioner`).
 

@@ -4,11 +4,11 @@
 #include <algorithm>
 #include <format>
 
-#include "attrs.hpp"
 #include "cell.hpp"
 #include "core/fnv1a.hpp"
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
+#include "pass/synth/cache_annotations.hpp"
 #include "pass/synth/cell_netlist.hpp"
 
 namespace livehd::bsyn {
@@ -105,7 +105,7 @@ Gate_view::Gate_view(hhds::Graph& graph, const Cell_functions& functions) {
 
 bool Gate_view::add(const Node& node, const Cell_functions& functions) {
   const auto io = gu::type_op_of(node) == Ntype_op::Sub ? node.get_subnode_io() : nullptr;
-  if (!io || io->has_graph() || node.attr(attrs::user_cell).has() || node.attr(attrs::preroute_exclude).has() || node.get_name().empty()) {
+  if (!io || io->has_graph() || synth::node_annotations(node) || node.get_name().empty()) {
     return false;
   }
   const auto [first, count] = functions.find(io->get_name());
@@ -113,7 +113,7 @@ bool Gate_view::add(const Node& node, const Cell_functions& functions) {
   for (auto id = first; id < first + count; ++id) {
     const auto pin = node.get_driver_pin(functions[id].output);
     if (pin.is_valid() && !pin.out_edges().empty()) {
-      if (gu::signal_roles_of(pin) || gu::is_published_clock_driver(pin) || gu::preroute_net_excluded(pin)) {
+      if (synth::driver_annotations(pin)) {
         return false;
       }
       outputs.emplace_back(id, pin);

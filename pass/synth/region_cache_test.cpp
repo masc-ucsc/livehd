@@ -769,6 +769,41 @@ struct Generation {
 
 bool hits(Region_cache& cache, const Parent& p) { return cache.lookup_compare(p.rb, p.pre.get(), "R").hit; }
 
+TEST(AbcIncr, CacheChecksInstanceProtectionAndClockRoles) {
+  constexpr Kid_out output{.name = "o", .pid = 2, .unsign = true};
+  const std::string directory = "lgdb_protection_cache";
+  const auto protect = [](Parent& parent) { parent.nodes.front().attr(livehd::attrs::user_cell).set({}); };
+  const auto clock = [](Parent& parent) { livehd::graph_util::add_signal_roles(parent.pre->get_input_pin("a"), livehd::attrs::signal_clock); };
+  const auto publish = [](Parent& parent) { parent.pre->get_output_pin("y").get_driver_pin().attr(livehd::attrs::pcrs_clock_driver).set(1); };
+  {
+    Generation old(output);
+    protect(old.top);
+    clock(old.top);
+    publish(old.top);
+    Region_cache writer(directory, 7, true);
+    ASSERT_TRUE(old.store(writer, old.top));
+    writer.save();
+  }
+  Region_cache reader(directory, 7, true);
+  for (const auto missing : {"instance", "role", "driver", "none"}) {
+    Generation fresh(output);
+    const std::string_view change(missing);
+    if (change != "instance") {
+      protect(fresh.top);
+    }
+    if (change != "role") {
+      clock(fresh.top);
+    }
+    if (change != "driver") {
+      publish(fresh.top);
+    }
+    const Region_body* regions[] = {&fresh.top.rb};
+    reader.prove_ahead(regions, false, 2, {});
+    EXPECT_EQ(hits(reader, fresh.top), change == "none") << missing;
+    EXPECT_EQ(hits(reader, fresh.top), change == "none") << missing;
+  }
+}
+
 // An edit inside a child region can keep the child's module name and still
 // change its interface. The parent must miss once, and then HIT on the next
 // unchanged run: the cached pre library must not keep the child's OLD decl,

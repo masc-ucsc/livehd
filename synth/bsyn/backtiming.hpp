@@ -243,6 +243,7 @@ public:
     bool coverage = false;                  // refused for its endpoint set, which no other plan of the same generator changes
     std::map<std::string, Block> blocks{};  // by the key of the generator's plan
     double repair_area = 0;                 // Score::repair_area, not included in area
+    bool compare_after_sizing = false;      // a passing alternative that lost on the initial area estimate
   };
   // The area scale credits a smaller cover with shorter wires, which ranks covers of one design. Wires::nominal also
   // times the candidate with the wires of the base, as the report does, for a cover that mostly gives back area: hold

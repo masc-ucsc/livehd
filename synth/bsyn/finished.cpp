@@ -16,6 +16,7 @@
 #include "kept_logic.hpp"
 #include "node_util.hpp"
 #include "pass/semdiff/semdiff.hpp"
+#include "pass/synth/cache_annotations.hpp"
 
 namespace livehd::bsyn {
 namespace fs = std::filesystem;
@@ -34,7 +35,7 @@ std::optional<std::string> digest_of(hhds::Graph& graph) {
   // Whole-body replacement also replaces the mapping and routing protections,
   // which are deliberately outside the logical digest.
   auto key = std::format("{:016x}{:016x}", digest.h0, digest.h1);
-  const bool pins = graph.has_attr(attrs::preroute_net_exclude) || graph.has_attr(attrs::signal_roles) || graph.has_attr(attrs::pcrs_clock_driver);
+  const bool pins = synth::has_driver_annotations(graph);
   if (pins || graph.has_attr(attrs::user_cell) || graph.has_attr(attrs::preroute_exclude)) {
     auto marks = hash_util::kFnv1a64_offset;
     const auto visit = [&](const hhds::Node_class& node) {
@@ -45,17 +46,19 @@ std::optional<std::string> digest_of(hhds::Graph& graph) {
           marks = hash_util::combine64(hash_util::combine64(marks, port), flags);
         }
       };
-      record(node.attr(attrs::user_cell).has() | (node.attr(attrs::preroute_exclude).has() << 1), 0);
+      record(synth::node_annotations(node), 0);
       if (pins) {
         for (const auto& pin : node.out_sorted_pins()) {
-          record(graph_util::signal_roles_of(pin) | (graph_util::preroute_net_excluded(pin) << 8) | (graph_util::is_published_clock_driver(pin) << 9),
-                 uint64_t{1} + pin.get_port_id());
+          record(synth::driver_annotations(pin), uint64_t{1} + pin.get_port_id());
         }
       }
     };
     visit(graph.get_input_node());
+    visit(graph.get_output_node());
     for (const auto node : graph.body().nodes()) {
-      visit(node);
+      if (!node.is_input_node() && !node.is_output_node()) {
+        visit(node);
+      }
     }
     if (marks != hash_util::kFnv1a64_offset) {
       key += std::format("-{:016x}", marks);
@@ -479,6 +482,7 @@ Finished::Carried Finished::carry(Library& library, Modules& mapped, const tmap:
   }
   for (auto& part : work) {
     if (part.kept) {
+      result.exceeds_area |= part.kept->exceeds_area;
       result.kept += part.kept->kept;
       result.fresh -= cells_of.at(part.name) - part.kept->fresh;
       result.part.cells.emplace(part.name, std::move(part.kept->settled));

@@ -433,9 +433,6 @@ std::optional<Kept_logic> keep_logic(hhds::GraphLibrary& library, hhds::Graph& n
   const auto estimate = after + gain * (area_of(now, all) - before);
   const auto old_area = area_of(finished, [&](uint32_t g) { return needed[g] != 0; });
   const auto new_area = area_of(now, [&](uint32_t g) { return needed[first_now + g] != 0; });
-  if (old_area + gain * new_area > (1 + kMargin) * estimate) {
-    return {};
-  }
   // A cell only reads what `now` computes in front of the net it drives, so there is no loop. All of the above counts on that.
   std::vector<std::vector<uint32_t>> readers(inputs.size());
   {
@@ -463,8 +460,10 @@ std::optional<Kept_logic> keep_logic(hhds::GraphLibrary& library, hhds::Graph& n
     }
   }
 
-  // A cell of `finished` goes by the name that the mapper gave its net, unless another one does.
   Kept_logic result;
+  // Count the cells of the trial even when its area rules out skipping the search.
+  result.exceeds_area = old_area + gain * new_area > (1 + kMargin) * estimate;
+  // A cell of `finished` goes by the name that the mapper gave its net, unless another one does.
   absl::flat_hash_set<hhds::Class_index> stays;
   std::set<std::string, std::less<>> names;
   for (uint32_t g = 0; g < now.gates.size(); ++g) {

@@ -27,6 +27,7 @@ namespace livehd::bsyn {
 struct Kept_logic {
   size_t kept = 0, fresh = 0;                  // cells taken from `finished`, and combinational ones of `now` that stay
   std::set<std::string, std::less<>> settled;  // the kept cells that no fresh one is near
+  bool exceeds_area = false;                   // the candidate needs a full search
 };
 
 // Changes `now`, a module of `library`. The strengths of a register are one ladder of `registers`. None: `now` is as it was.
