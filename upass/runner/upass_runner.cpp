@@ -16126,6 +16126,13 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
               body->set_name(fn, name);
             }
           }
+          // The loop lives under its outlining owner. Inside an imported
+          // comb that can differ from the lexical scope of a bare helper.
+          // Preserve the same binding as the unrolled call.
+          const std::string spelling{body->get_name(fn)};
+          if (const auto pinned = frame_portable_func_name(spelling, plan.mangled); pinned != spelling) {
+            body->set_name(fn, pinned);
+          }
         }
       }
       for (auto c : body->children(nid)) {

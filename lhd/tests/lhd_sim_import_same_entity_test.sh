@@ -150,3 +150,50 @@ pub mod top(x:U8) -> (a:U5@[0], b:U4@[0]) {
 PRP
 "$LHD" compile "$W/rec/top.prp" --top top --workdir "$W/rec/w" -q || fail "imported/default record compile failed"
 "$LHD" compile "$W/rec/tile.prp" --top tile --workdir "$W/rec/wt" -q || fail "top default record compile failed"
+
+# A loop outlined from an imported comb uses its defining module's
+# helper even when a second import defines a helper of the same name.
+mkdir -p "$W/rolled/sub"
+cat >"$W/rolled/sub/Math.prp" <<'PRP'
+pub comb packed<E, F>(a:U8) -> (y:U8) {
+  y = a ^ (E + F)
+}
+pub comb vector<V>(a:Unsigned(bits=V)) -> (data:Unsigned(bits=V)) {
+  data = 0
+  for j in 0..<(V/8) {
+    const q = packed<E=5, F=10>(a=a#[j*8..+8])
+    data#[j*8..+8] = q.y
+  }
+}
+PRP
+cat >"$W/rolled/sub/Other.prp" <<'PRP'
+comb packed(v:U8) -> (x:U8) {
+  x = v ^ 3
+}
+pub comb outer(v:U8) -> (x:U8) {
+  x = packed(v)
+}
+PRP
+cat >"$W/rolled/sub/Inner.prp" <<'PRP'
+const other = import("Other")
+const vf = import("Math")
+pub mod Inner<V=16>(a:U16) -> (y:U16@[]) {
+  const r = vf.vector<V=V>(a)
+  y = r.data ^ other.outer(v=a#[0..+8]).x
+}
+PRP
+cat >"$W/rolled/Main.prp" <<'PRP'
+const inner = import("sub/Inner.Inner")
+pub mod Main(a:U16) -> (y:U16@[]) {
+  y = inner<V=16>(a).y
+}
+test Main.both {
+  mut d = Main
+  d.a = 0x1200
+  step
+  assert(d.y == 0x1d0c)
+}
+PRP
+for unroll in false true; do
+  "$LHD" sim "$W/rolled/Main.prp" --workdir "$W/rolled/$unroll" --set compile.unroll="$unroll" || fail "inline loop helper (unroll=$unroll)"
+done
