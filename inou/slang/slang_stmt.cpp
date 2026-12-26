@@ -187,7 +187,14 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
         // outer `'{…, wb_ctrl: _GEN}`) reassembles from those leaves and gets
         // nil/poison. assign_struct_whole splits the literal/expression RHS into
         // the matching per-field leaf stores.
+        const Eval_once once(*this);
+        const auto release_init = [&]() {
+          if (is_tracked(vds.symbol)) {
+            builder_.create_assign_stmts(lname_of(drive_symbol(vds.symbol)), drive_bits(lower_drive(*init)));
+          }
+        };
         if (is_scalar_struct_var(vds.symbol) && assign_struct_whole(vds.symbol, *init)) {
+          release_init();
           clear_pending_loc();
           return;
         }
@@ -195,6 +202,7 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
         // initializer is an LNAST bool, but the variable is integer-typed, so
         // store 0/1 (else a later integer use, e.g. `b != 0`, fails typecheck).
         auto v = to_int_value(lower_rvalue(*init));
+        release_init();
         note_write(vds.symbol, /*nonblocking=*/false, stmt.sourceRange.start());
         builder_.create_assign_stmts(lname_of(vds.symbol), v);
         clear_pending_loc();
@@ -247,12 +255,16 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
           // a distinct bool: coerce a boolean result (e.g. `return a == b;`) to
           // an integer so the result var is integer-kind. Otherwise a caller's
           // `f(x) != 0` later trips the bool-vs-int comparison type check.
+          const Eval_once once(*this);
           auto v = to_int_value(lower_rvalue(*re));
           // A struct-typed return var is declared as a per-field bundle
           // (inline_call -> declare_value_symbol), so a flat whole store would
           // be dead: every read of the result routes through the leaves. Split
           // the value onto the leaves (same as assign_to's NamedValue path);
           // only a non-bundle result var takes the flat assign.
+          if (is_tracked(*func_ret_sym_)) {
+            builder_.create_assign_stmts(lname_of(drive_symbol(*func_ret_sym_)), drive_bits(lower_drive(*re)));
+          }
           const bool saved_nb = current_assign_nonblocking_;
           current_assign_nonblocking_ = false;  // a function-body return is a blocking write
           if (!assign_struct_whole_value(*func_ret_sym_, v, stmt.sourceRange.start())) {
@@ -584,80 +596,144 @@ void Slang_context::lower_conditional(const slang::ast::ConditionalStatement& st
   }
 }
 
-namespace {
-// Does a case item contain a literal with wildcard bits (z for casez, x or z
-// for casex)?
-struct Wildcard_literal_scan : public slang::ast::ASTVisitor<Wildcard_literal_scan, slang::ast::VisitFlags::AllGood> {
-  bool xz = false;  // casex: x bits are wildcards too
-  bool found = false;
-  void check(const slang::SVInt& v) {
-    for (int32_t i = 0; i < static_cast<int32_t>(v.getBitWidth()) && !found; ++i) {
-      auto b = v[i];
-      found = b.isUnknown() && (xz || b.value == slang::logic_t::Z_VALUE);
+bool Slang_context::has_wildcard_digit(const slang::ast::Expression& item, Pattern_kind kind) {
+  using slang::ast::ExpressionKind;
+  if (auto cv = try_eval(item); cv && cv->isInteger()) {
+    const auto& sv = cv->integer();
+    for (int32_t i = 0; sv.hasUnknown() && i < static_cast<int32_t>(sv.getBitWidth()); ++i) {
+      if (sv[i].isUnknown() && (kind != Pattern_kind::casez || sv[i].value == slang::logic_t::Z_VALUE)) {
+        return true;
+      }
     }
+    return false;
   }
-  void handle(const slang::ast::IntegerLiteral& e) { check(e.getValue()); }
-  void handle(const slang::ast::UnbasedUnsizedIntegerLiteral& e) {
-    const auto v = e.getLiteralValue();
-    found = found || (v.isUnknown() && (xz || v.value == slang::logic_t::Z_VALUE));
+  switch (item.kind) {
+    case ExpressionKind::Concatenation: {
+      const auto operands = item.as<slang::ast::ConcatenationExpression>().operands();
+      return std::any_of(operands.begin(), operands.end(), [&](const auto* op) { return has_wildcard_digit(*op, kind); });
+    }
+    case ExpressionKind::Replication  : return has_wildcard_digit(item.as<slang::ast::ReplicationExpression>().concat(), kind);
+    case ExpressionKind::Conversion   : return has_wildcard_digit(item.as<slang::ast::ConversionExpression>().operand(), kind);
+    case ExpressionKind::ConditionalOp: {
+      const auto& cond = item.as<slang::ast::ConditionalExpression>();
+      return has_wildcard_digit(cond.left(), kind) || has_wildcard_digit(cond.right(), kind);
+    }
+    default: return false;  // every other operator computes known bits or `?`, never a pattern digit
   }
-};
-}  // namespace
-
-bool Slang_context::has_wildcard_literal(const slang::ast::Expression& item, slang::ast::CaseStatementCondition cond_kind) {
-  Wildcard_literal_scan scan;
-  scan.xz = cond_kind == slang::ast::CaseStatementCondition::WildcardXOrZ;
-  item.visit(scan);
-  return scan.found;
 }
 
-// A wildcard (casez/casex) item wider than 64 bits: the same masked compare as
-// the narrow path in case_item_match, with the mask and value built as hex
-// literals of the compare width (the item width, or the selector's when wider;
-// bits above the item literal are zero-extended and so must be clear).
-std::string Slang_context::case_item_match_wide(const std::string& sel, const Tinfo& si, const slang::SVInt& sv, slang::ast::CaseStatementCondition cond_kind,
-                                                const slang::ast::Expression& item) {
+Slang_context::Pattern_kind Slang_context::pattern_kind(slang::ast::CaseStatementCondition cond) {
   using slang::ast::CaseStatementCondition;
-  const int nbits = static_cast<int>(sv.getBitWidth());
-  const int width = std::max(nbits, static_cast<int>(si.bits));
-  std::vector<bool> mask(width, true), val(width, false);
-  for (int i = 0; i < nbits; ++i) {
-    auto b = sv[i];
-    if (b.isUnknown()) {
-      const bool is_z = b.value == slang::logic_t::Z_VALUE;
-      if (cond_kind == CaseStatementCondition::WildcardXOrZ || is_z) {
-        mask[i] = false;  // wildcard bit
-        continue;
-      }
-      emit_warning(item.sourceRange, "casez-x-item", "comptime", "x bits in a casez item never match (two-state)");
-      return case_never_match();  // a Bool condition, never the integer 0 (cond-not-bool)
-    }
-    val[i] = b.value != 0;
+  switch (cond) {
+    case CaseStatementCondition::WildcardJustZ: return Pattern_kind::casez;
+    case CaseStatementCondition::WildcardXOrZ : return Pattern_kind::casex;
+    case CaseStatementCondition::Inside       : return Pattern_kind::inside;
+    case CaseStatementCondition::Normal       : break;
   }
-  auto hex = [width](const std::vector<bool>& v) {
-    std::string out;
-    for (int nib = (width + 3) / 4 - 1; nib >= 0; --nib) {
-      int d = 0;
-      for (int k = 3; k >= 0; --k) {
-        const int i = nib * 4 + k;
-        d = (d << 1) | ((i < width && v[i]) ? 1 : 0);
-      }
-      out.push_back("0123456789abcdef"[d]);
+  return Pattern_kind::plain;
+}
+
+Slang_context::Bit_pattern Slang_context::bit_pattern(const slang::SVInt& sv, int sel_bits, Pattern_kind kind, bool two_state_sel) {
+  const int nbits = static_cast<int>(sv.getBitWidth());
+  Bit_pattern p;
+  p.bits = std::max(nbits, sel_bits);
+  const auto words = static_cast<size_t>((p.bits + 63) / 64);
+  p.care.assign(words, 0);
+  p.val.assign(words, 0);
+  p.released.assign(words, 0);
+  for (int i = 0; i < p.bits; ++i) {
+    const auto word = static_cast<size_t>(i / 64);
+    const auto bit = uint64_t{1} << (i % 64);
+    if (i >= nbits) {
+      p.care[word] |= bit;
+      continue;
     }
-    return absl::StrCat("0x", out);
-  };
+    const auto digit = sv[i];
+    if (!digit.isUnknown()) {
+      p.care[word] |= bit;
+      if (digit.value != 0) {
+        p.val[word] |= bit;
+      }
+      continue;
+    }
+    const bool is_z = digit.value == slang::logic_t::Z_VALUE;
+    if (kind == Pattern_kind::casex || kind == Pattern_kind::inside || (kind == Pattern_kind::casez && is_z)) {
+      continue;  // wildcard digit
+    }
+    if (!two_state_sel && is_z == (kind == Pattern_kind::plain)) {
+      p.released[word] |= bit;  // a z digit, or an x digit of casez: only the wildcard of a released bit matches it
+    } else {
+      p.never = true;
+    }
+  }
+  return p;
+}
+
+std::string Slang_context::words_text(const std::vector<uint64_t>& words) {
+  size_t top = words.size();
+  while (top > 1 && words[top - 1] == 0) {
+    --top;
+  }
+  if (top <= 1) {
+    return std::to_string(words.empty() ? 0 : words[0]);
+  }
+  std::string text = absl::StrCat("0x", absl::Hex(words[top - 1]));
+  for (size_t i = top - 1; i-- > 0;) {
+    absl::StrAppend(&text, absl::Hex(words[i], absl::kZeroPad16));
+  }
+  return text;
+}
+
+std::string Slang_context::match_pattern(const std::string& sel, const Tinfo& si, const Bit_pattern& p, Pattern_kind kind, const std::string& drive) {
+  if (p.never) {
+    return case_never_match();
+  }
   auto sp = to_pattern(sel, si.bits, si.is_signed);
-  auto masked = builder_.create_bit_and_stmts(sp, hex(mask));
-  return builder_.create_eq_stmts(masked, hex(val));
+  auto care = words_text(p.care);
+  if (drive.empty()) {
+    return mark_bool(builder_.create_eq_stmts(builder_.create_bit_and_stmts(sp, care), words_text(p.val)));
+  }
+  if (kind == Pattern_kind::casez || kind == Pattern_kind::casex) {
+    // A released selector bit is a wildcard. The bits above the selector are zeros, never released.
+    std::vector<uint64_t> above(p.care.size(), 0);
+    for (int i = si.bits; i < p.bits; ++i) {
+      above[static_cast<size_t>(i / 64)] |= uint64_t{1} << (i % 64);
+    }
+    auto driven = p.bits > si.bits ? builder_.create_bit_or_stmts({drive, words_text(above)}) : drive;
+    auto differ = builder_.create_bit_and_stmts(builder_.create_bit_xor_stmts(sp, words_text(p.val)), care);
+    if (std::ranges::any_of(p.released, [](uint64_t w) { return w != 0; })) {
+      differ = builder_.create_bit_or_stmts({differ, words_text(p.released)});
+    }
+    return mark_bool(builder_.create_eq_stmts(builder_.create_bit_and_stmts(differ, driven), "0"));
+  }
+  // Compared literally: a known digit needs a driven bit, a z digit a released one. Testing the mask first keeps
+  // the unknown value of a released bit out of the result.
+  std::vector<uint64_t> tested(p.care.size(), 0), expected(p.care.size(), 0);
+  for (int i = 0; i < si.bits; ++i) {
+    const auto word = static_cast<size_t>(i / 64);
+    const auto bit = uint64_t{1} << (i % 64);
+    tested[word] |= (p.care[word] | p.released[word]) & bit;
+    expected[word] |= p.care[word] & bit;
+  }
+  auto driven = mark_bool(builder_.create_eq_stmts(builder_.create_bit_and_stmts(drive, words_text(tested)), words_text(expected)));
+  auto equal = mark_bool(builder_.create_eq_stmts(builder_.create_bit_and_stmts(sp, care), words_text(p.val)));
+  return mark_bool(builder_.create_log_and_stmts(driven, equal));
+}
+
+bool Slang_context::const_pattern_match(const slang::SVInt& sel, const slang::SVInt& item, Pattern_kind kind) {
+  switch (kind) {
+    case Pattern_kind::plain : return exactlyEqual(sel, item);
+    case Pattern_kind::casez : return caseZWildcardEqual(sel, item);
+    case Pattern_kind::casex : return caseXWildcardEqual(sel, item);
+    case Pattern_kind::inside: return static_cast<bool>(condWildcardEqual(sel, item));
+  }
+  return false;
 }
 
 // Build the per-item match condition for a case arm expression. `sel` is the
-// lowered selector, `si` its type info. Wildcard bits (z for casez, x+z for
-// casex) compare only the known bits.
+// lowered selector, `si` its type info.
 std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& si, const slang::ast::Expression& item,
-                                           slang::ast::CaseStatementCondition cond_kind) {
-  using slang::ast::CaseStatementCondition;
-
+                                           slang::ast::CaseStatementCondition cond_kind, const std::string& drive) {
   // `case (x) inside { ..., [lo:hi], ... }`: a range item matches when
   // lo <= x <= hi (inclusive). Only appears under the Inside condition.
   if (item.kind == slang::ast::ExpressionKind::ValueRange) {
@@ -666,63 +742,37 @@ std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& 
       emit_unsupported(item.sourceRange, "unsupported-case-inside", "tolerance ranges ([a +/- b]) in case-inside are not supported by --reader slang");
       return "0";
     }
-    auto sp = to_pattern(sel, si.bits, si.is_signed);
-    auto lo = lower_rvalue(vr.left());
-    auto hi = lower_rvalue(vr.right());
-    auto ge = builder_.create_ge_stmts(sp, lo);
-    auto le = builder_.create_le_stmts(sp, hi);
-    return builder_.create_log_and_stmts(ge, le);
+    auto lo = to_int_value(lower_rvalue(vr.left()));
+    auto hi = to_int_value(lower_rvalue(vr.right()));
+    auto ge = builder_.create_ge_stmts(sel, lo);
+    auto le = builder_.create_le_stmts(sel, hi);
+    return mark_bool(builder_.create_log_and_stmts(ge, le));
   }
 
-  if (cond_kind == CaseStatementCondition::WildcardJustZ || cond_kind == CaseStatementCondition::WildcardXOrZ) {
-    if (auto cv = try_eval(item); cv && cv->isInteger()) {
-      const auto& sv = cv->integer();
-      if (sv.hasUnknown()) {
-        auto nbits = static_cast<int>(sv.getBitWidth());
-        if (nbits > 64) {
-          return case_item_match_wide(sel, si, sv, cond_kind, item);
-        }
-        uint64_t mask = 0, val = 0;
-        bool has_x_nonwild = false;
-        for (int i = 0; i < nbits; ++i) {
-          auto b = sv[i];
-          if (b.isUnknown()) {
-            const bool is_z = b.value == slang::logic_t::Z_VALUE;
-            if (cond_kind == CaseStatementCondition::WildcardXOrZ || is_z) {
-              continue;  // wildcard bit
-            }
-            has_x_nonwild = true;  // x bit in casez: can never match two-state
-            continue;
-          }
-          mask |= 1ULL << i;
-          if (b.value != 0) {
-            val |= 1ULL << i;
-          }
-        }
-        if (has_x_nonwild) {
-          emit_warning(item.sourceRange, "casez-x-item", "comptime", "x bits in a casez item never match (two-state)");
-          return case_never_match();  // a Bool condition, never the integer 0 (cond-not-bool)
-        }
-        if (nbits < 64) {
-          // Bits above the item literal are zero-extended: a wider selector must
-          // have them clear to match. The disjointness pre-scan in lower_case
-          // already assumes this — extend the mask here so the EMITTED compare
-          // agrees (else a narrow casez item vs a wider selector ignores the
-          // selector's high bits and the two lowerings disagree).
-          mask |= ~((1ULL << nbits) - 1);
-        }
-        auto sp = to_pattern(sel, si.bits, si.is_signed);
-        auto masked = builder_.create_bit_and_stmts(sp, std::to_string(mask));
-        return builder_.create_eq_stmts(masked, std::to_string(val));
+  const auto kind = pattern_kind(cond_kind);
+  auto cv = try_eval(item);
+  const bool constant = cv && cv->isInteger();
+  if (constant && (cv->integer().hasUnknown() || !drive.empty())) {
+    const auto p = bit_pattern(cv->integer(), si.bits, kind, drive.empty());
+    if (p.never) {
+      if (kind == Pattern_kind::casez) {
+        emit_warning(item.sourceRange, "casez-x-item", "comptime", "x bits in a casez item never match (two-state)");
+      } else {
+        emit_warning(item.sourceRange, "case-xz-item", "comptime", "a case item with x or z bits never matches (two-state)",
+                     "use casez, or `case ... inside`, for a pattern with don't-care bits");
       }
-    } else if (has_wildcard_literal(item, cond_kind)) {
-      // A wildcard item that does not fold (`{1'b?, sig}`): its wildcard bits
-      // are only known per value, and the plain `==` below would compare them
-      // as `?` (an unknown, not a don't-care).
-      emit_unsupported(item.sourceRange, "casez-nonconst-wildcard", "a casez/casex item with wildcard bits must be a constant expression for --reader slang",
-                       "split the item: compare the runtime part with `==` and drop the wildcard bits");
-      return case_never_match();
     }
+    return match_pattern(sel, si, p, kind, drive);
+  }
+  if (!constant && has_wildcard_digit(item, kind)) {
+    // An item with x or z digits that does not fold (`{1'b?, sig}`): these digits are only known per value, and
+    // the plain `==` below would compare them as `?` (an unknown, not a don't-care).
+    emit_unsupported(item.sourceRange, kind == Pattern_kind::casez || kind == Pattern_kind::casex ? "casez-nonconst-wildcard" : "case-nonconst-xz",
+                     kind == Pattern_kind::casez || kind == Pattern_kind::casex
+                         ? "a casez/casex item with wildcard bits must be a constant expression for --reader slang"
+                         : "a case item with x or z bits must be a constant expression for --reader slang",
+                     "split the item: compare the runtime part with `==` and drop the wildcard bits");
+    return case_never_match();
   }
 
   // to_int_value: a case ITEM may lower to a boolean (`case (1'b1) a || b:` --
@@ -732,7 +782,13 @@ std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& 
   // integer vs %N:boolean"). Integers pass through unchanged, so this is a no-op
   // for the ordinary `case (x) 3:` shape. Same idiom as the `inside` operator
   // (slang_expr.cpp).
-  return builder_.create_eq_stmts(sel, to_int_value(lower_rvalue(item)));
+  const Eval_once once(*this);
+  auto value = to_int_value(lower_rvalue(item));
+  const auto released = kind == Pattern_kind::inside ? slang_release::Drive::ones(si.bits) : lower_drive(item);
+  if (drive.empty() && released.full()) {
+    return builder_.create_eq_stmts(sel, value);
+  }
+  return released_match(sel, si, drive.empty() ? slang_release::Drive::ones(si.bits) : mask_drive(si.bits, drive), value, tinfo(*item.type), released, kind);
 }
 
 namespace {
@@ -784,17 +840,12 @@ bool case_cubes_cover(const std::vector<Case_cube>& cubes, size_t width, int& bu
 }  // namespace
 
 bool Slang_context::case_is_exhaustive(const slang::ast::CaseStatement& stmt) {
-  using slang::ast::CaseStatementCondition;
-  // Coverage of the 2-state selector space by constant items. A plain `case`
-  // item is a point; a `casez` item treats z bits as wildcards and `casex`
-  // x and z bits (the same reading case_item_match lowers). A `casez` item
-  // with an x bit never matches a 2-state selector, so it covers nothing. A
-  // plain-case item with x/z bits keeps the whole case non-exhaustive (its
-  // lowered compare is not a 2-state point). `case inside` is not analyzed.
-  const auto cond = stmt.condition;
-  if (cond != CaseStatementCondition::Normal && cond != CaseStatementCondition::WildcardJustZ && cond != CaseStatementCondition::WildcardXOrZ) {
-    return false;
+  // Coverage of the 2-state selector space by constant items, with the pattern case_item_match lowers. An item
+  // that never matches a 2-state selector covers nothing; a range of `case inside` is not analyzed.
+  if (auto sel = try_eval(stmt.expr); sel && sel->isInteger() && sel->integer().hasUnknown()) {
+    return false;  // lower_case decides the arms of a constant selector with x or z digits
   }
+  const auto kind = pattern_kind(stmt.condition);
   // Unsized case items can widen a small unsigned selector to 32 bits.
   // Its value domain still comes from the original selector, not that width.
   const auto* selector = &stmt.expr;
@@ -824,42 +875,21 @@ bool Slang_context::case_is_exhaustive(const slang::ast::CaseStatement& stmt) {
       if (!cv || !cv->isInteger()) {
         return false;
       }
-      const auto& sv = cv->integer();
-      const auto nbits = static_cast<size_t>(sv.getBitWidth());
-      if (cond == CaseStatementCondition::Normal && sv.hasUnknown()) {
-        return false;
-      }
-      Case_cube cube(wbits, 0);  // bits above a narrower item literal are zero
-      bool never = false;
-      for (size_t i = 0; i < nbits && i < wbits; ++i) {
-        auto b = sv[static_cast<int32_t>(i)];
-        if (b.isUnknown()) {
-          const bool is_z = b.value == slang::logic_t::Z_VALUE;
-          if (cond == CaseStatementCondition::WildcardXOrZ || is_z) {
-            cube[i] = -1;
-          } else {
-            never = true;  // x bit in a casez item: never matches
-          }
-          continue;
-        }
-        cube[i] = b.value != 0 ? 1 : 0;
-      }
-      for (size_t i = wbits; i < nbits && !never; ++i) {
-        auto b = sv[static_cast<int32_t>(i)];
-        if (!b.isUnknown() && b.value != 0) {
-          never = true;  // a set bit above the compare width cannot match
-        }
-      }
-      // The widened selector's bits above its own width are always 0.
-      for (size_t i = bits; i < wbits && !never; ++i) {
-        if (cube[i] == 1) {
-          never = true;
+      const auto p = bit_pattern(cv->integer(), static_cast<int>(wbits), kind);
+      bool never = p.never;
+      Case_cube cube(bits, -1);
+      for (size_t i = 0; i < static_cast<size_t>(p.bits) && !never; ++i) {
+        const bool care = (p.care[i / 64] >> (i % 64) & 1) != 0;
+        const bool one = (p.val[i / 64] >> (i % 64) & 1) != 0;
+        if (i < bits) {
+          cube[i] = !care ? -1 : one ? 1 : 0;
+        } else if (one) {
+          never = true;  // the selector's bits above its own width are always 0
         }
       }
       if (never) {
         continue;
       }
-      cube.resize(bits);
       cubes.push_back(std::move(cube));
     }
   }
@@ -868,13 +898,22 @@ bool Slang_context::case_is_exhaustive(const slang::ast::CaseStatement& stmt) {
 }
 
 void Slang_context::lower_case(const slang::ast::CaseStatement& stmt) {
-  using slang::ast::CaseStatementCondition;
   using slang::ast::UniquePriorityCheck;
 
   auto si = tinfo(*stmt.expr.type);
   // to_int_value for the mirror shape `case (a || b) 1'b1:` — a boolean selector
   // against integer items. No-op when the selector is already an integer.
-  auto sel = to_int_value(lower_rvalue(stmt.expr));
+  std::string sel;
+  // A selector that can release: `inside` ignores it, any other case looks at its drive.
+  slang_release::Drive sel_drive = slang_release::Drive::ones(si.bits);
+  {
+    const Eval_once once(*this);
+    sel = to_int_value(lower_rvalue(stmt.expr));
+    if (stmt.condition != slang::ast::CaseStatementCondition::Inside) {
+      sel_drive = lower_drive(stmt.expr);
+    }
+  }
+  const bool sel_released = !sel_drive.full();
 
   // Decide if/unique_if. unique/unique0 declare the arms disjoint; plain
   // `case` with all-constant pairwise-disjoint items is provably disjoint and
@@ -886,56 +925,50 @@ void Slang_context::lower_case(const slang::ast::CaseStatement& stmt) {
   // slang_structure.cpp shares. A missing `default` is then unreachable, so an
   // else assigning don't-care is behavior-preserving and stops an `always @*`
   // from inferring a latch.
+  std::optional<slang::SVInt> xz_sel;  // a constant selector with x or z digits: its arms are decided here
+  if (auto cv = try_eval(stmt.expr); cv && cv->isInteger() && cv->integer().hasUnknown()) {
+    xz_sel = cv->integer();
+  }
   const bool unique_declared = stmt.check == UniquePriorityCheck::Unique || stmt.check == UniquePriorityCheck::Unique0;
   bool unique = unique_declared;
-  const bool exhaustive = case_is_exhaustive(stmt);
+  // A plain `case` without a default holds the variables when the selector is released.
+  const bool exhaustive = (!sel_released || stmt.condition != slang::ast::CaseStatementCondition::Normal) && case_is_exhaustive(stmt);
   {
-    std::vector<std::pair<uint64_t, uint64_t>> seen;  // (mask, value-under-mask)
+    std::vector<Bit_pattern> seen;
     bool all_const = true;
     bool disjoint = true;
     for (const auto& group : stmt.items) {
       for (const auto* item : group.expressions) {
         auto cv = try_eval(*item);
-        if (!cv || !cv->isInteger() || cv->integer().getBitWidth() > 64) {
+        if (!cv || !cv->isInteger() || xz_sel) {
           all_const = false;
           break;
         }
-        const auto& sv = cv->integer();
-        auto nbits = static_cast<int>(sv.getBitWidth());
-        uint64_t mask = 0, val = 0;
-        for (int i = 0; i < nbits && i < 64; ++i) {
-          auto b = sv[i];
-          if (b.isUnknown()) {
-            if (stmt.condition == CaseStatementCondition::Normal) {
-              all_const = false;  // x/z in a plain case item: never matches; keep priority lowering
-            }
-            continue;
-          }
-          mask |= 1ULL << i;
-          if (b.value != 0) {
-            val |= 1ULL << i;
-          }
+        auto p = bit_pattern(cv->integer(), si.bits, pattern_kind(stmt.condition), !sel_released);
+        if (p.never) {
+          continue;
         }
-        if (nbits < 64) {
-          mask |= ~((1ULL << nbits) - 1);  // bits above the literal are zero-extended
-        }
-        for (const auto& [m2, v2] : seen) {
-          uint64_t common = mask & m2;
-          if ((val & common) == (v2 & common)) {
+        for (const auto& other : seen) {
+          bool differ = false;
+          for (size_t w = 0; w < std::min(p.care.size(), other.care.size()) && !differ; ++w) {
+            differ = (((p.val[w] ^ other.val[w]) & p.care[w] & other.care[w]) | (p.care[w] & other.released[w]) | (p.released[w] & other.care[w])) != 0;
+          }
+          if (!differ) {
             disjoint = false;
             break;
           }
         }
-        seen.emplace_back(mask, val);
         if (!disjoint) {
           break;
         }
+        seen.emplace_back(std::move(p));
       }
       if (!all_const || !disjoint) {
         break;
       }
     }
-    unique = unique_declared || (all_const && disjoint);
+    // A released casez or casex selector bit matches every item.
+    unique = unique_declared || (all_const && disjoint && (!sel_released || stmt.condition == slang::ast::CaseStatementCondition::Normal));
   }
 
   // Pre-compute every arm's match condition BEFORE the if node. A `uif`
@@ -943,12 +976,18 @@ void Slang_context::lower_case(const slang::ast::CaseStatement& stmt) {
   // lower_conditional) their defining statements must precede the if — else
   // tolg meets a forward ref, wires nil, and the Hotmux selector folds to a
   // non-const that trips cprop's `is_just_i64` assertion.
+  const auto drive = sel_released ? drive_bits(sel_drive) : std::string{};
   std::vector<std::string> arm_conds;
   arm_conds.reserve(stmt.items.size());
   for (const auto& group : stmt.items) {
     std::string arm_cond;
     for (const auto* item : group.expressions) {
-      auto m = case_item_match(sel, si, *item, stmt.condition);
+      std::string m;
+      if (auto cv = xz_sel ? try_eval(*item) : std::nullopt; cv && cv->isInteger()) {
+        m = mark_bool(builder_.create_eq_stmts(const_pattern_match(*xz_sel, cv->integer(), pattern_kind(stmt.condition)) ? "1" : "0", "1"));
+      } else {
+        m = case_item_match(sel, si, *item, stmt.condition, drive);
+      }
       arm_cond = arm_cond.empty() ? m : builder_.create_log_or_stmts(arm_cond, m);
     }
     arm_conds.emplace_back(std::move(arm_cond));

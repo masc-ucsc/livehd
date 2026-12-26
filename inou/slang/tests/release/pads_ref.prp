@@ -1,0 +1,138 @@
+// Handwritten models of pads.sv (see buses_ref.prp). A top pin `p` is the output `p`, its drive, and the input `p__in`.
+
+// All three writers and both reads see one wire.
+pub mod two_pads_and_writer(a:U1, b:U1, c:U1, ea:Bool, eb:Bool, ec:Bool) -> (
+  za:U1@[0],
+  zb:U1@[0],
+  q:U1@[0]:[drive=q__drive],
+  q__drive:U1@[0]
+) {
+  const ones = (ea and a == 0) or (eb and b == 0) or (ec and c == 0)
+  const zeros = (ea and a == 1) or (eb and b == 1) or (ec and c == 1)
+  q = if ones and zeros { 0ub? } elif ones { 1 } elif zeros { 0 } else { 0ub? }  // wrong: q = if ec { c ^ 1 } else { 0 }
+  q__drive = if ea or eb or ec { 1 } else { 0 }  // wrong: q__drive = if ea or eb { 1 } else { 0 }
+  za = if ea or eb or ec { 0 } else { 1 }  // wrong: za = if ea { 0 } else { 1 }
+  zb = if ea or eb or ec { 0 } else { 1 }  // wrong: zb = if eb or ec { 0 } else { 1 }
+}
+
+pub mod pads_on_pull(a:U1, b:U1, ea:Bool, eb:Bool) -> (ia:U1@[0], ib:U1@[0], q:U1@[0]) {
+  const w = if ea and eb and a != b { 0ub? } elif ea { a } elif eb { b } else { 1 }  // wrong: const w = if ea { a } elif eb { b } else { 0 }
+  ia = w  // wrong: ia = if ea { a } else { 1 }
+  ib = w  // wrong: ib = b
+  q = w
+}
+
+// `drain` passes its pin on, so its output has a companion. The pull of this module sets it.
+pub mod drains_on_pull(a:U1, b:U1) -> (ia:U1@[0], ia__drive:U1@[0], ib:U1@[0], ib__drive:U1@[0], q:U1@[0]) {
+  ia__drive = 1
+  ib__drive = 1
+  ia = a & b  // wrong: ia = a
+  ib = a & b  // wrong: ib = b
+  q = a & b  // wrong: q = a | b
+}
+
+pub mod pads_on_slices(a:U3, b:U2, ea:Bool, eb:Bool) -> (
+  ia:U3@[0]:[drive=ia__drive],
+  ia__drive:U3@[0],
+  ib:U2@[0]:[drive=ib__drive],
+  ib__drive:U2@[0],
+  q:U4@[0]:[drive=q__drive],
+  q__drive:U4@[0]
+) {
+  mut w:U4 = 0ub????
+  w#[0..=1] = if ea { a#[0..=1] } else { 0ub?? }  // wrong: w#[0..=1] = a#[1..=2]
+  w#[2] = if ea and eb and a#[2] != b#[0] { 0ub? } elif ea { a#[2] } elif eb { b#[0] } else { 0ub? }  // wrong: w#[2] = a#[2]
+  w#[3] = if eb { b#[1] } else { 0ub? }
+  const d = (if ea { 7 } else { 0 }) | (if eb { 0xc } else { 0 })  // wrong: const d = if ea or eb { 0xf } else { 0 }
+  ia = w#[0..=2]
+  ia__drive = d#[0..=2]
+  ib = w#[2..=3]
+  ib__drive = d#[2..=3]
+  q = w
+  q__drive = d
+}
+
+pub mod pads_in_child(a:U1, b:U1, c:U1, ea:Bool, eb:Bool, ec:Bool) -> (x:U1@[0], y:U1@[0], z:U1@[0]) {
+  const ones = (ea and a == 1) or (eb and b == 1) or (ec and c == 1)
+  const zeros = (ea and a == 0) or (eb and b == 0) or (ec and c == 0)  // wrong: const zeros = (ea and a == 0) or (eb and b == 0) or (ec and c == 1)
+  const w = if ones and zeros { 0ub? } elif ones { 1 } elif zeros { 0 } else { 0ub? }
+  x = w  // wrong: x = if eb { b } else { a }
+  y = w
+  z = w  // wrong: z = c
+}
+
+pub mod top_pin(p__in:U1, o:U1, e:Bool) -> (p:U1@[0]:[drive=p__drive, pad=p__in], p__drive:U1@[0], i:U1@[0]) {
+  p = if e { o } else { 0ub? }  // wrong: p = p__in
+  p__drive = if e { 1 } else { 0 }  // wrong: p__drive = 1
+  i = if e { o } else { p__in }  // wrong: i = o
+}
+
+pub mod two_pads_on_pin(p__in:U1, a:U1, b:U1, ea:Bool, eb:Bool) -> (
+  p:U1@[0]:[drive=p__drive, pad=p__in],
+  p__drive:U1@[0],
+  x:U1@[0],
+  y:U1@[0],
+  q:U1@[0]
+) {
+  const w = if ea and eb and a != b { 0ub? } elif ea { a } elif eb { b } else { p__in }  // wrong: const w = if ea { a } else { p__in }
+  p = if ea or eb { w } else { 0ub? }  // wrong: p = b
+  p__drive = if ea or eb { 1 } else { 0 }  // wrong: p__drive = if ea { 1 } else { 0 }
+  x = w  // wrong: x = if ea { a } else { p__in }
+  y = w  // wrong: y = if eb { b } else { p__in }
+  q = w
+}
+
+pub mod drain_pin(sda__in:U1, o:U1) -> (sda:U1@[0]:[drive=sda__drive, pad=sda__in], sda__drive:U1@[0], i:U1@[0]) {
+  sda = if o == 1 { 0ub? } else { 0 }  // wrong: sda = 1
+  sda__drive = o ^ 1  // wrong: sda__drive = o
+  i = sda__in & o  // wrong: i = sda__in
+}
+
+pub mod pin_bus(dq__in:U3, o:U3, e:U2) -> (dq:U3@[0]:[drive=dq__drive, pad=dq__in], dq__drive:U3@[0], i:U3@[0]) {
+  for k in 0..=2 {
+    const on = e#[k/2] == 1
+    dq#[k] = if on { o#[k] } else { 0ub? }  // wrong: dq#[k] = 0
+    dq__drive#[k] = if on { 1 } else { 0 }  // wrong: dq__drive#[k] = e#[0]
+    i#[k] = if on { o#[k] } else { dq__in#[k] }  // wrong: i#[k] = dq__in#[k]
+  }
+}
+
+pub mod pin_directions(r__in:U1, w__in:U1, h__in:U2, a:U1, e:Bool) -> (
+  r:U1@[0]:[drive=r__drive, pad=r__in],
+  r__drive:U1@[0],
+  w:U1@[0]:[drive=w__drive, pad=w__in],
+  w__drive:U1@[0],
+  h:U2@[0]:[drive=h__drive, pad=h__in],
+  h__drive:U2@[0],
+  i:U1@[0],
+  j:U2@[0]
+) {
+  r = 0ub?
+  r__drive = 0  // wrong: r__drive = 1
+  w = a  // wrong: w = 0
+  w__drive = 1  // wrong: w__drive = 0
+  h#[0] = if e { a } else { 0ub? }
+  h#[1] = 0ub?
+  h__drive = if e { 1 } else { 0 }  // wrong: h__drive = if e { 3 } else { 0 }
+  i = r__in & a  // wrong: i = a
+  j#[0] = if e { a } else { h__in#[0] }  // wrong: j#[0] = h__in#[0]
+  j#[1] = h__in#[1]  // wrong: j#[1] = 0
+}
+
+pub mod pin_registers(clk:Clock, d__in:U2, a:U2, e:U1) -> (d:U2@[]:[drive=d__drive, pad=d__in], d__drive:U2@[], q:U2@[]) {
+  reg oe:U1:[reset_pin=false] = 0ub?
+  reg r:U2:[reset_pin=false] = 0ub??
+  reg q:U2:[reset_pin=false] = 0ub??
+  d = if oe == 1 { r } else { 0ub?? }  // wrong: d = 0
+  d__drive = if oe == 1 { 3 } else { 0 }  // wrong: d__drive = 3
+  q = if oe == 1 { r } else { d__in }  // wrong: q = d__in
+  oe = e
+  r = a
+}
+
+pub mod read_pins(a:U1, p__in:U1, o:U1, e:Bool) -> (p:U1@[0]:[drive=p__drive, pad=p__in], p__drive:U1@[0], x:U1@[0], y:U1@[0]) {
+  p = if e { o } else { 0ub? }  // wrong: p = 0
+  p__drive = if e { 1 } else { 0 }  // wrong: p__drive = 1
+  x = a  // wrong: x = o
+  y = if e { o } else { p__in }  // wrong: y = o
+}

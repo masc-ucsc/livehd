@@ -1,0 +1,11 @@
+/*
+:name: port_attr_ignored
+:type: warning
+:warning: the attribute .debug. has no effect on output .q.
+:help: an output takes .drive=<port>. and .pad=<port>.
+*/
+// An output port knows two attributes. Any other one is reported, not dropped in silence.
+
+pub mod port_attr_ignored(a:U4) -> (q:U4@[]:[debug=2]) {  // locate_warning_here
+  q = a
+}

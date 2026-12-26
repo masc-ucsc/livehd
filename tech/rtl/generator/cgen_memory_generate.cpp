@@ -75,14 +75,14 @@ int main(int argc, char* argv[]) {
             << std::endl;
 
     for (i = 0; i < read_ports; i++) {
-      outfile << "     ,input [`log2(SIZE)-1:0]  rd_addr_" << i << "\n"
+      outfile << "     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  rd_addr_" << i << "\n"
               << "     ,input                    rd_enable_" << i << "\n"
               << "     ,output reg [BITS-1:0]    rd_dout_" << i << "\n"
               << std::endl;
     }
 
     for (i = 0; i < write_ports; i++) {
-      outfile << "     ,input [`log2(SIZE)-1:0]  wr_addr_" << i << "\n"
+      outfile << "     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_" << i << "\n"
               << "     ,input [WENSIZE-1:0]      wr_enable_" << i << "\n"
               << "     ,input [BITS-1:0]         wr_din_" << i << "\n"
               << std::endl;

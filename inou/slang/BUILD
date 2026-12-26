@@ -84,6 +84,14 @@ sh_test(
     data = ["//lhd"],
 )
 
+# Bit-pattern matches of case / casez / casex / inside / ==? / !=?, checked by
+# `lhd sim` against known outputs (LEC cannot see a reader bug).
+sh_test(
+    name = "slang_case_patterns_oracle",
+    srcs = ["tests/case_patterns_oracle.sh"],
+    data = ["//lhd"],
+)
+
 # A DPI-C import call has no hardware body: outputs and return value read X (yosys-slang semantics).
 sh_test(
     name = "slang_dpi_call_x",
@@ -124,6 +132,103 @@ sh_test(
     name = "inout_as_driven",
     srcs = ["tests/inout_as_driven.sh"],
     data = ["//lhd"],
+)
+
+# Verilog high impedance and shared nets, against handwritten Pyrope models: `lhd lec` in both directions, wrong models it
+# must refute, the saved ln: with verilog_origin cleared, and Icarus on every input under LHD_EXTERNAL_SIM=1. A new form
+# is a module in tests/release/NAME.sv and its model in NAME_ref.prp. See tests/release/release.py.
+_RELEASE_FIXTURES = [
+    "buses",
+    "children",
+    "corners",
+    "memories",
+    "nets",
+    "pads",
+    "ports",
+    "reads",
+    "state",
+    "values",
+]
+
+[sh_test(
+    name = "slang_release_" + n,
+    srcs = ["tests/release/release.py"],
+    args = [
+        "models",
+        "$(location tests/release/%s.sv)" % n,
+    ],
+    data = [
+        "tests/release/%s.sv" % n,
+        "tests/release/%s_ref.prp" % n,
+        "//lhd",
+    ],
+    tags = ["cpu:4"],
+) for n in _RELEASE_FIXTURES]
+
+# The source, its ln:, lg: and exported Pyrope are the same LEC reference, and the mapped netlist proves as well.
+_RELEASE_FORMS = {
+    "nets": [
+        ("buses", "pair_ba"),
+        ("nets", "pulled_types"),
+        ("reads", "casez_bus"),
+    ],
+    "ports": [
+        ("pads", "two_pads_and_writer"),
+        ("ports", "child_and_assign"),
+        ("state", "reg_reset"),
+    ],
+}
+
+[sh_test(
+    name = "slang_release_forms_" + name,
+    srcs = ["tests/release/release.py"],
+    args = ["forms"] + ["$(location tests/release/%s.sv):%s" % design for design in designs],
+    data = [
+        "//lhd",
+        "//tech/lhdfake2n:base",
+    ] + [
+        "tests/release/%s%s" % (n, suffix)
+        for n, _ in designs
+        for suffix in (".sv", "_ref.prp")
+    ],
+    tags = ["cpu:4"],
+) for name, designs in _RELEASE_FORMS.items()]
+
+# Known outputs of shared nets under `lhd sim`.
+sh_test(
+    name = "slang_release_known",
+    srcs = ["tests/release/release.py"],
+    args = [
+        "known",
+        "$(location tests/release/known.sv)",
+    ],
+    data = [
+        "tests/release/known.sv",
+        "tests/release/known_tb.prp",
+        "//lhd",
+    ],
+)
+
+# The check of a cleared verilog_origin has to see a construct that needs the flag.
+sh_test(
+    name = "slang_release_flag_control",
+    srcs = ["tests/release/release.py"],
+    args = [
+        "origin",
+        "$(location tests/release/flag_control.sv)",
+    ],
+    data = [
+        "tests/release/flag_control.sv",
+        "//lhd",
+    ],
+)
+
+# One file per refused form (`// :code:` and `// :message:`), and the warnings of writers that never release.
+sh_test(
+    name = "slang_release_rejects",
+    srcs = ["tests/release/release.py"],
+    args = ["rejects"] + ["$(location %s)" % src for src in glob(["tests/release/reject/*.sv"])],
+    data = glob(["tests/release/reject/*.sv"]) + ["//lhd"],
 )
 
 sh_test(

@@ -124,15 +124,19 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   // (context, definition flop nid) -> per-bit verdict (-1: state, 0/1: reads that constant)
   absl::flat_hash_map<std::pair<int32_t, hhds::Nid>, std::vector<int8_t>> verdicts;
   sweep::State_options options{.observe_markers = false, .fold_zero_memories = true};
+  bool constants_only = false;
   absl::flat_hash_set<std::pair<int32_t, hhds::Nid>> dropped_memories;  // (context, definition memory nid)
   options.on_memory_dropped = [&](const hhds::Node_class& mem) {
-    if (auto it = origin.memories.find(mem.get_class_index()); it != origin.memories.end()) {
+    if (auto it = origin.memories.find(mem.get_class_index()); it != origin.memories.end() && !constants_only) {
       dropped_memories.insert(it->second);
     }
   };
   absl::flat_hash_set<hhds::Class_index> rebuilt;  // flops the sweep cut (each bit got a verdict or a run)
   options.on_fold = [&](const hhds::Node_class& old, int bit, int8_t value) {
     rebuilt.insert(old.get_class_index());
+    if (constants_only && value > 1) {
+      return;
+    }
     auto it = provenance.find(old.get_class_index());
     if (it == provenance.end() || bit < 0 || static_cast<size_t>(bit) >= it->second.size() || it->second[static_cast<size_t>(bit)].bit < 0) {
       ++stats.lost_bits;
@@ -161,20 +165,32 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
     provenance[run.get_class_index()] = std::move(bits);
   };
 
-  sweep::refine_unknown(*analysis);
-  specialize::refold_private_body(analysis, specialize::Refold_cost::synth, "synth.flat_state");
-  for (int round = 0; round < 16; ++round) {
-    if (budget != nullptr && !budget->check("flat-state-round")) {
-      analysis.reset();
-      scratch.clear();
-      library->delete_graph(analysis_gid);
-      return std::nullopt;
-    }
-    const auto swept = sweep::sweep_state(*analysis, options);
-    if (!swept.changed()) {
-      break;
-    }
+  const auto sweep_all = [&] {
     specialize::refold_private_body(analysis, specialize::Refold_cost::synth, "synth.flat_state");
+    for (int round = 0; round < 16; ++round) {
+      if (budget != nullptr && !budget->check("flat-state-round")) {
+        return false;
+      }
+      if (!sweep::sweep_state(*analysis, options).changed()) {
+        break;
+      }
+      specialize::refold_private_body(analysis, specialize::Refold_cost::synth, "synth.flat_state");
+    }
+    return true;
+  };
+  // The first sweep holds for any value of the ?. Reading every ? as 0 proves more, and a bit that is constant then may
+  // still read that constant. But the rest of the synthesis may read the ? as 1, which shows a bit that nothing observes
+  // for 0: r in `r | ~(a & ?)`.
+  bool finished = sweep_all();
+  if (finished && sweep::refine_unknown(*analysis) > 0) {
+    constants_only = true;
+    finished = sweep_all();
+  }
+  if (!finished) {
+    analysis.reset();
+    scratch.clear();
+    library->delete_graph(analysis_gid);
+    return std::nullopt;
   }
   if (debug) {
     absl::flat_hash_set<hhds::Class_index> live;

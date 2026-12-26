@@ -425,7 +425,8 @@ std::string Slang_context::lower_rvalue(const slang::ast::Expression& expr) {
         emit_unsupported(expr.sourceRange, "unsupported-conversion", "only integral conversions are supported by --reader slang");
         return "0";
       }
-      auto v = to_int_value(lower_rvalue(conv.operand()));
+      const Eval_once once(*this);
+      auto v = two_state_value(conv.operand(), to, to_int_value(lower_rvalue(conv.operand())));
       auto fi = tinfo(from);
       auto ti = tinfo(to);
       return materialize_conversion(v, fi.bits, fi.is_signed, ti.bits, ti.is_signed, value_width(conv.operand()));
@@ -513,28 +514,11 @@ std::string Slang_context::lower_rvalue(const slang::ast::Expression& expr) {
           auto hi = mark_bool(builder_.create_le_stmts(l, to_int_value(lower_rvalue(vr.right()))));
           match = mark_bool(builder_.create_log_and_stmts(lo, hi));
         } else if (auto cv = try_eval(*item); cv && cv->isInteger() && cv->integer().hasUnknown()) {
-          // wildcard set-membership item: compare only the known bits
-          const auto& sv = cv->integer();
-          auto nbits = static_cast<int>(sv.getBitWidth());
-          uint64_t mask = 0, val = 0;
-          bool ok = nbits <= 64;
-          for (int i = 0; ok && i < nbits; ++i) {
-            auto b = sv[i];  // logic_t
-            if (b.isUnknown()) {
-              continue;
-            }
-            mask |= 1ULL << i;
-            if (b.value != 0) {
-              val |= 1ULL << i;
-            }
-          }
-          if (!ok) {
-            emit_unsupported(item->sourceRange, "wide-wildcard-inside", "wildcard inside items wider than 64 bits");
-            return "0";
-          }
-          auto lp = to_pattern(l, li.bits, li.is_signed);
-          auto masked = builder_.create_bit_and_stmts(lp, std::to_string(mask));
-          match = mark_bool(builder_.create_eq_stmts(masked, std::to_string(val)));
+          match = match_pattern(l, li, bit_pattern(cv->integer(), li.bits, Pattern_kind::inside), Pattern_kind::inside);
+        } else if (!(cv && cv->isInteger()) && has_wildcard_digit(*item, Pattern_kind::inside)) {
+          emit_unsupported(item->sourceRange, "case-nonconst-xz", "an inside item with x or z bits must be a constant expression for --reader slang",
+                           "split the item: compare the runtime part with `==` and drop the wildcard bits");
+          return "0";
         } else {
           match = mark_bool(builder_.create_eq_stmts(l, to_int_value(lower_rvalue(*item))));
         }
@@ -845,6 +829,10 @@ std::optional<int> Slang_context::value_width(const slang::ast::Expression& e) c
 }
 
 std::string Slang_context::lower_binary(const slang::ast::BinaryExpression& expr) {
+  std::optional<Eval_once> once;
+  if (expr.op == BinaryOperator::CaseEquality || expr.op == BinaryOperator::CaseInequality) {
+    once.emplace(static_cast<Slang_module_state&>(*this));
+  }
   const auto& le = expr.left();
   const auto& re = expr.right();
   auto ti = tinfo(*expr.type);
@@ -950,6 +938,9 @@ std::string Slang_context::lower_binary(const slang::ast::BinaryExpression& expr
       if (auto cv = try_eval(expr); cv && cv->isInteger() && !cv->integer().hasUnknown()) {
         return mark_bool(builder_.create_ne_stmts(cv->isTrue() ? "1" : "0", "0"));  // both sides constant
       }
+      if (auto released = lower_released_equality(expr, lhs, rhs)) {
+        return *released;
+      }
       // Two-state signals never hold X/Z, so they never match a constant with
       // X/Z bits: `a === 'x` is false, `a !== 'x` is true. Lowering the X as 0
       // would check a different property.
@@ -1024,27 +1015,10 @@ std::string Slang_context::lower_binary(const slang::ast::BinaryExpression& expr
     case BinaryOperator::WildcardInequality: {
       auto cv = try_eval(re);
       if (cv && cv->isInteger()) {
-        const auto& sv = cv->integer();
-        auto nbits = static_cast<int>(sv.getBitWidth());
-        if (nbits <= 64) {
-          uint64_t mask = 0, val = 0;
-          for (int i = 0; i < nbits; ++i) {
-            auto b = sv[i];
-            if (b.isUnknown()) {
-              continue;
-            }
-            mask |= 1ULL << i;
-            if (b.value != 0) {
-              val |= 1ULL << i;
-            }
-          }
-          auto lp = to_pattern(lhs, li.bits, li.is_signed);
-          auto masked = builder_.create_bit_and_stmts(lp, std::to_string(mask));
-          auto m = mark_bool(builder_.create_eq_stmts(masked, std::to_string(val)));
-          return mark_bool(expr.op == BinaryOperator::WildcardEquality ? m : builder_.create_log_not_stmts(m));
-        }
+        auto m = match_pattern(lhs, li, bit_pattern(cv->integer(), li.bits, Pattern_kind::inside), Pattern_kind::inside);
+        return expr.op == BinaryOperator::WildcardEquality ? m : mark_bool(builder_.create_log_not_stmts(m));
       }
-      emit_unsupported(expr.sourceRange, "unsupported-wildcard-eq", "==?/!=? needs a constant pattern of <= 64 bits");
+      emit_unsupported(expr.sourceRange, "unsupported-wildcard-eq", "==?/!=? needs a constant pattern");
       return "0";
     }
     default:
@@ -1054,45 +1028,39 @@ std::string Slang_context::lower_binary(const slang::ast::BinaryExpression& expr
   }
 }
 
-std::string Slang_context::lower_conditional_expr(const slang::ast::ConditionalExpression& expr) {
-  // As with a procedural if, an elaboration-time condition selects one arm.
-  // Lowering a dead arm can create invalid bit ranges (parameterized TLBs use
-  // negative indices only in configurations where that arm is absent).
-  bool known = true;
-  bool take_left = true;
+std::optional<bool> Slang_context::const_condition(const slang::ast::ConditionalExpression& expr) {
+  bool taken = true;
   for (const auto& c : expr.conditions) {
     if (c.pattern != nullptr) {
-      known = false;
-      break;
+      return std::nullopt;
     }
     const auto value = try_eval(*c.expr);
     if (!value || !value->isInteger() || value->integer().hasUnknown()) {
-      known = false;
-      break;
+      return std::nullopt;
     }
-    take_left &= value->isTrue();
+    taken &= value->isTrue();
   }
-  if (known) {
-    const auto ti = tinfo(*expr.type);
-    return fit_wrap(to_int_value(lower_rvalue(take_left ? expr.left() : expr.right())), ti.bits, ti.is_signed);
+  return taken;
+}
+
+std::string Slang_context::lower_condition(const slang::ast::ConditionalExpression& expr) {
+  if (memo_ != nullptr) {
+    if (const auto it = memo_->conditions.find(&expr); it != memo_->conditions.end()) {
+      return it->second;
+    }
   }
   std::string cond;
   for (const auto& c : expr.conditions) {
-    if (c.pattern != nullptr) {
-      emit_unsupported(expr.sourceRange, "unsupported-pattern", "pattern matching in ?: is not supported");
-      return "0";
-    }
     auto v = booleanize(lower_rvalue(*c.expr));
     cond = cond.empty() ? v : builder_.create_log_and_stmts(cond, v);
   }
+  if (memo_ != nullptr) {
+    memo_->conditions.emplace(&expr, cond);
+  }
+  return cond;
+}
 
-  // Hoist both arm values above the if (hardware evaluates both anyway) and
-  // fit them to the expression type: the merge mux's width comes from the
-  // variable's first store, so the seed must already be type-wide.
-  auto ti = tinfo(*expr.type);
-  auto a = fit_wrap(to_int_value(lower_rvalue(expr.left())), ti.bits, ti.is_signed);
-  auto b = fit_wrap(to_int_value(lower_rvalue(expr.right())), ti.bits, ti.is_signed);
-
+std::string Slang_context::emit_mux(const std::string& cond, const std::string& a, const std::string& b, int bits, bool is_signed) {
   // a fresh non-`___` local: the `___` namespace is single-write SSA, and
   // this temp is written more than once.
   auto tmp = fresh_local("mux");
@@ -1102,8 +1070,8 @@ std::string Slang_context::lower_conditional_expr(const slang::ast::ConditionalE
   // makes the re-compile re-infer a signed minimal width and sign-extend the
   // values through a chained mux (the CLZ priority-encoder class: io_out[0]
   // proved but the upper bits diverged).  A typed temp pins the width/sign.
-  if (ti.bits > 0) {
-    builder_.create_declare_stmts(tmp, "mut", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
+  if (bits > 0) {
+    builder_.create_declare_stmts(tmp, "mut", int_max_str(bits, is_signed), int_min_str(bits, is_signed));
   } else {
     builder_.create_declare_stmts(tmp, "mut", "", "");  // rangeless: arms may carry x
   }
@@ -1117,6 +1085,30 @@ std::string Slang_context::lower_conditional_expr(const slang::ast::ConditionalE
   builder_.pop_stmts();
 
   return tmp;
+}
+
+std::string Slang_context::lower_conditional_expr(const slang::ast::ConditionalExpression& expr) {
+  // As with a procedural if, an elaboration-time condition selects one arm.
+  // Lowering a dead arm can create invalid bit ranges (parameterized TLBs use
+  // negative indices only in configurations where that arm is absent).
+  const auto ti = tinfo(*expr.type);
+  if (const auto taken = const_condition(expr)) {
+    return fit_wrap(to_int_value(lower_rvalue(*taken ? expr.left() : expr.right())), ti.bits, ti.is_signed);
+  }
+  for (const auto& c : expr.conditions) {
+    if (c.pattern != nullptr) {
+      emit_unsupported(expr.sourceRange, "unsupported-pattern", "pattern matching in ?: is not supported");
+      return "0";
+    }
+  }
+  const auto cond = lower_condition(expr);
+
+  // Hoist both arm values above the if (hardware evaluates both anyway) and
+  // fit them to the expression type: the merge mux's width comes from the
+  // variable's first store, so the seed must already be type-wide.
+  auto a = fit_wrap(to_int_value(lower_rvalue(expr.left())), ti.bits, ti.is_signed);
+  auto b = fit_wrap(to_int_value(lower_rvalue(expr.right())), ti.bits, ti.is_signed);
+  return emit_mux(cond, a, b, ti.bits, ti.is_signed);
 }
 
 std::string Slang_context::lower_assignment_pattern(const slang::ast::Expression& expr, std::span<const slang::ast::Expression* const> elems) {
@@ -2045,6 +2037,12 @@ std::string Slang_context::lower_call(const slang::ast::CallExpression& expr) {
 }
 
 std::string Slang_context::inline_call(const slang::ast::CallExpression& expr, const slang::ast::SubroutineSymbol& sub) {
+  if (memo_ != nullptr) {
+    if (const auto it = memo_->calls.find(&expr); it != memo_->calls.end()) {
+      return it->second;
+    }
+  }
+  const Eval_once once(*this);
   if (inline_depth_ > 32) {
     emit_unsupported(expr.sourceRange, "unsupported-function-call", std::string("call to '") + std::string(sub.name) + "' exceeds the inline-recursion limit");
     return "0";
@@ -2059,11 +2057,14 @@ std::string Slang_context::inline_call(const slang::ast::CallExpression& expr, c
   // Snapshot all actual-argument values BEFORE binding the formals (the formals
   // are shared symbols across call sites, so binding first could alias).
   std::vector<std::string> argv;
+  std::vector<slang_release::Drive> drives;
   argv.reserve(actuals.size());
+  drives.reserve(actuals.size());
   // A formal is an integer variable: a comparison actual (`f(a < b)`) is a
   // boolean and must land as 0/1, as any other variable write does.
-  for (const auto* a : actuals) {
-    argv.push_back(to_int_value(lower_rvalue(*a)));
+  for (size_t i = 0; i < actuals.size(); ++i) {
+    argv.push_back(to_int_value(lower_rvalue(*actuals[i])));
+    drives.push_back(is_tracked(*formals[i]) ? lower_drive(*actuals[i]) : slang_release::Drive{});
   }
   // Each call binds its OWN copy of the subroutine's variables (formals, the
   // return slot, body locals): the symbols are shared by every call site, and
@@ -2096,9 +2097,12 @@ std::string Slang_context::inline_call(const slang::ast::CallExpression& expr, c
       }
     }
   } restore_bindings{*this, saved_bindings};
-  const auto rebind = [&](const slang::ast::Symbol& sym) {
+  const std::function<void(const slang::ast::Symbol&)> rebind = [&](const slang::ast::Symbol& sym) {
     if (!rebound.insert(&sym).second) {
       return;
+    }
+    if (const auto* value = sym.as_if<slang::ast::ValueSymbol>(); value != nullptr && is_tracked(*value)) {
+      rebind(drive_symbol(*value));
     }
     const auto it = sym_lname_.find(&sym);
     saved_bindings.push_back({&sym, it == sym_lname_.end() ? std::nullopt : std::optional<std::string>(it->second), declared_.contains(&sym)});
@@ -2144,6 +2148,9 @@ std::string Slang_context::inline_call(const slang::ast::CallExpression& expr, c
       note_write(fa, /*nonblocking=*/false, expr.sourceRange.start());
       builder_.create_assign_stmts(lname_of(fa), argv[i]);
     }
+    if (is_tracked(fa)) {
+      builder_.create_assign_stmts(lname_of(drive_symbol(fa)), drive_bits(drives[i]));
+    }
     current_assign_nonblocking_ = saved_nb;
   }
 
@@ -2160,12 +2167,17 @@ std::string Slang_context::inline_call(const slang::ast::CallExpression& expr, c
   in_function_call_ = true;
   func_ret_sym_ = &rv;
   func_returned_flag_ = fresh_local("function_returned");
+  // Declared: constant propagation drops the first write of an undeclared variable, and a path without a return then reads
+  // an unknown flag.
+  builder_.create_declare_stmts(func_returned_flag_, "mut", "1", "0");
   builder_.create_assign_stmts(func_returned_flag_, "0");
   // The body's own blocking writes set the assignment style; the caller may be in the middle of a
   // nonblocking write whose index or value holds this call (`d[f(i)] <= 1`).
   const bool saved_body_nb = current_assign_nonblocking_;
   ++inline_depth_;
+  auto* const saved_memo = std::exchange(memo_, nullptr);  // the body can run several times in one expression
   lower_statement(sub.getBody());
+  memo_ = saved_memo;
   --inline_depth_;
   current_assign_nonblocking_ = saved_body_nb;
   in_function_call_ = saved_in;
@@ -2180,5 +2192,13 @@ std::string Slang_context::inline_call(const slang::ast::CallExpression& expr, c
   // return slot.
   auto result = builder_.create_lnast_tmp();
   builder_.create_assign_stmts(result, read_symbol(rv, expr.sourceRange));
+  if (is_tracked(rv)) {
+    auto drive = builder_.create_lnast_tmp();
+    builder_.create_assign_stmts(drive, read_symbol(drive_symbol(rv), expr.sourceRange));
+    call_drives_.insert_or_assign(&expr, mask_drive(tinfo(rv.getType()).bits, drive));
+  }
+  if (memo_ != nullptr) {
+    memo_->calls.insert_or_assign(&expr, result);
+  }
   return result;
 }

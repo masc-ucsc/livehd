@@ -266,6 +266,11 @@ struct Lec_options {
   // the promise (a register without a reset value does not).
   bool hold_input_ranges = false;
 
+  // The port bits the reference releases (graph/release_pair.hpp) are unknown.
+  // On for the design the user names. Off for a definition proven alone: its
+  // parent reads the value port itself.
+  bool release_unknown = false;
+
   // Reference-side X semantics — the cvc5 analogue of yosys `miter
   // -ignore_gold_x`. "ignore" (default): a ref constant's '?' bits source an
   // undef bit-plane; the miters exclude ref-unknown output/next-state bits from
@@ -273,6 +278,12 @@ struct Lec_options {
   // impl's value (any impl choice is a legal resolution of a ref don't-care).
   // "zero": legacy behavior — '?' bits silently concretized to 0 on BOTH sides.
   std::string gold_x = "ignore";
+
+  // Implementation-side X semantics (gold_x=ignore only). "zero" (default): its
+  // '?' bits and its divisions by zero read 0. "free": each use reads a fresh
+  // free value, so the reference must accept every value the implementation can
+  // take (Encoder::set_undef_const_free).
+  std::string impl_x = "zero";
 
   std::string engine = "bmc";   // bmc | ind (k-induction) | ic3 | auto (portfolio). This is
                                 // the programmatic-API fallback (a single, fork-free engine for
@@ -821,6 +832,15 @@ inline std::string lec_options_range_error(const Lec_options& o) {
   }
   if (o.engine != "bmc" && o.engine != "ind" && o.engine != "ic3" && o.engine != "auto") {
     return "formal.engine unknown '" + o.engine + "' (bmc | ind | ic3 | auto)";
+  }
+  if (o.impl_x != "zero" && o.impl_x != "free") {
+    return "formal.lec.impl_x unknown '" + o.impl_x + "' (zero | free)";
+  }
+  if (o.impl_x == "free" && o.gold_x == "zero") {
+    return "formal.lec.impl_x=free requires formal.lec.gold_x=ignore (gold_x=zero reads the ?/X bits of both sides as 0)";
+  }
+  if (o.impl_x == "free" && !o.box_seq) {
+    return "formal.lec.impl_x=free requires formal.lec.box_model=seq (a uf box gives every instance of a definition the same undefined value)";
   }
   if (o.semdiff != "none" && o.semdiff != "structural") {
     return "formal.lec.semdiff unknown '" + o.semdiff + "' (none | structural)";

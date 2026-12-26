@@ -11265,6 +11265,17 @@ private:
   void read_array_lane(std::string_view dst_name, const Val& packed, std::optional<int64_t> lane, const Val& dyn, const Array_scalar_view& view) {
     auto& mi = snapshot_array_mem(packed.pin, view, {});
     const auto addr = lane ? create_const(*g_, *Dlop::create_integer(*lane)) : dyn.pin;
+    // An array carried into a lifted loop becomes a snapshot memory.
+    // The graph input's bit width alone loses the loop's upper bound
+    // for non-power-of-two trips. Keep the proof local to this port.
+    if (!addr.is_const()) {
+      if (const auto r = loop_affine(addr) ? loop_affine_range(addr) : std::nullopt;
+          r && r->first >= 0 && r->second < mi.size) {
+        mi.declared_addrs.emplace_back(addr);
+      } else {
+        mi.addr_open = true;
+      }
+    }
     const auto dout = mint_mem_read(mi, addr, 0, 1);
     record(dst_name, dout, view.elem_mw);
   }
@@ -27469,6 +27480,24 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
       pin.attr(livehd::attrs::declared_port_range).set(livehd::attrs::declared_port_range_t::value_type{.min = e.range_min, .max = e.range_max});
     }
   }
+
+  // The release pair rides the value port's pin by port id (see graph/release_pair.hpp).
+  const auto stamp_release_pairs = [&](const std::vector<Lnast_io_entry>& ports, bool is_input) {
+    for (const auto& e : ports) {
+      if (e.drive.empty()) {
+        continue;
+      }
+      const auto name = graph_port_name(e.name);
+      const auto drive = graph_port_name(e.drive);
+      const auto pin = is_input ? g_shared->get_input_pin(name) : g_shared->get_output_pin(name);
+      pin.attr(livehd::attrs::drive_port).set(is_input ? gio->get_input_port_id(drive) : gio->get_output_port_id(drive));
+      if (!e.pad.empty()) {
+        pin.attr(livehd::attrs::pad_port).set(gio->get_input_port_id(graph_port_name(e.pad)));
+      }
+    }
+  };
+  stamp_release_pairs(lnast->io_meta().inputs, true);
+  stamp_release_pairs(lnast->io_meta().outputs, false);
 
   {
     // A comb lowers its private body (the tree-aegraph'd copy, see

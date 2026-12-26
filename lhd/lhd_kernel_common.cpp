@@ -1803,6 +1803,9 @@ void check_known_set_passes(const Options& opts) {
       if (flag == "memory" && value != "auto" && value != "flops" && value != "macro" && value != "sram" && value != "sram_fit") {
         throw Lhd_error{"usage", std::format("synth.memory expects auto|flops|macro|sram|sram_fit, got '{}'", value), ""};
       }
+      if (flag == "released_outputs" && value != "keep" && value != "drive") {
+        throw Lhd_error{"usage", std::format("synth.released_outputs expects keep|drive, got '{}'", value), ""};
+      }
       if (flag == "ware.direct" && value != "auto" && value != "false" && value != "smallest" && value != "fastest") {
         throw Lhd_error{"usage", std::format("synth.ware.direct expects auto|false|smallest|fastest, got '{}'", value),
                         value == "true" ? "true was renamed: smallest binds every eligible block with its smallest circuit, fastest with its fastest" : ""};
@@ -2397,6 +2400,13 @@ void write_io_entry(std::ofstream& ofs, const Lnast_io_entry& e) {
   if (e.has_deferred_bound()) {
     ofs << ",\"bmax\":\"" << json_escape_min(e.bound_max_text) << "\",\"bmin\":\"" << json_escape_min(e.bound_min_text) << '"';
   }
+  // The ports that release this one and that read its pad (absent on almost every port).
+  if (!e.drive.empty()) {
+    ofs << ",\"drive\":\"" << json_escape_min(e.drive) << '"';
+  }
+  if (!e.pad.empty()) {
+    ofs << ",\"pad\":\"" << json_escape_min(e.pad) << '"';
+  }
   ofs << "}";
 }
 
@@ -2962,6 +2972,8 @@ void restore_unit_meta(const rapidjson::Value& u, Lnast& ln) {
       }
       x.bound_max_text = e.HasMember("bmax") && e["bmax"].IsString() ? e["bmax"].GetString() : "";
       x.bound_min_text = e.HasMember("bmin") && e["bmin"].IsString() ? e["bmin"].GetString() : "";
+      x.drive = e.HasMember("drive") && e["drive"].IsString() ? e["drive"].GetString() : "";
+      x.pad = e.HasMember("pad") && e["pad"].IsString() ? e["pad"].GetString() : "";
       out.push_back(std::move(x));
     }
   };

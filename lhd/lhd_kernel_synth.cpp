@@ -59,13 +59,14 @@
 #include <new>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <regex>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
-#include <span>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -97,9 +98,11 @@
 #include "lhd_synth_lint.hpp"
 #include "liberty_dff.hpp"
 #include "liberty_text.hpp"
+#include "mask_tracer.hpp"
 #include "node_util.hpp"
 #include "option_text.hpp"
 #include "pass.hpp"
+#include "release_pair.hpp"
 #include "route_checkpoint.hpp"
 #if LIVEHD_WITH_ABC
 #include "pass/abc/abc_salt.hpp"
@@ -139,6 +142,7 @@
 #include "pass/synth/region_qor.hpp"
 #include "pass/synth/sram_macro.hpp"
 #include "pass/synth/tmap.hpp"
+#include "pass/synth/unknown_choice.hpp"
 #include "pass/timing/physical_rank.hpp"
 #include "pass/timing/window.hpp"
 #include "pass/timing/wire_check.hpp"
@@ -146,6 +150,7 @@
 #include "pass/tmap/design_fanout.hpp"
 #include "pass/tmap/design_pairs.hpp"
 #include "pass/tmap/design_sizer.hpp"
+#include "pass/tmap/mapper.hpp"
 #include "physical_cache.hpp"
 #include "physical_record.hpp"
 #include "physical_salt.hpp"
@@ -5406,6 +5411,101 @@ std::string clock_sources_json(const livehd::synth::Clock_trial& trial) {
   return "[" + rows + "]";
 }
 
+// The ports of the netlist that can release have no cell: they stay as Verilog, always drive, or stop a placement.
+void resolve_released_ports(const Options& opts, hhds::Graph& top, bool place, bool quiet) {
+  namespace gu = livehd::graph_util;
+  auto pairs = gu::release_pairs(top);
+  const auto drop = [&](const gu::Release_pair& pair) {
+    gu::drop_drivers(top.get_output_pin(pair.drive));
+    top.get_io()->delete_output(pair.drive);
+    top.get_output_pin(pair.value).attr(livehd::attrs::drive_port).del();
+  };
+  // An enable that the design ties off: the output always drives.
+  gu::Mask_tracer tracer;
+  std::erase_if(pairs, [&](const gu::Release_pair& pair) {
+    if (pair.input || !pair.pad.empty()) {
+      return false;
+    }
+    const auto mask = top.get_output_pin(pair.drive);
+    const auto drivers = mask.get_driver_pins();
+    const auto bits = std::max(1, gu::bits_of(mask, *top.get_io(), pair.drive));
+    if (drivers.empty() || !std::ranges::all_of(std::views::iota(0, bits), [&](int bit) { return tracer.trace(drivers.front(), bit) == 1; })) {
+      return false;
+    }
+    drop(pair);
+    return true;
+  });
+  const bool drive = synth_set(opts, "released_outputs", "keep") == "drive";
+  if (drive) {
+    if (const auto it = std::ranges::find_if(pairs, [](const auto& pair) { return !pair.pad.empty(); }); it != pairs.end()) {
+      throw Lhd_error{"unsupported", std::format("synth.released_outputs=drive: the inout `{}` of {} has to release for its input", it->value, top.get_name()),
+                      "keep the pad outside the synthesized module: give it an input, an output and an output enable"};
+    }
+    for (const auto& pair : pairs) {
+      if (!pair.input) {
+        drop(pair);
+      }
+    }
+  }
+  if (const auto ports = place ? livehd::placement::released_ports(top) : std::string{}; !ports.empty()) {
+    throw Lhd_error{"unsupported", std::format("synth.place has no cell that drives or tests high impedance: {} of {}", ports, top.get_name()),
+                    "synthesize without synth.place, bring the output enable out as a port, or build outputs that always drive with "
+                    "--set synth.released_outputs=drive"};
+  }
+  if (quiet) {
+    return;
+  }
+  for (const auto& pair : pairs) {
+    if (pair.input) {
+      if (std::ranges::none_of(pairs, [&](const auto& other) { return other.pad == pair.value; })) {
+        livehd::diag::warn("lhd.synth", "input-tests-release", "unsupported")
+            .msg("input `{}` of {} is tested for high impedance: the netlist compares it with 1'bz, which no cell does", pair.value, top.get_name())
+            .emit();
+      }
+    } else if (!drive) {
+      livehd::diag::warn("lhd.synth", "output-can-release", "unsupported")
+          .msg("{} `{}` of {} can release: the netlist keeps an assign with 1'bz, no cell drives it", pair.pad.empty() ? "output" : "inout", pair.value,
+               top.get_name())
+          .hint(pair.pad.empty() ? "--set synth.released_outputs=drive builds an output that always drives"
+                                 : "a pad cell belongs outside the synthesized module: give it an input, an output and an output enable")
+          .emit();
+    }
+  }
+}
+
+// Gives the ? of each net with several writers the value that maps to the least area times delay with the cells of `liberty`.
+void choose_unknown_nets(const Eprp_var& var, const std::string& liberty) {
+  std::optional<std::shared_ptr<const livehd::tmap::Match_library>> cells;  // read for the first net
+  const auto price = [&](const livehd::synth::Lnet& net) {
+    if (!cells) {
+      std::string why;
+      cells = liberty.empty() ? nullptr : livehd::tmap::shared_match_library(liberty, why);
+    }
+    if (!*cells) {
+      return livehd::synth::gate_price(net);
+    }
+    const auto mapped = livehd::tmap::map(livehd::tmap::subject_from_lnet(net, (*cells)->maps_xor()), **cells, {});
+    return mapped.ok ? mapped.stats.area * mapped.stats.delay : std::numeric_limits<double>::max();
+  };
+  livehd::synth::Unknown_choice_stats total;
+  for (const auto& graph : var.graphs) {
+    if (graph) {
+      const auto stats = livehd::synth::choose_unknown_nets(*graph, price);
+      total.nets += stats.nets;
+      total.zero += stats.zero;
+      total.data += stats.data;
+      total.mux += stats.mux;
+      total.inverse += stats.inverse;
+    }
+  }
+  if (total.nets) {
+    livehd::diag::stat("synth", "unknown-choice", "progress")
+        .msg("{} shared net(s): {} read 0 where unknown, {} the data of a writer, {} a mux of the writers, {} the complement of the low side", total.nets,
+             total.zero, total.data, total.mux, total.inverse)
+        .emit();
+  }
+}
+
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session, bool placement_area_resume,
                         unsigned legroute_area_restarts_used, livehd::timing::fast::Clock_plan* forecast,
                         std::shared_ptr<const livehd::timing::fast::Clock_plan> clock_plan,
@@ -6567,6 +6667,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     flow_steps->stop_after("compile");
   }
   const std::string top{top_g->get_name()};
+  resolve_released_ports(opts, *top_g, run_place, calibration || planning);
   if (const auto por = synth_set(opts, "power_on_reset", ""); !por.empty()) {
     if (input_mapped || truthy(synth_set(opts, "drop_init", "false"))) {
       throw Lhd_error{"usage", "synth.power_on_reset requires unmapped logic with synth.drop_init=false", ""};
@@ -6825,6 +6926,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     physical_cache = std::make_unique<Physical_cache>(fs::path(opts.workdir) / "physical_cache", lg_dir,
                                                       physical_descriptor(opts, place_options, top, *top_g->get_io(), plan_key), std::move(dependencies));
+  }
+
+  // ---- 1a. the ? of shared nets -----------------------------------------------
+  // <root>/lg keeps it: it is the reference of a later LEC.
+  if (!input_mapped && !steps_resume) {
+    choose_unknown_nets(var, liberty);
   }
 
   // ---- 1b. satopt ahead of either mapper --------------------------------------

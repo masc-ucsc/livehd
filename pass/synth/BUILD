@@ -353,6 +353,19 @@ cc_test(
 )
 
 cc_test(
+    name = "unknown_choice_test",
+    srcs = ["unknown_choice_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":lnet",
+        ":synth",
+        "//graph",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
     name = "arith_test",
     srcs = [
         "arith.hpp",

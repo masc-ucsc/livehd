@@ -2056,7 +2056,7 @@ std::string lnast_unit_dir(std::string_view snapshot_file) {
 
 std::string lowered_lnast_dir(size_t index) { return std::format("unit_{:08}", index); }
 
-constexpr std::string_view kCompactLnastMagic{"lhd.cln14"};  // whether a unit asserts
+constexpr std::string_view kCompactLnastMagic{"lhd.cln15"};  // the drive and pad ports of an io entry
 
 // The header pairs the magic with the stored body's semantic hash. The defer
 // hit path compares it against the inventory row, so a snapshot that was
@@ -2254,6 +2254,8 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
     write_pod<int64_t>(os, entry.stages_min);
     write_pod<int64_t>(os, entry.stages_max);
     write_string(os, entry.type_name);
+    write_string(os, entry.drive);
+    write_string(os, entry.pad);
     write_pod<int64_t>(os, entry.range_min);
     write_pod<int64_t>(os, entry.range_max);
     if (wide) {
@@ -2513,6 +2515,8 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
     entry.stages_min = read_pod<int64_t>(is);
     entry.stages_max = read_pod<int64_t>(is);
     entry.type_name = read_string(is);
+    entry.drive = read_string(is);
+    entry.pad = read_string(is);
     entry.range_min = read_pod<int64_t>(is);
     entry.range_max = read_pod<int64_t>(is);
     if ((flags & 64) != 0) {

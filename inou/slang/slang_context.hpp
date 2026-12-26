@@ -14,19 +14,21 @@
 // stamped) that upass/func_extract produces for a pyrope lambda, so SSA
 // harvests io_meta from it and tolg lowers it with the exact Verilog name.
 
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "slang_location.hpp"
+#include "slang_release.hpp"
 #include "synth_policy.hpp"
 
 // clang-format off
@@ -39,6 +41,7 @@
 #include "slang/ast/expressions/SelectExpressions.h"
 #include "slang/ast/statements/ConditionalStatements.h"
 #include "slang/ast/statements/LoopStatements.h"
+#include "slang/ast/TimingControl.h"
 #include "slang/ast/statements/MiscStatements.h"
 #include "slang/ast/symbols/BlockSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
@@ -82,6 +85,38 @@ inline const slang::ast::ValueSymbol* lhs_base_symbol(const slang::ast::Expressi
       default                                           : return nullptr;
     }
   }
+}
+
+// POS/NEG edge triggers in an `always` / `always_ff` event control; 0 for any
+// other procedural kind and for a block with no `@(...)` at all. `> 0` is
+// exactly "edge-sensitive"; the async-reset rung peel needs the count itself,
+// one if/else rung per trigger beyond the clock.
+inline int edge_trigger_count(const slang::ast::ProceduralBlockSymbol& pbs) {
+  if (pbs.procedureKind != slang::ast::ProceduralBlockKind::Always && pbs.procedureKind != slang::ast::ProceduralBlockKind::AlwaysFF) {
+    return 0;
+  }
+  const auto& stmt = pbs.getBody();
+  if (stmt.kind != slang::ast::StatementKind::Timed) {
+    return 0;
+  }
+  int n = 0;
+  auto scan = [&n](const slang::ast::TimingControl& tc) {
+    if (tc.kind == slang::ast::TimingControlKind::SignalEvent) {
+      const auto edge = tc.as<slang::ast::SignalEventControl>().edge;
+      if (edge == slang::ast::EdgeKind::PosEdge || edge == slang::ast::EdgeKind::NegEdge) {
+        ++n;
+      }
+    }
+  };
+  const auto& timing = stmt.as<slang::ast::TimedStatement>().timing;
+  if (timing.kind == slang::ast::TimingControlKind::EventList) {
+    for (const auto* ev : timing.as<slang::ast::EventListControl>().events) {
+      scan(*ev);
+    }
+  } else {
+    scan(timing);
+  }
+  return n;
 }
 
 // A static `const` VARIABLE declared in a package, a compilation unit or a
@@ -514,10 +549,67 @@ struct Slang_module_state {
   // integer context (stores, arithmetic, concat, ports) materializes to 0/1.
   absl::flat_hash_set<std::string>                            bool_values_;
   int                                                         local_cnt_ = 0;
+
+  // ── high impedance and shared nets (slang_release.hpp) ────────────────────
+  const slang_release::Info* rel_ = nullptr;
+  // Symbol that can hold a released bit -> its companion, the drive of every bit.
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, const slang::ast::VariableSymbol*> drive_sym_;
+  // Companion of a combinational module-level symbol -> the accumulator its writers update.
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, std::string> drive_acc_;
+  // Latch arrays: a memory stores a released bit as unknown and has no companion.
+  slang_release::Symbol_set memories_;
+  // Shared nets and companions: wires that declare_release_nets declares and resolve_release_nets defines.
+  absl::flat_hash_set<const slang::ast::Symbol*> release_wires_;
+  // Shared net -> its writers so far.
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, std::vector<slang_release::Piece>> net_pieces_;
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, std::vector<slang_release::Others>> net_others_;
+  // The net behind an inout -> the names of its four ports, as LNAST refs.
+  struct Pair_refs {
+    std::string out;
+    slang_release::Pair_port rest;
+  };
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, Pair_refs> pair_ports_;
+  int pair_owner_ = 0;  // of the pieces being written
+  int pair_count_ = 0;
+  // Call of a user function -> the drive of the value its last inlining returned.
+  absl::flat_hash_map<const slang::ast::Expression*, slang_release::Drive> call_drives_;
+  // The value and the drive of an expression are lowered one after the other. What has an effect or is costly in both, the
+  // condition of a ?: and a function call, is lowered once while an Eval_once lives.
+  struct Eval_memo {
+    absl::flat_hash_map<const slang::ast::Expression*, std::string> conditions;
+    absl::flat_hash_map<const slang::ast::Expression*, std::string> calls;
+  };
+  Eval_memo* memo_ = nullptr;
+  class Eval_once {
+  public:
+    explicit Eval_once(Slang_module_state& c) : ctx(c), owner(c.memo_ == nullptr && c.rel_ != nullptr && c.rel_->any_z) {
+      if (owner) {
+        ctx.memo_ = &memo;
+      }
+    }
+    ~Eval_once() {
+      if (owner) {
+        ctx.memo_ = nullptr;
+      }
+    }
+    Eval_once(const Eval_once&) = delete;
+    Eval_once& operator=(const Eval_once&) = delete;
+
+  private:
+    Slang_module_state& ctx;
+    bool owner;
+    Eval_memo memo;
+  };
 };
 
 // Stable cross-file ordering for sym_emit_less (slang_structure.cpp).
 void set_emit_source_manager(const slang::SourceManager* sm);
+bool sym_emit_less(const slang::ast::Symbol* a, const slang::ast::Symbol* b);
+
+// The body that defines what an instance lowers to (slang_structure.cpp).
+const slang::ast::InstanceBodySymbol* lowering_body(const slang::ast::InstanceSymbol& symbol);
+bool is_liberty_interface_definition(const slang::SourceManager* sm, const slang::ast::DefinitionSymbol& def);
+const slang::ast::Expression* unknown_conn_expr(const slang::ast::AssertionExpr* conn);
 
 class Slang_context : private Slang_module_state {
 public:
@@ -610,6 +702,9 @@ public:
     // what ASIC synthesis flows do to a pad cell. Off by default: the reader
     // refuses `inout` with `unsupported-inout-port`.
     bool inout_as_driven           = false;
+    // Opt-in (compile.slang.inout_pair): an inout becomes an output with its drive mask and an input with its own, and
+    // every module sees what the other writers of the net do. Wins over inout_as_driven.
+    bool inout_pair = false;
   };
 
   Slang_context() = default;
@@ -958,6 +1053,84 @@ private:
   // (mirror assign_struct_whole_value). false when sym is not a bundle port.
   bool assign_bundle_port_whole_value(const slang::ast::ValueSymbol& sym, const std::string& value, slang::SourceLocation loc);
 
+  // ── high impedance and shared nets (slang_release.cpp) ─────────────────────
+  struct Release_scan;
+  absl::flat_hash_map<const slang::ast::InstanceBodySymbol*, std::unique_ptr<slang_release::Info>> release_infos_;
+  absl::flat_hash_map<const slang::ast::InstanceBodySymbol*, std::unique_ptr<slang_release::Through_map>> release_throughs_;
+  absl::flat_hash_map<const slang::ast::InstanceBodySymbol*, std::shared_ptr<Release_scan>> release_scans_;
+  // Ports whose symbol has a companion or several writers, as `<unit>\x1f<port>`: never a per-field bundle.
+  absl::flat_hash_set<std::string> release_flat_ports_;
+  std::vector<std::unique_ptr<slang::ast::VariableSymbol>> drive_symbols_;
+  std::deque<std::string> drive_names_;
+  const slang_release::Info& release_info(const slang::ast::InstanceBodySymbol& body);
+  const slang_release::Through_map& release_through(const slang::ast::InstanceBodySymbol& body);
+  Release_scan& release_scan(const slang::ast::InstanceBodySymbol& body);
+  bool is_tracked(const slang::ast::ValueSymbol& sym) const { return rel_ != nullptr && rel_->tracked.contains(&sym) && !memories_.contains(&sym); }
+  bool is_shared_net(const slang::ast::ValueSymbol& sym) const { return rel_ != nullptr && rel_->shared.contains(&sym); }
+
+  // The drive of a value, and what combines it.
+  static slang_release::Drive uniform_drive(int bits, std::string cond, const slang::ast::Expression* enable = nullptr, bool active_low = false);
+  static slang_release::Drive mask_drive(int bits, std::string mask);
+  static slang_release::Drive digit_drive(const slang::SVInt& value);
+  static slang::SVInt drive_digits(const slang::SVInt& value);
+  std::string drive_bits(const slang_release::Drive& d);  // one bit per value bit, unsigned
+  slang_release::Drive drive_and(const slang_release::Drive& a, const slang_release::Drive& b);
+  slang_release::Drive drive_or(const slang_release::Drive& a, const slang_release::Drive& b);
+  slang_release::Drive drive_not(const slang_release::Drive& d);
+  slang_release::Drive drive_slice(const slang_release::Drive& d, int64_t lo, int bits);
+  slang_release::Drive drive_concat(const std::vector<slang_release::Drive>& lsb_first);
+  slang_release::Drive drive_resize(const slang_release::Drive& d, bool from_signed, int bits);
+  static std::string unknown_text(int bits);
+  std::string unknown_where_released(const std::string& v, const slang_release::Drive& d);
+
+  // Companions: their declaration follows the symbol they belong to.
+  const slang::ast::ValueSymbol& drive_symbol(const slang::ast::ValueSymbol& sym);
+  void note_release_ports();
+  void emit_drive_port(const slang::ast::PortSymbol& port, const Lnast_nid& tuple, const Lnast_nid& entry, const std::string& var_name);
+  void prepare_drive_state();
+  void mirror_drive_writes(absl::flat_hash_set<const slang::ast::ValueSymbol*>& syms);
+  void declare_local_drive(const slang::ast::ValueSymbol& sym);
+  void declare_release_nets(const slang::ast::Scope& scope);
+  void flat_net_info(const slang::ast::ValueSymbol& sym);
+  void redirect_drive_writes(const absl::flat_hash_set<const slang::ast::ValueSymbol*>& writes,
+                             std::vector<std::pair<const slang::ast::Symbol*, std::string>>& restore);
+
+  slang_release::Drive lower_drive(const slang::ast::Expression& e);
+  slang_release::Drive selected_drive(const slang::ast::Expression& e);
+  void lower_released(const slang::ast::Expression& e, std::string& v, slang_release::Drive& d);
+
+  bool is_release_target(const slang::ast::Expression& lhs) const;
+  void store_drive(const slang::ast::Expression& lhs, const slang_release::Drive& d);
+  void write_structural(const slang::ast::Expression& lhs, const std::string& v, const slang_release::Drive& d, slang_release::Strength strength,
+                        slang::SourceRange where);
+  void write_released(const slang::ast::Expression& lhs, const slang::ast::Expression& rhs, slang_release::Strength strength, slang::SourceRange where,
+                      const std::string* precomputed);
+  // False when the writer needs nothing special: the caller lowers it as any other.
+  bool write_released_assign(const slang::ast::ContinuousAssignSymbol& ca, const slang::ast::AssignmentExpression& assign, const std::string* precomputed);
+  bool write_released_init(const slang::ast::NetSymbol& net);
+  bool lower_release_gate(const slang::ast::PrimitiveInstanceSymbol& gate);
+  void write_gate(const slang::ast::PrimitiveInstanceSymbol& gate, const slang::ast::Expression& conn, const std::string& value);
+
+  std::pair<std::string, slang_release::Drive> resolve_writers(slang_release::Net_kind kind, int bits, const std::vector<slang_release::Piece>& writers);
+  void resolve_release_nets();
+
+  struct Tinfo;
+  enum class Pattern_kind;
+  std::string released_match(const std::string& lhs, const Tinfo& li, const slang_release::Drive& l, const std::string& rhs, const Tinfo& ri,
+                             const slang_release::Drive& r, Pattern_kind kind);
+  std::optional<std::string> lower_released_equality(const slang::ast::BinaryExpression& expr, const std::string& lhs, const std::string& rhs);
+  // compile.slang.inout_pair.
+  bool is_pair_port(const slang::ast::PortSymbol& port) const;
+  // Whether a child only reads its inout `port`, and `target`, what is connected to it, is an input of the module around.
+  static bool reads_input_pin(const slang_release::Info& child, const slang::ast::PortSymbol& port, const slang::ast::Expression& target);
+  void emit_inout_pair(const slang::ast::PortSymbol& port, const Lnast_nid& in_tup, const Lnast_nid& out_tup);
+  void read_others(const slang::ast::Expression& target, int owner, std::string& value, slang_release::Drive& drive);
+  void resolve_others(const slang::ast::ValueSymbol& sym, const slang_release::Shared_net& net, const std::vector<slang_release::Piece>& pieces);
+  std::vector<slang_release::Piece> pieces_in(const std::vector<slang_release::Piece>& pieces, int64_t lo, int bits);
+  std::pair<std::string, slang_release::Drive> pulled_value(const std::string& v, const Tinfo& ti, const slang_release::Drive& d, std::string_view digits);
+  void write_child_pull(const slang::ast::Expression& actual, std::string_view digits);
+  std::string two_state_value(const slang::ast::Expression& from, const slang::ast::Type& to, const std::string& v);
+
   // ── statements (slang_stmt.cpp) ────────────────────────────────────────────
   void lower_statement(const slang::ast::Statement& stmt);
   void lower_conditional(const slang::ast::ConditionalStatement& stmt);
@@ -988,15 +1161,35 @@ private:
   // arm the attribute implies: every variable the arms write gets `0ub???`.
   bool has_full_case_attr(const slang::ast::Statement& stmt) const;
   void emit_full_case_else(const slang::ast::CaseStatement& stmt, const Lnast_nid& if_nid);
-  struct Tinfo;  // fwd (defined below)
-  std::string case_item_match(const std::string& sel, const Tinfo& si, const slang::ast::Expression& item,
-                              slang::ast::CaseStatementCondition cond_kind);
-  // A case-arm condition that never holds (an x-bit casez item): a Bool
+  // How a constant pattern reads its x and z digits. `plain` (case, ===) compares them literally, `casez`
+  // ignores z, and `casex` and `inside` (also ==? and !=?) ignore both.
+  enum class Pattern_kind { plain, casez, casex, inside };
+  static Pattern_kind pattern_kind(slang::ast::CaseStatementCondition cond);
+  // A constant pattern of any width as a cube over the compared bits, 64 per word, LSB first. A bit in `care`
+  // must equal `val`, a bit in `released` (a z digit compared literally, an x digit of casez) matches only a released selector bit,
+  // any other bit matches everything. `never` = no selector value matches (an x digit compared literally, or a
+  // released bit against a two-state selector).
+  struct Bit_pattern {
+    int bits = 0;
+    std::vector<uint64_t> care, val, released;
+    bool never = false;
+  };
+  // Bits above a narrower pattern are zero-extended, so they must be clear to match.
+  static Bit_pattern bit_pattern(const slang::SVInt& sv, int sel_bits, Pattern_kind kind, bool two_state_sel = true);
+  static std::string words_text(const std::vector<uint64_t>& words);  // the cube words as one literal
+  // The Bool `sel matches p`. `drive` ("" = the selector is two-state) is the selector's drive mask: one bit per
+  // selector bit, 0 where it is released.
+  std::string match_pattern(const std::string& sel, const Tinfo& si, const Bit_pattern& p, Pattern_kind kind, const std::string& drive = {});
+  std::string case_item_match(const std::string& sel, const Tinfo& si, const slang::ast::Expression& item, slang::ast::CaseStatementCondition cond_kind,
+                              const std::string& drive = {});
+  // A condition that never holds (an x digit in a case item): a Bool
   // (`0 == 1`, folded by constprop), since an arm condition is never an integer.
   std::string case_never_match() { return mark_bool(builder_.create_eq_stmts("0", "1")); }
-  static bool has_wildcard_literal(const slang::ast::Expression& item, slang::ast::CaseStatementCondition cond_kind);
-  std::string case_item_match_wide(const std::string& sel, const Tinfo& si, const slang::SVInt& sv,
-                                   slang::ast::CaseStatementCondition cond_kind, const slang::ast::Expression& item);
+  // Can a digit of the pattern `item` be one that `kind` cannot compare with a plain `==`? Follows the operators
+  // that move digits (concatenation, replication, conversion, `?:`), literals and constant names.
+  bool has_wildcard_digit(const slang::ast::Expression& item, Pattern_kind kind);
+  // Both sides constant: the match the language reference defines on four-state digits.
+  static bool const_pattern_match(const slang::SVInt& sel, const slang::SVInt& item, Pattern_kind kind);
   // The value of a package / compilation-unit / module scope `const` VARIABLE
   // (is_scope_const_variable) whose initializer folds to an integral constant
   // (`package p; const T K = 2'b10;`), converted to the variable's type. An
@@ -1109,6 +1302,11 @@ private:
   // diagnosed by the caller.
   std::string lower_assignment_pattern(const slang::ast::Expression& expr, std::span<const slang::ast::Expression* const> elems);
   std::string lower_conditional_expr(const slang::ast::ConditionalExpression& expr);
+  // The arm an elaboration-time condition selects (true = the left one).
+  std::optional<bool> const_condition(const slang::ast::ConditionalExpression& expr);
+  std::string lower_condition(const slang::ast::ConditionalExpression& expr);
+  // `cond ? a : b` for operands that already fit the type.
+  std::string emit_mux(const std::string& cond, const std::string& a, const std::string& b, int bits, bool is_signed);
   // `{<<N{x}}` — slice into N-bit blocks and reverse their order (a byte swap
   // for N=8, how CVA6's load/store units do big-endian). Fixed-size,
   // whole-block, single-operand only; anything else is refused.
@@ -1157,6 +1355,7 @@ private:
 
   // ── lvalues (slang_lvalue.cpp) ─────────────────────────────────────────────
   void lower_assign(const slang::ast::AssignmentExpression& expr);
+  void lower_assign_value(const slang::ast::AssignmentExpression& expr, bool release);
   void assign_to(const slang::ast::Expression& lhs, const std::string& rhs);
   // An unpacked aggregate cannot travel through lower_rvalue's scalar string.
   // Recognize the SV zero-fill assignment pattern and emit element/field stores

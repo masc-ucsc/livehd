@@ -739,6 +739,10 @@ TEST(CgenVerilog, MemoryPortValuesKeepSignAndMatrixWidth) {
       EXPECT_NE(verilog.find("? {4{n[3]}} :"), std::string::npos) << verilog;
       EXPECT_EQ(verilog.find("4'b0"), std::string::npos) << verilog;
     } else {
+      // The same parameterized wrapper must also elaborate at SIZE=1.
+      for (const auto* address_port : {"rd_addr_32", "wr_addr_0"}) {
+        EXPECT_NE(verilog.find(std::string{"input [(SIZE > 1 ? $clog2(SIZE)-1 : 0):0] "} + address_port), std::string::npos) << verilog;
+      }
       EXPECT_NE(verilog.find(".FWD(33'h100000000)"), std::string::npos) << verilog;
       EXPECT_NE(verilog.find("wr_din_0({{4{n[3]}},n[3:0]})"), std::string::npos) << verilog;
     }

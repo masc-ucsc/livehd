@@ -21,6 +21,7 @@
 #include "memory_ports.hpp"
 #include "memory_view.hpp"
 #include "node_util.hpp"
+#include "release_pair.hpp"
 #include "sim_names.hpp"
 
 static Pass_plugin sample("pass_lg2lnast", Pass_lg2lnast::setup);
@@ -135,6 +136,22 @@ private:
     std::string rd_reg;   // sync read: the register holding the data
     hhds::Pin_class clock;
   };
+  // A program-order read of lane 1 after a write to lane 0 cannot
+  // depend on that write's data. An artificial dependency here creates
+  // a cycle if the read feeds the write. Use the same test when
+  // scheduling the read and when building its forwarding mux.
+  static bool may_forward(const Mem_port& read, const Mem_port& write) {
+    if (!write.en.is_invalid() && write.en.is_const() && const_of(write.en).is_known_false()) {
+      return false;
+    }
+    if (!read.addr.is_const() || !write.addr.is_const()) {
+      return true;
+    }
+    const auto& r = const_of(read.addr);
+    const auto& w = const_of(write.addr);
+    return !r.is_just_i64() || !w.is_just_i64() || r.to_just_i64() == w.to_just_i64();
+  }
+
   struct Mem_rec {
     std::string name;
     hhds::Node_class node;
@@ -1306,7 +1323,7 @@ std::optional<std::string> Lowering::forward_writes(const Mem_rec& m, size_t por
     if (seen++ >= m.fwd_prefix[port]) {
       break;
     }
-    if (!wp.en.is_invalid() && wp.en.is_const() && const_of(wp.en).is_known_false()) {
+    if (!may_forward(m.ports[port], wp)) {
       continue;
     }
     auto wa = operand(wp.addr);
@@ -2974,7 +2991,7 @@ bool Lowering::lower_cells() {
         if (!vm.array && !vm.fwd_prefix.empty() && vm.fwd_prefix[nodes[i].port] > 0) {
           int visible = 0;
           for (const auto& pt : vm.ports) {  // forwarding reads the first fwd_prefix write ports' operands
-            if (pt.kind == Ntype::Memory_rdport_write && visible++ < vm.fwd_prefix[nodes[i].port]) {
+            if (pt.kind == Ntype::Memory_rdport_write && visible++ < vm.fwd_prefix[nodes[i].port] && may_forward(vm.ports[nodes[i].port], pt)) {
               need(pt.addr);
               need(pt.din);
               need(pt.en);
@@ -3269,6 +3286,17 @@ std::shared_ptr<Lnast> Lowering::run(livehd::lnast_stream::Sink* stream) {
     auto st = b_.lnast->add_child(entry, Lnast_ntype::create_stages());
     b_.lnast->add_child(st, Lnast_node::create_const("nil"));
     b_.lnast->add_child(st, Lnast_node::create_const("nil"));
+  }
+  for (const auto& pair : livehd::graph_util::release_pairs(graph_)) {
+    for (auto entry = b_.lnast->get_first_child(pair.input ? in_tup : out_tup); !entry.is_invalid(); entry = b_.lnast->get_sibling_next(entry)) {
+      if (b_.lnast->get_name(b_.lnast->get_first_child(entry)) != pair.value) {
+        continue;
+      }
+      b_.lnast->add_port_attr(entry, pair.value, "drive", pair.drive);
+      if (!pair.pad.empty()) {
+        b_.lnast->add_port_attr(entry, pair.value, "pad", pair.pad);
+      }
+    }
   }
 
   if (sink_ != nullptr) {

@@ -380,7 +380,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   const bool trace_steps = livehd::debug::env<"LHD_LEC_SAMPLE_TRACE">() != nullptr;  // debug: one stderr line per search
 
   const auto& leaves = sim.leaves();
-  std::vector<int> leaf_cycle(leaves.size(), -1);  // an input leaf's cycle; -1 for every other free symbol
+  std::vector<int> leaf_cycle(leaves.size(), -1);  // an input's or free implementation value's cycle; -1 for every other free symbol
   std::vector<int> input_leaf(inputs_.size(), -1);
   int last_cycle = 0;
   for (size_t k = 0; k < inputs_.size(); ++k) {
@@ -389,6 +389,11 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
       leaf_cycle[static_cast<size_t>(input_leaf[k])] = input_cycles_[k];
     }
     last_cycle = std::max(last_cycle, input_cycles_[k]);
+  }
+  for (const auto& f : free_values_) {
+    if (const int i = sim.leaf_index(f.term); i >= 0) {
+      leaf_cycle[static_cast<size_t>(i)] = f.cycle;
+    }
   }
   int first_checked = INT32_MAX;
   for (const auto& d : out_diffs_) {
@@ -848,7 +853,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
       for (size_t i = 0; i < leaves.size(); ++i) {
         if (leaf_cycle[i] >= start && leaf_cycle[i] < start + width) {
           symbolic[i] = true;
-          ++free_symbols;
+          free_symbols += leaf_port[i] >= 0 ? 1 : 0;
         }
       }
     } else {
@@ -860,6 +865,9 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
             symbolic[static_cast<size_t>(input_leaf[k])] = true;
           }
         }
+      }
+      for (size_t i = 0; i < leaves.size(); ++i) {
+        symbolic[i] = symbolic[i] || (leaf_cycle[i] >= 0 && leaf_port[i] < 0);
       }
     }
     const auto ids = search_roots(lo, hi);

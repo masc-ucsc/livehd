@@ -85,20 +85,63 @@ Two limitations of that header are real and currently unchecked:
   a mixed `=`/`<=` writer, a read-back and `always_latch` keep the latch classification (the
   prim_clk_gate idiom `always @(clk or ...) if (!clk) en_latch <= ...`). Chains of
   degenerate latches used to trip the latch contract (rule C) on LiteX output.
-- **`inout`.** LiveHD has no tri-state cell, so an `inout` port is refused with
-  `unsupported-inout-port` unless `--set compile.slang.inout_as_driven=true` selects the pad
-  model used by ASIC flows: the port is lowered as the direction its module uses, an OUTPUT
-  when the module (or a child instance wired to the port) drives it and an INPUT when it only
-  reads it. A `1'bz` drive is a don't-care, so the driven value wins and a read of the port
-  sees what the module drives (the external value of a genuinely bidirectional pad is not
-  modeled). A Lattice `TRELLIS_IO` (`assign B = T ? 1'bz : I; assign O = B;`) becomes an
-  output `B` carrying `I`, and the bus it drives is an output of the parent.
+- **High impedance and shared nets** (`slang_release.{hpp,cpp}`). LiveHD has no Z and a net has one driver, so the
+  reader resolves both into ordinary logic. An analysis per module body (`release_info`) finds the symbols that can hold a
+  released bit and the nets that several writers define.
+  - A symbol that can release gets a companion of the same width, its **drive**: 0 where the bit is released, and the
+    value is `?` there. The companion exists only where something needs it: an output port, a shared net, or a test for z
+    (`=== 'z`, a `casez`/`casex` selector). A comparison with 0 and 1 digits reads the drive of a net, but does not give a
+    register a companion. The drive follows names, selects, concatenations, `?:`, casts, functions, variables, latches
+    and registers; every other operator drives its whole result.
+  - A memory (an unpacked array that a clocked process or a latch writes) stores a released bit as `?` and always drives
+    what it reads.
+  - A net with several writers is an LNAST wire defined once, from the value `v` and the drive `d` of all of them:
+    `h1 = |(d & v)`, `h0 = |(d & ~v)`, and `h1 ^ (~(h1 ^ h0) & ?)` for a `wire`. A released or conflicting bit that is read
+    is `?`. `wand`, `wor`, `tri0`, `tri1`, pulls, supplies and drive strengths have their own form
+    (`resolve_writers`). Writers with one enable each keep one enable. Complementary enables, and enables `sel == K` that
+    cover every value of a selector of up to 10 bits, always leave one writer: the net is a mux and needs no drive.
+  - Writers that all always drive the same bit warn with `overlapping-packed-drivers`; the bit is `?` where they differ.
+  - An output that can release gets the output `q__drive`, and an input that the module tests for z the input `a__drive`. A
+    port attribute (`drive`) records the pair, and cgen prints the pair of a module that nothing instantiates as one port
+    with a z. The ports depend only on the module's own body.
+  - A pull on a child's input (`pullup`, `tri0`, `tri1`) is one more writer of the parent's net, so every reader of the net
+    sees it. A child's output does not tell the parent about a pull, a weak writer or a wired net type behind it, or that
+    the child reads the output back. Sharing the net of such an output is an error.
+  - A release can get lost in a form that the drive does not follow. The reader tracks it per bit, and a module reports it
+    to its parent. It is the error `unsupported-release-form` only where it reaches something that needs the drive: a
+    test for z, a shared net or an output of the top. When a register behind a port hid it, the bit is `?` and always
+    drives, and the message is the warning `release-storage`. A wildcard comparison that does not learn of a release
+    takes the bit as unknown instead of a match: the warning `release-wildcard`, also for a child's input without a
+    connection.
+  - A pin of the top is two-state for everything but a test for z. So the data of a tested bus is ordinary data elsewhere.
+  - What the reader does not support is an error, never a lost writer: `unsupported-shared-net` (a black box, a Liberty
+    cell, an interface signal, a run-time selected target, a second process that writes the same variable, a driven input
+    port, an output that hides a pull as above), `unsupported-trireg`, `unsupported-nettype`, `unsupported-release-form`
+    (also for a process that reads bits of a releasing variable that another process writes),
+    `unsupported-release-storage` (a clock or reset that can release, or a register that the reader splits or packs) and
+    `unsupported-release-interface`.
+  - A bit that nothing drives reads as `?`, also on an output. Only a wildcard (`casez`), a test for z, a pull or another
+    writer sees it as released. A child output that only copies an undriven net counts as undriven, and one that mixes it
+    with other values is an error where the parent needs to know. The power-on value of a register keeps no z: `initial-ignored` warns.
+  - A condition that depends on a released or conflicting bit is unknown, and either arm is correct: `if (!n)` can take the
+    first arm where a Verilog simulator takes the `else`.
+- **`inout`** is refused with `unsupported-inout-port` by default. Two options lower it:
+  - `--set compile.slang.inout_pair=true` splits `inout p` into the output pair `p`/`p__drive`, what the module drives, and
+    the input pair `p__in`/`p__in__drive`, what every other writer of the net drives. Inside, `p` is a shared net with one
+    more writer. The parent gives each instance the resolution of the other writers. A pin of the top module has no
+    `p__in__drive`: it counts as driven when no writer inside does. A pull or a weak writer does not cross the port. An
+    instance that only reads its inout also takes an input of the module around it.
+  - `--set compile.slang.inout_as_driven=true` lowers the port as the direction its module uses: an OUTPUT when the module
+    (or a child instance wired to the port) drives it and an INPUT when it only reads it. A `1'bz` drive is a don't-care,
+    so a read of the port sees what the module drives and the external value is not modeled. A Lattice `TRELLIS_IO`
+    (`assign B = T ? 1'bz : I; assign O = B;`) becomes an output `B` carrying `I`, and the bus it drives is an output of
+    the parent. Such a port cannot share its net with another writer.
 - **A complete `case`/`casez`/`casex` without `default`.** When the constant items cover
   every 2-state selector value the missing default is unreachable, so an `always @(*)` that
   assigns in every arm is combinational (the arms get a don't-care else), not a latch.
   Coverage is a cube-cover (tautology) check over the items, any selector width: a plain
-  `case` item is a point, `casez` z bits and `casex` x/z bits are wildcards, a `casez` item
-  with an x bit covers nothing, a plain item with x/z bits keeps the case incomplete
+  `case` item is a point, `casez` z bits, `casex` x/z bits and the x/z bits of a `case (...) inside` item are wildcards, a
+  `casez` item with an x bit covers nothing, a plain item with x/z bits keeps the case incomplete
   (`case_is_exhaustive`, shared by the latch analysis). The mascrtl FPU's leading-one
   encoders (`fp_lead0.v`, 30- and 34-bit `casez`) were latches before.
 - **`const` variables.** `package p; const T K = 2'b10; endpackage` is a variable
@@ -112,8 +155,10 @@ Two limitations of that header are real and currently unchecked:
   error `package-const-not-folded`. Before, every read was `?`: a silent miscompile that LEC
   of the Verilog against Pyrope regenerated from it cannot see (both come through the reader);
   `tests/const_var_casez_oracle.sh` checks known outputs with `lhd sim` instead.
-- **`casez`/`casex` items.** An item with x bits (casez) never matches: its arm condition is
-  a Bool false and `casez-x-item` warns. An item whose wildcard bits are not a constant
+- **Case items with x and z digits.** One builder (`bit_pattern`) turns a constant item and the kind of comparison into a
+  mask and a value of any width, for `case`, `casez`, `casex`, `case (...) inside`, `inside` and `==?`. A plain `case` item with
+  an x or z digit never matches a two-state selector (`case-xz-item` warns). A `casez` item with an x digit never
+  matches either: its arm condition is a Bool false and `casez-x-item` warns. An item whose wildcard bits are not a constant
   expression (`{1'b?, sig}`) is the error `casez-nonconst-wildcard` (a plain `==` would
   compare against `?`).
 - **Wildcard case items wider than 64 bits** lower like narrow ones (a masked compare with
@@ -168,6 +213,7 @@ LGraph `Memory` nodes. A Liberty-only macro remains an opaque physical cell.
 | `slang_stmt.cpp` | statements: if, case→`if`/`unique_if`, capped slang-side loop unrolling |
 | `slang_expr.cpp` | rvalue expressions; reductions expanded inline; selects via shift+const-mask |
 | `slang_lvalue.cpp` | assignment targets: vars, packed selects (half-open `set_mask` endpoints, clipped to the selected container), concat split, memory element writes |
+| `slang_release.{hpp,cpp}` | high impedance and shared nets: the analysis of a module body, drives, net resolution, `inout` pairs |
 | `slang_types.cpp` | type info + the single materialize-conversion seam (`trunc_to`/`fit_wrap`/`to_pattern`) |
 | `slang_location.hpp` | slang SourceRange → diag span + hhds SourceId minting |
 | `slang_diag.hpp` | slang DiagnosticClient → LiveHD diag sink |

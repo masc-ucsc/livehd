@@ -1,0 +1,11 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// The two-writer net of unknown_choice.sv with Pyrope unknown bits: `net` has two readers.
+comb unknown_choice_prp(a:U8, b:U8, ea:U1, eb:U1) -> (y:U8, z:U8) {
+  const ma:U8 = if ea == 1 { 0xff } else { 0 }
+  const mb:U8 = if eb == 1 { 0xff } else { 0 }
+  const one:U8 = (ma & a) | (mb & b)
+  const zero:U8 = (ma & (a ^ 0xff)) | (mb & (b ^ 0xff))
+  const net:U8 = one ^ ((one ^ zero ^ 0xff) & 0ub????????)
+  y = net
+  z = net & b
+}

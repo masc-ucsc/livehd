@@ -111,6 +111,9 @@ void Inou_slang::setup() {
   m1.add_label_optional("inout_as_driven",
                         "true to lower an inout port as an output when its module drives it (a z drive is a don't-care) and as an "
                         "input otherwise; the external value of a bidirectional pad is not modeled (default: inout is refused)");
+  m1.add_label_optional("inout_pair",
+                        "true to lower an inout port `p` as the outputs `p` and `p__drive` and the inputs `p__in` and `p__in__drive` "
+                        "(the top module has no `p__in__drive`); wins over inout_as_driven (default: inout is refused)");
   m1.add_label_optional("slang_flags", "raw slang driver args ('\\x1f'-separated, e.g. -F filelist.f); supplied by `lhd --reader slang -- ...`");
   m1.add_label_optional("ignore_uninstantiated_modules",
                         "skip semantic elaboration of modules outside the --top hierarchy (same as the slang flag "
@@ -156,6 +159,9 @@ void Inou_slang::setup() {
   m2.add_label_optional("inout_as_driven",
                         "true to lower an inout port as an output when its module drives it (a z drive is a don't-care) and as an "
                         "input otherwise; the external value of a bidirectional pad is not modeled (default: inout is refused)");
+  m2.add_label_optional("inout_pair",
+                        "true to lower an inout port `p` as the outputs `p` and `p__drive` and the inputs `p__in` and `p__in__drive` "
+                        "(the top module has no `p__in__drive`); wins over inout_as_driven (default: inout is refused)");
   m2.add_label_optional("slang_flags", "raw slang driver args ('\\x1f'-separated, e.g. -F filelist.f); supplied by `lhd --reader slang -- ...`");
   m2.add_label_optional("ignore_uninstantiated_modules",
                         "skip semantic elaboration of modules outside the --top hierarchy (same as the slang flag "
@@ -368,6 +374,7 @@ void Inou_slang::work(Eprp_var& var) {
   // equivalence needs the emitted top interface to match the source module's).
   opts.flat_top_io = var.has_label("flat_top_io") && var.get("flat_top_io") == "true";
   opts.inout_as_driven = var.has_label("inout_as_driven") && var.get("inout_as_driven") == "true";
+  opts.inout_pair = var.has_label("inout_pair") && var.get("inout_pair") == "true";
   if (var.has_label("unroll_limit")) {
     if (int v = atoi(std::string(var.get("unroll_limit")).c_str()); v > 0) {
       opts.unroll_limit = v;

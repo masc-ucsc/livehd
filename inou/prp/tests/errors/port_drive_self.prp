@@ -1,0 +1,11 @@
+/*
+:name: port_drive_self
+:type: error
+:error: port .q. of .*dut. has .drive=q.: a port can not be its own companion
+:help: name another port of the same width
+*/
+// A port and its drive mask are two ports.
+
+pub mod dut(a:U4) -> (q:U4@[]:[drive=q]) {  // locate_error_here
+  q = a
+}

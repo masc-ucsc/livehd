@@ -2289,6 +2289,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"drop_init", "false", Synth_set_option::Kind::boolean,
      "map a resetless register with a power-on `initial` value to a plain DFF cell and drop the value (what Yosys does "
      "for an ASIC), instead of keeping it on a native flop that cannot be placed"},
+    {"released_outputs", "keep", Synth_set_option::Kind::file,
+     "keep|drive: top outputs that can release (high impedance). keep prints an assign with 1'bz for each of them, with a "
+     "warning, and synth.place refuses the design. drive builds gates that always drive: the netlist loses the drive mask, "
+     "a bit has any value where the source releases it, and LEC against the source refutes the missing mask"},
     {"port_bypass", "", Synth_set_option::Kind::file,
      "true|false: a region output reads the signal at the root of the buffer chain that leads to it, not the chain's last "
      "buffer (placement buffers what is beyond a port). Empty = true for the abc mapper, false for "

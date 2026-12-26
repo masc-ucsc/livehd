@@ -1,0 +1,13 @@
+/*
+:name: port_drive_field
+:type: error
+:error: the port attribute .drive. can not go on the field .x.
+:help: write .*drive=<port>.* after the type of the whole port
+*/
+// A record port pairs with another record port as a whole.
+
+pub mod dut(a:U4, m:U4) -> (p:(x:U4:[drive=c], y:U2)@[], c:U4@[]) {  // locate_error_here
+  p.x = a
+  p.y = 1
+  c = m
+}

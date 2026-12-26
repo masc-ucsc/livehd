@@ -263,6 +263,43 @@ Lnast_nid Lnast::add_child(const Lnast_nid& parent, const Lnast_node& n) {
   return child;
 }
 
+Lnast_nid Lnast::get_port_type(const Lnast_nid& port) const {
+  auto c = get_first_child(port);  // name, then the default
+  if (!c.is_invalid()) {
+    c = get_sibling_next(c);
+  }
+  while (!c.is_invalid()) {
+    c = get_sibling_next(c);
+    if (c.is_invalid() || !(Lnast_ntype::is_stages(get_type(c)) || Lnast_ntype::is_attr_set(get_type(c)))) {
+      break;
+    }
+  }
+  return c;
+}
+
+std::string_view Lnast::get_port_attr(const Lnast_nid& port, std::string_view key) const {
+  for (auto c = get_first_child(port); !c.is_invalid(); c = get_sibling_next(c)) {
+    if (!Lnast_ntype::is_attr_set(get_type(c))) {
+      continue;
+    }
+    const auto name = get_first_child(c);
+    const auto key_n = name.is_invalid() ? name : get_sibling_next(name);
+    const auto value = key_n.is_invalid() ? key_n : get_sibling_next(key_n);
+    if (!value.is_invalid() && get_name(key_n) == key) {
+      return get_name(value);
+    }
+  }
+  return {};
+}
+
+Lnast_nid Lnast::add_port_attr(const Lnast_nid& port, std::string_view name, std::string_view key, std::string_view value) {
+  const auto a = add_child(port, Lnast_ntype::create_attr_set());
+  add_child(a, Lnast_node::create_ref(name));
+  add_child(a, Lnast_node::create_const(key));
+  add_child(a, Lnast_node::create_const(value));
+  return a;
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // Payload accessors. The Lnast_ntype enum lives in the native HHDS Type
 // slot (uint16_t). Token/text/fname ride on flat-storage attributes.

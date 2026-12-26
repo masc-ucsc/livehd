@@ -1,0 +1,68 @@
+const order_ab = import("lg:order_ab")
+const order_ba = import("lg:order_ba")
+const decoded = import("lg:decoded")
+const pulls = import("lg:pulls")
+const tests = import("lg:tests")
+const registered = import("lg:registered")
+
+test release.known_outputs {
+  mut ab = order_ab
+  mut ba = order_ba
+  mut dec = decoded
+  mut pull = pulls
+  mut read = tests
+  mut rg = registered
+  tick 64 {
+    const a:U1 = clock & 1
+    const b:U1 = (clock >> 1) & 1
+    const ea:U1 = (clock >> 2) & 1
+    const eb:U1 = (clock >> 3) & 1
+    const s:U2 = clock & 3
+    const bytes:U8 = (clock * 37 + 11) & 255
+    ab.a = a
+    ab.b = b
+    ab.ea = ea
+    ab.eb = eb
+    ba.a = a
+    ba.b = b
+    ba.ea = ea
+    ba.eb = eb
+    pull.a = a
+    pull.b = b
+    pull.ea = ea
+    pull.eb = eb
+    read.a = a
+    read.b = b
+    read.ea = ea
+    read.eb = eb
+    dec.a = bytes
+    dec.s = s
+    rg.a = s
+    rg.b = b
+    rg.s = ea
+    step
+    const known = (ea | eb) == 1 and not (ea == 1 and eb == 1 and a != b)
+    const v:U1 = if ea == 1 { a } else { b }
+    assert(ab.q__drive == (ea | eb), "drive of the pair")
+    assert(ba.q__drive == (ea | eb), "drive of the pair, other order")
+    if known {
+      assert(ab.q == v, "pair")
+      assert(ba.q == v, "pair, other order")
+      assert(read.zero == v, "=== 1'b0 of the inverted value")
+      assert(read.pick == (if v == 0 { 1 } else { 2 }), "casez of a driven net")
+    }
+    if (ea | eb) == 0 {
+      assert(read.zero == 0, "=== 1'b0 of a released net")
+      assert(read.pick == 1, "a released casez selector matches")
+    }
+    assert(read.idle == ((ea | eb) ^ 1), "=== 1'bz")
+    assert(pull.up == (if ea == 1 { a } else { 1 }), "tri1")
+    assert(pull.down == (if eb == 1 { b } else { 0 }), "tri0")
+    assert(pull.all == (a & b), "wand")
+    assert(pull.any == (a | b), "wor")
+    assert(dec.q == ((bytes >> (s * 2)) & 3), "decoded bus")
+    assert(dec.q__drive == 3, "one writer is always selected")
+    assert(rg.q == (if ea == 1 { s } else { b }), "the registers after the edge")
+    assert(rg.q__drive == 3, "one of the two always drives")
+  }
+}

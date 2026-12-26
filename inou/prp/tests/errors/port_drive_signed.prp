@@ -1,0 +1,12 @@
+/*
+:name: port_drive_signed
+:type: error
+:error: port .q. of .*dut. has .drive=q_oe.: a drive mask is unsigned
+:help: declare .q_oe. as .U4.
+*/
+// The mask is a set of bits, also beside a signed port.
+
+pub mod dut(a:S4, m:S4) -> (q:S4@[]:[drive=q_oe], q_oe:S4@[]) {  // locate_error_here
+  q = a
+  q_oe = m
+}

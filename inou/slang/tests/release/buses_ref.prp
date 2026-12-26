@@ -1,0 +1,129 @@
+// Handwritten models of buses.sv. An idle or conflicting bit is `0ub?`. The line of a `// wrong:` comment is replaced by
+// the comment in one more model, which LEC must refute.
+
+pub mod pair_ab(a:U4, b:U4, ea:Bool, eb:Bool) -> (y:U4@[0], y__drive:U4@[0]) {
+  for i in 0..=3 {
+    y#[i] = if ea and eb and a#[i] != b#[i] { 0ub? } elif ea { a#[i] } elif eb { b#[i] } else { 0ub? }  // wrong: y#[i] = if eb { b#[i] } else { a#[i] & 0 }
+  }
+  y__drive = if ea or eb { 0xf } else { 0 }  // wrong: y__drive = if eb { 0xf } else { 0 }
+}
+
+pub mod pair_ba(a:U4, b:U4, ea:Bool, eb:Bool) -> (y:U4@[0]:[drive=y__drive], y__drive:U4@[0]) {
+  for i in 0..=3 {
+    y#[i] = if ea and eb and a#[i] != b#[i] { 0ub? } elif ea { a#[i] } elif eb { b#[i] } else { 0ub? }  // wrong: y#[i] = if ea { a#[i] } else { 0 }
+  }
+  y__drive = if ea or eb { 0xf } else { 0 }  // wrong: y__drive = 0xf
+}
+
+pub mod complementary(a:U4, b:U4, s:Bool) -> (y:U4@[0]) {
+  const n = if s { a } else { b }  // wrong: const n = a | b
+  y = (n + 1)#[0..=3]
+}
+
+pub mod per_bit(a:U4, b:U4, ea:U4, eb:U4) -> (y:U4@[0]:[drive=y__drive], y__drive:U4@[0]) {
+  for i in 0..=3 {
+    const both = ea#[i] == 1 and eb#[i] == 1
+    y#[i] = if both and a#[i] != b#[i] { 0ub? } elif ea#[i] == 1 { a#[i] } elif eb#[i] == 1 { b#[i] } else { 0ub? }  // wrong: y#[i] = if ea#[0] == 1 { a#[i] } else { b#[i] }
+    y__drive#[i] = if ea#[i] == 1 or eb#[i] == 1 { 1 } else { 0 }  // wrong: y__drive#[i] = if ea != 0 or eb != 0 { 1 } else { 0 }
+  }
+}
+
+pub mod overlapping(a:U5, b:U5, ea:Bool, eb:Bool) -> (y:U8@[0]:[drive=y__drive], y__drive:U8@[0]) {
+  for i in 0..=2 {
+    y#[i] = if ea { a#[i] } else { 0ub? }
+  }
+  for i in 3..=4 {
+    y#[i] = if ea and eb and a#[i] != b#[i-3] { 0ub? } elif ea { a#[i] } elif eb { b#[i-3] } else { 0ub? }  // wrong: y#[i] = if ea { a#[i] } else { 1 }
+  }
+  for i in 5..=7 {
+    y#[i] = if eb { b#[i-3] } else { 0ub? }  // wrong: y#[i] = if eb { b#[i-5] } else { 0 }
+  }
+  y__drive = (if ea { 0x1f } else { 0 }) | (if eb { 0xf8 } else { 0 })  // wrong: y__drive = if ea or eb { 0xff } else { 0 }
+}
+
+pub mod wide(a:U70, b:U70, ea:Bool, eb:Bool) -> (y:U70@[0]:[drive=y__drive], y__drive:U70@[0]) {
+  for i in 0..=69 {
+    y#[i] = if ea and eb and a#[i] != b#[i] { 0ub? } elif ea { a#[i] } elif eb { b#[i] } else { 0ub? }  // wrong: y#[i] = if ea and i < 64 { a#[i] } else { b#[i] }
+  }
+  y__drive = if ea or eb { 0x3f_ffff_ffff_ffff_ffff } else { 0 }  // wrong: y__drive = if ea or eb { 0xffff_ffff_ffff_ffff } else { 0 }
+}
+
+pub mod generated(a:U8, e:U4) -> (y:U2@[0]:[drive=y__drive], y__drive:U2@[0]) {
+  for i in 0..=1 {
+    mut ones = false
+    mut zeros = false
+    for w in 0..=3 {
+      ones = ones or (e#[w] == 1 and a#[w*2+i] == 1)
+      zeros = zeros or (e#[w] == 1 and a#[w*2+i] == 0)  // wrong: zeros = zeros or (e#[w] == 1 and a#[w+i] == 0)
+    }
+    y#[i] = if ones and zeros { 0ub? } elif ones { 1 } elif zeros { 0 } else { 0ub? }  // wrong: y#[i] = if a#[6+i] == 1 { 1 } else { 0 }
+  }
+  y__drive = if e != 0 { 3 } else { 0 }  // wrong: y__drive = if e#[3] == 1 { 3 } else { 0 }
+}
+
+pub mod initializer(a:U2, b:U2, ea:Bool, eb:Bool) -> (y:U2@[0]:[drive=y__drive], y__drive:U2@[0]) {
+  for i in 0..=1 {
+    y#[i] = if ea and eb and a#[i] != b#[i] { 0ub? } elif ea { a#[i] } elif eb { b#[i] } else { 0ub? }  // wrong: y#[i] = b#[i]
+  }
+  y__drive = if ea or eb { 3 } else { 0 }  // wrong: y__drive = if eb { 3 } else { 0 }
+}
+
+pub mod chained(a:U2, b:U2, ea:Bool, eb:Bool, f:Bool, g:Bool) -> (
+  y:U2@[0]:[drive=y__drive],
+  y__drive:U2@[0],
+  z:U2@[0]:[drive=z__drive],
+  z__drive:U2@[0]
+) {
+  for i in 0..=1 {
+    y#[i] = if ea and eb and a#[i] != b#[i] { 0ub? } elif ea { a#[i] } elif eb { b#[i] } else { 0ub? }
+    if f and (ea or eb) {
+      // The first bus drives the second one, with a value that can be unknown.
+      const p:U1 = if ea and eb and a#[i] != b#[i] { 0ub? } elif ea { a#[i] } else { b#[i] }
+      z#[i] = if g and (ea and a#[i] != b#[i]) { 0ub? } else { p }  // wrong: z#[i] = if g { b#[i] } else { p & 0 }
+    } else {
+      z#[i] = if g { b#[i] } else { 0ub? }
+    }
+  }
+  y__drive = if ea or eb { 3 } else { 0 }
+  z__drive = if g or (f and (ea or eb)) { 3 } else { 0 }  // wrong: z__drive = if g or f { 3 } else { 0 }
+}
+
+pub mod signed_net(a:S3, b:S3, ea:Bool, eb:Bool) -> (y:S6@[0]:[drive=y__drive], y__drive:U6@[0]) {
+  mut n:S3 = 0
+  for i in 0..=2 {
+    n#[i] = if ea and eb and a#[i] != b#[i] { 0ub? } elif ea { a#[i] } elif eb { b#[i] } else { 0ub? }  // wrong: n#[i] = if ea { a#[i] } else { b#[i] ^ 1 }
+  }
+  y = n  // wrong: y = n#[0..=2]
+  y__drive = if ea or eb { 0x3f } else { 0 }  // wrong: y__drive = if ea or eb { 7 } else { 0 }
+}
+
+pub mod struct_net(a:U4, b:U2, ea:Bool, eb:Bool) -> (y:U4@[0]:[drive=y__drive], y__drive:U4@[0]) {
+  for i in 0..=1 {
+    y#[i] = if ea { a#[i] } else { 0ub? }
+    y#[i+2] = if ea and eb and a#[i+2] != b#[i] { 0ub? } elif ea { a#[i+2] } elif eb { b#[i] } else { 0ub? }  // wrong: y#[i+2] = if eb { b#[i] } else { 0 }
+  }
+  y__drive = if ea { 0xf } elif eb { 0xc } else { 0 }  // wrong: y__drive = if ea { 0xf } elif eb { 3 } else { 0 }
+}
+
+pub mod array_net(a:U4, e:U2) -> (y:U4@[0]:[drive=y__drive], y__drive:U4@[0]) {
+  for i in 0..=1 {
+    y#[i] = if e == 3 and a#[i] != a#[i+2] { 0ub? } elif e#[0] == 1 { a#[i] } elif e#[1] == 1 { a#[i+2] } else { 0ub? }  // wrong: y#[i] = a#[i]
+    y#[i+2] = if e#[1] == 1 { a#[i+2] } else { 0ub? }
+  }
+  y__drive = if e#[1] == 1 { 0xf } elif e#[0] == 1 { 3 } else { 0 }  // wrong: y__drive = if e#[1] == 1 { 0xc } elif e#[0] == 1 { 3 } else { 0 }
+}
+
+pub mod procedures(a:U4, b:U4, ea:Bool, eb:U2) -> (y:U4@[0]:[drive=y__drive], y__drive:U4@[0]) {
+  for i in 0..=3 {
+    const on = eb#[i/2] == 1
+    y#[i] = if ea and on and a#[i] != b#[i] { 0ub? } elif ea { a#[i] } elif on { b#[i] } else { 0ub? }  // wrong: y#[i] = if on { b#[i] } else { 0 }
+    y__drive#[i] = if ea or on { 1 } else { 0 }  // wrong: y__drive#[i] = if ea or eb != 0 { 1 } else { 0 }
+  }
+}
+
+pub mod always_on(a:U4, b:U4, s:Bool) -> (y:U4@[0], z:U1@[0]) {
+  for i in 0..=3 {
+    y#[i] = if a#[i] == b#[i] { a#[i] } else { 0ub? }  // wrong: y#[i] = a#[i] ^ b#[i]
+  }
+  z = if s { 0ub? } else { 0 }  // wrong: z = 1
+}

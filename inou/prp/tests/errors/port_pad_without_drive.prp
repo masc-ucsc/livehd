@@ -1,0 +1,11 @@
+/*
+:name: port_pad_without_drive
+:type: error
+:error: port .q. of .*dut. has .pad=a.: .pad. goes on an output that also has .drive.
+:help: write .p:T:.drive=<mask output>, pad=<input>..
+*/
+// A bidirectional pin is an output that can release and the input that reads the same pin.
+
+pub mod dut(a:U4) -> (q:U4@[]:[pad=a]) {  // locate_error_here
+  q = a
+}

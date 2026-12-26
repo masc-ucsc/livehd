@@ -25,17 +25,17 @@ module cgen_memory_1rd_2wr
     (input clk
 
      // RD PORT 0
-     ,input [`log2(SIZE)-1:0]  rd_addr_0
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  rd_addr_0
      ,input                    rd_enable_0
      ,output reg [BITS-1:0]    rd_dout_0
 
      // WR PORT 0
-     ,input [`log2(SIZE)-1:0]  wr_addr_0
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_0
      ,input [WENSIZE-1:0]      wr_enable_0
      ,input [BITS-1:0]         wr_din_0
 
      // WR PORT 1
-     ,input [`log2(SIZE)-1:0]  wr_addr_1
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_1
      ,input [WENSIZE-1:0]      wr_enable_1
      ,input [BITS-1:0]         wr_din_1
      );

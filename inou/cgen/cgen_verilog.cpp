@@ -25,6 +25,7 @@
 #include "mask_eval.hpp"
 #include "memory_ports.hpp"
 #include "node_util.hpp"  // //graph:graph — livehd::graph_util::* helpers
+#include "release_pair.hpp"
 #include "sim_program.hpp"
 #include "split_selfref.hpp"  // //graph — pure-comb hierarchy false-loop repair
 #include "str_tools.hpp"
@@ -198,8 +199,8 @@ std::string const_to_verilog(const C& c, int width, bool unsign) {
 
 }  // namespace
 
-Cgen_verilog::Cgen_verilog(std::string_view _odir, bool _srcmap, const absl::flat_hash_map<std::string, std::string>* _flat_names)
-    : odir(_odir), srcmap(_srcmap), nrunning(0), flat_names_(_flat_names) {
+Cgen_verilog::Cgen_verilog(std::string_view _odir, bool _srcmap, const absl::flat_hash_map<std::string, std::string>* _flat_names, bool _pads)
+    : odir(_odir), srcmap(_srcmap), pads_(_pads), nrunning(0), flat_names_(_flat_names) {
   static std::once_flag init_once;
   std::call_once(init_once, [] {
     // Full Verilog-2005 (IEEE 1364) + SystemVerilog (IEEE 1800-2017, Annex B)
@@ -1030,7 +1031,7 @@ std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd,
     port("input clk");
   }
   for (int k = 0; k < n_rd; ++k) {
-    port(absl::StrCat("input [$clog2(SIZE)-1:0] rd_addr_", k));
+    port(absl::StrCat("input [(SIZE > 1 ? $clog2(SIZE)-1 : 0):0] rd_addr_", k));
     port(absl::StrCat("input rd_enable_", k));
     if (!single_clock) {
       port(absl::StrCat("input rd_clock_", k));
@@ -1038,7 +1039,7 @@ std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd,
     port(absl::StrCat("output reg [BITS-1:0] rd_dout_", k));
   }
   for (int j = 0; j < n_wr; ++j) {
-    port(absl::StrCat("input [$clog2(SIZE)-1:0] wr_addr_", j));
+    port(absl::StrCat("input [(SIZE > 1 ? $clog2(SIZE)-1 : 0):0] wr_addr_", j));
     port(absl::StrCat("input [WENSIZE-1:0] wr_enable_", j));
     if (!single_clock) {
       port(absl::StrCat("input wr_clock_", j));
@@ -3122,8 +3123,22 @@ void Cgen_verilog::create_module_io(std::shared_ptr<File_output> fout, hhds::Gra
   // Inputs + outputs merged in port_id order for a deterministic module-header
   // declaration order. Ports are emitted by name, so the order is purely
   // textual (stable diffs); correctness does not depend on it.
+  absl::flat_hash_set<std::string> pad_outputs;
+  absl::flat_hash_set<std::string> pad_inouts;
+  absl::flat_hash_set<std::string> pad_hidden;  // the companions, printed as internal variables
+  for (const auto& pair : pads_ ? livehd::graph_util::release_pairs(*graph) : std::vector<livehd::graph_util::Release_pair>{}) {
+    pad_hidden.insert(pair.drive);
+    if (!pair.input) {
+      (pair.pad.empty() ? pad_outputs : pad_inouts).insert(pair.value);
+      pad_hidden.insert(pair.pad);
+    }
+  }
   bool first_arg = true;
   for (const auto& [decl, is_input] : gio->decls_in_port_order()) {
+    if (pad_hidden.contains(decl->name)) {
+      declared_name_counts.insert({get_scaped_name(decl->name), 1});
+      continue;  // declare_pads
+    }
     note_module(fout);
     if (!first_arg) {
       fout->append("  ,");
@@ -3152,6 +3167,10 @@ void Cgen_verilog::create_module_io(std::shared_ptr<File_output> fout, hhds::Gra
     // instead of inserting a Get_mask node into the graph.
     if (is_input) {
       fout->append(structural_wiring_ || decl->unsign ? "input " : "input signed ");
+    } else if (pad_outputs.contains(decl->name)) {
+      fout->append(structural_wiring_ || decl->unsign ? "output " : "output signed ");
+    } else if (pad_inouts.contains(decl->name)) {
+      fout->append(structural_wiring_ || decl->unsign ? "inout " : "inout signed ");
     } else {
       fout->append(structural_wiring_ ? "output " : decl->unsign ? "output reg " : "output reg signed ");
     }
@@ -3176,6 +3195,9 @@ void Cgen_verilog::create_module_io(std::shared_ptr<File_output> fout, hhds::Gra
 
   note_module(fout);
   fout->append(");\n");
+  if (!pad_hidden.empty()) {
+    declare_pads(fout, graph);
+  }
 }
 
 void Cgen_verilog::create_memories(std::shared_ptr<File_output> fout, hhds::Graph* graph) {
@@ -3764,7 +3786,7 @@ void Cgen_verilog::create_outputs(std::shared_ptr<File_output> fout, hhds::Graph
     if (out_dpin.is_invalid()) {
       continue;
     }
-    auto name = get_scaped_name(d.name);
+    const auto name = pin2var.at(spin.get_class_index());  // the port, or its variable (declare_pads)
     auto expr = get_expression(out_dpin);
     if (name != expr) {
       next_cell();
@@ -4054,16 +4076,17 @@ void Cgen_verilog::add_to_pin2var(std::shared_ptr<File_output> fout, const hhds:
   // and defeat the direct-output case below.
   // Structural mode never aliases a port: the node's net has the node's width,
   // and the output loop assigns the port with the explicit extension/truncation.
-  bool redeclares_output = false;
+  std::string output_name;
   if (!structural_wiring_ && !dpin.is_invalid()) {
     for (const auto& e : dpin.out_edges()) {
       if (is_graph_output_pin(e.sink) && get_scaped_name(pin_wire_name(e.sink)) == name) {
-        redeclares_output = true;
+        output_name = pin2var.at(e.sink.get_class_index());  // the port, or its variable (declare_pads)
         break;
       }
     }
   }
-  std::string declared_name = redeclares_output ? std::string{name} : get_unique_decl_name(name);
+  const bool redeclares_output = !output_name.empty();
+  std::string declared_name = redeclares_output ? output_name : get_unique_decl_name(name);
   pin2var.insert({dpin.get_class_index(), declared_name});
   name = declared_name;
 
@@ -5043,6 +5066,7 @@ std::string Cgen_verilog::do_from_graph(const std::shared_ptr<hhds::Graph>& grap
   clock_latch_vars_.clear();
   map_segments_.clear();
   mem_wrappers_emitted_.clear();
+  pad_outputs_.clear();
 
   auto relative_path = output_filename(graph->get_name());
   const auto filename = odir.empty() ? relative_path : absl::StrCat(odir, "/", relative_path);
@@ -5104,6 +5128,7 @@ std::string Cgen_verilog::do_from_graph(const std::shared_ptr<hhds::Graph>& grap
     create_combinational(fout, g);
     create_outputs(fout, g);
   }
+  create_pads(fout);
   create_registers(fout, g);
 
   note_module(fout);

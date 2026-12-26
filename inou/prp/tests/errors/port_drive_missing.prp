@@ -1,0 +1,11 @@
+/*
+:name: port_drive_missing
+:type: error
+:error: port .q. of .*dut. has .drive=q_oe.: there is no output .q_oe. .it is on the other side.
+:help: declare .q_oe. as an output of the same width
+*/
+// The drive mask of a port that can release is one more port on the same side.
+
+pub mod dut(a:U4, q_oe:U4) -> (q:U4@[]:[drive=q_oe]) {  // locate_error_here
+  q = a & q_oe
+}

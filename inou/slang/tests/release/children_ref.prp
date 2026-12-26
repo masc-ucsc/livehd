@@ -1,0 +1,64 @@
+// Handwritten models of children.sv (see buses_ref.prp).
+
+pub mod child_pull(a:U1, ea:Bool) -> (y:U1@[0], z:U1@[0], w:U1@[0], idle:U1@[0]) {
+  const v = if ea { a ^ 1 } else { 1 }  // wrong: const v = a ^ 1
+  y = v
+  z = v  // wrong: z = if ea { a ^ 1 } else { 0 }
+  w = v  // wrong: w = 1
+  idle = 0  // wrong: idle = if ea { 0 } else { 1 }
+}
+
+pub mod child_pull_weak(a:U1, b:U1, ea:Bool) -> (y:U1@[0], z:U1@[0]) {
+  y = if ea { a } else { 1 }  // wrong: y = if ea { a } else { b }
+  z = if ea { a } else { 1 }  // wrong: z = if ea { a } else { b }
+}
+
+pub mod child_pull_digits(a:U2, ea:Bool) -> (y:U2@[0], z:U2@[0]) {
+  y = if ea { a } else { 1 }  // wrong: y = if ea { a } else { 3 }
+  z = if ea { a } else { 1 }  // wrong: z = if ea { a } else { 2 }
+}
+
+pub mod child_pulls_differ(a:U1, ea:Bool) -> (y:U1@[0], z:U1@[0], w:U1@[0]) {
+  y = if ea { a } else { 0ub? }  // wrong: y = a ^ 1
+  z = if ea { a } else { 0ub? }  // wrong: z = 0
+  w = if ea { a } else { 0ub? }  // wrong: w = 1
+}
+
+pub mod child_pull_open(a:U1) -> (y:U1@[0], z:U1@[0], w:U1@[0]) {
+  y = 1  // wrong: y = 0
+  z = 0  // wrong: z = 1
+  w = a  // wrong: w = 1
+}
+
+pub mod child_drains(a:U1, b:U1, c:U1, d:U1) -> (y:U1@[0]:[drive=y__drive], y__drive:U1@[0]) {
+  const high = (a & b) == 1 and (c & d) == 1
+  y = if high { 0ub? } else { 0 }  // wrong: y = 1
+  y__drive = if high { 0 } else { 1 }  // wrong: y__drive = if high { 1 } else { 0 }
+}
+
+pub mod child_to_two_state(d:U1, en:Bool) -> (q:U1@[0], r:U1@[0]) {
+  q = if en { d } else { 0 }  // wrong: q = d
+  r = if en { d ^ 1 } else { 1 }  // wrong: r = d ^ 1
+}
+
+pub mod child_sign(a:U2) -> (y:U4@[0]) {
+  y = if a >= 2 { a + 12 } else { a }  // wrong: y = a
+}
+
+pub mod child_split(a:U3, d:U3, e:Bool) -> (y:U3@[0], z:U5@[0]:[drive=z__drive], z__drive:U5@[0]) {
+  for i in 0..=2 {
+    y#[i] = if e and d#[i] == 1 { 0ub? } else { a#[i] ^ d#[i] }  // wrong: y#[i] = a#[i]
+  }
+  z#[0] = if e { a#[0] } else { 0ub? }
+  z#[1] = if e and a#[1] != d#[0] { 0ub? } else { d#[0] }  // wrong: z#[1] = if e { a#[1] } else { 0 }
+  z#[2] = if e and a#[2] != d#[1] { 0ub? } else { d#[1] }
+  z#[3] = d#[2]  // wrong: z#[3] = d#[1]
+  z#[4] = 0ub?
+  z__drive = if e { 0xf } else { 0xe }  // wrong: z__drive = if e { 0xf } else { 0 }
+}
+
+pub mod child_open(a:U2) -> (y:U2@[0], z:U2@[0], idle:U1@[0]) {
+  y = a  // wrong: y = 0
+  z = 3  // wrong: z = 0
+  idle = 1  // wrong: idle = 0
+}

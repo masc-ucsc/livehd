@@ -44,6 +44,7 @@
 #include "nest_regions.hpp"
 #include "node_util.hpp"
 #include "occurrence_materialize.hpp"
+#include "release_pair.hpp"
 #include "str_tools.hpp"
 #include "synth_groups.hpp"
 #include "synth_policy.hpp"
@@ -2542,6 +2543,9 @@ bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds:
         outlib->find_io(top)->get_graph()->get_input_node().attr(livehd::attrs::ware_module).set(a.get());
       }
     }
+    if (ok) {
+      livehd::graph_util::carry_io_drive(*g, *outlib->find_io(top)->get_graph());  // a reused body has those of its first run
+    }
     if (ok && g->get_input_node().attr(livehd::attrs::memory_module).has()) {
       outlib->find_io(top)->get_graph()->get_input_node().attr(livehd::attrs::memory_module).set(1);
     }
@@ -2567,6 +2571,7 @@ bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds:
     if (!p.run()) {
       return false;
     }
+    livehd::graph_util::carry_io_drive(*def, *outlib->find_io(def->get_name())->get_graph());
     if (auto a = def->get_input_node().attr(livehd::attrs::ware_module); a.has()) {
       outlib->find_io(def->get_name())->get_graph()->get_input_node().attr(livehd::attrs::ware_module).set(a.get());
     }

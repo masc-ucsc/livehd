@@ -60,6 +60,12 @@ void Pass_lec::setup() {
                        "excluded from the compare, any impl value accepted) | zero (legacy: ?/X bits "
                        "silently concretized to 0 on both sides)",
                        "ignore");
+  m.add_label_optional("impl_x",
+                       "implementation-side X semantics (cvc5 engines; needs gold_x=ignore): zero (default; its ?/X "
+                       "bits and divisions by zero read 0, so a ? where the reference is 0 is accepted) | free (each "
+                       "use of a ? bit -- a constant, an undriven net, an open input, a reset or power-on value -- and "
+                       "each division by zero is any value: the reference must accept them all)",
+                       "zero");
   m.add_label_optional("bound", "BMC / induction depth bound k", "6");
   m.add_label_optional("work_budget",
                        "deterministic work allowance for LEC and explicit property proof effort, in work units (0 = "

@@ -3,6 +3,7 @@
 #include "lnast_prp_writer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cstdio>
@@ -2320,6 +2321,8 @@ struct Port_group_node {
   std::string type_text;  // leaf only ("" = untyped)
   bool is_leaf = false;
 };
+
+constexpr std::array<std::string_view, 2> port_attr_keys{"drive", "pad"};
 }  // namespace
 
 // upass.ssa flattens a tuple-typed port (`d:(x:u3, y:u5)`) into dotted leaf io
@@ -2337,6 +2340,7 @@ struct Port_group_node {
 void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
   port_group_text_.clear();
   port_group_skip_.clear();
+  escaped_ports_.clear();
   if (io_nid.is_invalid()) {
     return;
   }
@@ -2412,6 +2416,9 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
       auto dot = raw.find('.');
       if (dot == std::string::npos || opaque(raw)) {
         bare.insert(raw);
+        if (raw.starts_with('`')) {
+          escaped_ports_.insert(raw);
+        }
         continue;
       }
       base_dir[raw.substr(0, dot)] |= dir;
@@ -2429,6 +2436,7 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
       std::vector<std::pair<std::string, int64_t>> leaves;  // (full raw leaf name, io-store nid) in io order
       std::string stages;                                   // formatted landing-cycle body (mod outputs)
       bool stages_set = false;
+      std::array<std::string, 2> other;  // the whole ports `drive` and `pad` name
       bool bad = false;
     };
     std::vector<std::string> order;  // bases by first appearance
@@ -2454,10 +2462,7 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
       }
       Group& g = git->second;
       auto init_nid = lnast->get_sibling_next(name_nid);
-      auto type_nid = init_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(init_nid);
-      if (!type_nid.is_invalid() && Lnast_ntype::is_stages(lnast->get_type(type_nid))) {
-        type_nid = Lnast_nid{};  // trailing stages, not the type slot
-      }
+      auto type_nid = lnast->get_port_type(port);
       // A var-arg leaf (`...` init) has no tuple-field spelling.
       if (!init_nid.is_invalid() && lnast->get_type(init_nid) == Lnast_ntype::Lnast_ntype_const && lnast->get_name(init_nid) == "...") {
         g.bad = true;
@@ -2473,6 +2478,24 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
           g.stages = stx;
           g.stages_set = true;
         } else if (g.stages != stx) {
+          g.bad = true;
+        }
+      }
+      // One `:[drive=...]` prints for the whole group too: each leaf must name
+      // the same field of one other port.
+      for (size_t i = 0; i < g.other.size(); ++i) {
+        std::string_view name = lnast->get_port_attr(port, port_attr_keys[i]);
+        const auto field = std::string_view(raw).substr(dot);
+        if (!name.empty()) {
+          if (opaque(name) || name.size() <= field.size() || !name.ends_with(field)) {
+            g.bad = true;
+            continue;
+          }
+          name.remove_suffix(field.size());
+        }
+        if (g.leaves.empty()) {
+          g.other[i] = name;
+        } else if (g.other[i] != name) {
           g.bad = true;
         }
       }
@@ -2550,6 +2573,7 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
       if (is_mod && is_output) {
         text += std::format("@[{}]", g.stages);
       }
+      text += format_port_attrs(g.other[0], g.other[1], /*typed=*/true);
       port_group_text_.emplace(g.leaves.front().second, std::move(text));
       for (size_t i = 1; i < g.leaves.size(); ++i) {
         port_group_skip_.insert(g.leaves[i].second);
@@ -2811,7 +2835,7 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
     absl::flat_hash_set<std::string> seen;
     bool dup = false;
     for (const auto& l : leaves) {
-      dup = dup || !seen.insert(l.field).second;
+      dup = dup || !seen.insert(l.field).second || escaped_ports_.contains(absl::StrCat("`", base, ".", l.field, "`"));  // a port keeps its name
     }
     if (dup) {
       continue;
@@ -3003,12 +3027,7 @@ void Lnast_prp_writer::emit_port_group(Lnast_nid tup_nid, bool is_output, bool i
         continue;
       }
       auto init_nid = lnast->get_sibling_next(name_nid);  // const(init|nil)
-      auto type_nid = init_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(init_nid);
-      // The optional trailing `stages` child rides after the (optional) type;
-      // do not mistake it for the type slot.
-      if (!type_nid.is_invalid() && Lnast_ntype::is_stages(lnast->get_type(type_nid))) {
-        type_nid = Lnast_nid{};
-      }
+      auto type_nid = lnast->get_port_type(port);
       if (!first) {
         print(", ");
       }
@@ -3065,6 +3084,7 @@ void Lnast_prp_writer::emit_port_group(Lnast_nid tup_nid, bool is_output, bool i
           if (entry.name == lnast->get_name(name_nid) && entry.kind == Io_kind::boolean) {
             const auto sig = effective_sig(entry);
             print(sig == Io_sig::clock ? ":Clock" : sig == Io_sig::reset ? ":Reset" : sig == Io_sig::clear ? ":Clear" : ":Bool");
+            emitted_type = true;
             break;
           }
         }
@@ -3081,6 +3101,7 @@ void Lnast_prp_writer::emit_port_group(Lnast_nid tup_nid, bool is_output, bool i
         auto st = find_stages_child(port);
         print(std::format("@[{}]", st.is_invalid() ? std::string{} : format_stages(st)));
       }
+      print(format_port_attrs(lnast->get_port_attr(port, port_attr_keys[0]), lnast->get_port_attr(port, port_attr_keys[1]), emitted_type));
       first = false;
     }
   }
@@ -8916,6 +8937,19 @@ Lnast_nid Lnast_prp_writer::find_stages_child(Lnast_nid nid) const {
     }
   }
   return {};
+}
+
+std::string Lnast_prp_writer::format_port_attrs(std::string_view drive, std::string_view pad, bool typed) const {
+  std::string out;
+  for (const auto& [key, name] : {
+           std::pair{"drive", drive},
+           std::pair{  "pad",   pad}
+  }) {
+    if (!name.empty()) {
+      out += std::format("{}{}={}", out.empty() ? "" : ", ", key, strip_prefix(name));
+    }
+  }
+  return out.empty() ? out : std::format("{}:[{}]", typed ? "" : ":", out);
 }
 
 bool Lnast_prp_writer::emits_nothing_stmt(Lnast_nid nid) const {

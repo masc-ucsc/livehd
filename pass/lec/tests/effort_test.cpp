@@ -101,6 +101,35 @@ TEST_F(SamplerFixture, PartialPinningFindsRareMismatch) {
   EXPECT_TRUE(solver.checkSat().isSat());
 }
 
+// A value the implementation takes on its own (add_free) is searched with the
+// inputs of its cycle, but no input vector is counted for it.
+TEST_F(SamplerFixture, FreeImplementationValueIsSearchedButNotCounted) {
+  for (const bool windowed : {false, true}) {
+    for (const bool differs : {false, true}) {
+      Input_sampler one(tm);
+      const auto a = variable(4, "a");
+      const auto x = variable(40, "x");
+      one.add_input(a, 0, "a");
+      one.add_free(x, 0);
+      EXPECT_EQ(one.input_count(), 1u);
+      // Only one value of x is wrong: no random draw hits it.
+      const auto hit = tm.mkTerm(Kind::EQUAL, {x, tm.mkBitVector(40, 0x1234567890)});
+      const auto bad = differs ? tm.mkTerm(Kind::AND, {hit, tm.mkTerm(Kind::DISTINCT, {a, tm.mkBitVector(4, 0)})}) : tm.mkTerm(Kind::AND, {hit, tm.mkFalse()});
+      if (windowed) {
+        one.add_output_diff(0, bad);
+      }
+      const auto out = one.run(solver, bad, Effort::Quick);
+      EXPECT_EQ(out.mismatch, differs);
+      if (out.mismatch) {
+        EXPECT_EQ(solver.getValue(x).getBitVectorValue(16), "1234567890");
+        solver.pop();  // the caller owns the live mismatch model
+      } else {
+        EXPECT_LE(out.report.vectors, out.report.traces + out.report.partial) << "only `a` is an input vector";
+      }
+    }
+  }
+}
+
 // A fully pinned step is SIMULATED (term_sim.hpp): every free symbol gets a
 // value -- the inputs and also a power-on state symbol the old cube left free,
 // which turned each "fully pinned" query into a real search -- and no solver

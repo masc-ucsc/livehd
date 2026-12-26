@@ -18,6 +18,7 @@
 #include "io_decls.hpp"
 #include "loop_split.hpp"
 #include "node_util.hpp"
+#include "release_pair.hpp"
 #include "semdiff.hpp"
 #include "split_selfref.hpp"
 
@@ -234,6 +235,7 @@ void copy_body(hhds::Graph* src, hhds::Graph* dst, hhds::GraphLibrary* rebind, c
       }
     }
   }
+  gu::carry_io_drive(*src, *dst);
 }
 
 }  // namespace

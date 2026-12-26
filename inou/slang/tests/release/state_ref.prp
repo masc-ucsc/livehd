@@ -1,0 +1,120 @@
+// Handwritten models of state.sv (see buses_ref.prp).
+
+pub mod reg_plain(clk:Clock, a:U4, e:Bool) -> (y:U4@[1]:[drive=y__drive], y__drive:U4@[1]) {
+  reg y:U4:[reset_pin=false] = 0ub????
+  reg y__drive:U4:[reset_pin=false] = 0ub????
+  y = if e { a } else { 0ub???? }  // wrong: y = 0
+  y__drive = if e { 0xf } else { 0 }  // wrong: y__drive = 0xf
+}
+
+pub mod reg_reset(clk:Clock, rst:Reset, a:U4, e:Bool) -> (y:U4@[1]:[drive=y__drive], y__drive:U4@[1]) {
+  reg y:U4:[reset_pin=rst, async=false] = 0ub??01  // wrong: reg y:U4:[reset_pin=rst, async=false] = 0ub??10
+  reg y__drive:U4:[reset_pin=rst, async=false] = 3  // wrong: reg y__drive:U4:[reset_pin=rst, async=false] = 15
+  y = if e { a } else { 0ub1??0 }  // wrong: y = if e { a } else { 0ub0??0 }
+  y__drive = if e { 0xf } else { 9 }  // wrong: y__drive = if e { 0xf } else { 0 }
+}
+
+pub mod reg_async(clk:Clock, rst:Reset, a:U4, e:Bool) -> (y:U4@[1]:[drive=y__drive], y__drive:U4@[1]) {
+  reg y:U4:[reset_pin=rst, async=true] = 0ub0?1?  // wrong: reg y:U4:[reset_pin=rst, async=true] = 0ub1?1?
+  reg y__drive:U4:[reset_pin=rst, async=true] = 10  // wrong: reg y__drive:U4:[reset_pin=rst, async=true] = 0
+  y = if e { a } else { 0ub???? }  // wrong: y = 0
+  y__drive = if e { 0xf } else { 0 }
+}
+
+pub mod reg_enable(clk:Clock, rst:Reset, a:U4, e:Bool, z:Bool) -> (y:U4@[1]:[drive=y__drive], y__drive:U4@[1]) {
+  reg y:U4:[reset_pin=rst, async=false] = 6
+  reg y__drive:U4:[reset_pin=rst, async=false] = 15
+  if z {
+    y = 0ub????
+    y__drive = 0  // wrong: y__drive = 8
+  } elif e {
+    y#[0..=2] = a#[0..=2]  // wrong: y#[0..=2] = a#[1..=3]
+    y__drive#[0..=2] = 7  // wrong: y__drive = 15
+  }
+}
+
+pub mod reg_initial(clk:Clock, a:U4, e:Bool) -> (y:U4@[1]:[drive=y__drive], y__drive:U4@[1]) {
+  reg y:U4:[initial=5, reset_pin=false] = nil  // wrong: reg y:U4:[initial=4, reset_pin=false] = nil
+  reg y__drive:U4:[initial=15, reset_pin=false] = nil  // wrong: reg y__drive:U4:[initial=0, reset_pin=false] = nil
+  y = if e { a } else { 0ub???? }
+  y__drive = if e { 0xf } else { 0 }  // wrong: y__drive = 0xf
+}
+
+pub mod reg_partial(clk:Clock, a:U4, e:Bool) -> (y:U4@[1]:[drive=y__drive], y__drive:U4@[1]) {
+  reg y:U4:[reset_pin=false] = 0ub????
+  reg y__drive:U4:[reset_pin=false] = 0ub????
+  y#[0..=1] = if e { a#[0..=1] } else { 0ub?? }
+  y#[2..=3] = a#[2..=3]  // wrong: y#[2..=3] = a#[0..=1]
+  y__drive = if e { 0xf } else { 0xc }  // wrong: y__drive = if e { 0xf } else { 0 }
+}
+
+pub mod reg_blocking(clk:Clock, a:U4, e:Bool) -> (y:U4@[1]:[drive=y__drive], y__drive:U4@[1]) {
+  reg y:U4:[reset_pin=false] = 0ub????
+  reg y__drive:U4:[reset_pin=false] = 0ub????
+  y = if e { 0ub?000 | a#[0..=2] } else { 0ub???? }  // wrong: y = a ^ 1
+  y__drive = if e { 7 } else { 0 }  // wrong: y__drive = if e { 0xf } else { 0 }
+}
+
+pub mod reg_bus(clk:Clock, a:U4, b:U4, e:Bool, f:Bool) -> (y:U4@[1]:[drive=y__drive], y__drive:U4@[1]) {
+  reg r:U4:[reset_pin=false] = 0ub????
+  reg r__drive:U4:[reset_pin=false] = 0ub????
+  reg q:U4:[reset_pin=false] = 0ub????
+  reg q__drive:U4:[reset_pin=false] = 0ub????
+  for i in 0..=3 {
+    const da = r__drive#[i] == 1
+    const db = q__drive#[i] == 1
+    y#[i] = if da and db and r#[i] != q#[i] { 0ub? } elif da { r#[i] } elif db { q#[i] } else { 0ub? }  // wrong: y#[i] = if db { q#[i] } else { 0 }
+  }
+  y__drive = r__drive | q__drive  // wrong: y__drive = r__drive & q__drive
+  r = if e { a } else { 0ub???? }
+  r__drive = if e { 0xf } else { 0 }
+  q = if f { b } else { 0ub???? }  // wrong: q = 0
+  q__drive = if f { 0xf } else { 0 }
+}
+
+pub mod reg_enabled_bus(clk:Clock, a:U4, b:U4, e:U1) -> (y:U4@[]) {
+  reg en:U1:[reset_pin=false] = 0ub?
+  reg ra:U4:[reset_pin=false] = 0ub????
+  y = if en == 1 { ra } else { b }  // wrong: y = b
+  en = e  // wrong: en = 0
+  ra = a
+}
+
+pub mod latch_plain(g:Bool, a:U4, e:Bool) -> (y:U4@[]:[drive=y__drive], y__drive:U4@[]) {
+  reg y:U4:[latch=true, enable=g, reset_pin=false] = 0ub????
+  reg y__drive:U4:[latch=true, enable=g, reset_pin=false] = 0ub????
+  y = if e { a } else { 0ub???? }  // wrong: y = 0
+  y__drive = if e { 0xf } else { 0 }  // wrong: y__drive = 0xf
+}
+
+pub mod latch_internal(g:Bool, a:U4, b:U4, e:Bool) -> (y:U4@[]:[drive=y__drive], y__drive:U4@[]) {
+  reg r:U4:[latch=true, enable=g, reset_pin=false] = 0ub????
+  reg r__drive:U4:[latch=true, enable=g, reset_pin=false] = 0ub????
+  r = if e { a } else { 0ub???? }
+  r__drive = if e { 0xf } else { 0 }
+  for i in 0..=3 {
+    const on = r__drive#[i] == 1
+    y#[i] = if on and not e and r#[i] != b#[i] { 0ub? } elif on { r#[i] } elif not e { b#[i] } else { 0ub? }  // wrong: y#[i] = b#[i]
+    y__drive#[i] = if on or not e { 1 } else { 0 }  // wrong: y__drive#[i] = r__drive#[i]
+  }
+}
+
+pub mod fsm_default(clk:Clock, rst:Reset, a:Bool) -> (y:Bool@[]) {
+  reg state:U2 = 0
+  y = state == 1  // wrong: y = state == 2
+  state = match state {
+    == 0 { if a { 1 } else { 0 } }  // wrong: == 0 { 0 }
+    == 1 { 2 }
+    == 2 { 0 }
+    else { 0ub?? }
+  }
+}
+
+pub mod reg_child(clk:Clock, a:U3, e:Bool) -> (y:U3@[1], z:U1@[1]) {
+  reg r:U4:[reset_pin=false] = 0ub????
+  reg y:U3:[reset_pin=false] = 0ub???
+  reg z:U1:[reset_pin=false] = 0ub?
+  y = r#[0..=2]  // wrong: y = r#[1..=3]
+  z = r#[3]
+  r = a | if e { 8 } else { 0ub?000 }  // wrong: r = a
+}

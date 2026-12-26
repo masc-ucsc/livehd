@@ -138,7 +138,7 @@ echo "$out" | grep -o '"name":"formal\.lec\.[a-z_]*"' | sed 's/"name":"formal\.l
 [ -s "$W/common_leaves" ] && [ -s "$W/lec_leaves" ] || fail "formal.* / formal.lec.* leaves not found: $out"
 dup=$(comm -12 "$W/common_leaves" "$W/lec_leaves")
 [ -z "$dup" ] || fail "pass.lec label(s) listed under BOTH formal.* and formal.lec.*: $dup"
-for f in hier cones phase_sched match collapse gold_x; do
+for f in hier cones phase_sched match collapse gold_x impl_x; do
   echo "$out" | grep -q "\"name\":\"formal.$f\"" && fail "lec-only $f must be formal.lec.$f, not formal.$f: $out"
 done
 echo "$out" | grep -q 'prpfail' && fail "removed prpfail vocabulary must not be listed: $out"

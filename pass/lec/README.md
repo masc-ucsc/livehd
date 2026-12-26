@@ -66,11 +66,17 @@ the SAME codes (owner rulings 2026-10-14). Every verdict carries a modifier;
 | TIMEOUT-budget | a work budget ran out: `formal.work_budget` (cvc5 RESOURCEOUT under `rlimit-per`), a conflict or step count; no proof, no counterexample | 0 + warning | `timeout-budget` |
 | TIMEOUT-memory | out of memory, caught instead of a crash: cvc5 MEMOUT, a forked worker killed at the RLIMIT_AS backstop, `std::bad_alloc` | 0 + warning | `timeout-memory` |
 | REFUTED-cex | a real counterexample trace, including one that needs only a free blackbox / trusted-box OUTPUT, and a refute only at a trusted-box INPUT (`bbin:`): the boxed model is the contract | 10 | `refuted-cex` |
-| REFUTED-interface | a TOP port NAME exists on one side only (a width mismatch is fine; a one-sided input that is not observable -- in the cone of influence of no output, e.g. a `clk` feeding only assertions or instances whose outputs nobody reads -- is ignored and noted in the detail); the selected top only, never a hierarchy child | 7 | `refuted-interface` |
+| REFUTED-interface | a TOP port NAME exists on one side only (a width mismatch is fine; a one-sided input that is not observable -- in the cone of influence of no output, e.g. a `clk` feeding only assertions or instances whose outputs nobody reads -- is ignored and noted in the detail; so is a drive mask, below); the selected top only, never a hierarchy child | 7 | `refuted-interface` |
 | REFUTED-unsupported | engine=auto and no engine can model/check it (an encoder refusal, a word-level cycle, a pre-solve refusal) | 7 | `refuted-unsupported` |
 | REFUTED-unchecked | options forced an engine that cannot handle the logic (`engine=ind` ...), or forbade the escalation that would decide it (`hier_refute=fail`, `decompose=true`, an obligation whose window/`past()` is deeper than `formal.bound`) | 7 | `refuted-unchecked` |
 | REFUTED-vacuous | the check proved nothing, a sign of a problem: a contradictory assume set (it can prune away a real counterexample), nothing to check (both tops expose no output/state with matching names; a verify run with no assert obligation), or a verify assert under an `if`/`match` guard that can never be true (a dead branch). The message names the cause (contradictory scope, nothing to compare, the dead-guard list) and the hint what to fix. There is no PROVEN-vacuous | 7 | `refuted-vacuous` |
 | REFUTED-unexplained | an engine gave up with no reason, or no recognized cause: a LiveHD bug to name | 7 | `refuted-unexplained` |
+
+A port that can release its net is a value port and a drive mask. The masks of
+matched value ports are compared whatever they are called, and a value bit the
+reference releases is not. A side without a mask always drives an output (its
+mask is all ones) and does not test an input: neither is a REFUTED-interface. A
+design that releases a port against one that never does is REFUTED-cex on the mask.
 
 For full and bounded proofs, `--result-json` lists the definitions the
 caller asked LEC to trust in `lec.trusted_definitions` and memories the
@@ -377,6 +383,13 @@ image is a refinement.
 An `ordering="none"` read that collides with a write is a don't-care on the
 reference and an unconstrained value on the implementation, so "none" refines
 "old" but not the other way around.
+
+The same asymmetry holds for a `?` bit when `formal.lec.impl_x=free` is set: the
+reference's is a don't-care, and each use of the implementation's (an undriven
+net, an open input, a reset or power-on value, a division by zero) is a value of
+its own that the reference must accept. The default, `zero`, reads the
+implementation's `?` as 0, so `e ? d : 4'bx` proves against `e ? d : 0`
+(`lec_impl_x_test`).
 
 Under `formal.lec.gold_x=ignore` BMC threads a knowledge state for each
 reference memory (`Mem_x_state` in `encode.hpp`). A memory of at most 64

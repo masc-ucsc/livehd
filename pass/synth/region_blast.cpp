@@ -49,9 +49,6 @@ namespace gu = livehd::graph_util;
   return rb.src->source_locator().resolve_span(a.get());
 }
 
-namespace {
-// The operand of `EQ(x, 0)` for a ONE-bit x: the logical inverse the e-graph engine writes for a complemented bit
-// (Get_mask(Not(x), 0, 1) becomes EQ(x, 0)). Invalid for every other node.
 hhds::Pin_class inverted_bit_operand(const hhds::Node_class& m) {
   if (gu::type_op_of(m) != Ntype_op::EQ) {
     return {};
@@ -73,6 +70,7 @@ hhds::Pin_class inverted_bit_operand(const hhds::Node_class& m) {
   return var;
 }
 
+namespace {
 // Nearest user-visible signal name for `n`. Synthesis-stage nodes are mostly
 // UNNAMED (only what the source named keeps a name attr), so `debug_name`
 // alone -- "shl_10620" -- tells a user nothing. Anchor on a real signal

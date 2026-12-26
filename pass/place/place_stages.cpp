@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "place_internal.hpp"
+#include "release_pair.hpp"
 
 // The staged placement driver: fp_plan, macro_plan (with its arrangement search) and final_plan.
 namespace livehd::placement {
@@ -743,7 +744,18 @@ static Result place_fp_auto(hhds::Graph& source, hhds::GraphLibrary& library, co
   }
   return result;
 }
+std::string released_ports(const hhds::Graph& top) {
+  std::string names;
+  for (const auto& pair : livehd::graph_util::release_pairs(top)) {
+    names += std::format("{}{} `{}`", names.empty() ? "" : ", ", pair.input ? "tested input" : pair.pad.empty() ? "output" : "inout", pair.value);
+  }
+  return names;
+}
+
 Result place(hhds::Graph& source, hhds::GraphLibrary& library, const Options& requested, const std::function<void()>& release_source) {
+  if (const auto ports = released_ports(source); !ports.empty()) {
+    throw std::invalid_argument("no cell drives or tests high impedance: " + ports);
+  }
   auto result = place_fp_auto(source, library, requested, release_source);
   if (requested.gui) {
     // The session ends on the placement the flow produced (cells by name; the IO pads are already where the frames left them).

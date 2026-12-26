@@ -1,0 +1,23 @@
+pub mod mem_bus(clk:Clock, we:Bool, oe:Bool, i:U2, a:U4, e:Bool) -> (y:U4@[]:[drive=y__drive], y__drive:U4@[]) {
+  reg m:[4]U4:[ordering="old"] = nil
+  const r = m[i]
+  for b in 0..=3 {
+    y#[b] = if e and oe and a#[b] != r#[b] { 0ub? } elif e { a#[b] } elif oe { r#[b] } else { 0ub? }  // wrong: y#[b] = if e { a#[b] } else { 0 }
+  }
+  y__drive = if e or oe { 0xf } else { 0 }  // wrong: y__drive = 0xf
+  if we { m[i] = y }  // wrong: if we { m[i] = a }
+}
+
+pub mod mem_read(clk:Clock, we:Bool, i:U2, a:U4, e:Bool) -> (y:U4@[]) {
+  reg m:[4]U4:[ordering="old"] = nil
+  y = m[i]  // wrong: y = m[0]
+  if we { m[i] = if e { a } else { 0ub???? } }  // wrong: if we { m[i] = if e { 1 } else { 0ub???? } }
+}
+
+pub mod mem_loop(clk:Clock, we:Bool, oe:Bool, s:Bool, i:U2, a:U4) -> (y:U4@[1]) {
+  reg m:[4]U4:[ordering="old"] = nil
+  reg y:U4:[reset_pin=false] = 0ub????
+  const r = if oe { m[i] } else { 0ub???? }
+  y = if oe { r } else { 0 }  // wrong: y = 0
+  if we { m[i] = if s { a } else { r } }  // wrong: if we { m[i] = a }
+}

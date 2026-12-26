@@ -1,0 +1,37 @@
+/*
+:name: loop_array_bounds
+:type: simulation
+*/
+// The outer index is captured by a second lifted loop. Both array
+// reads are safe even though their three-bit ports can encode 6 and 7.
+comb inversions<N>(items:[N]U4) -> (total:U6) {
+  total = 0
+  for i in 0..<N {
+    mut n:U4 = 0
+    for j in 0..<N {
+      wrap n += U1(i < j and items[i] > items[j])
+    }
+    wrap total += n
+  }
+}
+
+pub comb loop_array_bounds(data:U24) -> (count:U6) {
+  mut items:[6]U4 = nil
+  for i in 0..<6 {
+    items[i] = data#[4*i..+4]
+  }
+  count = inversions<N=6>(items).total
+}
+
+test loop_array_bounds.captured {
+  mut d = loop_array_bounds
+  d.data = 0x123456
+  step
+  assert(d.count == 15)
+  d.data = 0x654321
+  step
+  assert(d.count == 0)
+  d.data = 0x123465
+  step
+  assert(d.count == 14)
+}

@@ -305,6 +305,18 @@ _ERR_MERGED = {
         # its valid crossing the port, also beside a dead caller.
         "invalid_read_dead_caller",
     ],
+    # The `drive` and `pad` port attributes (upass.ssa check_release_pairs).
+    "release-pair": [
+        "port_drive_chain",
+        "port_drive_field",
+        "port_drive_missing",
+        "port_drive_self",
+        "port_drive_signed",
+        "port_drive_twice",
+        "port_drive_value",
+        "port_drive_width",
+        "port_pad_without_drive",
+    ],
     # Owner ruling R-C (prp2lnast report_reg_needs_init): a `reg` with no
     # initializer, one fixture per shape of the hint's spellings.
     "reg-needs-init": [

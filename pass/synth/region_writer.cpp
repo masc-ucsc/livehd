@@ -2137,7 +2137,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       }
     }
     if (w == 1) {
-      bits[0].connect_sink(opin);
+      // A wider reader would extend a signed input by its sign.
+      const bool fits = port.sign || bits[0].is_const() || gu::is_unsign(bits[0]);
+      (fits ? bits[0] : extract_body_bit(bits[0], 0)).connect_sink(opin);
       continue;
     }
     auto acc = assemble_bits(bits, port.sign, po_srcid[po]);
