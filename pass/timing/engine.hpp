@@ -681,6 +681,9 @@ public:
   [[nodiscard]] float net_load_ff(uint32_t net, size_t corner) const {
     return net_load(net, corner, false);
   }
+  // How much earlier an input port would switch with so much less load on its
+  // net, ps. Zero unless a driving cell is in front of it (set_driving_cell).
+  [[nodiscard]] float input_relief_ps(uint32_t port_cell, float less_ff) const;
   // Endpoint-only selection for synthesis. Recompute from current arrivals,
   // including journaled edits, without propagating criticality through every arc.
   // No selection when a setup family cannot be evaluated exactly.
@@ -764,7 +767,8 @@ private:
     float arrival = 0, slew = 0;
   };
   [[nodiscard]] Seed input_seed(uint32_t port_cell, size_t corner, unsigned t,
-                                bool early, bool clock_source = false) const;
+                                bool early, bool clock_source = false,
+                                float less_ff = 0) const;
   [[nodiscard]] uint32_t input_group(uint32_t port_cell) const;
   [[nodiscard]] double fanout_excess(uint32_t pin) const;
 

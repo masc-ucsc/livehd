@@ -2559,10 +2559,33 @@ struct Enable_table {
     if (static_cast<size_t>(index) == inputs.size()) {
       inputs.push_back(id);
     }
-    static constexpr uint64_t columns[]
-        = {0xaaaaaaaaaaaaaaaaULL, 0xccccccccccccccccULL, 0xf0f0f0f0f0f0f0f0ULL, 0xff00ff00ff00ff00ULL, 0xffff0000ffff0000ULL, 0xffffffff00000000ULL};
     return columns[index];
   }
+
+  // A case split can mention controls the write predicate does not
+  // depend on. Remove a column only if both cofactors agree on every
+  // row. Repack the remaining columns in the same sorted order so a
+  // decoded condition and a plain input get identical keys.
+  uint64_t reduce(uint64_t bits) {
+    for (size_t i = inputs.size(); i-- > 0;) {
+      const unsigned stride = 1u << i;
+      if (((bits ^ (bits >> stride)) & ~columns[i]) != 0) {
+        continue;
+      }
+      inputs.erase(inputs.begin() + i);
+      uint64_t packed = 0;
+      for (unsigned row = 0; row < 64; ++row) {
+        const unsigned lo = row & (stride - 1);
+        const unsigned source = (lo + 2 * (row - lo)) % 64;
+        packed |= ((bits >> source) & 1) << row;
+      }
+      bits = packed;
+    }
+    return bits;
+  }
+
+  static constexpr uint64_t columns[]
+      = {0xaaaaaaaaaaaaaaaaULL, 0xccccccccccccccccULL, 0xf0f0f0f0f0f0f0f0ULL, 0xff00ff00ff00ff00ULL, 0xffff0000ffff0000ULL, 0xffffffff00000000ULL};
 };
 
 // Keep the state boundary intact. Only equivalent enable sinks share a driver.
@@ -2582,7 +2605,7 @@ void Engine::share_enables(std::span<const hhds::Node_class> flops) {
       continue;
     }
     const auto en = gu::get_driver_of_sink_name(flop, "enable");
-    if (en.is_invalid() || en.is_const() || gu::is_graph_input_pin(en)) {
+    if (en.is_invalid() || en.is_const()) {
       continue;
     }
     const auto it = pin_class_.find(en.get_class_index());
@@ -2601,8 +2624,15 @@ void Engine::share_enables(std::span<const hhds::Node_class> flops) {
         std::ranges::sort(table.inputs);
         table.budget = Enable_table::max_visits;
         bits = table.visit(id);
+        if (!bits) {
+          continue;
+        }
       }
-      const auto [fn, added] = by_function.try_emplace(Key{table.inputs, *bits}, groups.size());
+      const auto reduced = table.reduce(*bits);
+      if (table.inputs.empty()) {
+        continue;
+      }
+      const auto [fn, added] = by_function.try_emplace(Key{table.inputs, reduced}, groups.size());
       entry->second = fn->second;
       const int cost = Enable_table::max_visits - table.budget;
       if (added) {

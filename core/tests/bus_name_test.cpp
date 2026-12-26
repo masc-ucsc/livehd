@@ -35,6 +35,19 @@ TEST(Bus_name, ParseRoundTrip) {
   EXPECT_EQ(q->index, 3);
 }
 
+TEST(Bus_name, DeclaredRegisterBounds) {
+  for (const int32_t lsb : {1'000'000'000, -INT32_MAX}) {
+    for (int i = 0; i < 8; ++i) {
+      const auto name = bn::bit("q", bn::declared_index(lsb, i)) + ".IQ";
+      const auto piece = bn::parse_register_piece(name, true);
+      ASSERT_TRUE(piece) << name;
+      EXPECT_EQ(bn::ordinal_of(lsb, piece->index), i);
+    }
+  }
+  EXPECT_FALSE(bn::parse_register_piece("q[2147483648]"));
+  EXPECT_FALSE(bn::parse_register_piece("q[0100000000]"));
+}
+
 TEST(Bus_name, ModelSuffix) {
   // A Liberty cell model inlined under the per-bit instance: `x[3].flop_16`.
   EXPECT_FALSE(bn::parse_bus_piece("x[3].flop_16").has_value());

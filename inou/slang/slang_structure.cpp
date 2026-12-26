@@ -3557,6 +3557,17 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
   reg_declared_.insert(&sym);
   declared_.insert(&sym);
 
+  // Packed values are normalized to bit zero. Keep the original numbering
+  // for scalar register names without changing any select or data offset.
+  int32_t packed_lsb = 0;
+  const auto& canonical = sym.getType().getCanonicalType();
+  if (canonical.kind == slang::ast::SymbolKind::PackedArrayType) {
+    const auto& array = canonical.as<slang::ast::PackedArrayType>();
+    if (array.elementType.isScalar() && array.range.lower() >= 0) {
+      packed_lsb = array.range.isDescending() ? array.range.right : -array.range.right;
+    }
+  }
+
   if (auto it = bit_regs_.find(&sym); it != bit_regs_.end()) {
     const auto name = lname_of(sym);
     const auto ti = tinfo(sym.getType());
@@ -3573,7 +3584,7 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
     for (int bit = 0; bit < ti.bits; ++bit) {
       // Bit `bit` of the register, named by the bus-expansion standard
       // (core/bus_name.hpp): `q[bit]`, quoted as one identifier.
-      auto leaf = suffixed_ref_of(name, livehd::bus_name::bit("", bit));
+      auto leaf = suffixed_ref_of(name, livehd::bus_name::bit("", livehd::bus_name::declared_index(packed_lsb, bit)));
       it->second.push_back(leaf);
       builder_.create_declare_stmts(leaf, "reg", "1", "0", "nil");
       lanes.push_back({leaf, 1});
@@ -3724,6 +3735,12 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
   set_pending_loc(sym.location);
   builder_.create_declare_stmts(name, mode, int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed),
                                 initial);  // reset/power-on attributes are emitted after the source processes are classified
+  if (packed_lsb != 0 && !latch_syms_.contains(&sym)) {
+    const auto attr = builder_.add_child(Lnast_ntype::create_attr_set());
+    builder_.lnast->add_child(attr, Lnast_node::create_ref(name));
+    builder_.lnast->add_child(attr, Lnast_node::create_const("__packed_lsb"));
+    builder_.lnast->add_child(attr, Lnast_node::create_const(std::to_string(packed_lsb)));
+  }
   if (partial_reg_shadow_.contains(&sym)) {
     // Continuous slices and flop slices form one order-independent value.
     // Keep the write accumulator separate so a clocked reader emitted before

@@ -786,6 +786,25 @@ class Mux_sharing {
           visits.push_back({child->second, {}, absent, {}});
         } else {
           ++terminals;
+          // A shared read of Q may also feed a wider output. Leave that
+          // conversion and its other readers alone. Only the low bits
+          // sampled by this single-stage flop must be identical to Q.
+          if (state_context) {
+            const auto q = flop.get_driver_pin(0);
+            const int width = gu::bits_of(q);
+            auto read = p;
+            for (int depth = 0; width > 0 && depth < 16 && !read.is_invalid() && !read.is_const() && !gu::is_graph_input_pin(read); ++depth) {
+              auto node = read.get_master_node();
+              if (low_bits(node) < width || gu::has_color(node) || gu::has_runtime_check(node)) {
+                break;
+              }
+              read = gu::drv_at(node, 0);
+              if (read == q) {
+                p = q;
+                break;
+              }
+            }
+          }
           auto [it, fresh] = group_ids.try_emplace(value_id(p), groups.size());
           if (fresh) {
             groups.push_back({p, {}});

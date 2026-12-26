@@ -158,7 +158,10 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    only the cells that the two do not share are walked, not the cone behind
    them, so the work grows with the number of gates also where one output owns
    a deep cone (`Map_stats::exact_steps`). A target the delay
-   round cannot meet is relaxed to what it reached. Every round is one forward
+   round cannot meet is relaxed to what it reached, and no later round makes an
+   output later than that. So a node that cannot be in time takes its earliest
+   cell, whatever that one costs: area saved there would make every node behind
+   it later still. Every round is one forward
    pass: no trial networks, no backtracking.
    A cell is priced behind two inputs of the reference inverter, about what a
    net drives before its readers are known. At four, cells of several stages
@@ -166,7 +169,8 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    two-input ones there and loses behind its real load.
    With `synth.wire_spread=color` the net also drives wire. The color is
    placed as one region, so the wire follows the square root of the area of
-   the current cover, and every round reprices the cells behind it.
+   the current cover, and every round reprices the cells behind it. When the
+   wires grow, what was in time before stays in time.
    The rounds price a cover cell by cell at reference loads, so the cover of
    the last round is not always the smaller one once its cells are rewritten,
    sized and timed under their loads. When the target can be met, the cover

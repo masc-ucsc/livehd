@@ -5337,12 +5337,12 @@ std::unique_ptr<livehd::synth::Clock_trial> input_clock_trial(const Options& opt
   }
   std::set<std::pair<uint64_t, uint32_t>> selected;
   for (const auto name : absl::StrSplit(bits, ',')) {
-    const auto piece = livehd::bus_name::parse_bus_piece(name);
+    const auto piece = livehd::bus_name::parse_register_piece(name);
     const auto found = piece ? names.find(piece->base) : names.end();
     const auto* source = found == names.end() ? nullptr : found->second;
-    if (!source || source->role != livehd::synth::State_role::register_candidate || source->name.empty() || source->bits > 1024 || piece->index < 0
-        || piece->index >= source->bits || livehd::bus_name::bit(source->name, piece->index) != name
-        || !selected.emplace(source->node, static_cast<uint32_t>(piece->index)).second) {
+    const auto ordinal = source ? livehd::bus_name::ordinal_of(source->packed_lsb, piece->index) : -1;
+    if (!source || source->role != livehd::synth::State_role::register_candidate || source->name.empty() || source->bits > 1024 || ordinal < 0
+        || ordinal >= source->bits || !selected.emplace(source->node, static_cast<uint32_t>(ordinal)).second) {
       throw Lhd_error{"usage", std::format("invalid or repeated source bit '{}' in synth.clock.parent_bits", name), "select distinct bits of named registers"};
     }
   }
@@ -5381,6 +5381,9 @@ std::string clock_sources_json(const livehd::synth::Clock_trial& trial) {
   for (const auto& bit : trial.bits) {
     const auto& control = trial.controls.at(bit.control);
     rows += std::format(R"({}{{{},"stage":{},"bit":{},"restored":{})", rows.empty() ? "" : ",", identity(control.source), bit.stage, bit.bit, control.restored);
+    if (auto lsb = trial.origin->states().sources.at(control.source).packed_lsb) {
+      rows += std::format(R"(,"declared_bit":{})", livehd::bus_name::declared_index(lsb, bit.bit));
+    }
     if (!control.aliases.empty()) {
       rows += std::format(R"(,"width":{},"aliases":[)", trial.origin->states().sources.at(control.source).bits);
       for (const auto alias : control.aliases) {
@@ -7489,7 +7492,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                      .timing = run_sta,
                                                      .virtual_inputs = !realize_input_trees && !trees_built,
                                                      .color_edges = true,
-                                                     .output_buffers = output_buffers});
+                                                     .output_buffers = output_buffers,
+                                                     .weak_inputs = true});
           // The final trees settle the same way. A cover would otherwise lose to its reference on nets that step repairs.
           settle_design_fanout(livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
                                {.reset_max = reset_max,

@@ -402,24 +402,25 @@ std::string bbin_models_hint(const std::vector<std::string>& unmatched_impl) {
 // flattens '.' to '_', which would make the model segment ambiguous); a key
 // without one is parsed in its canonical spelling.
 //
-// Returns base key -> member keys, LSB first, for every base whose members are
-// width 1, absent from `other`, and cover EXACTLY the indices 0..n-1 with one
-// key each (a lone `r.<state>` is the one-member group of `r`). A base with a
-// duplicated index (two state elements inside one bit's cell), a gap, or a
-// mix of the two shapes is dropped whole: an ambiguous regroup is no
-// correspondence. The caller still requires the reference's `base` to be
-// exactly n bits wide, and every relation built from these groups is
-// re-verified by the miter. With allow_sparse, an exact source base supplies
-// the declared width and missing bits are empty slots. Out-of-range or duplicate
-// indices still reject the entire group; holes impose no state equality.
-absl::flat_hash_map<std::string, std::vector<std::string>> bus_bit_groups(const Io_name_map<int>& side, const Io_name_map<int>& other,
-                                                                          const Io_name_map<std::string>& raw = {}, bool allow_sparse = false) {
-  struct Group {
-    std::map<int64_t, std::string> bits;
-    int model_only = 0;  // members of the lone `r.<state>` shape
-    bool broken = false;
-  };
-  absl::flat_hash_map<std::string, Group> indexed;
+// Keep declared indices until the reference register is known. In particular,
+// a flattened hierarchy prefix can leave several possible source ranges.
+struct Indexed_register {
+  std::map<int64_t, std::string> bits;
+  bool model_only = false;  // lone `r.<state>` shape
+  bool broken = false;
+
+  // Only after fits_register has checked both endpoints.
+  std::vector<std::string> take_bits(int width, int32_t lsb) {
+    std::vector<std::string> ordered(static_cast<size_t>(width));
+    for (auto& [index, key] : bits) {
+      ordered[livehd::bus_name::ordinal_of(lsb, index)] = std::move(key);
+    }
+    return ordered;
+  }
+};
+
+Io_name_map<Indexed_register> indexed_registers(const Io_name_map<int>& side, const Io_name_map<int>& other, const Io_name_map<std::string>& raw) {
+  Io_name_map<Indexed_register> indexed;
   for (const auto& [key, width] : side) {
     if (width != 1 || other.contains(key)) {
       continue;
@@ -429,7 +430,7 @@ absl::flat_hash_map<std::string, std::vector<std::string>> bus_bit_groups(const 
     bool lone = false;
     if (auto rit = raw.find(key); rit != raw.end()) {
       const auto logical = gu::logical_hier_name(rit->second);
-      if (auto p = livehd::bus_name::parse_bus_piece(logical, /*allow_model_suffix=*/true)) {
+      if (auto p = livehd::bus_name::parse_register_piece(logical, /*allow_model_suffix=*/true)) {
         base = canon_flop_name(p->base);
         index = p->index;
       } else if (auto owner = livehd::bus_name::cell_state_owner(logical)) {
@@ -438,7 +439,7 @@ absl::flat_hash_map<std::string, std::vector<std::string>> bus_bit_groups(const 
       } else {
         continue;
       }
-    } else if (auto p = livehd::bus_name::parse_bus_piece(key, /*allow_model_suffix=*/true, '_')) {
+    } else if (auto p = livehd::bus_name::parse_register_piece(key, /*allow_model_suffix=*/true, '_')) {
       base = std::string{p->base};
       index = p->index;
     } else {
@@ -448,40 +449,33 @@ absl::flat_hash_map<std::string, std::vector<std::string>> bus_bit_groups(const 
       continue;
     }
     auto& g = indexed[base];
-    g.model_only += lone ? 1 : 0;
-    if (!g.bits.emplace(index, key).second) {
-      g.broken = true;
+    g.model_only |= lone;
+    if (!g.bits.emplace(index, key).second || (g.model_only && g.bits.size() > 1)) {
+      g.broken = true;  // duplicate index or mixed model/index shapes
     }
   }
-  absl::flat_hash_map<std::string, std::vector<std::string>> out;
-  for (auto& [base, g] : indexed) {
-    const auto n = static_cast<int64_t>(g.bits.size());
-    if (g.broken || (g.model_only != 0 && n != 1)) {
-      continue;  // duplicated index or mixed model/index shapes
-    }
-    if (allow_sparse && g.model_only == 0) {
-      const auto wide = other.find(base);
-      if (wide == other.end() || wide->second < 1 || side.contains(base) || g.bits.rbegin()->first >= wide->second) {
-        continue;
-      }
-      // Missing bits remain arbitrary on the reference. Only retained bits
-      // enter the correspondence, and each tied next-state bit is rechecked.
-      std::vector<std::string> bits(static_cast<size_t>(wide->second));
-      for (const auto& [index, key] : g.bits) {
-        bits[static_cast<size_t>(index)] = key;
-      }
-      out.emplace(base, std::move(bits));
+  return indexed;
+}
+
+int32_t register_lsb(const Io_name_map<int32_t>& ranges, const std::string& key) {
+  const auto it = ranges.find(key);
+  return it == ranges.end() ? 0 : it->second;
+}
+
+// The exact source base supplies the declared width. Only retained bits
+// enter the correspondence, and each tied next-state bit is rechecked.
+Io_name_map<std::vector<std::string>> bus_bit_groups(const Io_name_map<int>& side, const Io_name_map<int>& other, const Io_name_map<std::string>& raw,
+                                                     const Io_name_map<int32_t>& packed_lsb) {
+  Io_name_map<std::vector<std::string>> out;
+  for (auto& [base, g] : indexed_registers(side, other, raw)) {
+    const auto wide = other.find(base);
+    if (g.broken || wide == other.end() || side.contains(base) || (g.model_only && wide->second != 1)) {
       continue;
     }
-    if (g.bits.rbegin()->first + 1 != n) {
-      continue;
+    const auto lsb = g.model_only ? 0 : register_lsb(packed_lsb, base);
+    if (livehd::state_match::fits_register(wide->second, lsb, g.bits)) {
+      out.emplace(base, g.take_bits(wide->second, lsb));
     }
-    std::vector<std::string> bits;
-    bits.reserve(g.bits.size());
-    for (auto& [index, key] : g.bits) {
-      bits.push_back(std::move(key));
-    }
-    out.emplace(base, std::move(bits));
   }
   return out;
 }
@@ -605,6 +599,7 @@ std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(hhds::
   struct Vflop {
     int count = 0;
     int width = 0;
+    int32_t packed_lsb = 0;
     bool has_init = false;
     std::string init;  // serialized reset/init const ("" when none)
   };
@@ -624,6 +619,7 @@ std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(hhds::
       auto& f = m[canon_flop_name(node.get_hier_name())];
       ++f.count;
       f.width = graph_util::bits_of(node.get_driver_pin(0));
+      f.packed_lsb = node.base_node().attr(attrs::packed_lsb).get_or(0);
       if (auto d = graph_util::get_driver_of_sink_name(node, "initial"); d.is_const()) {
         f.has_init = true;
         f.init = graph_util::const_of(d).serialize();
@@ -654,13 +650,17 @@ std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(hhds::
   // tier-2 pairs remain legal and retain their ordinary self-certifying/reset-backed
   // discipline.
   Io_name_map<int> rwidth, iwidth;
+  Io_name_map<int32_t> ref_lsb;
   for (const auto& [k, f] : rmap) {
     rwidth[k] = f.count == 1 ? f.width : 0;
+    if (f.packed_lsb) {
+      ref_lsb.emplace(k, f.packed_lsb);
+    }
   }
   for (const auto& [k, f] : imap) {
     iwidth[k] = f.count == 1 ? f.width : 0;
   }
-  const auto impl_groups = bus_bit_groups(iwidth, rwidth, {}, /*allow_sparse=*/true);
+  const auto impl_groups = bus_bit_groups(iwidth, rwidth, {}, ref_lsb);
   auto exact_packed_scalar_member = [&](const std::string& rc, const std::string& ic) {
     auto ri = rmap.find(rc);
     if (ri == rmap.end() || ri->second.width <= 1 || imap.contains(rc)) {
@@ -3386,7 +3386,7 @@ bool split_loop_replica_key(std::string_view key, std::string& group, int& repli
 // proved before the portfolio may turn it into a full equivalence result.
 std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<int>& ref_side, const Io_name_map<int>& impl_side,
                                                               const Io_name_map<uint64_t>& impl_order, const Io_name_map<std::string>& impl_raw,
-                                                              const std::vector<livehd::state_match::Register_projection>& hints) {
+                                                              const Io_name_map<int32_t>& ref_lsb, const std::vector<livehd::state_match::Register_projection>& hints) {
   std::map<std::string, std::map<int, std::string>> groups;
   for (const auto& [key, width] : impl_side) {
     if (width != 1 || ref_side.contains(key)) {
@@ -3438,7 +3438,7 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
   // proposes a relation; the induction and reset-reachable base prove it.
   std::vector<livehd::state_match::Register_name> ref_registers, impl_registers;
   for (const auto& [key, width] : ref_side) {
-    ref_registers.push_back({key, key, width});
+    ref_registers.push_back({key, key, width, register_lsb(ref_lsb, key)});
   }
   for (const auto& [key, width] : impl_side) {
     auto raw = impl_raw.find(key);
@@ -3486,14 +3486,11 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
   // flattened implementation may retain a hierarchy prefix that the source
   // front-end did not (`child_data[0]` versus packed `data`). Admit that
   // suffix relation only when it selects one complete, contiguous group of
-  // exactly N bits (bus_bit_groups) AND that group could serve no OTHER
+  // exactly N bits AND that group could serve no OTHER
   // reference key. This remains an UNCERTAIN bridge: the caller requires both an
   // inductive transition proof and a reset-reachable base proof before it can
   // contribute to PROVEN.
-  std::map<std::string, std::vector<std::string>> indexed;
-  for (auto& [base, bits] : bus_bit_groups(impl_side, ref_side, impl_raw)) {
-    indexed.emplace(base, std::move(bits));
-  }
+  auto indexed = indexed_registers(impl_side, ref_side, impl_raw);
   // A wide key the loop-replica pass above already bridged is spoken for: a
   // second relation would map the same reference bits onto two scalar groups.
   std::set<std::string> bridged_wides;
@@ -3511,14 +3508,17 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
   std::map<std::string, std::vector<std::string>> wide_to_bases;  // ref wide -> candidate group bases
   std::map<std::string, int> base_claims;                         // group base -> ref wides it could serve
   for (const auto& [base, members] : indexed) {
-    const auto n = static_cast<int>(members.size());
-    if (n <= 1) {
+    const auto n = static_cast<int>(members.bits.size());
+    if (members.broken || n <= 1) {
       continue;
     }
     for (size_t p = base.find('_'); p != std::string::npos; p = base.find('_', p + 1)) {
       std::string wide = base.substr(p + 1);
       auto wit = ref_side.find(wide);
       if (wit == ref_side.end() || wit->second != n || impl_side.contains(wide) || bridged_wides.contains(wide)) {
+        continue;
+      }
+      if (!livehd::state_match::fits_register(n, register_lsb(ref_lsb, wide), members.bits)) {
         continue;
       }
       ++base_claims[base];
@@ -3530,7 +3530,7 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
       continue;  // ambiguous in one direction or the other
     }
     const auto& base = bases.front();
-    std::vector<std::string> bits = indexed.at(base);
+    auto bits = indexed.at(base).take_bits(ref_side.at(wide), register_lsb(ref_lsb, wide));
     const auto prefix = std::string_view(base).substr(0, base.size() - wide.size() - 1);
     out.push_back(Packed_scalar_bridge{wide, std::move(bits), is_synthetic_partition_prefix(prefix), {}});
   }
@@ -5757,6 +5757,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // Per-side key sets, for the bit-blast pairing below. `fw` is a UNION, so it
       // cannot tell "this key exists on both sides" from "only one side has it".
       Io_name_map<int> fw_side[2];
+      Io_name_map<int32_t> fw_ref_lsb;
       // key -> the hierarchical name it came from (first wins), so the
       // bus-bit bridge below can tell a cell model's state segment apart.
       Io_name_map<std::string> fw_raw[2];
@@ -5811,6 +5812,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             fw_side[side_ix][key] = w;  // min-wins, exactly like `fw` below
           }
           fw_raw[side_ix].try_emplace(key, node.get_hier_name());
+          if (auto lsb = node.base_node().attr(attrs::packed_lsb); side_ix == 0 && lsb.has()) {
+            fw_ref_lsb.emplace(key, lsb.get());
+          }
           if (auto it = fw.find(key); it == fw.end() || w < it->second) {
             fw[key] = w;
             fsgn[key] = !graph_util::is_unsign(q);
@@ -5861,7 +5865,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       collect_flops(ref);
       side_ix = 1;
       collect_flops(impl);
-      bmc_packed_scalar = infer_packed_scalar_bridges(fw_side[0], fw_side[1], impl_state_order, fw_raw[1], opts._state_projections);
+      bmc_packed_scalar = infer_packed_scalar_bridges(fw_side[0], fw_side[1], impl_state_order, fw_raw[1], fw_ref_lsb, opts._state_projections);
 
       // ── bit-blasted state correspondence ──────────────────────────────────
       // Synthesis can implement ONE N-bit register as N one-bit library DFF
@@ -5879,7 +5883,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       absl::flat_hash_map<std::string, std::vector<std::string>> bitblast;  // ref key -> impl bit keys, LSB first
       absl::flat_hash_set<std::string> bitblast_bits;
       {
-        const auto groups = bus_bit_groups(fw_side[1], fw_side[0], fw_raw[1], /*allow_sparse=*/true);
+        const auto groups = bus_bit_groups(fw_side[1], fw_side[0], fw_raw[1], fw_ref_lsb);
         for (const auto& [key, w] : fw_side[0]) {
           if (w < 1 || fw_side[1].count(key) != 0) {
             continue;
@@ -7792,6 +7796,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // Per-side key/width sets, for the bit-blast pairing after add_flops runs:
   // `shared` alone cannot tell "both sides have this key" from "only one does".
   Io_name_map<int> ind_side[2];
+  Io_name_map<int32_t> ind_ref_lsb;
   Io_name_map<std::string> ind_raw[2];  // key -> hierarchical name (see fw_raw)
   struct Scalar_power_on {
     std::string bits;  // LSB first, including any literal unknown bits
@@ -7928,6 +7933,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         ind_side[ind_side_ix][key] = w;  // min-wins, exactly like `shared` below
       }
       ind_raw[ind_side_ix].try_emplace(key, node.get_hier_name());
+      if (auto lsb = node.base_node().attr(attrs::packed_lsb); ind_side_ix == 0 && lsb.has()) {
+        ind_ref_lsb.emplace(key, lsb.get());
+      }
       const auto reset = graph_util::get_driver_of_sink_name(node, "reset_pin");
       const auto initial = graph_util::get_driver_of_sink_name(node, "initial");
       if (nop == Ntype_op::Flop && (reset.is_invalid() || reset.is_known_false()) && initial.is_const()) {
@@ -7974,7 +7982,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   add_flops(ref);
   ind_side_ix = 1;
   add_flops(impl);
-  const auto ind_packed_scalar = infer_packed_scalar_bridges(ind_side[0], ind_side[1], impl_state_order, ind_raw[1], opts._state_projections);
+  const auto ind_packed_scalar = infer_packed_scalar_bridges(ind_side[0], ind_side[1], impl_state_order, ind_raw[1], ind_ref_lsb, opts._state_projections);
 
   // ── bit-blasted state correspondence (see the twin in the BMC seeding) ─────
   // Synthesis can implement ONE N-bit register as N one-bit library DFF cells;
@@ -7986,7 +7994,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // the impl's bit i to bit i of the ref's one symbol.
   absl::flat_hash_map<std::string, std::vector<std::string>> ind_bitblast;  // ref key -> impl bit keys, LSB first
   absl::flat_hash_set<std::string> ind_sparse_bits;                         // bus-group keys of `ind_bitblast` with removed (empty) bits
-  const auto ind_bus_groups = bus_bit_groups(ind_side[1], ind_side[0], ind_raw[1], /*allow_sparse=*/true);
+  const auto ind_bus_groups = bus_bit_groups(ind_side[1], ind_side[0], ind_raw[1], ind_ref_lsb);
   for (const auto& [key, w] : ind_side[0]) {
     if (w < 1 || ind_side[1].count(key) != 0) {
       continue;
@@ -9625,7 +9633,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             constant.emplace(k, tm.mkBitVector(static_cast<uint32_t>(sv.width), it->second, 2));
           }
         } else if (!ind_ref_init_text.contains(k) && opts.gold_x != "zero") {  // power-on X may be chosen to be it
-          if (const auto v = solver.simplify(nxt->second.term); v.isBitVectorValue()) {
+          // A swept constant-D flop may also have a write enable. Its
+          // transition selects between the constant and its own Q. Propose
+          // the write value and recheck the entire transition below.
+          auto candidate = nxt->second.term;
+          if (candidate.getKind() == cvc5::Kind::ITE && (candidate[1] == sv.term || candidate[2] == sv.term)) {
+            candidate = candidate[candidate[1] == sv.term ? 2 : 1];
+          }
+          if (const auto v = solver.simplify(candidate); v.isBitVectorValue()) {
             constant.emplace(k, v);
           }
         }

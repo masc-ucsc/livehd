@@ -786,6 +786,92 @@ TEST(Mapper, ALateOutputKeepsItsOwnMiss) {
   EXPECT_LE(time_netlist(own.netlist, lib, {}, {}).arrival.at(0), time_netlist(shared.netlist, lib, {}, {}).arrival.at(0) + 1e-6);
 }
 
+// Random logic. The products of three operands have another order of them as their alternative.
+Subject subject_with_choices(uint64_t seed, unsigned inputs, unsigned gates, unsigned outputs) {
+  std::mt19937_64 rng(seed);
+  Subject g;
+  std::vector<uint32_t> lits;
+  for (unsigned i = 0; i < inputs; ++i) {
+    lits.push_back(g.add_source());
+  }
+  const auto pick = [&] { return lits[lits.size() - 1 - rng() % std::min<size_t>(lits.size(), 12)] ^ static_cast<uint32_t>(rng() & 1U); };
+  const auto product = [&](uint32_t lit) { return g.nodes[lit >> 1U].kind == Subject::Kind::and2; };
+  for (unsigned i = 0; i < gates; ++i) {
+    const auto a = pick(), b = pick(), c = pick();
+    if (rng() % 4 == 0) {
+      lits.push_back(g.add_xor(a, b));
+      continue;
+    }
+    const auto first = g.add_and(g.add_and(a, b), c), second = g.add_and(a, g.add_and(b, c));
+    if ((second >> 1U) > (first >> 1U) && product(first) && product(second)) {
+      g.choices[second >> 1U] = {first ^ (second & 1U)};
+    }
+    lits.push_back(second);
+  }
+  for (unsigned i = 0; i < outputs; ++i) {
+    g.outputs.push_back(lits[lits.size() - 1 - i]);
+  }
+  return g;
+}
+
+// An output that misses its time keeps what the delay round reached, the others meet theirs. An alternative outside the cover
+// is judged by the time it would have now, not by the one of an earlier round.
+TEST(Mapper, NoAreaRoundMakesAnOutputLaterThanAllowed) {
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'),
+              test::timed_cell("AND2", 3, 1, {"A", "B"}, {18, 18}, 2, "A&B") + test::timed_cell("NOR2", 2, 1, {"A", "B"}, {14, 14}, 5, "!(A|B)")
+                  + test::timed_cell("OR2", 3, 1, {"A", "B"}, {20, 20}, 2, "A|B")
+                  + test::timed_cell("AOI21", 3, 1, {"A", "B", "C"}, {16, 16, 12}, 5, "!((A&B)|C)")
+                  + test::timed_cell("AND3", 4, 1, {"A", "B", "C"}, {26, 26, 26}, 2, "A&B&C") + test::timed_cell("XOR2", 5, 1, {"A", "B"}, {30, 30}, 3, "A^B"));
+  const auto lib = test::timed_library_of(text);
+  // The time of each output at the delays the rounds decide by.
+  const auto times = [&](const Map_result& mapped) {
+    const auto& net = mapped.netlist;
+    std::vector<double> at(net.signals.size(), 0);
+    for (const auto& cell : net.cells) {
+      for (size_t pin = 0; pin < cell.fanins.size(); ++pin) {
+        at[cell.output] = std::max<double>(at[cell.output], at[cell.fanins[pin]] + lib.gate(cell.type).delay[pin]);
+      }
+    }
+    std::vector<double> out;
+    for (const auto signal : net.outputs) {
+      out.push_back(at[signal]);
+    }
+    return out;
+  };
+  for (uint64_t seed = 1; seed <= 120; ++seed) {
+    SCOPED_TRACE(seed);
+    const auto g = subject_with_choices(1 + seed / 2, 8, seed % 2 ? 60 : 240, 8);
+    Map_options o;
+    o.own_miss = true;
+    o.flow_rounds = o.exact_rounds = 0;
+    const auto first = map(g, lib, o);
+    ASSERT_TRUE(first.ok) << first.reason;
+    const auto reached = times(first);
+    o = {};
+    o.own_miss = true;
+    for (size_t i = 0; i < reached.size(); ++i) {
+      o.required.push_back(reached[i] * (i % 2 ? .7 : 1.02));
+    }
+    const auto mapped = map(g, lib, o);
+    expect_equivalent(g, mapped, lib, seed);
+    const auto now = times(mapped);
+    for (size_t i = 0; i < now.size(); ++i) {
+      EXPECT_LE(now[i], std::max(reached[i], o.required[i]) + .01) << "output " << i;
+    }
+    // Wires that follow the size of the cells change the times between the rounds, not what is allowed.
+    o.color_wire = 1;
+    o.flow_rounds = o.exact_rounds = 0;
+    const auto wired = map(g, lib, o).stats.planned;
+    o.flow_rounds = o.exact_rounds = 2;
+    const auto after = map(g, lib, o);
+    expect_equivalent(g, after, lib, seed);
+    for (size_t i = 0; i < wired.size(); ++i) {
+      EXPECT_LE(after.stats.planned[i], 1.1 * std::max(wired[i], o.required[i])) << "output " << i;
+    }
+  }
+}
+
 TEST(Mapper, RelievedTimingTellsAWideNetFromALongChain) {
   auto text = test::sized_library();
   text.insert(text.rfind('}'), test::timed_cell("BUFx8", 6, 2, {"A"}, {20}, 0.25, "A"));

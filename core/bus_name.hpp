@@ -14,7 +14,8 @@
 //   name `x[2]`                                     never rewrite the base)
 //
 // * The index is the plain decimal bit/entry ordinal, LSB/entry 0 = `[0]`, no
-//   sign, no leading zeros, no ranges.
+//   sign, no leading zeros, no ranges. For a one-dimensional packed
+//   register with nonnegative source bounds use its declared bit index.
 // * The hierarchy separator is unchanged: bit 2 of `a.b.q` is `a.b.q[2]`.
 // * A one-bit object keeps its plain name -- nothing was expanded.
 // * In emitted Verilog the name is an escaped identifier (`\a.b.q[2] `): the
@@ -24,9 +25,9 @@
 //   never spelled with brackets.
 //
 // Readers (semdiff state pairing, the LEC bit-blast bridge) reconstruct the
-// bus from these names with parse_bus_piece(). A standard-cell netlist that
+// bus from these names with parse_register_piece(). A standard-cell netlist that
 // is read back WITH its cell models inlined carries the model's internal state
-// element one level down (`x[3].flop_16`, `x[3].IQ`): parse_bus_piece accepts
+// element one level down (`x[3].flop_16`, `x[3].IQ`): parse_register_piece accepts
 // exactly one such trailing hierarchical segment when asked to. The
 // reconstructed correspondence is a hint; every consumer re-verifies it.
 
@@ -39,6 +40,15 @@ namespace livehd::bus_name {
 
 // `base[index]` -- the name of bit (or entry) `index` of `base`.
 [[nodiscard]] std::string piece(std::string_view base, int64_t index);
+
+// Packed bit indices count from the right bound towards the left bound.
+// Zero is the ordinary [N-1:0] layout. A negative packed_lsb encodes an
+// ascending range, e.g. [6:8] has packed_lsb=-8. Logical offsets stay
+// zero-based throughout the IR, including aggregate_bit_offset.
+[[nodiscard]] inline int64_t declared_index(int32_t packed_lsb, int64_t ordinal) {
+  return packed_lsb < 0 ? -int64_t{packed_lsb} - ordinal : packed_lsb + ordinal;
+}
+[[nodiscard]] inline int64_t ordinal_of(int32_t packed_lsb, int64_t index) { return packed_lsb < 0 ? -int64_t{packed_lsb} - index : index - packed_lsb; }
 
 // Aliases that document intent at the minting site.
 [[nodiscard]] inline std::string bit(std::string_view base, int64_t index) { return piece(base, index); }
@@ -60,6 +70,10 @@ struct Piece {
 // canon_flop_name, where `x[3].flop_16` reads `x[3]_flop_16`). Either way the
 // model segment is everything after the separator that follows the LAST `]`.
 [[nodiscard]] std::optional<Piece> parse_bus_piece(std::string_view name, bool allow_model_suffix = false, char separator = '.');
+
+// A declared register bound can span the full nonnegative int32_t range
+// even on a short word. Keep the nine-digit limit for ordinary ordinals.
+[[nodiscard]] std::optional<Piece> parse_register_piece(std::string_view name, bool allow_model_suffix = false, char separator = '.');
 
 // The register a read-back cell model's state belongs to, for a register that
 // was NOT split (a one-bit register keeps its plain name, so its cell reads

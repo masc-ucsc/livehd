@@ -43,6 +43,12 @@ struct Gate {
   [[nodiscard]] float loaded_delay(unsigned pin, float slew_ps, float load_ff) const;
   struct Arc {
     std::vector<liberty::timing::Table> delay, slew;  // every table of the arcs from this pin (rise, fall, each `when`)
+    // What each of them times: an edge of the output (0 rise, 1 fall), and behind which edges of the pin.
+    struct Kind {
+      uint8_t edge = 0;
+      bool same = true, opposite = true;
+    };
+    std::vector<Kind> delay_kind, slew_kind;
   };
   std::array<Arc, kMaxGatePins> arcs;
   std::string footprint;  // Liberty cell_footprint for sizing an explicit instance

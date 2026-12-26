@@ -173,7 +173,7 @@ std::shared_ptr<hhds::Graph> Clock_source::bypass_bits(hhds::GraphLibrary& libra
     if (selected.contains(name) && !seen.insert(name).second) {
       return {};
     }
-    const auto piece = bus_name::parse_bus_piece(name);
+    const auto piece = bus_name::parse_register_piece(name);
     const auto clock = gu::get_driver_of_sink_name(flop, "clock_pin");
     if (!piece || bus_name::bit(piece->base, piece->index) != name || gu::bits_of(q) != 1 || clock.is_invalid() || clock.is_const()) {
       continue;

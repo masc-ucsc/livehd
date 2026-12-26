@@ -1119,6 +1119,16 @@ TEST(Semdiff, BusBitNamesReaggregateWithoutProvenance) {
       EXPECT_EQ(0U, r.state.b_unpaired) << suffix;
     }
   }
+  {  // The wide side supplies the source range. A contiguous but displaced group still fails.
+    auto ref = make("lgdb_semdiff_busbit_range_ref", 3, {});
+    for (auto node : ref->body().nodes()) {
+      node.attr(livehd::attrs::packed_lsb).set(6);
+    }
+    auto impl = make("lgdb_semdiff_busbit_range_impl", 0, {"bank[8]", "bank[6]", "bank[7]"});
+    EXPECT_EQ(1U, run(ref.get(), impl.get()).state.name_pairs);
+    auto shifted = make("lgdb_semdiff_busbit_shift_impl", 0, {"bank[5]", "bank[6]", "bank[7]"});
+    EXPECT_EQ(0U, run(ref.get(), shifted.get()).state.name_pairs);
+  }
   {  // width-inconsistent: 3 bit cells against a 4-bit register stay unpaired
     auto ref = make("lgdb_semdiff_busbit_w_ref", 4, {});
     auto impl = make("lgdb_semdiff_busbit_w_impl", 0, bits(3, ""));
@@ -1696,6 +1706,15 @@ TEST(Semdiff, ProjectedRegisterNamesRequireARealProof) {
   EXPECT_EQ("lane.state", candidate.state_projections.front().wide_key);
   EXPECT_EQ((std::vector<std::string>{"", "other.state[1].flop_16", "", "other.state[3].flop_16"}), candidate.state_projections.front().bit_keys);
   EXPECT_FALSE(livehd::semdiff::is_structural_identity(candidate));
+  auto ascending = make("lgdb_semdiff_projection_ascending", {"lane.state"}, true);
+  for (auto node : ascending->body().nodes()) {
+    node.attr(livehd::attrs::packed_lsb).set(-9);  // [6:9]
+  }
+  auto shifted = make("lgdb_semdiff_projection_shifted", {"other.state[6].flop_16", "other.state[8].flop_16"}, false);
+  const auto reversed = livehd::semdiff::structural_match(ascending.get(), shifted.get(), opts);
+  ASSERT_EQ(1U, reversed.state_projections.size());
+  EXPECT_EQ((std::vector<std::string>{"", "other.state[8].flop_16", "", "other.state[6].flop_16"}), reversed.state_projections.front().bit_keys);
+  EXPECT_TRUE(livehd::semdiff::structural_match(ascending.get(), renamed.get(), opts).state_projections.empty());
   auto ambiguous = make("lgdb_semdiff_projection_ambiguous", {"lane.state", "other.wide"}, true);
   EXPECT_TRUE(livehd::semdiff::structural_match(ambiguous.get(), renamed.get(), opts).state_projections.empty());
   auto duplicate = make("lgdb_semdiff_projection_duplicate", {"other.state[1].a", "other.state[1].b"}, false);

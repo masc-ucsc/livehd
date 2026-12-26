@@ -15,12 +15,12 @@ static void carry_color(const hhds::Node_class& from, const hhds::Node_class& to
 }
 
 bool split_register_lanes(hhds::Graph& graph, const hhds::Node_class& node, int64_t hi, const std::function<bool(int64_t)>& keep,
-                          std::vector<hhds::Pin_class>* pins) {
+                          std::vector<hhds::Pin_class>* pins, std::span<const Register_write> writes) {
   if (type_op_of(node) != Ntype_op::Flop || hi <= 0) {
     return false;
   }
   const auto width = bits_of(node.get_driver_pin(0));
-  if (hi > width) {
+  if (hi > width || (!writes.empty() && writes.size() != static_cast<size_t>(hi))) {
     return false;
   }
   const auto observed = [&](int64_t bit) { return bit < hi && (!keep || keep(bit)); };
@@ -42,7 +42,9 @@ bool split_register_lanes(hhds::Graph& graph, const hhds::Node_class& node, int6
     return false;
   }
   const std::string base = wire_name(q);
+  const auto lsb = node.attr(attrs::packed_lsb).get_or(0);
   const auto din_pid = static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"));
+  const auto enable_pid = static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "enable"));
   const auto initial_pid = static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "initial"));
   std::vector<hhds::Pin_class> bit_q(static_cast<size_t>(hi));
   for (int64_t i = 0; i < hi; ++i) {
@@ -52,21 +54,34 @@ bool split_register_lanes(hhds::Graph& graph, const hhds::Node_class& node, int6
     auto bit = create_typed_node(graph, Ntype_op::Flop);
     carry_node_attrs(node, bit);
     carry_srcid(node, bit);
-    const auto name = livehd::bus_name::bit(base, i);
+    if (lsb != 0) {
+      bit.attr(attrs::packed_lsb).del();  // the scalar name already includes the index
+    }
+    const auto name = livehd::bus_name::bit(base, livehd::bus_name::declared_index(lsb, i));
     bit.attr(hhds::attrs::name).set(name);
     for (auto sink : node.inp_pins_snapshot()) {
-      if (sink.get_port_id() == din_pid || sink.get_port_id() == initial_pid) {
+      if (sink.get_port_id() == din_pid || sink.get_port_id() == initial_pid || (!writes.empty() && sink.get_port_id() == enable_pid)) {
         continue;
       }
       for (auto drv : sink.get_driver_pins()) {
         setup_sink_pid(bit, sink.get_port_id()).connect_driver(drv);
       }
     }
+    auto source = din;
+    int offset = static_cast<int>(i);
+    if (!writes.empty()) {
+      const auto& write = writes[i];
+      source = write.data;
+      offset = write.offset;
+      if (!write.enable.is_invalid()) {
+        setup_sink_pid(bit, enable_pid).connect_driver(write.enable);
+      }
+    }
     hhds::Pin_class d;
-    if (din.is_const()) {
-      d = create_const(graph, *Dlop::create_integer(const_of(din).bit_test(static_cast<int>(i)) ? 1 : 0));
+    if (source.is_const()) {
+      d = create_const(graph, *const_of(source).get_mask_op_opt(offset, offset + 1));
     } else {
-      auto get = create_get_mask(graph, din, static_cast<int>(i), static_cast<int>(i) + 1);
+      auto get = create_get_mask(graph, source, offset);
       carry_color(node, get);
       d = get.create_driver_pin(0);
       set_ubits(d, 1);

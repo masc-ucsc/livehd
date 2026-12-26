@@ -1771,7 +1771,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       settled = bound.cells_of(*options.settled, top);
     }
     const auto in_settled = [&](uint32_t pin) -> bool { return !settled.empty() && settled[netlist.cell_of(pin)]; };
-    if (options.output_buffers && !options.virtual_all) {
+    if ((options.output_buffers || options.weak_inputs) && !options.virtual_all) {
       std::unordered_map<std::string_view, uint32_t> ports;
       for (const auto& port : netlist.ports()) {
         if (!port.input && !port.internal) {
@@ -1787,14 +1787,21 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           if (driver == kNone) {
             continue;  // a constant
           }
+          const float load = session ? session->engine().output_load_ff(port->second) : inputs.io_load_ff;
+          const auto stage = output_stage(cells, *buffer, load);
+          const auto source = binding.sources.find(driver);
+          const bool primary = source != binding.sources.end() && source->second.primary;
+          const auto relieved = [&] {
+            return options.weak_inputs && session && session->engine().slack(driver) < 0
+                   && session->engine().input_relief_ps(netlist.cell_of(driver), load - cells.gate(stage).cap[0]) > .05F;
+          };
           // Clocks wait for their tree, and a reset has its own. On a net that only goes to ports the buffer takes no load off
           // any logic. Whether a weak driver needs one is for the shields of loaded drivers to decide.
-          const auto source = binding.sources.find(driver);
-          if ((source != binding.sources.end() && source->second.primary) || (roles[net] & (attrs::signal_clock | attrs::signal_reset))
+          if (!(primary ? relieved() : options.output_buffers) || (roles[net] & (attrs::signal_clock | attrs::signal_reset))
               || std::ranges::all_of(netlist.sinks_of(net), [&](uint32_t sink) { return bound.cell_node[netlist.cell_of(sink)].is_invalid(); })) {
             continue;
           }
-          outputs[decl.name].emplace(bit, output_stage(cells, *buffer, session ? session->engine().output_load_ff(port->second) : inputs.io_load_ff));
+          outputs[decl.name].emplace(bit, stage);
         }
       }
     }

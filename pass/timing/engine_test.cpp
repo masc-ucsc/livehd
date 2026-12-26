@@ -2517,6 +2517,26 @@ TEST(FastEngine, PropagatedClockUsesPortDriveAndIgnoresIdealTransitionAndDataDel
   check("set_driving_cell -lib_cell INV -pin Y -input_transition_rise 3 -input_transition_fall 3 [get_ports clk]", 2, 5.5, 6.5);
 }
 
+TEST(FastEngine, ReliefOfAnInputComesFromItsDrivingCell) {
+  Bench b({1});
+  const auto in = b.netlist->add_input_port("in"), clk = b.netlist->add_input_port("clk"), out = b.netlist->add_output_port("out");
+  const auto buf = b.cell("BUF");
+  b.netlist->connect(b.port_pin(in), b.pin(buf, "A"));
+  b.netlist->connect(b.pin(buf, "Y"), b.port_pin(out));
+  b.netlist->finalize();
+  for (const bool driven : {false, true}) {
+    const auto constraints = fast::read_constraints(
+        std::string("create_clock -period 100 [get_ports clk]\n") + (driven ? "set_driving_cell -lib_cell INV -pin Y [get_ports in]\n" : ""), {}, *b.netlist);
+    fast::Engine engine(*b.netlist, constraints);
+    engine.evaluate();
+    // The net has the 3 fF of the buffer, and the driving cell takes 2 ps for each.
+    EXPECT_NEAR(engine.input_relief_ps(in, 2), driven ? 4 : 0, 1e-4);
+    EXPECT_NEAR(engine.input_relief_ps(in, 10), driven ? 6 : 0, 1e-4);
+    EXPECT_EQ(engine.input_relief_ps(in, -5), 0);
+    EXPECT_EQ(engine.input_relief_ps(clk, 2), 0);
+  }
+}
+
 TEST(FastEngine, ExternalOutputHoldUsesItsOwnClockAndSignedMinimumDelay) {
   Bench b({1});
   const auto clk = b.netlist->add_input_port("clk");

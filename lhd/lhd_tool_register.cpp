@@ -518,7 +518,7 @@ private:
     absl::flat_hash_map<std::pair<std::string, std::string>, size_t> buses;
     std::vector<Register_record> joined;
     for (auto& r : records_) {
-      const auto piece = r.width == 1 && r.kind != "clock-gate" ? livehd::bus_name::parse_bus_piece(r.name) : std::nullopt;
+      const auto piece = r.width == 1 && r.kind != "clock-gate" ? livehd::bus_name::parse_register_piece(r.name) : std::nullopt;
       std::pair bus{r.parent, piece ? std::string{piece->base} : std::string{}};
       if (!piece || whole.contains(bus)) {
         joined.push_back(std::move(r));

@@ -863,7 +863,7 @@ void reconstruct_bus_groups(State_side& side, const State_side& other, bool proj
     const std::string hier = name_of(c);
     bool placed = false;
     for (const auto& name : {key_name, hier}) {
-      if (auto p = livehd::bus_name::parse_bus_piece(name, /*allow_model_suffix=*/true)) {
+      if (auto p = livehd::bus_name::parse_register_piece(name, /*allow_model_suffix=*/true)) {
         if (!other_by_name.contains(name)) {
           groups[std::string{p->base}].push_back(Member{i, p->index});
         }
@@ -900,8 +900,10 @@ void reconstruct_bus_groups(State_side& side, const State_side& other, bool proj
     }
     std::vector<uint8_t> seen(static_cast<size_t>(width), 0);
     bool ok = true;
-    for (const auto& m : members) {
-      if (m.index >= width || seen[static_cast<size_t>(m.index)] != 0) {
+    const auto lsb = wide.node.attr(livehd::attrs::packed_lsb).get_or(0);
+    for (auto& m : members) {
+      m.index = livehd::bus_name::ordinal_of(lsb, m.index);
+      if (m.index < 0 || m.index >= width || seen[static_cast<size_t>(m.index)] != 0) {
         ok = false;
         break;
       }
@@ -1065,7 +1067,8 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
           continue;
         }
         const auto width = gu::bits_of(c.node.get_driver_pin(0));
-        names.push_back({std::string(c.node.get_hier_name()), normalize_reg_name(c.node.get_hier_name()), width != 0 ? width : node_out_bits(c.node)});
+        names.push_back({std::string(c.node.get_hier_name()), normalize_reg_name(c.node.get_hier_name()), width != 0 ? width : node_out_bits(c.node),
+                         c.node.attr(livehd::attrs::packed_lsb).get_or(0)});
       }
       return names;
     };

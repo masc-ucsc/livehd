@@ -592,7 +592,8 @@ std::array<float, 2> Engine::transition_loads(uint32_t net, size_t corner,
 // transition, or, behind a driving cell, the delay that cell adds for the load
 // of the port's net and its output slew there.
 Engine::Seed Engine::input_seed(uint32_t port_cell, size_t k, unsigned t,
-                                bool early, bool clock_source) const {
+                                bool early, bool clock_source,
+                                float less_ff) const {
   Seed seed{0.f, constraints_.default_input_slew_ps};
   const auto entry = port_input_[port_cell];
   if (entry == no_index) {
@@ -607,7 +608,8 @@ Engine::Seed Engine::input_seed(uint32_t port_cell, size_t k, unsigned t,
     return seed;
   }
   const auto net = netlist_->net_of(netlist_->pin(port_cell, 0u));
-  const float load = transition_loads(net, k, early)[t];
+  const float load =
+      std::max(0.f, transition_loads(net, k, early)[t] - less_ff);
   float add = early ? inf : -inf, slew = early ? inf : -inf;
   for (const auto &arc : types_.arcs_into(in.drive_type, in.drive_pin)) {
     if (!timed_arc(arc)) {
@@ -639,6 +641,18 @@ Engine::Seed Engine::input_seed(uint32_t port_cell, size_t k, unsigned t,
     seed.slew = slew;
   }
   return seed;
+}
+
+float Engine::input_relief_ps(uint32_t port_cell, float less_ff) const {
+  float relief = 0;
+  for (size_t k = 0; k < corners(); ++k) {
+    for (unsigned t = 0; t < 2; ++t) {
+      relief = std::max(
+          relief, input_seed(port_cell, k, t, false).arrival -
+                      input_seed(port_cell, k, t, false, false, less_ff).arrival);
+    }
+  }
+  return relief;
 }
 
 // Rows of a six-input truth table on which input i is high.

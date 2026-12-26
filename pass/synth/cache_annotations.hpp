@@ -7,7 +7,15 @@ namespace livehd::synth {
 
 // Replacing a body also replaces these annotations. Logical equivalence alone
 // cannot tell whether an instance or net may be optimized or routed.
-inline unsigned node_annotations(const hhds::Node_class& node) { return node.attr(attrs::user_cell).has() | (node.attr(attrs::preroute_exclude).has() << 1); }
+inline bool has_node_annotations(hhds::Graph& graph) {
+  return graph.has_attr(attrs::user_cell) || graph.has_attr(attrs::preroute_exclude) || graph.has_attr(attrs::packed_lsb);
+}
+
+inline uint64_t node_annotations(const hhds::Node_class& node) {
+  // A different declared range needs fresh mapped cell names even if the logic is identical.
+  const auto lsb = static_cast<uint32_t>(node.attr(attrs::packed_lsb).get_or(0));
+  return node.attr(attrs::user_cell).has() | (node.attr(attrs::preroute_exclude).has() << 1) | (uint64_t{lsb} << 2);
+}
 
 inline unsigned driver_annotations(const hhds::Pin_class& pin) {
   // The low byte holds the combined signal roles.

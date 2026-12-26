@@ -45,12 +45,12 @@ std::vector<uint64_t> table_of(unsigned leaves, const F& f) {
   return words;
 }
 std::vector<std::vector<Step>> deep(const tmap::Match_library& lib, unsigned leaves, const std::vector<uint64_t>& words, unsigned gates = 9,
-                                    double below = std::numeric_limits<double>::infinity()) {
+                                    double below = std::numeric_limits<double>::infinity(), float load = 0) {
   const Cell_choices choices(lib);
   Deep_forms search(choices, lib, gates);
   std::vector<unsigned> order(leaves);
   std::iota(order.begin(), order.end(), 0u);
-  const auto forms = search.forms(words[0], std::span(words).subspan(1), order, below);
+  const auto forms = search.forms(words[0], std::span(words).subspan(1), order, load, below);
   Request r{
       .variables = leaves, .available = std::vector<Value>(leaves), .truth = words[0], .late = 0, .high = {words.begin() + 1, words.end()}
   };
@@ -100,6 +100,21 @@ TEST(Deep_forms, OneStrengthStandsForAll) {
     }
     EXPECT_EQ(std::ranges::count(forms, form), 1);
   }
+}
+
+TEST(Deep_forms, TheOutputCellIsJudgedAtItsLoad) {
+  // One AO21 is the best cell in front of two pins. A large load it drives slower than an AOI21 and a strong inverter do.
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("AO21", 3, 1, {"A", "B", "C"}, {12, 12, 12}, 4, "(A&B)|C")
+                                   + tmap::test::timed_cell("AOI21", 2, 1, {"A", "B", "C"}, {8, 8, 8}, 4, "!((A&B)|C)"));
+  const auto lib = tmap::test::timed_library_of(text);
+  const auto pair_at = [&](float load) {
+    const auto forms = deep(lib, 3, table_of(3, [](unsigned r) { return (r & 3) == 3 || (r & 4) != 0; }), 9, std::numeric_limits<double>::infinity(), load);
+    return std::ranges::any_of(forms, [&](const auto& f) { return f.size() == 2 && lib.gate(f[0].gate).name == "AOI21" && lib.gate(f[1].gate).pins == 1; });
+  };
+  EXPECT_FALSE(pair_at(0));
+  EXPECT_FALSE(pair_at(lib.price_load_ff()));
+  EXPECT_TRUE(pair_at(40));
 }
 
 TEST(Deep_forms, EqualAreaMatchStillOffersInvertedInputs) {

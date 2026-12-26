@@ -96,3 +96,10 @@
   => (Mux s f t)
   :example (Or (And (Sext (LT $s 0) 1) $t) (And (Not (Sext (LT $s 0) 1)) $f))
   :doc "Opposite copies of one replicated selector choose between two whole words.")
+
+(simplify or_truncated_mask_mux 22
+  (Or (And (Get_mask (Sext s 1) 0 (k n)) t) (And (Get_mask (Sext (EQ s 0) 1) 0 (k n)) f))
+  :when (bool01 s) (> n 0)
+  => (Get_mask (Mux s f t) 0 (k n))
+  :example (Or (And (Get_mask (Sext (LT $s 0) 1) 0 8) $t) (And (Get_mask (Sext (EQ (LT $s 0) 0) 1) 0 8) $f))
+  :doc "Two complementary replicated Boolean masks of equal width select a word. Keep the truncation on the selected data.")

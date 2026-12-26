@@ -9,6 +9,11 @@ namespace livehd::bus_name {
 std::string piece(std::string_view base, int64_t index) { return std::format("{}[{}]", base, index); }
 
 std::optional<Piece> parse_bus_piece(std::string_view name, bool allow_model_suffix, char separator) {
+  auto piece = parse_register_piece(name, allow_model_suffix, separator);
+  return piece && piece->index <= 999'999'999 ? piece : std::nullopt;
+}
+
+std::optional<Piece> parse_register_piece(std::string_view name, bool allow_model_suffix, char separator) {
   std::string_view head = name;
   std::string_view suffix;
   if (!head.empty() && head.back() != ']') {
@@ -37,7 +42,7 @@ std::optional<Piece> parse_bus_piece(std::string_view name, bool allow_model_suf
   const auto digits = head.substr(open + 1, head.size() - open - 2);
   // Decimal, no sign, no leading zero (so every index has exactly one
   // spelling), bounded so a pathological tail cannot overflow.
-  if (digits.empty() || digits.size() > 9 || (digits.size() > 1 && digits.front() == '0')) {
+  if (digits.empty() || digits.size() > 10 || (digits.size() > 1 && digits.front() == '0')) {
     return std::nullopt;
   }
   int64_t index = 0;
@@ -46,6 +51,9 @@ std::optional<Piece> parse_bus_piece(std::string_view name, bool allow_model_suf
       return std::nullopt;
     }
     index = index * 10 + (ch - '0');
+  }
+  if (index > INT32_MAX) {
+    return std::nullopt;
   }
   return Piece{head.substr(0, open), index, suffix};
 }

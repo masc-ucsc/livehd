@@ -72,6 +72,36 @@ Deep_forms::Deep_forms(const Cell_choices& c, const tmap::Match_library& l, unsi
       }
     }
   }
+  for (Drive d = 0; d < drives; ++d) {
+    driving[d].resize(lib.size());
+    for (uint32_t i = 0; i < lib.size(); ++i) {
+      driving[d][i] = lib.gate(i).delay;
+    }
+  }
+  for (Drive d = 1; lib.timed() && d < drives; ++d) {
+    const float load = std::ldexp(lib.price_load_ff(), d);
+    for (uint32_t i = 0; i < lib.size(); ++i) {
+      const auto sizes = lib.sizes(i);
+      if (sizes.front() != i) {
+        continue;
+      }
+      Delays best;
+      best.fill(std::numeric_limits<float>::infinity());
+      for (const auto size : sizes) {
+        for (unsigned k = 0; k < lib.gate(i).pins; ++k) {
+          best[k] = std::min(best[k], lib.gate(size).loaded_delay(k, lib.price_slew_ps(), load));
+        }
+      }
+      for (const auto size : sizes) {
+        driving[d][size] = best;
+      }
+    }
+  }
+}
+
+Deep_forms::Drive Deep_forms::drive_of(float load) const {
+  const float unit = lib.price_load_ff();
+  return !lib.timed() || !(unit > 0) || !(load > unit) ? Drive{0} : static_cast<Drive>(std::min<long>(drives - 1, std::lround(std::log2(load / unit))));
 }
 
 double Deep_forms::limit(Bound bound) const { return bound == unbounded ? std::numeric_limits<double>::infinity() : bound * lib.gate(lib.inverter()).area; }
@@ -83,8 +113,8 @@ Deep_forms::Bound Deep_forms::bounded(double area) const {
 Deep_forms::Bound Deep_forms::without(Bound bound, double area) const { return bound == unbounded ? unbounded : bounded(limit(bound) - area); }
 
 template <typename Solve>
-const Deep_forms::Subs& Deep_forms::known(const Table& f, unsigned n, Kind kind, Bound bound, const Solve& solve) {
-  const Key key{f, static_cast<uint8_t>(n), kind, bound};
+const Deep_forms::Subs& Deep_forms::known(const Table& f, unsigned n, Kind kind, Bound bound, Drive drive, const Solve& solve) {
+  const Key key{f, static_cast<uint8_t>(n), kind, bound, drive};
   auto& shard = (*memo)[absl::HashOf(key) % memo->size()];
   {
     const std::scoped_lock lock(shard.guard);
@@ -110,17 +140,18 @@ void Deep_forms::trim() {
   }
 }
 
-void Deep_forms::price(Sub& sub, unsigned n) const {
+void Deep_forms::price(Sub& sub, unsigned n, Drive drive) const {
   sub.area = 0;
   sub.depth.fill(0);
   std::vector<float> to_out(n + sub.steps.size(), -1);
   to_out[sub.out] = 0;
   for (size_t i = sub.steps.size(); i--;) {
     const auto& gate = lib.gate(sub.steps[i].gate);
+    const auto& delay = driving[n + i == sub.out ? drive : 0][sub.steps[i].gate];
     sub.area += gate.area;
     for (unsigned k = 0; k < gate.pins; ++k) {
       auto& t = to_out[sub.steps[i].inputs[k]];
-      t = std::max(t, to_out[n + i] + gate.delay[k]);
+      t = std::max(t, to_out[n + i] + delay[k]);
     }
   }
   for (unsigned v = 0; v < n; ++v) {
@@ -142,11 +173,11 @@ bool covers(const auto& a, const auto& b, unsigned n, float time, double area) {
 }
 }  // namespace
 
-void Deep_forms::offer(Subs& front, Sub sub, unsigned n) const {
+void Deep_forms::offer(Subs& front, Sub sub, unsigned n, Drive drive) const {
   if (sub.steps.size() > gates) {
     return;
   }
-  price(sub, n);
+  price(sub, n, drive);
   if (std::ranges::any_of(front, [&](const Sub& other) { return covers(other, sub, n, 1e-4f, 1e-9); })) {
     return;
   }
@@ -158,7 +189,7 @@ void Deep_forms::offer(Subs& front, Sub sub, unsigned n) const {
 }
 
 void Deep_forms::offer(Subs& front, const Sub& root, std::span<const unsigned> root_leaves, unsigned hole, const Sub& inner,
-                       std::span<const unsigned> inner_leaves, unsigned n) const {
+                       std::span<const unsigned> inner_leaves, unsigned n, Drive drive) const {
   if (root.steps.size() + inner.steps.size() > gates) {
     return;
   }
@@ -176,7 +207,7 @@ void Deep_forms::offer(Subs& front, const Sub& root, std::span<const unsigned> r
     depth = std::max(depth, root.depth[hole] + inner.depth[i]);
   }
   if (std::ranges::none_of(front, [&](const Sub& other) { return covers(other, sum, n, 1e-4f, 1e-9); })) {
-    offer(front, join(root, root_leaves, hole, inner, inner_leaves, n), n);
+    offer(front, join(root, root_leaves, hole, inner, inner_leaves, n), n, drive);
   }
 }
 
@@ -218,7 +249,7 @@ Deep_forms::Sub Deep_forms::join(const Sub& root, std::span<const unsigned> root
   return out;
 }
 
-void Deep_forms::single(const Table& f, unsigned n, Subs& out) const {
+void Deep_forms::single(const Table& f, unsigned n, Drive drive, Subs& out) const {
   // The smallest strength stands for all of a cell. The selection tries the others, and one form per strength here would
   // multiply the forms of every function that has the cell inside.
   const auto add = [&](uint32_t gate, std::span<const uint8_t> leaf_pin, unsigned neg) {
@@ -234,11 +265,11 @@ void Deep_forms::single(const Table& f, unsigned n, Subs& out) const {
     }
     sub.steps.push_back(std::move(step));
     sub.out = n + static_cast<unsigned>(sub.steps.size()) - 1;
-    offer(out, std::move(sub), n);
+    offer(out, std::move(sub), n, drive);
   };
   if (n <= tmap::kMaxLeaves) {
     const auto truth = tmap::replicate(f[0], n);
-    choices.singles(truth, n, [&](const Step& step) { offer(out, {.steps = {step}, .out = n}, n); });
+    choices.singles(truth, n, [&](const Step& step) { offer(out, {.steps = {step}, .out = n}, n, drive); });
     for (const auto& m : lib.matches(truth, n)) {
       if (!m.tied()) {
         // The narrow index keeps only one match per phase. An area tie can select a faster sibling.
@@ -312,7 +343,7 @@ void Deep_forms::single(const Table& f, unsigned n, Subs& out) const {
   }
 }
 
-void Deep_forms::split(const Table& f, unsigned n, Bound bound, Subs& out) {
+void Deep_forms::split(const Table& f, unsigned n, Bound bound, Drive drive, Subs& out) {
   // The least area of a split with so many leaves behind the inner function.
   const auto needs = [&](unsigned inside) { return least[inside] + least[n - inside + 1]; };
   double smallest = std::numeric_limits<double>::infinity();
@@ -398,10 +429,10 @@ void Deep_forms::split(const Table& f, unsigned n, Bound bound, Subs& out) {
           set(h, row);
         }
       }
-      for (const auto& root : solve(h, m, false, rest_bound)) {
+      for (const auto& root : solve(h, m, false, rest_bound, drive)) {
         for (const auto& sub : *inner_cells[phase]) {
           if (root.area + sub.area < limit(bound)) {
-            offer(out, root, outer, hole, sub, inner, n);
+            offer(out, root, outer, hole, sub, inner, n, drive);
           }
         }
       }
@@ -409,16 +440,16 @@ void Deep_forms::split(const Table& f, unsigned n, Bound bound, Subs& out) {
   }
 }
 
-const Deep_forms::Subs& Deep_forms::one(const Table& f, unsigned n) {
-  return known(f, n, cell, unbounded, [&] {
+const Deep_forms::Subs& Deep_forms::one(const Table& f, unsigned n, Drive drive) {
+  return known(f, n, cell, unbounded, drive, [&] {
     Subs front;
-    single(f, n, front);
+    single(f, n, drive, front);
     thin(front, n);
     return front;
   });
 }
 
-void Deep_forms::late(const Table& f, unsigned n, Bound bound, Subs& out) {
+void Deep_forms::late(const Table& f, unsigned n, Bound bound, Drive drive, Subs& out) {
   const unsigned last = n - 1;
   std::array<Table, 2> part{};
   bool rising = true, falling = true;
@@ -467,7 +498,7 @@ void Deep_forms::late(const Table& f, unsigned n, Bound bound, Subs& out) {
           set(h, row);
         }
       }
-      const auto& roots = solve(h, 3, false, without(bound, least[nl] + least[nh]));
+      const auto& roots = solve(h, 3, false, without(bound, least[nl] + least[nh]), drive);
       const auto& lows = solve(phase & 1 ? flip(sub[0].first, nl) : sub[0].first, nl, false, without(bound, least[3] + least[nh]));
       const auto& highs = solve(phase & 2 ? flip(sub[1].first, nh) : sub[1].first, nh, false, without(bound, least[3] + least[nl]));
       // First the low side: leaf n stands for the high side until it is filled in.
@@ -476,7 +507,7 @@ void Deep_forms::late(const Table& f, unsigned n, Bound bound, Subs& out) {
       for (const auto& root : roots) {
         for (const auto& low : lows) {
           if (root.area + low.area + least[nh] < limit(bound)) {
-            offer(half, root, names, 1, low, low_leaves, n + 1);
+            offer(half, root, names, 1, low, low_leaves, n + 1, drive);
           }
         }
       }
@@ -485,7 +516,7 @@ void Deep_forms::late(const Table& f, unsigned n, Bound bound, Subs& out) {
       for (const auto& root : half) {
         for (const auto& high : highs) {
           if (root.area + high.area < limit(bound)) {
-            offer(out, root, all, n, high, high_leaves, n);
+            offer(out, root, all, n, high, high_leaves, n, drive);
           }
         }
       }
@@ -493,14 +524,14 @@ void Deep_forms::late(const Table& f, unsigned n, Bound bound, Subs& out) {
   }
 }
 
-const Deep_forms::Subs& Deep_forms::rooted(const Table& f, unsigned n, bool select, Bound bound) {
-  return known(f, n, select ? direct_select : direct, bound, [&] {
-    Subs front = one(f, n);
+const Deep_forms::Subs& Deep_forms::rooted(const Table& f, unsigned n, bool select, Bound bound, Drive drive) {
+  return known(f, n, select ? direct_select : direct, bound, drive, [&] {
+    Subs front = one(f, n, drive);
     std::erase_if(front, [&](const Sub& sub) { return sub.area >= limit(bound); });
     if (n > 2) {
-      split(f, n, bound, front);
+      split(f, n, bound, drive, front);
       if (select) {
-        late(f, n, bound, front);
+        late(f, n, bound, drive, front);
       }
     }
     thin(front, n);
@@ -508,25 +539,25 @@ const Deep_forms::Subs& Deep_forms::rooted(const Table& f, unsigned n, bool sele
   });
 }
 
-const Deep_forms::Subs& Deep_forms::solve(const Table& f, unsigned n, bool select, Bound bound) {
-  return known(f, n, select ? whole_select : whole, bound, [&] {
+const Deep_forms::Subs& Deep_forms::solve(const Table& f, unsigned n, bool select, Bound bound, Drive drive) {
+  return known(f, n, select ? whole_select : whole, bound, drive, [&] {
     Subs front;
     const auto inverter = lib.gate(lib.inverter()).area;
     if (n == 1) {
       if (at(f, 1)) {
         front.push_back({.steps = {}, .out = 0});
       } else if (inverter < limit(bound)) {
-        offer(front, {.steps = {{lib.inverter(), {0}}}, .out = 1}, 1);
+        offer(front, {.steps = {{lib.inverter(), {0}}}, .out = 1}, 1, drive);
       }
     } else if (n && least[n] < limit(bound)) {
-      front = rooted(f, n, select, bound);
-      for (auto sub : rooted(flip(f, n), n, select, without(bound, inverter))) {
+      front = rooted(f, n, select, bound, drive);
+      for (auto sub : rooted(flip(f, n), n, select, without(bound, inverter), 0)) {
         if (sub.area + inverter >= limit(bound)) {
           continue;
         }
         sub.steps.push_back({lib.inverter(), {sub.out}});
         sub.out = n + static_cast<unsigned>(sub.steps.size()) - 1;
-        offer(front, std::move(sub), n);
+        offer(front, std::move(sub), n, drive);
       }
       thin(front, n);
     }
@@ -534,7 +565,7 @@ const Deep_forms::Subs& Deep_forms::solve(const Table& f, unsigned n, bool selec
   });
 }
 
-std::vector<std::vector<Step>> Deep_forms::forms(uint64_t truth, std::span<const uint64_t> high, std::span<const unsigned> order, double below) {
+std::vector<std::vector<Step>> Deep_forms::forms(uint64_t truth, std::span<const uint64_t> high, std::span<const unsigned> order, float load, double below) {
   const auto n = static_cast<unsigned>(order.size());
   if (n < 2 || n > tmap::kMaxGatePins || high.size() != std::max(1u, (1u << n) / 64) - 1) {
     return {};
@@ -556,7 +587,7 @@ std::vector<std::vector<Step>> Deep_forms::forms(uint64_t truth, std::span<const
   if (k < 2 || least[k] >= below) {
     return out;
   }
-  for (const auto& sub : solve(table, k, true, std::isfinite(below) ? bounded(below) : unbounded)) {
+  for (const auto& sub : solve(table, k, true, std::isfinite(below) ? bounded(below) : unbounded, drive_of(load))) {
     if (sub.steps.empty() || sub.out != k + sub.steps.size() - 1 || sub.area >= below) {
       continue;
     }

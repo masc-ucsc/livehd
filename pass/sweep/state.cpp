@@ -1053,7 +1053,13 @@ struct State_sweeper {
       }
     }
     if (index_run && !name.empty() && (lo != 0 || hi != w)) {
-      const auto piece = hi - lo == 1 ? livehd::bus_name::bit(name, lo) : std::format("{}[{}:{}]", name, hi - 1, lo);
+      const auto lsb = src.attr(livehd::attrs::packed_lsb).get_or(0);
+      const auto right = livehd::bus_name::declared_index(lsb, lo);
+      const auto piece
+          = hi - lo == 1 ? livehd::bus_name::bit(name, right) : std::format("{}[{}:{}]", name, livehd::bus_name::declared_index(lsb, hi - 1), right);
+      if (lsb != 0) {
+        dst.attr(livehd::attrs::packed_lsb).del();
+      }
       dst.attr(hhds::attrs::name).set(piece);
     }
     auto out = dst.create_driver_pin(0);

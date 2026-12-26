@@ -36,7 +36,7 @@ std::optional<std::string> digest_of(hhds::Graph& graph) {
   // which are deliberately outside the logical digest.
   auto key = std::format("{:016x}{:016x}", digest.h0, digest.h1);
   const bool pins = synth::has_driver_annotations(graph);
-  if (pins || graph.has_attr(attrs::user_cell) || graph.has_attr(attrs::preroute_exclude)) {
+  if (pins || synth::has_node_annotations(graph)) {
     auto marks = hash_util::kFnv1a64_offset;
     const auto visit = [&](const hhds::Node_class& node) {
       const auto record = [&](uint64_t flags, uint64_t port) {

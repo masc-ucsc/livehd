@@ -172,7 +172,7 @@ Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tec
       keyed.reserve(loads.size());
       for (const auto& load : loads) {
         const auto name = load.get_master_node().get_name();
-        const auto bit = bus_name::parse_bus_piece(name);
+        const auto bit = bus_name::parse_register_piece(name);
         keyed.emplace_back(Load_key{std::string(bit ? bit->base : name), bit ? std::optional{bit->index} : std::nullopt, load.get_port_id()}, load);
       }
       std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });

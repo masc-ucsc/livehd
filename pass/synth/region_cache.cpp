@@ -46,7 +46,7 @@ namespace gu = livehd::graph_util;
 // annotations on corresponding cells and driver pins.
 bool has_mapping_annotations(hhds::Graph& graph) {
   const bool pins = has_driver_annotations(graph);
-  if (!pins && !graph.has_attr(attrs::preroute_exclude) && !graph.has_attr(attrs::user_cell)) {
+  if (!pins && !has_node_annotations(graph)) {
     return false;
   }
   const auto marked = [pins](const hhds::Node_class& node) {

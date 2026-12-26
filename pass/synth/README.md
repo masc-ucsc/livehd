@@ -157,6 +157,12 @@ lost-hold counterexample.
    Without an ICG it disables inference because gated flops would stay native and uncounted.
    `synth.clock.gate_min_bits` defaults to 4 bits across the group, so two 2-bit registers can share a gate.
    `synth.clock.gate_depth` defaults to 1. The minimum is a size threshold. Check timing and area on the mapped design.
+   A shared wider read of Q can still be a hold when the assignment keeps exactly the original low bits.
+   Synthesis follows slices and concatenations through the D muxes and splits a word when its lanes have
+   different holds. Only feedback from the same bit qualifies. The split keeps reset and outer write conditions,
+   and the gate minimum applies to the combined bits of matching registers and slices. For one-dimensional
+   packed registers with nonnegative bounds, the Slang and Yosys readers preserve source indices in mapped flop names.
+   For example, the low bit of `reg [8:6] myreg` maps to `myreg[6]`, and the low bit of `reg [6:8] rev` maps to `rev[8]`.
    Within each clock and synchronous reset domain, single-level inference first groups registers with the same complete
    write condition. Smaller groups can join a gate for one of their terms or share a common factor with each other.
    With multiple levels, inference starts with the term covering the most bits and repeats inside each group.
@@ -584,7 +590,10 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   later steps remove those that do not pay. An output that nothing else reads
   gets none here, since its buffer would only add a stage. If its driver
   is too weak for the load, the last realization puts a buffer behind it.
-  Clock and reset outputs keep their trees.
+  Clock and reset outputs keep their trees. An input port behind a driving cell
+  (`set_driving_cell`) is different. No step can resize that cell, so whatever
+  the option says, an output port on such an input gets its buffer after the
+  first mapping when the input misses setup and switches earlier without the load.
 
 - **Nets that cross regions.** Count local pins separately. One remote
   color contributes one input load, even if several cells read that bit.

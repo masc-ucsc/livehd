@@ -167,6 +167,7 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `and_bool_mux` | alt | 22 | And | +bits | bv-swept | mux.rules:57 | Recover a binary mux from opposite Boolean enables. |
 | `or_bool_mux` | alt | 22 | Or | +bits | bv-swept | mux.rules:50 | Recover a binary mux from opposite Boolean enables. |
 | `or_mask_mux` | alt | 22 | Or | +bits | bv-swept | mux.rules:93 | Opposite copies of one replicated selector choose between two whole words. |
+| `or_truncated_mask_mux` | simplify | 22 | Or | +bits | bv-swept | mux.rules:100 | Two complementary replicated Boolean masks of equal width select a word. Keep the truncation on the selected data. |
 | `mux_gate_word` | alt | 21 | Mux | +bits | bv-swept | mux.rules:64 | Sign-extending the Boolean selector from one bit supplies a word-wide zero or all-ones mask. Extraction on the example: synth keeps the right side; sim keeps the left side. |
 | `mux_gate_word_false` | alt | 21 | Mux | +bits | bv-swept | mux.rules:86 | Gate the false arm with the sign-replicated zero test of the selector. |
 | `product_move_mask_gate` | alt | 21 | Mult | +bits | bv-swept | mux.rules:79 | Move a multiplier gate already expressed as a sign-replicated Boolean mask. |
@@ -188,7 +189,7 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `shl_shl` | simplify | 30 | SHL | generic | bv-swept | shift.rules:19 | SHL(SHL(x, a), b) = SHL(x, a + b): shifts never drop bits, so chained left shifts add (up to the 2^28 amount cap). |
 | `sra_sra` | simplify | 30 | SRA | generic | bv-swept | shift.rules:26 | SRA(SRA(x, a), b) = SRA(x, a + b): floor division by 2^a then 2^b is floor division by 2^(a+b). |
 
-Total: 147 rules.
+Total: 148 rules.
 
 ## Analyses
 

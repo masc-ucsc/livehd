@@ -2,7 +2,7 @@
 
 load("//tools:regression.bzl", "py_test")
 
-# Quality-of-result checks: synthesis must match or beat a known result. They
+# Quality-of-result checks: synthesis should match or beat a known result. They
 # carry the `qor` tag, so no default selection (plain, frontend, backend or
 # all) runs them. Run them with `bazel test -c opt --config=qor //synth/qor:all`.
 # See README.md.

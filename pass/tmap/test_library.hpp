@@ -4,6 +4,7 @@
 // Test support: small Liberty libraries as text and an evaluator of mapped netlists.
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "mapper.hpp"
@@ -45,18 +46,20 @@ inline Match_library library_of(const std::string& text) {
   return std::move(*library);
 }
 
-// A timed cell: the delay from pin i is base[i] + slope * load (ps, fF) at any input slew, the output slew 5 ps.
+// A timed cell: the delay from pin i is base[i] + slope * load (ps, fF) at any input slew, the output slew 5 ps. An output that
+// falls takes `fall` ps more. Without a sense any edge of an input causes any edge of the output.
 inline std::string timed_cell(const std::string& name, double area, double cap, const std::vector<std::string>& pins, const std::vector<double>& base,
-                              double slope, const std::string& function) {
+                              double slope, const std::string& function, double fall = 0, const std::string& sense = {}) {
   std::string text = "  cell(" + name + ") {\n    area : " + std::to_string(area) + ";\n";
   for (const auto& pin : pins) {
     text += "    pin(" + pin + ") { direction : input; capacitance : " + std::to_string(cap) + "; }\n";
   }
   text += "    pin(Y) { direction : output; function : \"" + function + "\";\n";
   for (size_t i = 0; i < pins.size(); ++i) {
-    const auto row = std::to_string(base[i]) + ", " + std::to_string(base[i] + 100 * slope);
-    text += "      timing() { related_pin : \"" + pins[i] + "\";\n";
+    text += "      timing() { related_pin : \"" + pins[i] + "\";" + (sense.empty() ? "" : " timing_sense : " + sense + ";") + "\n";
     for (const char* edge : {"cell_rise", "cell_fall"}) {
+      const auto at = base[i] + (edge == std::string_view("cell_fall") ? fall : 0);
+      const auto row = std::to_string(at) + ", " + std::to_string(at + 100 * slope);
       text += std::string("        ") + edge + "(t) { values(\"" + row + "\", \"" + row + "\"); }\n";
     }
     for (const char* edge : {"rise_transition", "fall_transition"}) {

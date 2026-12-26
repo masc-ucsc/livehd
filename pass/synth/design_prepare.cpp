@@ -756,6 +756,9 @@ std::string preparation_key(std::span<const std::shared_ptr<hhds::Graph>> source
       for (const auto node : graph->body().nodes()) {
         mix(node.get_debug_nid());
         mix(static_cast<uint64_t>(gu::color_of(node)));
+        if (const auto lsb = node.attr(attrs::packed_lsb); lsb.has()) {
+          mix(static_cast<uint32_t>(lsb.get()));
+        }
         if (const auto policy = node.attr(attrs::synth_policy); policy.has()) {
           mix(std::hash<std::string_view>{}(policy.get()));
         }

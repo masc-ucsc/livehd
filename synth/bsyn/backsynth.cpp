@@ -72,7 +72,7 @@ class Scheduler {
   const tmap::Match_library& cells;
   Requests out;
   const Cell_choices* choices = nullptr;
-  double exchange = 0;                                      // area a path may add for each ps it gains, and has to return for each ps it loses
+  Path_price exchange;                                      // what area and delay are worth. Zero: a path may not grow
   Deep_forms* deep = nullptr;                               // Null: single cells and pairs on at most six leaves.
   std::vector<std::shared_ptr<Path_arcs>>* arcs = nullptr;  // one per lane of the selections
   struct Built {
@@ -407,6 +407,7 @@ class Scheduler {
     // connections. A port can have a driver in another definition.
     for (unsigned k = 0; k < (link || r.variables > tmap::kMaxLeaves ? r.variables : cut->values.size() - (pair ? 2 : 1)); ++k) {
       Value value{cut->values[k], -inf, 0, 0};
+      value.arrivals = {-inf, -inf};
       for (unsigned i = 0; i < path.size(); ++i) {
         const auto& ins = cut->inputs[i];
         for (unsigned j = 0; j < ins.size(); ++j) {
@@ -447,6 +448,8 @@ class Scheduler {
               }
               value.arrival = std::max(value.arrival, at);
               value.slew = std::max(value.slew, engine.slew(d, 0, t));
+              value.arrivals[t] = std::max(value.arrivals[t], at);
+              value.slews[t] = std::max(value.slews[t], engine.slew(d, 0, t));
               value.wire = std::max(value.wire, engine.arrival(p, 0, t, group) - at);
             }
             if (!std::isfinite(value.arrival)) {
@@ -457,6 +460,12 @@ class Scheduler {
       }
       if (!std::isfinite(value.arrival)) {
         return {};
+      }
+      for (unsigned t = 0; t < 2; ++t) {
+        if (!std::isfinite(value.arrivals[t])) {
+          value.arrivals[t] = value.arrival;
+          value.slews[t] = value.slew;
+        }
       }
       r.available.push_back(value);
     }
@@ -762,8 +771,8 @@ class Scheduler {
           break;
         }
         const auto& value = edit->request.available[ref];
-        leaf.arrival = value.arrival;
-        leaf.slew = value.slew;
+        leaf.arrival = value.arrivals;
+        leaf.slew = value.slews;
         leaf.wire = value.wire;
         leaf.load = engine.net_load_ff(net, 0);
         const auto driver = nl.cell_of(nl.driver_of(net));
@@ -865,8 +874,8 @@ class Scheduler {
     const auto& r = item.edit.request;
     std::vector<unsigned> order(r.variables);
     std::iota(order.begin(), order.end(), 0u);
-    std::ranges::stable_sort(order, {}, [&](unsigned ref) { return w.leaves[ref].arrival + w.leaves[ref].wire; });
-    item.forms = deep.forms(r.truth, r.high, order, smaller ? w.retired : std::numeric_limits<double>::infinity());
+    std::ranges::stable_sort(order, {}, [&](unsigned ref) { return std::ranges::max(w.leaves[ref].arrival) + w.leaves[ref].wire; });
+    item.forms = deep.forms(r.truth, r.high, order, w.load, smaller ? w.retired : std::numeric_limits<double>::infinity());
     std::erase_if(item.forms, [&](const auto& form) { return std::ranges::find(w.forms, form) != w.forms.end(); });
     item.forms.insert(item.forms.end(), w.forms.begin(), w.forms.end());
     w.forms = item.forms;
@@ -1805,7 +1814,7 @@ public:
     arcs = round.tables;
     if (timer.options.cell_trade) {
       const auto exponent = timer.options.delay_exponent < 0 ? 2. : timer.options.delay_exponent;
-      exchange = exponent * area / std::max(1., timer.options.trade_period - engine.wns());
+      exchange = {area, std::max(1., timer.options.trade_period - engine.wns()), exponent};
     }
     if (choices) {
       limits = timer.net_limits(&clocked);

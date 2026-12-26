@@ -933,7 +933,7 @@ def bind_source_bits(qor, trial):
         members, expected, lanes = words.setdefault(name, (group, width, set()))
         require(members == group and width == expected, f"inconsistent source group at {name}")
         lanes.add(row["bit"])
-        bit = f"{name}[{row['bit']}]"
+        bit = f"{name}[{row.get('declared_bit', row['bit'])}]"
         if row["bit"] == 0 and name in drivers:
             require(bit not in drivers, f"ambiguous scalar bit {name}")
             bit = name

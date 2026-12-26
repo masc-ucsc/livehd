@@ -437,7 +437,8 @@ void uPass_attributes::process_attr_set() {
   // not immutable value/type facts. In particular, a variable's synthesis
   // policy anchors its defining cone; copying it through scalar/tuple aliases
   // both changes its scope and makes dotted synth keys look like field facts.
-  if (attr_name == "__store_clock_pin" || attr_name == "__store_posclk" || attr_name == "__synth_scope" || attr_name.starts_with("synth.")) {
+  if (attr_name == "__packed_lsb" || attr_name == "__store_clock_pin" || attr_name == "__store_posclk" || attr_name == "__synth_scope"
+      || attr_name.starts_with("synth.")) {
     return;
   }
   // `x.[retry] = c` is a runtime handshake write tolg binds to a
