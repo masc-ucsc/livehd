@@ -65,9 +65,12 @@ artifact:
 
 Deciding the scope from which obligations happen to be PRESENT would let a file
 pick the easiest mode it can satisfy -- an artifact missing `_next_refines_fast`
-would simply be judged combinational.  An EMPTY required set is a hard failure
+would simply be judged combinational.  An ABSENT required set is a hard failure
 for the same reason: an artifact that proves only `Unrecognized : True` must not
-pass by having nothing asked of it.
+pass by having nothing asked of it.  An EXPLICIT `--required ""` is different:
+it declares a typecheck-only scope (a fast-only legacy export carries no
+refinement theorem), passes with a PASS line that says so, keeps every other
+check, and its caller records TYPECHECKED, never PROVEN.
 
 `--required` REPLACES the derived set and is for callers that know exactly what
 they want. `--min-required` ADDS to it, which is what a replay mode wants: the
