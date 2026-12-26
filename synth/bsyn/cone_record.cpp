@@ -540,7 +540,7 @@ std::optional<Cone_record::Run> Cone_record::parse(const std::string& text) {
       }
       times(lead.forms, bit);
       if (bool ended = false; in >> ended && ended) {
-        auto& end = lead.end.emplace();
+        auto& end = lead.end.emplace(Lead::End{});
         aims(end.aims);
         in >> end.worst >> end.period >> end.pass >> end.area;
       }
