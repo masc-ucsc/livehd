@@ -303,7 +303,7 @@ http_archive(
 new_git_repository(
     name = "abc",
     build_file = "//packages:abc.BUILD",  # relative to external path
-    commit = "7941b266032607e8ba529f9b5ad6f2258ceed7a4",
+    commit = "9b9a4c633c77c8eeeda7658fdeedcd8295b7b728",
     patches = ["//packages:abc.patch", "//packages:abc-physical.patch", "//packages:abc-buffer-heap.patch"],
     remote = "https://github.com/berkeley-abc/abc.git",
 )
