@@ -1,0 +1,25 @@
+/*
+:name: import_nested_defaults
+:type: simulation
+*/
+const items = import("lib_nested_defaults")
+
+pub mod import_nested_defaults(data:U8, replace:U1) -> (word:U24@[]) {
+  mut item = items.initial
+  item.tag = data
+  if replace != 0 {
+    item.pair.x = 41
+  }
+  word = items.pack(item)
+}
+
+test import_nested_defaults.preserve {
+  mut d = import_nested_defaults
+  tick 4 {
+    d.data    = clock + 16
+    d.replace = clock#[0]
+    step
+    const x = if clock#[0] == 0 { 11 } else { 41 }
+    assert(d.word == (((clock + 16) << 16) | (x << 8) | 19))
+  }
+}
