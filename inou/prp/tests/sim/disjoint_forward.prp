@@ -1,0 +1,33 @@
+/*
+:name: disjoint_forward
+:type: simulation
+*/
+// The second read feeds the first write. The address of that write
+// is known and distinct. The read of lane zero must still forward it.
+pub mod disjoint_forward(clock:Clock, reset:Reset, value:U8) -> (old:U8@[], result:U8@[]) {
+  reg slots:[2]U8:[reset_pin=reset] = 0
+  wire nextValue:U8 = nil
+  slots[0] = nextValue
+  const prior = slots[1]
+  reg sample:U8 = nil
+  nextValue = prior ^ value
+  reg observed:U8 = nil
+  old      = sample
+  result   = observed
+  sample   = prior
+  observed = slots[0]
+  slots[1] = value
+}
+
+test disjoint_forward.lanes {
+  mut d = disjoint_forward
+  d.reset = true
+  d.value = 0
+  step
+  d.reset = false
+  d.value = 5
+  step
+  d.value = 9
+  step
+  assert(d.old == 5 and d.result == 12)
+}

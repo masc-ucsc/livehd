@@ -1,0 +1,26 @@
+/*
+:name: loop_array_shadow
+:type: simulation
+*/
+comb scores(x:U8) -> (out:U8) {
+  out = x
+}
+
+comb pick(items:[3]U8) -> (data:U8) {
+  data = items[1]
+}
+
+pub comb loop_array_shadow(value:U8) -> (result:U8) {
+  mut scores:[3]U8 = nil
+  for i in 0..<3 {
+    scores[i] = value ^ i
+  }
+  result = pick(items=scores).data
+}
+
+test loop_array_shadow.argument {
+  mut d = loop_array_shadow
+  d.value = 20
+  step
+  assert(d.result == 21)
+}

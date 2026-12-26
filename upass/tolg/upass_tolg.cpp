@@ -11259,6 +11259,17 @@ private:
   void read_array_lane(std::string_view dst_name, const Val& packed, std::optional<int64_t> lane, const Val& dyn, const Array_scalar_view& view) {
     auto& mi = snapshot_array_mem(packed.pin, view, {});
     const auto addr = lane ? create_const(*g_, *Dlop::create_integer(*lane)) : dyn.pin;
+    // An array carried into a lifted loop becomes a snapshot memory.
+    // The graph input's bit width alone loses the loop's upper bound
+    // for non-power-of-two trips. Keep the proof local to this port.
+    if (!addr.is_const()) {
+      if (const auto r = loop_affine(addr) ? loop_affine_range(addr) : std::nullopt;
+          r && r->first >= 0 && r->second < mi.size) {
+        mi.declared_addrs.emplace_back(addr);
+      } else {
+        mi.addr_open = true;
+      }
+    }
     const auto dout = mint_mem_read(mi, addr, 0, 1);
     record(dst_name, dout, view.elem_mw);
   }

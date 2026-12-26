@@ -2337,6 +2337,12 @@ void uPass_constprop::process_stmts_post() {
       if (in_template_body()) {
         return;
       }
+      // Only named fields can carry this warning. A returned array
+      // materializes as synthetic positional leaves (e.g. result.rows.2).
+      // An indexed access touches the array without naming those leaves.
+      if (bundle_path::is_decimal_segment(Bundle::get_last_level(path))) {
+        return;
+      }
       // Point at the field's declaration/first-touch line: current_span()
       // here has walked off the end of the block and would name the closing
       // brace. The per-field declare/seed store records the exact field
