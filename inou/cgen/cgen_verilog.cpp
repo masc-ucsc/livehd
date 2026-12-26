@@ -1030,7 +1030,7 @@ std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd,
     port("input clk");
   }
   for (int k = 0; k < n_rd; ++k) {
-    port(absl::StrCat("input [$clog2(SIZE)-1:0] rd_addr_", k));
+    port(absl::StrCat("input [(SIZE > 1 ? $clog2(SIZE)-1 : 0):0] rd_addr_", k));
     port(absl::StrCat("input rd_enable_", k));
     if (!single_clock) {
       port(absl::StrCat("input rd_clock_", k));
@@ -1038,7 +1038,7 @@ std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd,
     port(absl::StrCat("output reg [BITS-1:0] rd_dout_", k));
   }
   for (int j = 0; j < n_wr; ++j) {
-    port(absl::StrCat("input [$clog2(SIZE)-1:0] wr_addr_", j));
+    port(absl::StrCat("input [(SIZE > 1 ? $clog2(SIZE)-1 : 0):0] wr_addr_", j));
     port(absl::StrCat("input [WENSIZE-1:0] wr_enable_", j));
     if (!single_clock) {
       port(absl::StrCat("input wr_clock_", j));

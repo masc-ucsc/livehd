@@ -23,115 +23,115 @@ module cgen_memory_multiclock_1rd_18wr
     parameter [255:0] UNDEF = 0)
     (
       // RD PORT 0
-      input [`log2(SIZE)-1:0]  rd_addr_0
+      input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  rd_addr_0
      ,input                    rd_enable_0
      ,input                    rd_clock_0
      ,output reg [BITS-1:0]    rd_dout_0
 
      // WR PORT 0
-     ,input [`log2(SIZE)-1:0]  wr_addr_0
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_0
      ,input [WENSIZE-1:0]      wr_enable_0
      ,input                    wr_clock_0
      ,input [BITS-1:0]         wr_din_0
 
      // WR PORT 1
-     ,input [`log2(SIZE)-1:0]  wr_addr_1
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_1
      ,input [WENSIZE-1:0]      wr_enable_1
      ,input                    wr_clock_1
      ,input [BITS-1:0]         wr_din_1
 
      // WR PORT 2
-     ,input [`log2(SIZE)-1:0]  wr_addr_2
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_2
      ,input [WENSIZE-1:0]      wr_enable_2
      ,input                    wr_clock_2
      ,input [BITS-1:0]         wr_din_2
 
      // WR PORT 3
-     ,input [`log2(SIZE)-1:0]  wr_addr_3
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_3
      ,input [WENSIZE-1:0]      wr_enable_3
      ,input                    wr_clock_3
      ,input [BITS-1:0]         wr_din_3
 
      // WR PORT 4
-     ,input [`log2(SIZE)-1:0]  wr_addr_4
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_4
      ,input [WENSIZE-1:0]      wr_enable_4
      ,input                    wr_clock_4
      ,input [BITS-1:0]         wr_din_4
 
      // WR PORT 5
-     ,input [`log2(SIZE)-1:0]  wr_addr_5
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_5
      ,input [WENSIZE-1:0]      wr_enable_5
      ,input                    wr_clock_5
      ,input [BITS-1:0]         wr_din_5
 
      // WR PORT 6
-     ,input [`log2(SIZE)-1:0]  wr_addr_6
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_6
      ,input [WENSIZE-1:0]      wr_enable_6
      ,input                    wr_clock_6
      ,input [BITS-1:0]         wr_din_6
 
      // WR PORT 7
-     ,input [`log2(SIZE)-1:0]  wr_addr_7
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_7
      ,input [WENSIZE-1:0]      wr_enable_7
      ,input                    wr_clock_7
      ,input [BITS-1:0]         wr_din_7
 
      // WR PORT 8
-     ,input [`log2(SIZE)-1:0]  wr_addr_8
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_8
      ,input [WENSIZE-1:0]      wr_enable_8
      ,input                    wr_clock_8
      ,input [BITS-1:0]         wr_din_8
 
      // WR PORT 9
-     ,input [`log2(SIZE)-1:0]  wr_addr_9
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_9
      ,input [WENSIZE-1:0]      wr_enable_9
      ,input                    wr_clock_9
      ,input [BITS-1:0]         wr_din_9
 
      // WR PORT 10
-     ,input [`log2(SIZE)-1:0]  wr_addr_10
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_10
      ,input [WENSIZE-1:0]      wr_enable_10
      ,input                    wr_clock_10
      ,input [BITS-1:0]         wr_din_10
 
      // WR PORT 11
-     ,input [`log2(SIZE)-1:0]  wr_addr_11
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_11
      ,input [WENSIZE-1:0]      wr_enable_11
      ,input                    wr_clock_11
      ,input [BITS-1:0]         wr_din_11
 
      // WR PORT 12
-     ,input [`log2(SIZE)-1:0]  wr_addr_12
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_12
      ,input [WENSIZE-1:0]      wr_enable_12
      ,input                    wr_clock_12
      ,input [BITS-1:0]         wr_din_12
 
      // WR PORT 13
-     ,input [`log2(SIZE)-1:0]  wr_addr_13
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_13
      ,input [WENSIZE-1:0]      wr_enable_13
      ,input                    wr_clock_13
      ,input [BITS-1:0]         wr_din_13
 
      // WR PORT 14
-     ,input [`log2(SIZE)-1:0]  wr_addr_14
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_14
      ,input [WENSIZE-1:0]      wr_enable_14
      ,input                    wr_clock_14
      ,input [BITS-1:0]         wr_din_14
 
      // WR PORT 15
-     ,input [`log2(SIZE)-1:0]  wr_addr_15
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_15
      ,input [WENSIZE-1:0]      wr_enable_15
      ,input                    wr_clock_15
      ,input [BITS-1:0]         wr_din_15
 
      // WR PORT 16
-     ,input [`log2(SIZE)-1:0]  wr_addr_16
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_16
      ,input [WENSIZE-1:0]      wr_enable_16
      ,input                    wr_clock_16
      ,input [BITS-1:0]         wr_din_16
 
      // WR PORT 17
-     ,input [`log2(SIZE)-1:0]  wr_addr_17
+     ,input [(SIZE > 1 ? `log2(SIZE)-1 : 0):0]  wr_addr_17
      ,input [WENSIZE-1:0]      wr_enable_17
      ,input                    wr_clock_17
      ,input [BITS-1:0]         wr_din_17
