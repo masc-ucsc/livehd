@@ -110,6 +110,63 @@ TEST(Cone_record, ARegionWithTheSameLogicKeepsItsRequest) {
   EXPECT_EQ(next(old).at("d"), choice(10, 30)) << "its logic is new";
 }
 
+// A mapping that was refused is asked for again with the earlier request of its slow regions. That one takes its place.
+TEST(Cone_record, TheLastRequestOfAMappingIsTheOneThatCounts) {
+  const auto file = fresh_file("again");
+  const Mapped mapped(kNames, {}, 1);
+  const synth::Cone_choice budget{.budget = 80.5};
+  const synth::Cone_group group{
+      .definition = "top", .colors = {2, 3},
+           .target = 300, .price = 2
+  };
+  {
+    Cone_record record(file, "options");
+    record.start(mapped.seeds);
+    record.settle("reachable",
+                  request(
+                      {
+                          {"a", choice(9, 30)},
+                          {"b", choice(9, 30)}
+    },
+                      {group}),
+                  kWindow, kInverter);
+    record.settle("reachable",
+                  request(
+                      {
+                          {"a", choice(9, 30)},
+                          {"b", budget}
+    },
+                      {group}),
+                  kWindow, kInverter);
+    record.save();
+  }
+  Cone_record record(file, "options");
+  record.start(mapped.seeds);
+  const auto last = record.repeat("reachable", mapped.seeds);
+  ASSERT_TRUE(last);
+  EXPECT_EQ(last->rest->regions.at("a"), choice(9, 30));
+  EXPECT_EQ(last->rest->regions.at("b"), budget);
+  EXPECT_EQ(last->rest->groups.size(), 1U);
+  // Measured times are another request than a budget.
+  EXPECT_EQ(record
+                .settle("reachable",
+                        request({
+                            {"b", choice(9, 30)}
+  }),
+                        kWindow, kInverter)
+                ->rest->regions.at("b"),
+            choice(9, 30));
+  EXPECT_EQ(record
+                .settle("reachable",
+                        request({
+                            {"b", budget}
+  }),
+                        kWindow, kInverter)
+                ->rest->regions.at("b"),
+            budget);
+  EXPECT_EQ(record.settled().kept, 1U);
+}
+
 TEST(Cone_record, AnOutputMayWaitForAboutAsLong) {
   const auto file = fresh_file("waits");
   const Mapped mapped(kNames, {}, 1);

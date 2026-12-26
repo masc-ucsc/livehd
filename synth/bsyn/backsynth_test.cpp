@@ -1094,6 +1094,83 @@ TEST(Backsynth, AnotherMappingOfTheDesignWinsByAreaAndDelay) {
   }
 }
 
+// One slow region must not cost the area that all the others save. It gets the request back that it had before.
+TEST(Backsynth, TheLateRegionsOfAnotherMappingKeepTheirRequest) {
+  auto text = tmap::test::sized_library();
+  for (const auto& [name, area, delay] : {
+           std::tuple{ "ANDbase", 8, 400},
+           {"ANDsmall", 4, 390},
+           { "ANDslow", 4, 600}
+  }) {
+    text.insert(text.rfind('}'), tmap::test::timed_cell(name, area, 1, {"A", "B"}, {double(delay), double(delay)}, 0, "A&B"));
+  }
+  const auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
+  const auto design = [&](const std::string& second, const std::string& other, Fixture& f) {
+    f.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+    f.inputs.io_load_ff = 0;
+    int color = 0;
+    for (const auto& [name, gate] : {
+             std::pair{  "one",  other},
+             {  "two", second},
+             {"three",  other}
+    }) {
+      f.color(name, gate, f.top->get_input_pin("a"), f.top->get_input_pin("b"), false).connect_sink(f.top->get_output_pin(std::format("y{}", color)));
+      f.seeds.places[name] = {.definition = "top", .color = ++color, .drivers = {}};
+    }
+    auto lib = std::make_unique<hhds::GraphLibrary>();
+    EXPECT_TRUE(copy_with_callees(*lib, f.library, "top"));
+    return lib;
+  };
+  Fixture f(3, text), g(3, text), h(3, text);
+  Cover_search search(design("ANDbase", "ANDbase", f), "top", f.inputs, cells, {});
+  const auto before = search.initial().worst;
+  auto rival = design("ANDslow", "ANDsmall", g);
+  const auto refused = search.compare(std::move(rival), &g.seeds);
+  EXPECT_FALSE(refused.wins);
+  EXPECT_NEAR(refused.area, 0.5, 0.01);
+  EXPECT_NEAR(refused.period, 1.5, 0.01);
+  EXPECT_EQ(refused.late, (std::set<std::string, std::less<>>{"two"}));
+  EXPECT_FLOAT_EQ(search.shortest_period(), 1) << "checked against the requested clock again";
+  const auto mixed = search.compare(design("ANDbase", "ANDsmall", h), &h.seeds);
+  EXPECT_TRUE(mixed.wins);
+  EXPECT_TRUE(mixed.late.empty()) << "no path is slower than before";
+  EXPECT_FLOAT_EQ(search.initial().worst, before);
+
+  // What each region asked for in the refused mapping, and in the one it was measured on.
+  auto asked = std::make_shared<synth::Cone_plan>();
+  for (const auto* name : {"one", "two", "three"}) {
+    asked->regions[name] = {.target = 400, .price = 2};
+  }
+  synth::Cone_plan plan;
+  plan.rest = asked;
+  const auto back = Cover_search::keep_lead(plan, f.seeds, g.seeds, refused.late, 80);
+  ASSERT_TRUE(back);
+  EXPECT_EQ(back->rest->regions.at("one"), asked->regions.at("one"));
+  EXPECT_EQ(back->rest->regions.at("two"), (synth::Cone_choice{.budget = 80})) << "the budget of the flow";
+  EXPECT_FALSE(Cover_search::keep_lead(plan, f.seeds, g.seeds, refused.late, 0)->rest->regions.contains("two")) << "the same budget as in the refused mapping";
+  EXPECT_FALSE(Cover_search::keep_lead(plan, f.seeds, g.seeds, {}, 80));
+  EXPECT_FALSE(Cover_search::keep_lead(*back, f.seeds, g.seeds, refused.late, 80)) << "it already has it";
+  auto first = std::make_shared<synth::Cone_plan>();
+  first->regions["two"] = {.target = 500, .price = 1};
+  f.seeds.available.rest = first;
+  EXPECT_EQ(Cover_search::keep_lead(plan, f.seeds, g.seeds, refused.late, 80)->rest->regions.at("two"), first->regions.at("two"));
+
+  // A region that was joined from several: all of them go back.
+  auto joined = std::make_shared<synth::Cone_plan>();
+  joined->regions["one"] = asked->regions.at("one");
+  joined->groups = {
+      {.definition = "top", .colors = {2, 3}, .target = 300, .price = 1},
+      {.definition = "top",    .colors = {4}, .target = 300, .price = 1}
+  };
+  plan.rest = joined;
+  const auto apart = Cover_search::keep_lead(plan, f.seeds, g.seeds, {"three"}, 0);
+  ASSERT_TRUE(apart);
+  ASSERT_EQ(apart->rest->groups.size(), 1U);
+  EXPECT_EQ(apart->rest->groups.front().colors, std::vector{4});
+  EXPECT_EQ(apart->rest->regions.at("two"), first->regions.at("two"));
+  EXPECT_FALSE(apart->rest->regions.contains("three"));
+}
+
 // Logic that is joined can turn out constant, and an endpoint behind it has no path any more. One that lost its driver has none
 // either, and that mapping is no better however small it is.
 TEST(Backsynth, AnotherMappingMayFindAnEndpointConstant) {

@@ -145,8 +145,10 @@ class Cover_search {
   std::shared_ptr<synth::Cone_plan> critical_cones(const synth::Cone_plan& available, bool cleanup);
   // `together`: regions with the same value will be mapped as one, so their outputs only wait for readers elsewhere.
   void add_arrivals(Library& library, synth::Cone_plan& plan, const std::map<std::string, const void*, std::less<>>& together = {});
-  // The least slack of any cell output in each region.
-  std::map<std::string, float, std::less<>> worst_slacks(const synth::Backsynth_seeds& mapped);
+  // The least slack of any cell output in each region, in the netlist of `library` that was timed last.
+  std::map<std::string, float, std::less<>> worst_slacks(const synth::Backsynth_seeds& mapped, const Library& library);
+  // The regions of the `retired` netlist on paths slower than `before`, the slowest ones of the baseline.
+  std::set<std::string, std::less<>> late_regions(const synth::Backsynth_seeds& seeds, const timing::fast::Clock_reaches& before);
   // From the logic of one region to that of another, on paths within a timing window of the slowest one that miss their clock.
   // Least slack first.
   struct Crossing {
@@ -222,8 +224,14 @@ public:
     double area = 0;    // over the one of the baseline
     double period = 0;  // the same for the clock that loses the most, or gains the least among the ones the baseline misses
     std::string refusal;
+    std::set<std::string, std::less<>> late;  // the regions of the other mapping on paths slower than any path of the baseline
   };
-  Rival compare(std::unique_ptr<Library> other);
+  // `seeds`: of the other mapping, to find its late regions.
+  Rival compare(std::unique_ptr<Library> other, const synth::Backsynth_seeds* seeds = nullptr);
+  // The plan of a mapping in which the `late` regions go back to the request they have in `lead`, the mapping it was measured
+  // on. `seeds` are its own. `budget`: of the regions that have no measured times there. Null when that changes nothing.
+  static std::shared_ptr<const synth::Cone_plan> keep_lead(const synth::Cone_plan& plan, const synth::Backsynth_seeds& lead,
+                                                           const synth::Backsynth_seeds& seeds, const std::set<std::string, std::less<>>& late, double budget);
   // Joining regions can change the names of generated SRAM masters.
   void include_macro(std::string_view name, std::string_view liberty);
   // Source colors to specialize before extraction, including all parts of a joined region.

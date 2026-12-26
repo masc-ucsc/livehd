@@ -1303,10 +1303,10 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::whole_design(const synth::
   return plan;
 }
 
-std::map<std::string, float, std::less<>> Cover_search::worst_slacks(const synth::Backsynth_seeds& mapped) {
+std::map<std::string, float, std::less<>> Cover_search::worst_slacks(const synth::Backsynth_seeds& mapped, const Library& library) {
   std::map<hhds::Gid, std::string> names;
-  for (const auto gid : baseline->all_gids()) {
-    if (const auto graph = baseline->get_graph(gid); graph && mapped.regions.contains(std::string(graph->get_name()))) {
+  for (const auto gid : library.all_gids()) {
+    if (const auto graph = library.get_graph(gid); graph && mapped.regions.contains(std::string(graph->get_name()))) {
       names.emplace(gid, graph->get_name());
     }
   }
@@ -1343,7 +1343,7 @@ std::vector<std::vector<std::string>> Cover_search::join_spare(const synth::Back
   if (limit == 0) {
     return {};
   }
-  const auto worst = worst_slacks(mapped);
+  const auto worst = worst_slacks(mapped, *baseline);
   const float window = static_cast<float>(limits.match_window_percent / 100);
   const float period = longest_period(), slowest = std::max(period, period - initial().worst);
   const bool met = initial().worst >= 0;
@@ -1769,7 +1769,83 @@ void Cover_search::include_macro(std::string_view name, std::string_view liberty
   }
 }
 
-Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other) {
+std::set<std::string, std::less<>> Cover_search::late_regions(const synth::Backsynth_seeds& seeds, const fast::Clock_reaches& before) {
+  auto aims = inputs.setup_periods;
+  for (const auto& [name, clock] : before) {
+    const auto slowest = std::max(clock.shortest_ps, clock.requested_ps);
+    inputs.setup_periods[name] = slowest;
+    if (!clock.port_key.empty()) {
+      inputs.setup_periods[clock.port_key] = slowest;
+    }
+  }
+  timer.measure(*retired->find_io(top)->get_graph(), 0, Timer::Loads::defer);
+  std::set<std::string, std::less<>> late;
+  for (const auto& [region, slack] : worst_slacks(seeds, *retired)) {
+    if (slack < 0) {
+      late.insert(region);
+    }
+  }
+  inputs.setup_periods = std::move(aims);
+  return late;
+}
+
+std::shared_ptr<const synth::Cone_plan> Cover_search::keep_lead(const synth::Cone_plan& plan, const synth::Backsynth_seeds& lead,
+                                                                const synth::Backsynth_seeds& seeds, const std::set<std::string, std::less<>>& late,
+                                                                double budget) {
+  if (!plan.rest) {
+    return {};
+  }
+  auto rest = std::make_shared<synth::Cone_plan>(*plan.rest);
+  const auto* was = lead.available.rest.get();
+  const auto keep = [&](const std::string& region) {
+    if (const auto* request = was ? was->find(region) : nullptr) {
+      rest->regions.insert_or_assign(region, *request);
+    } else if (budget > 0) {
+      rest->regions.insert_or_assign(region, synth::Cone_choice{.budget = budget});
+    } else {
+      rest->regions.erase(region);
+    }
+  };
+  const auto holds = [](const synth::Cone_group& group, const synth::Backsynth_seeds::Place& place) {
+    return group.definition == place.definition && std::ranges::contains(group.colors, place.color);
+  };
+  for (const auto& region : late) {
+    const auto place = seeds.places.find(region);
+    if (place == seeds.places.end()) {
+      continue;
+    }
+    const auto group = std::ranges::find_if(rest->groups, [&](const auto& g) { return holds(g, place->second); });
+    if (group == rest->groups.end()) {
+      if (lead.places.contains(region)) {
+        keep(region);
+      }
+      continue;
+    }
+    // The colors that were joined for this mapping go back to the regions they had.
+    const auto joined = std::move(*group);
+    rest->groups.erase(group);
+    for (const auto& [name, at] : lead.places) {
+      if (!holds(joined, at)) {
+        continue;
+      }
+      if (was) {
+        if (const auto old = std::ranges::find_if(was->groups, [&](const auto& g) { return holds(g, at); }); old != was->groups.end()) {
+          rest->groups.push_back(*old);
+          continue;
+        }
+      }
+      keep(name);
+    }
+  }
+  if (rest->regions == plan.rest->regions && rest->groups.size() == plan.rest->groups.size()) {
+    return {};
+  }
+  auto next = std::make_shared<synth::Cone_plan>(plan);
+  next->rest = std::move(rest);
+  return next;
+}
+
+Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other, const synth::Backsynth_seeds* seeds) {
   const auto calls = stats.calls;
   const auto trace_paths = [&](const char* which) {
     const char* wanted = debug::env<"LHD_TMP_PATH">();
@@ -1836,10 +1912,14 @@ Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other) {
   const auto after = timer.clock_reach();
   // Measure the baseline last. A rejected rival must not supply paths or arrivals to the next cone trial.
   const auto before = clock_reach();
-  retired.reset();
   trace_paths("baseline");
   Rival rival;
   rival.period = period_ratio(before, after);
+  if (seeds && rival.period > 1) {
+    rival.late = late_regions(*seeds, before);
+    timer.measure(*(winner ? bound : baseline)->find_io(top)->get_graph(), 0, Timer::Loads::defer);
+  }
+  retired.reset();
   stats.calls = calls;
   rival.area = score.priced_area() / initial().priced_area();
   // An endpoint whose logic became constant is gone, and that is no loss. The loops of another netlist are cut elsewhere.

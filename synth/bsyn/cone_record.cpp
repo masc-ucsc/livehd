@@ -54,7 +54,7 @@ bool near_request(const auto& now, const auto& last, double window, double inver
 }  // namespace
 
 Cone_record::Cone_record(std::string file, std::string_view identity) : file_(std::move(file)) {
-  identity_ = std::format("requests6 {:016x} {:016x}", kBsynSrcSalt, hash_util::fnv1a64(identity));
+  identity_ = std::format("requests7 {:016x} {:016x}", kBsynSrcSalt, hash_util::fnv1a64(identity));
   const auto text = file_.empty() ? std::nullopt : file_utils::read_file(file_);
   const auto end = text ? text->find('\n') : std::string::npos;
   if (end == std::string::npos) {
@@ -139,11 +139,11 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view nam
   static const Mapping none;
   const auto at = last_.mappings.find(name);
   const auto& last = at == last_.mappings.end() ? none : at->second;
-  auto& now = now_.mappings[std::string(name)];
+  auto& now = now_.mappings[std::string(name)] = {};  // a mapping that is asked for again counts as it was mapped last
   const auto keep = [&](std::map<std::string, synth::Cone_choice, std::less<>>& regions) {
     for (auto& [region, choice] : regions) {
       const auto old = last.regions.find(region);
-      const auto form = [](const synth::Cone_choice& c) { return std::tie(c.prefix, c.reverse, c.clean, c.split_late, c.form); };
+      const auto form = [](const synth::Cone_choice& c) { return std::tie(c.prefix, c.reverse, c.clean, c.split_late, c.form, c.budget); };
       ++settled_.all;
       if (old != last.regions.end() && !edits_.changed().contains(region) && form(choice) == form(old->second) && near_request(choice, old->second, window, inverter_ps)
           && near_spare(choice.spare, old->second.spare, window, inverter_ps)) {
@@ -460,7 +460,8 @@ std::string Cone_record::print(const Run& run) {
     out << "mapping " << std::quoted(name) << '\n';
     for (const auto& [region, c] : mapping.regions) {
       out << "region " << std::quoted(region)
-          << std::format(" {:d} {:d} {:d} {:d} {} {} {}", c.prefix, c.reverse, c.clean, c.split_late, c.target, c.price, c.form ? int64_t{*c.form} : -1);
+          << std::format(" {:d} {:d} {:d} {:d} {} {} {} {}", c.prefix, c.reverse, c.clean, c.split_late, c.target, c.price, c.form ? int64_t{*c.form} : -1,
+                         c.budget);
       const auto port = [&](const std::string& bit) { out << std::quoted(bit); };
       times(c.late, port);
       times(c.due, port);
@@ -554,7 +555,7 @@ std::optional<Cone_record::Run> Cone_record::parse(const std::string& text) {
       in >> std::quoted(name);
       auto& c = mapping->regions[name];
       int64_t form = -1;
-      in >> c.prefix >> c.reverse >> c.clean >> c.split_late >> c.target >> c.price >> form;
+      in >> c.prefix >> c.reverse >> c.clean >> c.split_late >> c.target >> c.price >> form >> c.budget;
       if (form >= 0) {
         c.form = static_cast<uint32_t>(form);
       }

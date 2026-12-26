@@ -786,36 +786,43 @@ TEST(Mapper, ALateOutputKeepsItsOwnMiss) {
   EXPECT_LE(time_netlist(own.netlist, lib, {}, {}).arrival.at(0), time_netlist(shared.netlist, lib, {}, {}).arrival.at(0) + 1e-6);
 }
 
-// Random logic. The products of three operands have another order of them as their alternative.
-Subject subject_with_choices(uint64_t seed, unsigned inputs, unsigned gates, unsigned outputs) {
+// Random logic without constants. The products of three operands have another order of them as their alternative.
+Subject subject_with_choices(uint64_t seed, unsigned gates) {
+  constexpr unsigned ports = 8;
   std::mt19937_64 rng(seed);
   Subject g;
   std::vector<uint32_t> lits;
-  for (unsigned i = 0; i < inputs; ++i) {
+  for (unsigned i = 0; i < ports; ++i) {
     lits.push_back(g.add_source());
   }
-  const auto pick = [&] { return lits[lits.size() - 1 - rng() % std::min<size_t>(lits.size(), 12)] ^ static_cast<uint32_t>(rng() & 1U); };
+  const auto pick = [&] {
+    const auto back = rng() % std::min<size_t>(lits.size(), 12);
+    return lits[lits.size() - 1 - back] ^ static_cast<uint32_t>(rng() & 1U);
+  };
   const auto product = [&](uint32_t lit) { return g.nodes[lit >> 1U].kind == Subject::Kind::and2; };
   for (unsigned i = 0; i < gates; ++i) {
     const auto a = pick(), b = pick(), c = pick();
+    uint32_t lit = 0;
     if (rng() % 4 == 0) {
-      lits.push_back(g.add_xor(a, b));
-      continue;
+      lit = g.add_xor(a, b);
+    } else {
+      const auto other = g.add_and(g.add_and(a, b), c);
+      lit = g.add_and(a, g.add_and(b, c));
+      if ((lit >> 1U) > (other >> 1U) && product(other) && product(lit)) {
+        g.choices[lit >> 1U] = {other ^ (lit & 1U)};
+      }
     }
-    const auto first = g.add_and(g.add_and(a, b), c), second = g.add_and(a, g.add_and(b, c));
-    if ((second >> 1U) > (first >> 1U) && product(first) && product(second)) {
-      g.choices[second >> 1U] = {first ^ (second & 1U)};
+    if (lit > 1) {
+      lits.push_back(lit);
     }
-    lits.push_back(second);
   }
-  for (unsigned i = 0; i < outputs; ++i) {
-    g.outputs.push_back(lits[lits.size() - 1 - i]);
-  }
+  g.outputs.assign(lits.rbegin(), lits.rbegin() + ports);
   return g;
 }
 
 // An output that misses its time keeps what the delay round reached, the others meet theirs. An alternative outside the cover
-// is judged by the time it would have now, not by the one of an earlier round.
+// is judged by the time it would have now, not by the one of an earlier round, and no late node takes a cheap cell that makes
+// it later. Without that, each of these graphs has an output that is up to 2.3 times as late.
 TEST(Mapper, NoAreaRoundMakesAnOutputLaterThanAllowed) {
   auto text = test::sized_library();
   text.insert(text.rfind('}'),
@@ -839,35 +846,55 @@ TEST(Mapper, NoAreaRoundMakesAnOutputLaterThanAllowed) {
     }
     return out;
   };
-  for (uint64_t seed = 1; seed <= 120; ++seed) {
+  constexpr std::array<std::pair<uint64_t, unsigned>, 14> graphs{
+      {
+       {15, 30},
+       {113, 30},
+       {118, 30},
+       {176, 30},
+       {536, 30},
+       {698, 30},
+       {233, 60},
+       {299, 60},
+       {309, 60},
+       {528, 60},
+       {535, 60},
+       {815, 60},
+       {1011, 60},
+       {1063, 60},
+       }
+  };
+  for (const auto& [seed, gates] : graphs) {
     SCOPED_TRACE(seed);
-    const auto g = subject_with_choices(1 + seed / 2, 8, seed % 2 ? 60 : 240, 8);
-    Map_options o;
-    o.own_miss = true;
-    o.flow_rounds = o.exact_rounds = 0;
-    const auto first = map(g, lib, o);
+    const auto g = subject_with_choices(seed, gates);
+    Map_options delay;
+    delay.own_miss = true;
+    delay.flow_rounds = delay.exact_rounds = 0;
+    const auto first = map(g, lib, delay);
     ASSERT_TRUE(first.ok) << first.reason;
     const auto reached = times(first);
-    o = {};
-    o.own_miss = true;
-    for (size_t i = 0; i < reached.size(); ++i) {
-      o.required.push_back(reached[i] * (i % 2 ? .7 : 1.02));
-    }
-    const auto mapped = map(g, lib, o);
-    expect_equivalent(g, mapped, lib, seed);
-    const auto now = times(mapped);
-    for (size_t i = 0; i < now.size(); ++i) {
-      EXPECT_LE(now[i], std::max(reached[i], o.required[i]) + .01) << "output " << i;
-    }
-    // Wires that follow the size of the cells change the times between the rounds, not what is allowed.
-    o.color_wire = 1;
-    o.flow_rounds = o.exact_rounds = 0;
-    const auto wired = map(g, lib, o).stats.planned;
-    o.flow_rounds = o.exact_rounds = 2;
-    const auto after = map(g, lib, o);
-    expect_equivalent(g, after, lib, seed);
-    for (size_t i = 0; i < wired.size(); ++i) {
-      EXPECT_LE(after.stats.planned[i], 1.1 * std::max(wired[i], o.required[i])) << "output " << i;
+    for (const auto& [odd, even] : {
+             std::pair{ .7, 1.02},
+             std::pair{1.2,  1.2}
+    }) {
+      auto o = delay;
+      for (size_t i = 0; i < reached.size(); ++i) {
+        o.required.push_back(reached[i] * (i % 2 ? odd : even));
+      }
+      // Wires that follow the size of the cells change the times between the rounds, not what is allowed.
+      o.color_wire = 1;
+      const auto wired = map(g, lib, o).stats.planned;
+      o.flow_rounds = o.exact_rounds = 2;
+      const auto after = map(g, lib, o);
+      expect_equivalent(g, after, lib, seed);
+      o.color_wire = 0;
+      const auto mapped = map(g, lib, o);
+      expect_equivalent(g, mapped, lib, seed);
+      const auto now = times(mapped);
+      for (size_t i = 0; i < now.size(); ++i) {
+        EXPECT_LE(now[i], std::max(reached[i], o.required[i]) + .01) << "output " << i;
+        EXPECT_LE(after.stats.planned[i], 1.02 * std::max<double>(wired[i], o.required[i])) << "output " << i << " with wires";
+      }
     }
   }
 }

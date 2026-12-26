@@ -43,7 +43,7 @@ TEST(Clock_aim, FollowsAClockThatIsOutOfReach) {
   EXPECT_NEAR(aim.periods().at("clk"), 720, 720 / 64.);
 }
 
-TEST(Clock_aim, PortAndRegisterPathsMoveIndependentlyPerClock) {
+TEST(Clock_aim, PortPathsHaveTheirOwnAimWhereTheySetTheClockOrMeetIt) {
   Clock_aim aim;
   livehd::timing::fast::Clock_reaches reach{
       {"a",  {100, 800, {800, 60}, "a [ports]"}},
@@ -57,7 +57,12 @@ TEST(Clock_aim, PortAndRegisterPathsMoveIndependentlyPerClock) {
   reach["a"].paths = {600, 300};
   EXPECT_TRUE(aim.move(reach, .9, false));
   EXPECT_NEAR(aim.periods().at("a"), 540, 9);
-  EXPECT_NEAR(aim.periods().at("a [ports]"), 270, 5);
+  EXPECT_FALSE(aim.periods().contains("a [ports]")) << "the register paths are the slower ones";
+  EXPECT_FALSE(aim.move(reach, .9, false));
+  reach["a"].paths = {400, 500};
+  EXPECT_TRUE(aim.move(reach, .9, false));
+  EXPECT_NEAR(aim.periods().at("a"), 360, 6);
+  EXPECT_NEAR(aim.periods().at("a [ports]"), 450, 8);
 }
 
 TEST(Clock_aim, EndsAtTheRequestedPeriod) {

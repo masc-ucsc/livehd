@@ -20,11 +20,11 @@ double rounded(double period) {
 
 bool Clock_aim::move(const timing::fast::Clock_reaches& reached, double fraction, bool enlist, std::span<const timing::fast::Clock_periods> last) {
   bool moved = false;
-  const auto follow = [&](const std::string& name, float shortest, float requested, bool paired = false) {
+  const auto follow = [&](const std::string& name, float shortest, float requested, bool known, bool paired = false) {
     // If the register aim moved but the port paths already pass, explicitly
     // keep their requested period. Otherwise set_setup_periods would move both.
     const auto at = periods_.find(name);
-    if (at == periods_.end() && !(enlist && shortest * fraction > requested)) {
+    if (at == periods_.end() && !(known && shortest * fraction > requested)) {
       if (paired) {
         periods_.emplace(name, requested);
         moved = true;
@@ -51,10 +51,15 @@ bool Clock_aim::move(const timing::fast::Clock_reaches& reached, double fraction
   };
   for (const auto& [name, clock] : reached) {
     if (clock.port_key.empty()) {
-      follow(name, clock.shortest_ps, clock.requested_ps);
+      follow(name, clock.shortest_ps, clock.requested_ps, enlist);
     } else {
-      follow(name, clock.paths.registers, clock.requested_ps);
-      follow(clock.port_key, clock.paths.ports, clock.requested_ps, periods_.contains(name));
+      follow(name, clock.paths.registers, clock.requested_ps, enlist);
+      const bool beside = periods_.contains(name), within_reach = clock.paths.ports * fraction <= clock.requested_ps;
+      if (clock.paths.ports > clock.paths.registers || within_reach) {
+        follow(clock.port_key, clock.paths.ports, clock.requested_ps, enlist || beside, beside);
+      } else {  // these paths do not set the clock, so a tighter aim than that of the registers would only cost area
+        moved |= periods_.erase(clock.port_key) != 0;
+      }
     }
   }
   return moved;

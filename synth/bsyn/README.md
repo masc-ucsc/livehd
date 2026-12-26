@@ -698,7 +698,10 @@ every path fail. Every region is then mapped and sized for speed, although only 
    The clock is out of reach when the request is below `cone_target` of that period, which becomes the first aim.
 2. The whole design is mapped again for the aim. Each region keeps the form it chose, and gets the arrivals and required
    times measured on the first mapping (`Cover_search::whole_design`). Regions off the slow paths come out small. The
-   second mapping stays when it has the lower area × delay², with the shortest period it passes as the delay.
+   second mapping stays when it has the lower area × delay², with the shortest period it passes as the delay. When it
+   loses because some path got slower than every path before it, only the regions on such paths go back to the request
+   they had (`Cover_search::keep_lead`), and the design is mapped again, at most twice. The other regions come from the
+   cache. The same holds for the mappings below.
 3. The covers, the backward search and the sizing work against the aim. After each one the aim moves to
    `synth.timing.window_percent` below the shortest period the design passes by then, and never below the request.
    Covers compete by area × delay². The backward search and the final cell rounds go on where they meet their aim: it
@@ -710,8 +713,9 @@ every path fail. Every region is then mapped and sized for speed, although only 
    does not is dropped and ends the rounds. `--stats` prints each of them, and the recipe step `synth.fanout.next_paths`
    counts those that stayed.
 
-Each capture clock has separate aims for register paths and paths that touch a primary data port.
-When both are present the port aim appears with a `[ports]` suffix in the search log and the saved periods.
+Paths that touch a primary data port get an aim of their own where they are slower than the register paths of their capture
+clock. It appears with a `[ports]` suffix in the search log and the saved periods. Where they are faster they do not set
+the clock, and share the aim of the register paths: a tighter one would only cost area.
 Groups within reach keep their requested period. Fixed delay exceptions and hold checks keep their SDC values.
 In-place fanout sizing works on native memory bodies. Its provisional periods can
 exclude SRAM access delay. The mapped alternatives, cell rounds and final setup

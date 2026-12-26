@@ -8727,36 +8727,49 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               fs::remove_all(with["cache_dir"], copy_error);
             }
           }
-          request = settle(name, std::move(request));
-          if (opts.stats) {
-            for (const auto& group : request->rest->groups) {
-              std::string colors;
-              for (const auto color : group.colors) {
-                colors += std::format("{}{}", colors.empty() ? "" : "+", color);
+          // Regions without measured times have the budget of the run, which can be another one for the new mapping.
+          const auto was = labels.find("delay"), is = with.find("delay");
+          const double budget = was == labels.end() || (is != with.end() && was->second == is->second) ? 0 : std::strtod(was->second.c_str(), nullptr);
+          constexpr int kRetries = 2;
+          std::string change;
+          for (int retry = 0;; ++retry) {
+            request = settle(name, std::move(request));
+            if (opts.stats && retry == 0) {
+              for (const auto& group : request->rest->groups) {
+                std::string colors;
+                for (const auto color : group.colors) {
+                  colors += std::format("{}{}", colors.empty() ? "" : "+", color);
+                }
+                std::print("synth[stats]: mapping {} joins colors {} of {}\n", mappings, colors, group.definition);
               }
-              std::print("synth[stats]: mapping {} joins colors {} of {}\n", mappings, colors, group.definition);
             }
+            auto rival = map_aside(name, with, request, false);
+            if (!rival) {
+              return false;
+            }
+            livehd::bsyn::Cover_search::Rival score;
+            {
+              Phase_timer phase(res, "pass.tmap.backcover");
+              auto copy = timing_copy(rival->path + "/net");
+              add_memory_macros(*copy, *search);
+              score = search->compare(std::move(copy), retry < kRetries ? rival->seeds.get() : nullptr);
+            }
+            if (opts.stats) {
+              std::print("synth[stats]: mapping {}{}: area x{:.3f}, clock x{:.3f}, {}\n", mappings, change, score.area, score.period,
+                         score.wins ? "kept" : "refused (" + score.refusal + ")");
+            }
+            if (score.wins) {
+              lead_with(std::move(rival), name, std::move(with));
+              return true;
+            }
+            // One path that got slower than all before it must not cost what the mapping gains elsewhere. With the earlier
+            // request for the regions on that path it is as it was.
+            request = score.late.empty() ? nullptr : livehd::bsyn::Cover_search::keep_lead(*request, *var.backsynth_seeds, *rival->seeds, score.late, budget);
+            if (!request) {
+              return false;
+            }
+            change = std::format(" with {} of {} regions as before", score.late.size(), rival->seeds->regions.size());
           }
-          auto rival = map_aside(name, with, std::move(request), false);
-          if (!rival) {
-            return false;
-          }
-          livehd::bsyn::Cover_search::Rival score;
-          {
-            Phase_timer phase(res, "pass.tmap.backcover");
-            auto copy = timing_copy(rival->path + "/net");
-            add_memory_macros(*copy, *search);
-            score = search->compare(std::move(copy));
-          }
-          if (opts.stats) {
-            std::print("synth[stats]: mapping {}: area x{:.3f}, clock x{:.3f}, {}\n", mappings, score.area, score.period,
-                       score.wins ? "kept" : "refused (" + score.refusal + ")");
-          }
-          if (!score.wins) {
-            return false;
-          }
-          lead_with(std::move(rival), name, std::move(with));
-          return true;
         };
         std::optional<livehd::bsyn::Cone_record::Lead> lead;
         std::unique_ptr<Candidate> lead_cover;  // what the last run published, mapped ahead of the search
