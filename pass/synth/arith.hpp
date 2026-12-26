@@ -646,7 +646,7 @@ inline std::vector<Bit> build_rem(Adder_kind kind, int block_size, Ops& ops, con
 // a < b: the carry out of the difference of a and b. For prefix a balanced tree finds that one carry and no other. Signed
 // callers may repeat the sign in a guard bit, and an unsigned operand among signed ones has a zero there.
 template <class Bit, class Ops>
-inline Bit build_lt(Adder_kind kind, int block_size, Ops& ops, std::vector<Bit> a, std::vector<Bit> b, bool is_unsigned) {
+inline Bit build_lt(Adder_kind kind, int block_size, Ops& ops, std::vector<Bit> a, std::vector<Bit> b, bool is_unsigned, bool standalone = false) {
   if (a.empty()) {
     return ops.zero();
   }
@@ -664,17 +664,26 @@ inline Bit build_lt(Adder_kind kind, int block_size, Ops& ops, std::vector<Bit> 
   }
   const auto& lead = b_leads ? b : a;
   const auto other = bv_invert(ops, b_leads ? a : b);
-  if (kind != Adder_kind::prefix) {
+  // A comparison can reuse the XOR propagates of a nearby subtraction or equality.
+  // On its own the Brent-Kung tree needs just the up-sweep. An inclusive
+  // propagate (OR) is sufficient since both inputs high already generate.
+  const bool carry_only = standalone && kind == Adder_kind::brent;
+  if (kind != Adder_kind::prefix && !carry_only) {
     const auto carry = build_add(kind, block_size, ops, lead, other, b_leads ? ops.zero() : ops.one()).carry_out;
     return b_leads ? carry : ops.inv(carry);
   }
   struct Group {
-    Bit greater, equal;
+    Bit generate, propagate;
   };
   std::vector<Group> level;
   level.reserve(lead.size());
   for (size_t i = 0; i < lead.size(); ++i) {
-    level.push_back({ops.and_(lead[i], other[i]), ops.xor_(lead[i], other[i])});
+    if (carry_only && i == 0) {
+      // Fold the incoming carry (one for a - b, zero for b + ~a).
+      level.push_back({b_leads ? ops.and_(lead[i], other[i]) : ops.or_(lead[i], other[i]), ops.zero()});
+    } else {
+      level.push_back({ops.and_(lead[i], other[i]), carry_only ? ops.or_(lead[i], other[i]) : ops.xor_(lead[i], other[i])});
+    }
   }
   while (level.size() > 1) {
     std::vector<Group> next;
@@ -684,12 +693,12 @@ inline Bit build_lt(Adder_kind kind, int block_size, Ops& ops, std::vector<Bit> 
         next.push_back(level[i]);
       } else {
         const auto lo = level[i], hi = level[i + 1];
-        next.push_back({ops.or_(hi.greater, ops.and_(hi.equal, lo.greater)), ops.and_(hi.equal, lo.equal)});
+        next.push_back({ops.or_(hi.generate, ops.and_(hi.propagate, lo.generate)), ops.and_(hi.propagate, lo.propagate)});
       }
     }
     level = std::move(next);
   }
-  return b_leads ? level.front().greater : ops.inv(ops.or_(level.front().greater, level.front().equal));
+  return b_leads ? level.front().generate : ops.inv(ops.or_(level.front().generate, level.front().propagate));
 }
 
 // Logical left shift `a << amount`, result truncated to `out_w` bits (out_w is
@@ -1006,20 +1015,32 @@ inline std::vector<Bit> build_mul(Mult_kind kind, Adder_kind adder, int block_si
   return rows.empty() ? acc : rows.front();
 }
 
+// Fold a nonempty vector in place. Each level exposes groups of adjacent
+// inputs for the mapper to cover with wider gates.
+template <class Bit, class Combine>
+inline Bit balanced_reduce(std::vector<Bit>& level, Combine combine) {
+  for (size_t n = level.size(); n > 1; n = (n + 1) / 2) {
+    for (size_t i = 0; i < n; i += 2) {
+      level[i / 2] = i + 1 == n ? level[i] : combine(level[i], level[i + 1]);
+    }
+  }
+  return level.front();
+}
+
 // All operands equal the first, bitwise (n-ary ==). Operands equal length.
 template <class Bit, class Ops>
 inline Bit build_eq(Ops& ops, const std::vector<std::vector<Bit>>& operands) {
-  if (operands.size() <= 1) {
+  if (operands.size() <= 1 || operands[0].empty()) {
     return ops.one();
   }
-  const int w = static_cast<int>(operands[0].size());
-  Bit eq = ops.one();
+  std::vector<Bit> equal;
+  equal.reserve(operands[0].size() * (operands.size() - 1));
   for (size_t k = 1; k < operands.size(); ++k) {
-    for (int b = 0; b < w; ++b) {
-      eq = ops.and_(eq, ops.inv(ops.xor_(operands[k][b], operands[0][b])));
+    for (size_t b = 0; b < operands[0].size(); ++b) {
+      equal.push_back(ops.inv(ops.xor_(operands[k][b], operands[0][b])));
     }
   }
-  return eq;
+  return balanced_reduce(equal, [&](Bit x, Bit y) { return ops.and_(x, y); });
 }
 
 }  // namespace livehd::synth::arith

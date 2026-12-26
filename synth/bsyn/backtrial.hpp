@@ -101,6 +101,7 @@ private:
   absl::flat_hash_map<std::vector<uint32_t>, std::shared_ptr<const Cut>> cuts_;
   std::shared_ptr<Read> read_;
   std::shared_ptr<const std::vector<Floor>> floors_;     // by place
+  std::shared_ptr<const fast::Engine::Setup_guards> guards_;
   std::shared_ptr<const std::vector<uint32_t>> limits_;  // readers per net of the graph. Null: nets over them are trees.
   std::shared_ptr<const absl::flat_hash_map<uint32_t, Excess>> over_;                // for each pin of such a net of the graph
   std::shared_ptr<const absl::flat_hash_map<uint32_t, Timer::Crossing>> crossings_;  // null outside the cell rounds

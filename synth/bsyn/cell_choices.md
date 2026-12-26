@@ -71,7 +71,10 @@ The selection of a path weighs its plans by the same product, each one by the wh
 step it makes: the first ps of a large step is worth less than the last one.
 On a design that fails setup, worst and total slack still may not get worse.
 A design that meets setup may give slack back for area and has to keep
-meeting it ([below](#cells-off-the-slowest-paths)). The option needs a single clock period.
+meeting it ([below](#cells-off-the-slowest-paths)). With separate port
+targets or multiple clocks, the failing check with worst slack sets the
+price of a timing gain. Area sweeps use the time available on each path
+and retain the guard for every launch and capture pair.
 
 Pins that the function of a cell cannot tell apart form a group. Examples include
 the two pins of each product of an AO22 and all three of a NAND3. A form says which signals go
@@ -107,6 +110,11 @@ rules is found by bisection and dropped alone, so the other edits of its batch
 can still land. The search preserves distribution
 buffers and uses the wire scale of final STA.
 
+The area sweep leaves the final buffer driving a loaded output port at
+the strength selected for delay. The critical path search can still
+improve that stage. Other buffers and the logic feeding the port remain
+eligible for area recovery.
+
 The rounds repeat on the new netlist until no path and no sweep gains (`stop` is
 `converged`). The limits are 64 rounds (`rounds`), the timer
 call limit shared with the main search (`calls`) and the work budget, which
@@ -124,6 +132,12 @@ inputs backwards to a register or to a cell that had one. The chain is selected 
 What its slack leaves above the slack the design keeps, it may lose for nothing. That is the worst slack plus
 `synth.timing.window_percent` of the delay, or that share of the period once the clock is met. One timer call then judges
 the paths and the cells of a round together.
+
+With independent setup targets, the backward walk carries the window
+of each launch group, capture clock, corner and setup budget. At a
+shared pin the smallest remaining margin limits the proposed change.
+The timer checks the affected setup relations separately, even when
+another launch still determines the same endpoint's worst slack.
 
 A chain that is not one of the slowest looks for area alone. Only forms smaller than the cells they replace take part, and
 the search drops a form as soon as its area shows that it cannot be one of them. This makes a turn many times cheaper.

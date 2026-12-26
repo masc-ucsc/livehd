@@ -2144,6 +2144,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     return out_bits;
   };
   Region_view<Lid> view;
+  view.index_propagates(blast_order);
   view.width = built_bits;
   view.observed = [&](const hhds::Pin_class& pin) { return region_output_pins.contains(pin) || native_wiring.contains(pin.get_master_node()); };
   // A local high slice used solely as a zero test observes one predicate.
@@ -2287,11 +2288,15 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     if (w <= 0) {
       w = 1;
     }
-    Lid acc = abc_bit(p, 0);
-    for (int k = 1; k < w; ++k) {
-      acc = ops.or_(acc, abc_bit(p, k));
+    if (w == 1) {
+      return abc_bit(p, 0);
     }
-    return acc;
+    std::vector<Lid> bits;
+    bits.reserve(w);
+    for (int k = 0; k < w; ++k) {
+      bits.push_back(abc_bit(p, k));
+    }
+    return arith::balanced_reduce(bits, [&](Lid x, Lid y) { return ops.or_(x, y); });
   };
   for (auto& f : flops) {
     std::optional<Lid> en_active;

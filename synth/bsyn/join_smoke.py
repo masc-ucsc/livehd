@@ -66,3 +66,32 @@ assert again[0] == groups and again[3:] == (net, 0), again[:2]
 apart = synth(period, "synth.backsynth.join=0", work="apart")
 # By itself every color is mapped for area at once, so there is no other mapping.
 assert not apart[0] and not apart[1] and apart[2]["wns"] > 0 and apart[3] != net, apart[:2]
+
+# Joining the asynchronous read with its arithmetic moves the SRAM into a
+# different parent. Its generated Liberty name follows that parent. The
+# trial must see the same read path as the baseline even if it loses on cost.
+memory = root / "memory.v"
+memory.write_text("""module m(input clk, input [5:0] ra, wa, input [15:0] wd, x, y, input we, output reg [15:0] q);
+  reg [15:0] mem [0:63];
+  reg [15:0] a, b;
+  always @(posedge clk) begin
+    if (we) mem[wa] <= wd;
+    a <= x;
+    b <= y;
+  end
+  wire [15:0] d = mem[ra];
+  always @(posedge clk) q <= (d + a) ^ (b + (d << 1));
+endmodule
+""")
+clock = root / "memory.sdc"
+clock.write_text("create_clock -name clk -period 0.03 [get_ports clk]\n")
+views = Path(lib).parent
+work = root / "memory"
+log = run("synth", memory, "--top", "m", "--workdir", work, "--stats", "--set", f"synth.liberty={lib}",
+          "--set", f"synth.lef={views}/wireframe.tech.lef,{views}/wireframe.lef", "--set", f"synth.sdc={clock}",
+          "--set", "synth.memory=sram", "--set", "synth.memory.max_bits=256", "--set", "synth.place=false", "--set", "synth.rcx_rules=")
+assert len(list((work / "synth/sram").glob("*.lib"))) == 1, log
+joined = re.search(r"mapping (\d+) joins colors \d+\+\S+ of m$", log, re.MULTILINE)
+assert joined, log
+trial = re.search(rf"mapping {joined[1]}: area x\S+, clock x\S+, (.*)", log)
+assert trial and "timing coverage" not in trial[1], log

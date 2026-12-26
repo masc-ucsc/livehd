@@ -19,6 +19,32 @@ namespace livehd::bsyn {
 namespace {
 namespace gu = graph_util;
 
+TEST(Backsynth, ArithmeticTrialFollowsTheCurrentCriticalRegions) {
+  synth::Backsynth_seeds seeds;
+  seeds.places["joined"] = {.definition = "top", .color = 3};
+  seeds.places["barrel"] = {.definition = "top", .color = 7};
+  seeds.places["next"] = {.definition = "child", .color = 3};
+  auto rest = std::make_shared<synth::Cone_plan>();
+  rest->groups.push_back({
+      .definition = "top", .colors = {2, 3}
+  });
+  synth::Cone_plan paths;
+  paths.rest = rest;
+  paths.regions["joined"].prefix = true;
+  paths.regions["barrel"].reverse = true;
+  paths.regions["absent"].prefix = true;
+  using Colors = std::set<std::pair<std::string, int>>;
+  EXPECT_EQ(Cover_search::arithmetic_colors(paths, seeds), (Colors{
+                                                               {"top", 2},
+                                                               {"top", 3}
+  }));
+  paths.regions.erase("joined");
+  paths.regions["next"].prefix = true;
+  EXPECT_EQ(Cover_search::arithmetic_colors(paths, seeds), (Colors{
+                                                               {"child", 3}
+  }));
+}
+
 TEST(Backsynth, CompareWholeDesignDelayAndArea) {
   Score base{}, smaller{};
   Options opts;
@@ -52,6 +78,21 @@ TEST(Backsynth, CompareWholeDesignDelayAndArea) {
     EXPECT_EQ(prefer_cover(smaller, base, 1000, closed), std::isfinite(exponent));
     EXPECT_EQ(prefer_cover(base, smaller, 1000, closed), !std::isfinite(exponent));
   }
+}
+
+TEST(Backsynth, SplitTargetsStillPriceTheDelayOfTheLimitingCheck) {
+  Score base{};
+  base.area = 100;
+  base.worst = -50;
+  base.endpoints["slow"] = {-30, 0, {}, {}, 1200};
+  base.endpoints["fast"] = {-50, 0, {}, {}, 400};
+  EXPECT_EQ(base.limiting_budget(), 400);
+  auto rival = base;
+  rival.area = 105;
+  rival.worst = -48;
+  EXPECT_FALSE(prefer_cover(rival, base, 0, {}));
+  rival.worst = -35;
+  EXPECT_TRUE(prefer_cover(rival, base, 0, {}));
 }
 
 TEST(Backsynth, ACoverPaysForTheBuffersThatRepairItsWeakGates) {
@@ -347,6 +388,82 @@ TEST(Backsynth, CriticalBandRequiresBothGainsAndProtectsBothReferences) {
   loss = next;
   loss.area = 101;
   EXPECT_FALSE(accept(seed, seed, loss, seed, seed, {.max_area = 100, .critical_band = 0.05}));
+}
+
+TEST(Backsynth, FasterSmallerCoverMayDeferOneLateEndpoint) {
+  Score base{};
+  base.area = 10;
+  base.worst = -40;
+  base.total = -100;
+  base.endpoints["a"] = {-40, 0, {}, {}, 400};
+  base.endpoints["b"] = base.endpoints["c"] = {-30, 0, {}, {}, 400};
+  auto next = base;
+  next.area = 9;
+  next.endpoints["a"].setup = -20;
+  next.worst = next.endpoints["b"].setup = -32;
+  next.total = -82;
+  EXPECT_FALSE(accept(base, base, next, base, base, {}));
+  EXPECT_TRUE(improves_cover(base, base, next, {}));
+  EXPECT_FALSE(improves_cover(base, base, next, {.strict = true}));
+  EXPECT_FALSE(improves_cover(base, base, next, {.critical_band = 0}));
+  auto incumbent = base;
+  incumbent.endpoints["b"].setup = -32;
+  incumbent.endpoints["c"].setup = -28;
+  EXPECT_FALSE(improves_cover(base, incumbent, next, {}));
+  next.area = 10;
+  EXPECT_FALSE(improves_cover(base, base, next, {}));
+  next.area = 9;
+  next.endpoints["b"].hold = -5;
+  EXPECT_FALSE(improves_cover(base, base, next, {}));
+  next.endpoints["b"].hold = 0;
+  next.endpoints["c"].setup = -31;
+  next.total = -83;
+  EXPECT_FALSE(improves_cover(base, base, next, {}));
+}
+
+TEST(Backsynth, SubsequentEditsKeepTheDeferredPinsProgress) {
+  Cover_selection covers{};
+  auto& base = covers.base;
+  base.area = 10;
+  base.worst = -40;
+  base.total = -100;
+  base.endpoints["a"] = {-40, 0, {}, {}, 400};
+  base.endpoints["b"] = base.endpoints["c"] = {-30, 0, {}, {}, 400};
+  auto& winner = covers.winner.emplace(base);
+  winner.area = 9;
+  winner.worst = winner.endpoints["a"].setup = -34;
+  winner.endpoints["b"].setup = -32;
+  winner.total = -96;
+  ASSERT_TRUE(improves_cover(base, base, winner, {}, &winner.deferred_pin));
+  ASSERT_EQ(winner.deferred_pin, "b");
+
+  Options options;
+  options.covers = &covers;
+  options.wire_drift = .001;
+  auto next = winner;
+  next.worst = next.endpoints["a"].setup = -33;
+  next.total = -95;
+  const auto accepts = [&] { return accept(base, winner, next, base, winner, options); };
+  EXPECT_TRUE(accepts());  // an independent improvement, b still at -32
+  options.strict = true;
+  EXPECT_FALSE(accepts());
+  options.strict = false;
+  next.endpoints["c"].setup = -30.75f;
+  next.total = -95.75f;
+  EXPECT_FALSE(accepts());  // c has no exception
+  next.endpoints["c"].setup = -30;
+  next.total = -95;
+  next.endpoints["b"].hold = -5;
+  EXPECT_FALSE(accepts());
+  next.endpoints["b"].hold = 0;
+  next.endpoints["b"].setup = -32.25f;
+  next.total = -95.25f;
+  EXPECT_FALSE(accepts());  // even a loss within the wire allowance
+  winner.endpoints["b"].setup = -31;
+  winner.total = -95;
+  next.endpoints["b"].setup = -31.25f;
+  next.total = -94.25f;
+  EXPECT_FALSE(accepts());  // partial repairs cannot be spent again
 }
 
 TEST(Backsynth, ElectricalDiagnosticsDoNotVetoTiming) {
@@ -1626,6 +1743,42 @@ TEST(Backsynth, EveryCellGetsATurnToShrink) {
   shrink(20, false);
 }
 
+TEST(Backsynth, TwoClockSweepShrinksCellsOutsideTheSlowestPaths) {
+  Fixture f(41);
+  f.inputs.sdc_text = R"(create_clock -name fast -period 20
+create_clock -name slow -period 100
+set_input_delay -clock fast 0 [get_ports a]
+set_input_delay -clock slow 0 [get_ports b]
+set_output_delay -clock fast 0 [get_ports y0]
+)";
+  f.make("fixed", "BUFx1", {f.top->get_input_pin("a")}).connect_sink(f.top->get_output_pin("y0"));
+  for (unsigned i = 1; i <= 40; ++i) {
+    const auto y = std::format("y{}", i);
+    f.inputs.sdc_text += std::format("set_output_delay -clock slow 0 [get_ports {}]\n", y);
+    f.make("early" + y, "INVx4", {f.top->get_input_pin("b")}).connect_sink(f.top->get_output_pin(y));
+  }
+  Options options{.mode = Mode::cells};
+  options.rounds = 16;
+  options.match_window_percent = 10;
+  const auto stats = optimize(f.library, "top", f.inputs, f.cells, f.seeds, options);
+  EXPECT_FLOAT_EQ(stats.after, stats.before);
+  EXPECT_DOUBLE_EQ(stats.area_before - stats.area_after, 40 * 3) << stats.report_json;
+}
+
+TEST(Backsynth, AreaSweepKeepsTheDriveOfALoadedOutputBuffer) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("BUFx4", 8, 4, {"A"}, {20}, 1, "A"));
+  Fixture f(2, text);
+  f.inputs.sdc_text = "create_clock -name v -period 2000\nset_output_delay -clock v 0 [all_outputs]\nset_load 100 [get_ports y0]\n";
+  f.make("pad", "BUFx4", {f.top->get_input_pin("a")}).connect_sink(f.top->get_output_pin("y0"));
+  f.make("early", "INVx4", {f.top->get_input_pin("b")}).connect_sink(f.top->get_output_pin("y1"));
+  Options options{.mode = Mode::cells};
+  options.rounds = 16;
+  const auto stats = optimize(f.library, "top", f.inputs, f.cells, f.seeds, options);
+  EXPECT_FLOAT_EQ(stats.after, stats.before);
+  EXPECT_DOUBLE_EQ(stats.area_before - stats.area_after, 3) << stats.report_json;
+}
+
 // The weakest inverter may not drive the output load. The others may, so each of the strong ones stops above it. One batch
 // holds them all, and it would land for none of them if a trial did not look at the limits.
 TEST(Backsynth, AnEditBeyondAnElectricalLimitDoesNotHoldBackTheOthers) {
@@ -1936,6 +2089,26 @@ TEST(Backsynth, SharedProductWithFullInputDriver) {
   auto cell = top->get_output_pin("y0").get_driver_pin().get_master_node();
   ASSERT_EQ(cell.get_subnode_io()->get_name(), "AO21");
   EXPECT_NE(cell.get_sink_pin("A").get_driver_pin(), top->get_output_pin("y2").get_driver_pin());
+}
+
+TEST(Backsynth, ASlowFallingArcIsCriticalOnlyForALateRisingInput) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("INVslowFall", 1, 1, {"A"}, {5}, 0, "!A", 50, "negative_unate"));
+  const auto run = [&](bool late_rise, bool paired) {
+    Fixture f(1, text);
+    if (paired) {
+      f.inputs.sdc_text += std::format("set_input_delay -{} -clock v 0 [get_ports a]\n", late_rise ? "fall" : "rise");
+    }
+    f.inputs.sdc_text += std::format("set_input_delay -{} -clock v 80 [get_ports a]\n", late_rise ? "rise" : "fall");
+    f.make("driver", "INVslowFall", {f.top->get_input_pin("a")}).connect_sink(f.top->get_output_pin("y0"));
+    return optimize(f.library, "top", f.inputs, f.cells, f.seeds, {.rounds = 1});
+  };
+  for (bool paired : {false, true}) {
+    const auto rise = run(true, paired), fall = run(false, paired);
+    EXPECT_NEAR(fall.before - rise.before, 50, 0.001);
+    EXPECT_GT(rise.after, rise.before);
+    EXPECT_EQ(fall.after, fall.before);
+  }
 }
 
 TEST(Backsynth, CriticalLoadAtUnaryOutput) {

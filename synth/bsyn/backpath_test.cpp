@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "backpath.hpp"
 
+#include <limits>
+
 #include "gtest/gtest.h"
 #include "test_library.hpp"
 
@@ -48,6 +50,42 @@ TEST(Backpath, StrengthMovesAlongThePathAtEqualArea) {
   // The smallest plan that is no slower than the present cells gives area back.
   EXPECT_LT(found.plans.back().area, -1e-9);
   static_cast<void>(x2);
+}
+
+TEST(Backpath, OnlyLaunchedTransitionsContributeToTheNextStageSlew) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), timed_cell("Merge", 1, 1, {"A", "B"}, {10, 10}, 0, "A|B", 0, "positive_unate")
+                                   + timed_cell("Sink", 1, 1, {"A"}, {1}, 0, "A", 0, "positive_unate"));
+  auto timing = liberty::timing::parse(text);
+  // One port only rises, the other only falls. Their unlaunched edges
+  // would have had 60 ps slew. The sink's delay equals its input slew.
+  for (auto& arc : timing.cells.at("Merge").pins.at("Y").arcs) {
+    arc.slew[arc.related_pin == "A" ? 1 : 0]->values = {60, 60, 60, 60};
+  }
+  for (auto& table : timing.cells.at("Sink").pins.at("Y").arcs.front().delay) {
+    table->values = {1, 1, 100, 100};
+  }
+  std::string why;
+  const auto cells = tmap::Match_library::build(liberty::scan_comb_cells_text(text, tmap::kMaxGatePins), &timing, why);
+  ASSERT_TRUE(cells) << why;
+  constexpr float absent = -std::numeric_limits<float>::infinity();
+  const Path_leaf a{
+      .arrival = {0, absent},
+        .load = 1, .own = 1
+  };
+  const Path_leaf b{
+      .arrival = {absent, 0},
+        .load = 1, .own = 1
+  };
+  const std::vector<Path_window> windows{
+      {.leaves = {a, b}, .kept = {{named(*cells, "Merge"), {0, 1}}}, .retired = 1, .load = 1},
+      {.first = 1, .last = 1, .from = 0, .leaves = {a}, .kept = {{named(*cells, "Sink"), {0}}}, .retired = 1, .load = 1}
+  };
+  xag::Budget work{1000};
+  const auto found = select_path(windows, *cells, work);
+  ASSERT_TRUE(found.complete);
+  EXPECT_NEAR(found.arrival, 15, 0.01);
 }
 
 // Behind INVx4, INVx2 returns 2 area units for 10 ps and INVx1 3 units for 30 ps. At one unit per ps that pays only for a path
@@ -140,6 +178,20 @@ TEST(Backpath, TheSlowEdgesOfTwoInvertingCellsAreNotOnOnePath) {
   }
 }
 
+Path_selection two_stage_path(const tmap::Match_library& lib) {
+  const Path_leaf input{
+      .slew = {5, 5},
+      .load = 1,
+      .own = 1,
+  };
+  const std::vector<Path_window> windows{
+      {.leaves = {input, input}, .kept = {{named(lib, "Original"), {0, 1}}}, .retired = 4, .load = 1},
+      {.first = 1, .last = 1, .from = 0, .leaves = {input, input}, .kept = {{named(lib, "Reader"), {0, 1}}}, .retired = 1, .load = 1}
+  };
+  xag::Budget work{1000};
+  return select_path(windows, lib, work);
+}
+
 TEST(Backpath, OppositeEdgeWinsDoNotDominateABalancedCell) {
   using tmap::test::timed_cell;
   auto text = tmap::test::sized_library();
@@ -149,20 +201,39 @@ TEST(Backpath, OppositeEdgeWinsDoNotDominateABalancedCell) {
                                    + timed_cell("Original", 4, 1, {"A", "B"}, {50, 50}, 0, "A|B", 0, "positive_unate")
                                    + timed_cell("Reader", 1, 1, {"A", "B"}, {5, 5}, 0, "A&B", 0, "positive_unate"));
   const auto lib = tmap::test::timed_library_of(text);
-  const Path_leaf input{
-      .slew = {5, 5},
-        .load = 1, .own = 1
-  };
-  const std::vector<Path_window> windows{
-      {.leaves = {input, input}, .kept = {{named(lib, "Original"), {0, 1}}}, .retired = 4, .load = 1},
-      {.first = 1, .last = 1, .from = 0, .leaves = {input, input}, .kept = {{named(lib, "Reader"), {0, 1}}}, .retired = 1, .load = 1}
-  };
-  xag::Budget work{1000};
-  const auto found = select_path(windows, lib, work);
+  const auto found = two_stage_path(lib);
   ASSERT_FALSE(found.plans.empty());
   // No single cheaper cell has both the 10 ps rise and the 10 ps fall.
   EXPECT_EQ(found.plans.front().arrival, 25);
   EXPECT_EQ(found.plans.front().choices.front().steps.front().gate, named(lib, "Balanced"));
+}
+
+TEST(Backpath, LowLoadSlewReachesTheNextStage) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), timed_cell("Constant", 1, 1, {"A", "B"}, {10, 10}, 0, "A|B") + timed_cell("Light", 2, 1, {"A", "B"}, {10, 10}, 0, "A|B")
+                                   + timed_cell("Original", 4, 1, {"A", "B"}, {40, 40}, 0, "A|B") + timed_cell("Reader", 1, 1, {"A", "B"}, {1, 1}, 0, "A&B"));
+  auto timing = liberty::timing::parse(text);
+  // At 4 fF, Light has 9 ps slew versus Constant's 5 ps. At the reader's
+  // actual 1 fF, Light has 3 ps slew. The reader delay equals its input slew.
+  for (auto& arc : timing.cells.at("Light").pins.at("Y").arcs) {
+    for (auto& table : arc.slew) {
+      table.value().values = {1, 201, 1, 201};
+    }
+  }
+  for (auto& arc : timing.cells.at("Reader").pins.at("Y").arcs) {
+    for (auto& table : arc.delay) {
+      table.value().values = {1, 1, 100, 100};
+    }
+  }
+  std::string why;
+  const auto built = tmap::Match_library::build(liberty::scan_comb_cells_text(text, tmap::kMaxGatePins), &timing, why);
+  ASSERT_TRUE(built) << why;
+  const auto& lib = *built;
+  const auto found = two_stage_path(lib);
+  ASSERT_FALSE(found.plans.empty());
+  EXPECT_EQ(found.plans.front().arrival, 13);
+  EXPECT_EQ(found.plans.front().choices.front().steps.front().gate, named(lib, "Light"));
 }
 
 TEST(Backpath, ReportsAnInterruptedSelectionWithoutAPartialPlan) {

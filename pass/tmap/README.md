@@ -325,10 +325,14 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    - *How many sweeps.* The window follows the worst path, so each sweep sees
      other cells. Sweeps go on while one gains 0.5% of the total negative slack
      or 1 ps of the worst, up to 12.
-   - *Area.* Two sweeps then give a timed cell outside the window, with slack
-     beyond the guard band (the window fraction of the longest clock period),
-     its smallest drive strength that leaves the endpoint slack below the
-     guard where it was. Nothing moves into the window. Then a buffer outside
+   - *Area.* Two sweeps then give a timed cell outside the window its
+     smallest drive strength that preserves the guard band. With multiple
+     setup relations the timer checks each launch group, capture clock,
+     corner and budget separately, including when two launches reach one
+     endpoint. The final BSYN speed sweep can recover area even on a failing
+     clock. Its window follows that relation's worst path. Passing checks
+     stay passing, checks inside the band keep their slack, and the sweep
+     protects worst and total negative slack. Then a buffer outside
      the window whose loads all sit in its own module occurrence and fit on
      the net in front of it under `synth.fanout.max` hands them to that net
      and is deleted, by the same guard and without losing worst slack: a
@@ -336,6 +340,13 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      The timer judges the cells of one logic level together, and up to 256
      buffers that share no net. When it refuses them, the edit goes on
      without the cells that got late.
+   - *Output drive.* At final sizing BSYN also ranks the strengths of
+     buffers driving loaded output ports, including ports outside the
+     critical window. The source sees the new input capacitance of each
+     candidate. The timer checks the best two estimates and chooses the
+     earliest legal output, with no area charge for the final drive.
+     When a direct connection could replace the buffer, it must match
+     or beat the sized stage at the port, even if both meet the clock.
    - *Hierarchy.* The occurrences of one cell of a module instantiated several
      times change together, judged on all of them. The cell keeps its node and
      its connections; only its type and its `g<n>_<cell>` name change.

@@ -66,7 +66,11 @@ again at the period the paths ask for until both agree, 12 times at most.
 
 The final fast STA report records `setup_summary.clock_frequencies` for passing and failing clocks.
 The limiting check determines `min_period_ps` and `frequency_mhz` is one million divided by that period.
-Both clock edges contribute to the same row. WNS and TNS use the original deadlines, including fixed
+Both clock edges contribute to the same row. Each row also reports separate setup limits under
+`path_groups.reg_to_reg` and `path_groups.port`. A path touching a primary data port belongs to the
+port group. The internal pins used to time memories count as state. When latch borrowing can affect the
+faster group, the timer also solves for its period independently of the limiting group.
+WNS and TNS use the original deadlines, including fixed
 `set_max_delay` checks. Those fixed checks cannot determine a clock period. Placed latch trials reuse
 the settled wire model. See [the synthesis report](../../lhd/README.md#maximum-frequency-per-clock).
 
@@ -191,9 +195,10 @@ against the relation between that group and its capture clock:
 - `set_max_delay` is a relation too: between two clocks, or of some endpoints (for every group, or for the
   group of the ports it starts from).
 
-Two clocks get the same group when they relate to every capture clock in the same way, so a design with one
-clock, or with several clocks of one period and no exception between them, has one group and costs what it
-did before. With G groups the per-pin state and the walks are G times larger; a group that does not reach a
+Two clocks can share a group when they relate to every capture clock in the same way. Synthesis and timing
+reports keep primary input launches separate from state launches even when the SDC relations match.
+This preserves both arrivals at a common endpoint when the search moves one deadline.
+With G groups the per-pin state and the walks are G times larger. A group that does not reach a
 pin costs no table lookup there. `Engine::arrival(pin, corner, transition)` is the latest over the groups and
 `required` the earliest; `slack` pairs each group's arrival with its own requirement.
 
@@ -390,7 +395,8 @@ next top-level command.
 | `set_false_path -from` points `-to` points | An endpoint exclusion when nothing else reaches those endpoints, a cut when the start points reach nothing else, otherwise a separate group for the selected port or register launches. |
 | `set_max_delay D [-from ..] [-to ..] [-ignore_clock_latency]` | The paths may take `D` from their launch edge, in place of the time to the capture edge; the setup time or the output delay and the uncertainty still come off, an input delay is part of the arrival, hold is unchanged. Between clocks it is their relation; to ports, pins or cells it is the relation of those endpoints; a selected port or register gets a launch group with its own exceptions. An output port without an output delay becomes an endpoint of such a path. A false path or clock groups win over it; of two delays the smaller. A block with no clock at all is reported under a virtual clock named `set_max_delay`. |
 | `set_disable_timing` ports, pins | No path through them. |
-| `set_input_delay / set_output_delay [-clock] [-clock_fall] [-min] [-max] [-add_delay]` | Late and early launch of an input; separate setup and hold requirements at an output. A negative minimum output delay reserves external hold time. |
+| `set_input_delay [-clock] [-clock_fall] [-min] [-max] [-rise] [-fall] [-add_delay]` | Each data transition keeps its last matching early and late delay. With neither edge specified the command updates both. An edge without a matching delay on a constrained input does not launch in that analysis. `-clock_fall` selects the reference clock edge independently. |
+| `set_output_delay [-clock] [-clock_fall] [-min] [-max] [-add_delay]` | Separate setup and hold requirements at an output. A negative minimum output delay reserves external hold time. |
 | `set_input_transition`, `set_driving_cell -lib_cell -pin [-input_transition_rise/fall]` | The slew of an input, or the driving cell: its delay at the load of the port's net less its delay without load, and its output slew. |
 | `set_load` on output ports | The load of the port. |
 | `set_clock_transition`, `set_clock_uncertainty [-setup]` | The slew at clock pins; the setup uncertainty. |
@@ -401,7 +407,7 @@ next top-level command.
 | `get_ports`, `get_pins`, `get_nets`, `get_cells`, `get_clocks` (`-quiet`, `-regexp`, `-nocase`, `-hierarchical`), `all_inputs [-no_clocks]`, `all_outputs`, `all_clocks`, `current_design` | Object queries (ports are those of the top, never the pins of a memory); an object in a Tcl value compares by its name. |
 | `current_design`, `set_ideal_network`, `set_ideal_latency`, `set_ideal_transition`, `set_wire_load_*`, `set_units`, `set_operating_conditions`, `group_path`, `set_dont_touch`, `set_dont_use` | Accepted without effect. |
 | `set_multicycle_path [-setup|-hold] [-start|-end]`, `set_min_delay` | Clock collections select launch/capture pairs. Setup and hold shifts use the selected period. False paths and asynchronous groups take precedence. |
-| Pin-scoped multicycle or minimum-delay exceptions, `set_max_delay` with `-through`, without `-from` and `-to`, general clock latency, `set_max_transition`, `set_max_capacitance`, transition-specific options (`-rise_from`, `-rise`, ..), `-through` together with `-from`/`-to`, `set_load` on a net | Listed as unsupported. |
+| Pin-scoped multicycle or minimum-delay exceptions, `set_max_delay` with `-through`, without `-from` and `-to`, general clock latency, `set_max_transition`, `set_max_capacitance`, transition-specific exceptions and output delays, `-through` together with `-from`/`-to`, `set_load` on a net | Listed as unsupported. |
 
 Names. A port is a bit (`d[3]`); a bus name or a pattern selects its bits. A pin is `instance/PIN`, with the
 flattened instance name of the graph (`u_core.u_fifo.count[2]`). A file written against a Yosys netlist names

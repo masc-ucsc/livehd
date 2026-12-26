@@ -477,9 +477,10 @@ void write_logic_depth(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engi
       const auto name = pin_label(bound, pins.front());
       for (const auto& entry : engine->constraints().inputs) {
         if (entry.late && entry.port == name) {
-          real("input_delay_ps", entry.delay_ps);
+          const float delay = timed.empty() ? entry.delay_ps : entry.delay(timed.front().transition, false);
+          real("input_delay_ps", delay);
           if (inputs.fo4_ps > 0) {
-            real("input_fo4", entry.delay_ps / inputs.fo4_ps);
+            real("input_fo4", delay / inputs.fo4_ps);
           }
           break;
         }
@@ -653,16 +654,35 @@ void write_clock_frequencies(rapidjson::Writer<rapidjson::StringBuffer>& w, cons
       w.Key("tns_ps");
       w.Double(tns);
     }
-    w.Key("frequency_status");
-    w.String(reason ? reason : "available");
-    w.Key("frequency_mhz");
-    if (reason) {
-      w.Null();
-    } else {
-      w.Double(1e6 / limit.shortest_ps);
-      w.Key("min_period_ps");
-      w.Double(limit.shortest_ps);
-    }
+    const auto frequency = [&](float shortest) {
+      const char* unavailable = reason ? reason : !(shortest > 0) ? "no_period_dependent_checks" : !std::isfinite(shortest) ? "invalid_period" : nullptr;
+      w.Key("frequency_status");
+      w.String(unavailable ? unavailable : "available");
+      w.Key("frequency_mhz");
+      if (unavailable) {
+        w.Null();
+        if (shortest > 0 && std::isfinite(shortest)) {
+          w.Key("timed_subset_period_ps");
+          w.Double(shortest);
+        }
+      } else {
+        w.Double(1e6 / shortest);
+        w.Key("min_period_ps");
+        w.Double(shortest);
+      }
+    };
+    frequency(limit.shortest_ps);
+    w.Key("path_groups");
+    w.StartObject();
+    const auto group = [&](const char* name, float shortest) {
+      w.Key(name);
+      w.StartObject();
+      frequency(shortest);
+      w.EndObject();
+    };
+    group("reg_to_reg", limit.paths.registers);
+    group("port", limit.paths.ports);
+    w.EndObject();
     w.EndObject();
   }
   w.EndObject();
@@ -1440,7 +1460,7 @@ Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs, Fanout
   rebind(top, inputs, {}, fanout);
 }
 
-void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const Wire_adjust& adjust, Fanout_binding* fanout) {
+void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const Wire_adjust& adjust, Fanout_binding* fanout, bool reload) {
   auto& s = *state_;
   s.engine.reset();
   s.placed.reset();
@@ -1450,6 +1470,9 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   // before building its replacement and the transient indices before STA.
   s.bound = {};
   s.virtual_data_limits = {};
+  if (reload) {
+    s.types = cell_types(inputs, &s.units);
+  }
   {
     Fanout_binding local;
     auto* binding = inputs.virtual_data_limits && !fanout ? &local : fanout;
@@ -1486,9 +1509,7 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
     s.clock_plan->bind(s.bound, s.constraints);
   }
   s.setup_periods = inputs.setup_periods;
-  if (!s.setup_periods.empty()) {
-    complete_clock_phases(s.constraints, *s.bound.netlist);
-  }
+  separate_port_paths(s.constraints, *s.bound.netlist);
   s.requested = s.constraints;
   set_setup_periods(s.constraints, s.setup_periods);
   s.options.predict_gate_insertion = inputs.predict_gate_insertion && !s.clock_plan;
@@ -1572,10 +1593,39 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
 }
 
 namespace {
+// Only a setup check downstream of a transparent latch can change its
+// required period as the latch moves. The output of a clocked latch launches
+// in a state group, so a port check downstream must be a primary output.
+struct Latch_destinations {
+  bool registers = false, ports = false;
+};
+
+Latch_destinations latch_destinations(const Netlist& netlist) {
+  Latch_destinations result;
+  std::vector<uint8_t> behind(netlist.pins());
+  for (const auto pin : netlist.order()) {
+    const auto cell = netlist.cell_of(pin), type = netlist.type_of(cell), local = netlist.local_of(pin);
+    if (netlist.is_driver(pin)) {
+      behind[pin] = netlist.types().type(type).characterized_latch || std::ranges::any_of(netlist.types().links_into(type, local), [&](const auto& link) {
+                      return link.combinational && behind[netlist.pin(cell, link.pin)];
+                    });
+    } else if (const auto net = netlist.net_of(pin); net != no_index && netlist.driver_of(net) != no_index && behind[netlist.driver_of(net)]) {
+      behind[pin] = 1;
+      result.registers |= std::ranges::contains(netlist.types().arcs_into(type, local), Arc_kind::setup, &Arc::kind);
+    }
+  }
+  for (const auto& port : netlist.ports()) {
+    if (!port.input && behind[netlist.first_pin(port.cell)]) {
+      (port.internal ? result.registers : result.ports) = true;
+    }
+  }
+  return result;
+}
+
 // A retiming can replace the initial engine. Keep its clock identities and first answer
 // before asking for any new periods. With only edge-triggered paths that answer is final.
 Clock_reaches measure_clock_reach(const Engine& initial, const Netlist& netlist, const Constraints& requested,
-                                  const std::function<std::vector<float>(const Clock_periods&)>& retime) {
+                                  const std::function<std::vector<float>(const Clock_periods&, std::vector<Engine::Path_periods>&)>& retime) {
   const auto clocks = initial.constraints().clocks;
   // The falling edge of a clock is a clock of its own to the engine. Both have one period.
   const auto falling = initial.constraints().falling_clocks;
@@ -1588,7 +1638,8 @@ Clock_reaches measure_clock_reach(const Engine& initial, const Netlist& netlist,
     now.push_back(clock.period_ps);
   }
   auto timed = now;
-  auto limits = initial.needed_periods();
+  std::vector<Engine::Path_periods> paths;
+  auto limits = initial.needed_periods(&paths);
   const auto needed = [&](std::span<const float> asked) {
     if (!std::ranges::equal(asked, timed)) {
       Clock_periods periods;
@@ -1597,11 +1648,13 @@ Clock_reaches measure_clock_reach(const Engine& initial, const Netlist& netlist,
           periods.emplace(clocks[c].name, asked[c]);
         }
       }
-      limits = retime(periods);
+      limits = retime(periods, paths);
       timed.assign(asked.begin(), asked.end());
     }
     for (size_t c = 0; c < falling.size(); ++c) {
       limits[c] = limits[falling[c]] = std::max(limits[c], limits[falling[c]]);
+      paths[c].registers = std::max(paths[c].registers, paths[falling[c]].registers);
+      paths[c].ports = std::max(paths[c].ports, paths[falling[c]].ports);
     }
     return limits;
   };
@@ -1610,11 +1663,57 @@ Clock_reaches measure_clock_reach(const Engine& initial, const Netlist& netlist,
     latches = netlist.types().type(netlist.type_of(cell)).characterized_latch;
   }
   const auto shortest = latches ? shortest_periods(now, needed) : needed(now);
+  auto measured = paths;
+  if (latches) {
+    // The limiting group already converged at the physical clock period.
+    // A faster group may start borrowing at its own period. Solve only those
+    // groups, together in one search, keeping the physical limits intact.
+    std::optional<Latch_destinations> destinations;
+    using Field = float Engine::Path_periods::*;
+    std::vector<Field> secondary(clocks.size());
+    auto trial = timed;
+    for (size_t c = 0; c < clocks.size(); ++c) {
+      auto& [registers, ports] = measured[c];
+      if (shadow[c] || registers == ports) {
+        continue;
+      }
+      const bool faster_ports = ports < registers;
+      (faster_ports ? registers : ports) = shortest[c];
+      if (!(std::min(ports, registers) > 0)) {
+        continue;
+      }
+      if (!destinations) {
+        destinations = latch_destinations(netlist);
+      }
+      if (faster_ports ? destinations->ports : destinations->registers) {
+        secondary[c] = faster_ports ? &Engine::Path_periods::ports : &Engine::Path_periods::registers;
+        trial[c] = measured[c].*secondary[c];
+      }
+    }
+    if (trial != timed) {
+      const auto refined = shortest_periods(trial, [&](std::span<const float> asked) {
+        auto answer = needed(asked);
+        for (size_t c = 0; c < clocks.size(); ++c) {
+          answer[c] = secondary[c] ? paths[c].*secondary[c] : 0;
+        }
+        return answer;
+      });
+      for (size_t c = 0; c < clocks.size(); ++c) {
+        if (secondary[c]) {
+          measured[c].*secondary[c] = refined[c];
+        }
+      }
+    }
+  }
   Clock_reaches reaches;
   for (const auto& clock : requested.clocks) {
     const auto c = static_cast<size_t>(std::ranges::find(clocks, clock.name, &Clock::name) - clocks.begin());
     if (c < clocks.size() && !shadow[c]) {
-      reaches[clock.name] = {clock.period_ps, shortest[c]};
+      auto& reach = reaches[clock.name];
+      reach = {clock.period_ps, shortest[c], measured[c]};
+      if (reach.paths.registers > 0 && reach.paths.ports > 0) {
+        reach.port_key = port_period_key(clock.name, clocks);
+      }
     }
   }
   return reaches;
@@ -1629,20 +1728,35 @@ Clock_reaches Synth_timing::clock_reach(const Wire_adjust& adjust) {
     evaluate(adjust);
   };
   bool retimed = false;
-  auto reach = measure_clock_reach(*s.engine, *s.bound.netlist, s.requested, [&](const Clock_periods& periods) {
+  auto reach = measure_clock_reach(*s.engine, *s.bound.netlist, s.requested, [&](const Clock_periods& periods, auto& paths) {
     time_with(periods);
     retimed = true;
-    return s.engine->needed_periods();
+    return s.engine->needed_periods(&paths);
   });
   if (retimed) {
     time_with(s.setup_periods);
+  }
+  // A remap can leave only port checks. An existing port target still
+  // overrides the clock target, so keep updating it under the same key.
+  if (!s.setup_periods.empty()) {
+    for (auto& [name, clock] : reach) {
+      if (clock.port_key.empty() && clock.paths.ports > 0) {
+        auto key = port_period_key(name, s.requested.clocks);
+        if (s.setup_periods.contains(key)) {
+          clock.port_key = std::move(key);
+        }
+      }
+    }
   }
   return reach;
 }
 
 Engine& Synth_timing::engine() { return *state_->engine; }
 const Bound_graph& Synth_timing::bound() const { return state_->bound; }
-bool Synth_timing::aimed() const { return !std::ranges::equal(state_->requested.clocks, state_->constraints.clocks, {}, &Clock::period_ps, &Clock::period_ps); }
+bool Synth_timing::aimed() const {
+  return !state_->constraints.port_period_ps.empty()
+         || !std::ranges::equal(state_->requested.clocks, state_->constraints.clocks, {}, &Clock::period_ps, &Clock::period_ps);
+}
 std::shared_ptr<const physical::Region_areas> Synth_timing::wire_regions() const { return state_->wire_regions; }
 const std::vector<std::string>& Synth_timing::unsupported() const { return state_->unsupported; }
 
@@ -1718,6 +1832,7 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   options.engine.critical_targets = inputs.critical_targets;
   options.sdc_text = inputs.sdc_text;
   options.default_constraints = true;
+  options.separate_port_paths = true;
   options.propagate_clocks = inputs.physical_clock_tree;
   options.output_load_ff = inputs.io_load_ff;
   const auto engine_options = options.engine;
@@ -1746,13 +1861,13 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   // Latch trials use the settled RC (including SI), leaving the ranker's requested-period
   // slacks, hold checks and path predecessors intact.
   const auto& engine = *timed.engine;
-  timed.reach = measure_clock_reach(engine, *bound->netlist, engine.constraints(), [&](const Clock_periods& periods) {
+  timed.reach = measure_clock_reach(engine, *bound->netlist, engine.constraints(), [&](const Clock_periods& periods, auto& paths) {
     auto constraints = engine.constraints();
     set_setup_periods(constraints, periods);
     Engine trial(*bound->netlist, std::move(constraints), engine_options);
     trial.set_wire(engine.wire());
     trial.evaluate();
-    return trial.needed_periods();
+    return trial.needed_periods(&paths);
   });
   timed.region = [&](uint32_t cell, const hhds::GraphIO*& def, int& color) {
     const auto& node = bound->cell_node[cell];

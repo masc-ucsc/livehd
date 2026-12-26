@@ -202,6 +202,9 @@ void join(Output& out, const Output& in, const Path_arcs::Arc& arc) {
   for (unsigned opposite = 0; opposite < 2; ++opposite) {
     for (unsigned edge = 0; edge < 2 && arc.has[opposite]; ++edge) {
       const auto from = edge ^ opposite;
+      if (in.arrival[from] == -inf) {
+        continue;
+      }
       const float slew = arc.behind[opposite][2 + edge];
       out.arrival[edge] = std::max(out.arrival[edge], in.arrival[from] + arc.behind[opposite][edge]);
       out.slew[edge] = std::max(out.slew[edge], slew > 0 ? slew : in.slew[from]);
@@ -211,7 +214,7 @@ void join(Output& out, const Output& in, const Path_arcs::Arc& arc) {
 bool within(const Edges& a, const Edges& b, float more) { return a[0] <= b[0] + more && a[1] <= b[1] + more; }
 bool beats(const Solution& a, const Solution& b, float time, double area) {
   return a.area <= b.area + area && within(a.low.arrival, b.low.arrival, time) && within(a.high.arrival, b.high.arrival, time)
-         && within(a.high.slew, b.high.slew, 8 * time);
+         && within(a.low.slew, b.low.slew, 8 * time) && within(a.high.slew, b.high.slew, 8 * time);
 }
 }  // namespace
 
@@ -280,6 +283,10 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
     const float t = (load - low) / (high - low);
     Output out;
     for (unsigned edge = 0; edge < 2; ++edge) {
+      // An unlaunched data edge is absent at both load bounds.
+      if (s.low.arrival[edge] == -inf) {
+        continue;
+      }
       out.arrival[edge] = s.low.arrival[edge] + (s.high.arrival[edge] - s.low.arrival[edge]) * t;
       out.slew[edge] = std::max(0.f, s.low.slew[edge] + (s.high.slew[edge] - s.low.slew[edge]) * t);
     }
@@ -848,7 +855,7 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
   std::vector<Final> finals;
   for (const auto id : front[stages - 1]) {
     const Final f{arena[id].high.late(), arena[id].area, id};
-    const bool pays = exchange && cost(f.area, f.arrival - result.arrival) < -1e-6;
+    const bool pays = exchange ? cost(f.area, f.arrival - result.arrival) < -1e-6 : spare > 0 && f.area < -1e-9 && f.arrival <= result.arrival + spare;
     if (pays || (f.area <= 1e-9 && f.arrival <= result.arrival + 1e-4f && (f.arrival < result.arrival - 1e-3f || f.area < -1e-9))) {
       finals.push_back(f);
     }

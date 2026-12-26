@@ -96,6 +96,7 @@ public:
     // Without an SDC (`sdc_text` empty): every input port whose net reaches a Liberty clock pin, through cells with
     // one input, is an ideal clock of `default_period_ps`; inputs launch at 0 and every output port is an endpoint.
     bool default_constraints = false;
+    bool separate_port_paths = false;
     bool propagate_clocks = false;  // after physical clock construction, including inferred clocks
     float default_period_ps = 1e6f;
     // The load of an output port the constraints give none (synth.io_load, shared with the mappers), in fF.

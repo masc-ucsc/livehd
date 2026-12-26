@@ -645,6 +645,9 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   }
   Narrowed_products narrowed;
   for (const auto& graph : result->definitions) {
+    if (from_pass == "pass.bsyn" && !reassociate_arithmetic(*graph, result->reassoc, budget)) {
+      return {};
+    }
     const auto done = narrow_products(graph.get(), budget);
     if (!done) {
       return {};
@@ -652,6 +655,11 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
     narrowed.products += done->products;
     narrowed.factor_bits += done->factor_bits;
     narrowed.result_bits += done->result_bits;
+  }
+  if (result->reassoc.shared || result->reassoc.late) {
+    diag::stat(from_pass, "arithmetic-order", "progress")
+        .msg("shared {} guarded arithmetic pair(s), moved {} late guard(s) after subtraction", result->reassoc.shared, result->reassoc.late)
+        .emit();
   }
   if (narrowed.products > 0) {
     livehd::diag::stat(from_pass, "products-narrowed", "progress")
@@ -824,6 +832,10 @@ Preparation_memo::~Preparation_memo() = default;
 std::unique_ptr<Prepared_design> Preparation_memo::prepare(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry, std::string_view from_pass,
                                                            bool specialize, Loop_reassoc reassociate_loops, const State_options& state) {
   auto key = preparation_key(sources, unroll_carry, specialize, reassociate_loops, state);
+  // Only BSYN changes the order of guarded arithmetic on its copy.
+  if (!key.empty() && from_pass == "pass.bsyn") {
+    key += "/bsyn";
+  }
   if (!key.empty() && kept_ && key == key_) {
     if (auto copy = clone(*kept_)) {
       ++reused_;

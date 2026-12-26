@@ -3024,14 +3024,19 @@ void report_synth_timing(const Options& opts, Result& res, const rapidjson::Valu
     if (!setup.HasMember("clock_frequencies") || !setup["clock_frequencies"].IsObject()) {
       continue;
     }
+    const auto frequency = [](const rapidjson::Value& row) {
+      if (row["frequency_mhz"].IsNumber()) {
+        return std::format("fmax={:.2f} MHz min_period={:.3f} ps", row["frequency_mhz"].GetDouble(), row["min_period_ps"].GetDouble());
+      }
+      auto text = std::format("fmax=n/a ({})", row["frequency_status"].GetString());
+      if (row.HasMember("timed_subset_period_ps")) {
+        text += std::format(" timed_subset_period={:.3f} ps", row["timed_subset_period_ps"].GetDouble());
+      }
+      return text;
+    };
     for (const auto& clock : setup["clock_frequencies"].GetObject()) {
       const auto& row = clock.value;
-      auto line = std::format("synth[stats]: clock='{}' setup ", clock.name.GetString());
-      if (row["frequency_mhz"].IsNumber()) {
-        line += std::format("fmax={:.2f} MHz min_period={:.3f} ps", row["frequency_mhz"].GetDouble(), row["min_period_ps"].GetDouble());
-      } else {
-        line += std::format("fmax=n/a ({})", row["frequency_status"].GetString());
-      }
+      auto line = std::format("synth[stats]: clock='{}' setup {}", clock.name.GetString(), frequency(row));
       if (row["period_ps"].GetDouble() > 0) {
         line += std::format(" {}={:.2f} MHz", reference, 1e6 / row["period_ps"].GetDouble());
       }
@@ -3039,6 +3044,11 @@ void report_synth_timing(const Options& opts, Result& res, const rapidjson::Valu
         line += std::format(" WNS={:.3f} ps TNS={:.3f} ps", row["wns_ps"].GetDouble(), row["tns_ps"].GetDouble());
       }
       std::print("{}\n", line);
+      if (row.HasMember("path_groups")) {
+        for (const auto& group : row["path_groups"].GetObject()) {
+          std::print("synth[stats]: group={} clock='{}' setup {}\n", group.name.GetString(), clock.name.GetString(), frequency(group.value));
+        }
+      }
     }
   }
 }
@@ -7383,8 +7393,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       if (opts.stats) {
         for (const auto& [clock, now] : reached) {
-          if (const auto at = aim.periods().find(clock); at != aim.periods().end()) {
-            std::print("synth[stats]: aim after {}: {} reaches {:.1f} ps, works towards {:.1f} ps\n", stage, clock, now.shortest_ps, at->second);
+          const auto show = [&](const auto& key, float shortest, std::string_view label) {
+            if (const auto at = aim.periods().find(key); at != aim.periods().end()) {
+              std::print("synth[stats]: aim after {}: {} reaches {:.1f} ps, works towards {:.1f} ps\n", stage, label, shortest, at->second);
+            }
+          };
+          // Preserve the aggregate line for the limiting path, then detail both independent aims.
+          show(!now.port_key.empty() && now.paths.ports > now.paths.registers ? now.port_key : clock, now.shortest_ps, clock);
+          if (!now.port_key.empty()) {
+            show(clock, now.paths.registers, clock + " [reg_to_reg]");
+            show(now.port_key, now.paths.ports, now.port_key);
           }
         }
       }
@@ -7726,10 +7744,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         const auto macros = generate_srams(graphs, false);
         for (const auto& [name, text] : macros.liberties) {
-          in.liberty_text += text + "\n";
-          if (!in.hold_liberty_text.empty()) {
-            in.hold_liberty_text += text + "\n";
-          }
+          in.include_macro(name, text);
         }
       }
     };
@@ -8265,6 +8280,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         sizing.cross_boundary = true;
         sizing.realized = true;
         sizing.realized_cells = built.realized_cells;
+        sizing.size_output_buffers = bsyn && size_design;
         sizing.settled = &settled;
         sizing.register_ladders = register_ladders;
         if (area_priority) {
@@ -8328,9 +8344,23 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // A stage that shields a slow driver can gain its path more than the window that the step looks at. The design then
       // meets its aim, and paths that had no turn yet set the delay. Go on with those while it pays.
       const auto exponent = backward_limits().delay_exponent;
-      const auto missed = [](const auto& clock) { return clock.second.shortest_ps > clock.second.requested_ps; };
+      const auto next_paths = [&](const auto& entry) {
+        const auto& [name, clock] = entry;
+        if (clock.shortest_ps <= clock.requested_ps) {
+          return false;
+        }
+        if (sized.wns_after_ps >= 0) {
+          return true;
+        }
+        // A tree can meet one group's aim while the other group still misses.
+        const auto reached = [&](const auto& key, float period) {
+          const auto at = aim.periods().find(key);
+          return at != aim.periods().end() && period > clock.requested_ps && period <= at->second;
+        };
+        return !clock.port_key.empty() && (reached(name, clock.paths.registers) || reached(clock.port_key, clock.paths.ports));
+      };
       unsigned rounds = 0;
-      while (!generated && sized.wns_after_ps >= 0 && std::ranges::any_of(sized.clocks, missed) && aim_at("the fanout trees", sized.clocks, ahead, true)) {
+      while (!generated && std::ranges::any_of(sized.clocks, next_paths) && aim_at("the fanout trees", sized.clocks, ahead, true)) {
         hhds::GraphLibrary before;
         if (!livehd::copy_with_callees(before, library, top)) {
           throw Lhd_error{"internal", "cannot copy the design before the next fanout trees", top};
@@ -8391,6 +8421,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           sizing.delay_sweeps = area_priority ? 0 : 4;
           sizing.area_sweeps = area_priority ? 1 : 0;
           sizing.area_priority = area_priority;
+          sizing.size_output_buffers = bsyn && size_design;
           sizing.settled = &settled;
           sizing.measure_clocks = ahead > 0 ? livehd::tmap::Design_size_options::Reach::always : livehd::tmap::Design_size_options::Reach::none;
           const auto sized = livehd::tmap::size_design(design, top, actual, *cells, sizing);
@@ -8714,12 +8745,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           {
             Phase_timer phase(res, "pass.tmap.backcover");
             auto copy = timing_copy(rival->path + "/net");
-            livehd::timing::fast::Report_inputs macros;
-            add_memory_macros(*copy, macros);
+            add_memory_macros(*copy, *search);
             score = search->compare(std::move(copy));
           }
           if (opts.stats) {
-            std::print("synth[stats]: mapping {}: area x{:.3f}, clock x{:.3f}, {}\n", mappings, score.area, score.period, score.wins ? "kept" : "refused");
+            std::print("synth[stats]: mapping {}: area x{:.3f}, clock x{:.3f}, {}\n", mappings, score.area, score.period,
+                       score.wins ? "kept" : "refused (" + score.refusal + ")");
           }
           if (!score.wins) {
             return false;
@@ -8953,6 +8984,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // Few of many regions hold the failing paths. A cover of the whole design then maps all the others again to change
         // those few, which the cone covers already do one by one.
         bool few_critical = false;
+        std::shared_ptr<const livehd::synth::Cone_plan> ware_paths;
         // A multi-region direct seed already supplies a legal, sized area
         // baseline. Join choices along the critical paths and time the join
         // once. Keep whole recipes for an indivisible or unattributable cone.
@@ -8976,6 +9008,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           } else if (trials.critical) {
             localized = true;
             few_critical = available.regions.size() >= kManyRegions && trials.critical->regions.size() * 10 < available.regions.size();
+            if (few_critical && has_operators) {
+              ware_paths = trials.critical;
+            }
             std::erase_if(recipes, [&](const Cover_recipe& recipe) { return !recipe.ware || (!has_operators && (!has_memory || !available.register_file)); });
             if (!trials.critical->regions.empty() && cone_target > 0) {
               recipes.insert(recipes.begin(), measured);
@@ -9037,7 +9072,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           unsigned ware_rounds = 1;
           std::optional<float> last_ware;  // the worst slack of the last generated cover
           Ware_search::Blocks kept_blocks;       // the generated blocks of the leading cover
-          std::optional<std::string> bank_plan;  // the plan that tries other forms of its late register files
+          std::optional<std::string> selective_plan;  // only the late register files or arithmetic
+          bool selective_arithmetic = false;
           // What every plan of the search shares: the cover it starts from, and the generator over the kinds it set.
           std::vector<std::pair<std::string, std::string>> ware_base;
           std::shared_ptr<const livehd::synth::Cone_plan> ware_cones;
@@ -9148,9 +9184,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             const bool skippable
                 = few_critical && !explicit_ware && !recipes[i].cones && (kept == kNone ? measured_leads : recipes[kept].cones && !recipes[kept].ware);
             if (skippable && recipes[i].ware && large_banks) {
-              bank_plan = blocks.banks(kept_blocks);
+              selective_plan = blocks.banks(kept_blocks);
             }
-            if (skippable && !bank_plan) {
+            // With only a few critical regions a global ripple trial would undo the
+            // measured mapping. Try the fastest circuit in those regions alone.
+            if (skippable && recipes[i].ware && !selective_plan && ware_paths && tried[best].wns < 0) {
+              const auto& path_seeds = leading ? *leading->seeds : *var.backsynth_seeds;
+              const auto colors = livehd::bsyn::Cover_search::arithmetic_colors(*ware_paths, path_seeds);
+              if (!colors.empty()) {
+                selective_arithmetic = true;
+                selective_plan = "*=logic,large_memory=auto";
+                for (const auto& [definition, color] : colors) {
+                  *selective_plan += "," + livehd::ware::Plan::region_key(definition, color) + "=fastest";
+                }
+                if (opts.stats) {
+                  std::print("synth[stats]: fastest ware trial in {} critical color(s)\n", colors.size());
+                }
+              }
+            }
+            if (skippable && !selective_plan) {
               if (opts.stats) {
                 std::print("synth[stats]: covers: {} skipped, few regions are critical\n", recipes[i].name);
               }
@@ -9193,9 +9245,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               ware_base.emplace_back("ware_direct", "true");
               recipes[i].labels = ware_base;
               recipes[i].cones = ware_cones;
-              recipes[i].labels.emplace_back("ware_plan", bank_plan ? *bank_plan
-                                                          : search  ? blocks.first(has_operators)
-                                                                    : std::string(recover_area ? "*=auto,memory=logic,large_memory=auto" : "*=auto"));
+              recipes[i].labels.emplace_back("ware_plan", selective_plan ? *selective_plan
+                                                          : search       ? blocks.first(has_operators)
+                                                                         : std::string(recover_area ? "*=auto,memory=logic,large_memory=auto" : "*=auto"));
             }
             if (recipes[i].cones && !recipes[i].ware) {
               recipes[i].cones = settle(recipes[i].name, std::move(recipes[i].cones));
@@ -9278,10 +9330,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               if (search) {
                 Phase_timer phase(res, "pass.tmap.backcover");
                 auto copy = timing_copy(candidate->path + "/net");
-                // SRAM modeling consumes memory bodies. The timing session
-                // already holds the baseline's macro libraries and corners.
-                livehd::timing::fast::Report_inputs macros;
-                add_memory_macros(*copy, macros);
+                add_memory_macros(*copy, *search);
                 try {
                   priced = search->consider(std::move(copy), cover_wires(recipes[i]), first_ware(i) ? &native_score : nullptr);
                 } catch (const std::runtime_error&) {  // a cover the backward timer cannot bind is no cover
@@ -9313,7 +9362,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                : trial.wns > incumbent.wns + 0.01F * std::abs(incumbent.wns);
             bool more_ware = false;
             if (priced && recipes[i].ware) {
-              if (better) {
+              if (better && !selective_arithmetic) {
                 blocks.save(priced->blocks);
               }
               if (livehd::diag::enabled("synth", "ware-window")) {
@@ -9335,7 +9384,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             // Give that block its faster trial before switching to area alone.
             const bool critical_block = priced && recipes[i].ware && std::ranges::any_of(priced->blocks, [](const auto& b) { return b.second.critical; });
             const auto allowed_rounds = tried[best].wns >= 0 && !critical_block ? kPassingWareRounds : kWareRounds;
-            if (priced && recipes[i].ware && ware_rounds < allowed_rounds && !stuck
+            if (priced && recipes[i].ware && !selective_arithmetic && ware_rounds < allowed_rounds && !stuck
                 && (priced->coverage || critical_block || !(better && memo.holds(delay_of(priced->wns))))) {
               // A refused endpoint set can only change under a plan without the generated register file.
               if (auto plan = priced->coverage ? blocks.without_bank() : blocks.next(priced->blocks, area_priority, already_fastest)) {
@@ -9381,6 +9430,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 search->work_towards(aim.periods());
                 tried[best].wns = search->leading().worst;
                 tried[best].tns = search->leading().total;
+              }
+              if (ware_paths && !recipes[i].ware && recipes[i].cones && search) {
+                ware_paths = search->arithmetic_paths(var.backsynth_seeds->available);
               }
               // The rounds after the cover of the last run lost there.
               if (measured_round && measured_rounds < kMeasuredRounds && gained && !(repeated && memo.holds(delay_of(tried[best].wns)))) {

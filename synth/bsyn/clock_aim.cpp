@@ -20,27 +20,41 @@ double rounded(double period) {
 
 bool Clock_aim::move(const timing::fast::Clock_reaches& reached, double fraction, bool enlist, std::span<const timing::fast::Clock_periods> last) {
   bool moved = false;
-  for (const auto& [name, clock] : reached) {
+  const auto follow = [&](const std::string& name, float shortest, float requested, bool paired = false) {
+    // If the register aim moved but the port paths already pass, explicitly
+    // keep their requested period. Otherwise set_setup_periods would move both.
     const auto at = periods_.find(name);
-    if (at == periods_.end() && !(enlist && clock.shortest_ps * fraction > clock.requested_ps)) {
-      continue;
+    if (at == periods_.end() && !(enlist && shortest * fraction > requested)) {
+      if (paired) {
+        periods_.emplace(name, requested);
+        moved = true;
+      }
+      return;
     }
-    const auto measured = std::max(clock.requested_ps, static_cast<float>(rounded(clock.shortest_ps * fraction)));
+    const auto measured = std::max(requested, static_cast<float>(rounded(shortest * fraction)));
     auto next = measured;
-    if (measured > clock.requested_ps) {
+    if (measured > requested) {
       auto closest = std::numeric_limits<float>::infinity();
       for (const auto& aims : last) {
         const auto old = aims.find(name);
         const auto off = old == aims.end() ? closest : std::abs(measured - old->second);
-        if (off < closest && old->second > clock.requested_ps && off <= 0.05F * old->second) {
+        if (off < closest && old->second > requested && off <= 0.05F * old->second) {
           closest = off;
           next = old->second;
         }
       }
     }
-    if (at == periods_.end() ? next > clock.requested_ps : at->second != next) {
+    if (at == periods_.end() ? next > requested : at->second != next) {
       periods_[name] = next;
       moved = true;
+    }
+  };
+  for (const auto& [name, clock] : reached) {
+    if (clock.port_key.empty()) {
+      follow(name, clock.shortest_ps, clock.requested_ps);
+    } else {
+      follow(name, clock.paths.registers, clock.requested_ps);
+      follow(clock.port_key, clock.paths.ports, clock.requested_ps, periods_.contains(name));
     }
   }
   return moved;

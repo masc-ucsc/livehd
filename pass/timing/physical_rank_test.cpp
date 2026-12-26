@@ -510,6 +510,36 @@ TEST(PhysicalRank, AMemoryPinIsSampledByTheClockOfTheMemory) {
   }));
 }
 
+TEST(PhysicalRank, InputTransitionsAndPathGroupsSurviveFrozenCheckpoint) {
+  Design design;
+  auto config = options();
+  config.separate_port_paths = true;
+  const double unit = lt::parse(config.liberty_texts.front()).time_unit_ps;
+  config.sdc_text
+      += std::format("set_input_delay -rise {} -clock clk [get_ports d]\nset_input_delay -fall {} -clock clk [get_ports d]\n", 30.0 / unit, 100.0 / unit);
+  fast::Physical_ranker ranker(config);
+  ASSERT_TRUE(ranker.evaluate(design.graph, rc(5, 2000), {}).wns);
+  const auto frozen = fast::Physical_ranker::from_frozen_checkpoint(ranker.whatif().frozen_checkpoint());
+  for (const auto* timer : {&ranker, frozen.get()}) {
+    const auto& n = *timer->bound()->netlist;
+    const auto port = std::ranges::find(n.ports(), std::string{"d"}, &fast::Port::name);
+    ASSERT_NE(port, n.ports().end());
+    const auto d = n.pin(port->cell, 0u);
+    EXPECT_FLOAT_EQ(timer->engine()->arrival(d, 0, 0), 30);
+    EXPECT_FLOAT_EQ(timer->engine()->arrival(d, 0, 1), 100);
+    const auto& constraints = timer->engine()->constraints();
+    ASSERT_EQ(constraints.inputs.size(), 1u);
+    EXPECT_TRUE(constraints.from_port(constraints.inputs.front().group));
+    EXPECT_FALSE(constraints.from_port(constraints.clocks.front().group));
+    std::vector<fast::Engine::Path_periods> paths;
+    const auto periods = timer->engine()->needed_periods(&paths);
+    ASSERT_FALSE(paths.empty());
+    EXPECT_FLOAT_EQ(paths.front().ports, 100 + 12);
+    EXPECT_GT(paths.front().registers, 0);
+    EXPECT_EQ(periods.front(), std::max(paths.front().ports, paths.front().registers));
+  }
+}
+
 TEST(PhysicalRank, MinimumOutputDelaySurvivesFrozenCheckpoint) {
   Design design;
   auto config = options();

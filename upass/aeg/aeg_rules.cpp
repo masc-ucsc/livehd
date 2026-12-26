@@ -81,7 +81,7 @@ constexpr std::string_view kNotImp = "matches a Mux, Set_mask, Concat or Rem nod
 constexpr std::string_view kRange = "post-bitwidth range guard (upass README invariant #6)";
 constexpr std::string_view kLaneFits = "lane/fits native: guard reads widths the tree does not seed; pending audit";
 
-constexpr std::array<Excluded_rule, 92> kExcluded = {
+constexpr std::array<Excluded_rule, 93> kExcluded = {
     {
      {"or_factor_common", kAlt},
      {"or_consensus", kAlt},
@@ -99,6 +99,7 @@ constexpr std::array<Excluded_rule, 92> kExcluded = {
      {"mux_gate_word", kAlt},
      {"mux_gate_word_false", kAlt},
      {"or_mask_mux", kAlt},
+     {"or_truncated_mask_mux", "the slice needs a new named Mux result, which the tree cannot emit"},
      {"product_move_zero_gate", kAlt},
      {"product_move_mask_gate", kAlt},
      {"bit_run_reduction", kAlt},

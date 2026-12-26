@@ -253,12 +253,36 @@ lost-hold counterexample.
    chains (`Reassoc_trees::guarded`: every link ORs/XORs/ANDs in a guard
    `Mux(c, x, identity)`) and keeps every other chain: its order can carry
    arrival times the merge cannot see, and balanced plain loop chains measured
-   neutral to worse there. Loop-free designs are untouched, since only cells
-   minted by the expansion are in scope. `--stats` reports what merged on the
+   neutral to worse there. Chain merging is scoped to cells created by the
+   expansion. `--stats` reports what merged on the
    `pass.abc loops:` line. Two alternatives were measured and dropped: an
    arrival-aware n-ary reduction in the blaster (RAW levels see only the
    region's own logic), and re-running the source's `pass.color` on the copy
    once carried loops are expanded, which loses as often as it wins.
+
+   BSYN also checks private arithmetic before extracting ware modules.
+   A conditional zero on either arm of a two-way mux can hide a common
+   multiplier or adder operand. When both operators have a single use and
+   matching carriers, the mux selects the varying operand. The zero
+   condition can gate an early common factor in parallel with that mux.
+   Otherwise it gates the result. Sharing saves area but can add delay at
+   the carry inputs, so a late outer select keeps the two operators.
+   For a subtraction with a gated subtrahend,
+   BSYN estimates the local logic depth of the two operands and the guard.
+   When the guard is more than one level later than either input, the
+   subtraction runs in parallel with the guard and the result mux selects
+   the difference or the unchanged minuend. The estimate stops at registers,
+   unknown operators and the bounded look-back. Use `-d arithmetic-order`
+   to see how many pairs and guards changed.
+
+   Wide standalone Brent-Kung comparisons use the carry up-sweep with
+   OR propagates, avoiding the sum XORs. A local subtraction can supply the carry
+   logic even through same-width signed casts. When the same two words have
+   both signed and unsigned order checks, they can reuse a local equality
+   test’s XORs unless those XORs also drive a data result.
+   Equality and multi-bit control reductions use balanced trees, exposing
+   wider cuts to the mapper.
+
    `bit_facts.cpp` answers "which bits of this value are provably 0" for the
    module boundary of a lowered memory, which would otherwise hide the answer
    from the mapper. The lowering clears at the memory's output

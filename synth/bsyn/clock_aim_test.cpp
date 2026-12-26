@@ -43,6 +43,23 @@ TEST(Clock_aim, FollowsAClockThatIsOutOfReach) {
   EXPECT_NEAR(aim.periods().at("clk"), 720, 720 / 64.);
 }
 
+TEST(Clock_aim, PortAndRegisterPathsMoveIndependentlyPerClock) {
+  Clock_aim aim;
+  livehd::timing::fast::Clock_reaches reach{
+      {"a",  {100, 800, {800, 60}, "a [ports]"}},
+      {"b", {200, 700, {180, 700}, "b [ports]"}},
+  };
+  ASSERT_TRUE(aim.move(reach, .9, true));
+  EXPECT_NEAR(aim.periods().at("a"), 720, 12);
+  EXPECT_FLOAT_EQ(aim.periods().at("a [ports]"), 100);
+  EXPECT_FALSE(aim.periods().contains("b"));
+  EXPECT_NEAR(aim.periods().at("b [ports]"), 630, 10);
+  reach["a"].paths = {600, 300};
+  EXPECT_TRUE(aim.move(reach, .9, false));
+  EXPECT_NEAR(aim.periods().at("a"), 540, 9);
+  EXPECT_NEAR(aim.periods().at("a [ports]"), 270, 5);
+}
+
 TEST(Clock_aim, EndsAtTheRequestedPeriod) {
   Clock_aim aim;
   ASSERT_TRUE(aim.move(

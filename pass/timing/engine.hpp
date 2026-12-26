@@ -73,6 +73,16 @@ struct Input_delay {
   // less its delay without load, and the slew is the cell's output slew at that
   // load (slew_ps is then the transition at the input of the driving cell).
   uint32_t drive_type = no_index, drive_pin = 0;
+  // When the transitions differ, retain the early rise/fall and late rise/fall
+  // separately. Unselected edges have no arrival (+inf early, -inf late).
+  // The scalar values above remain the bounds over the selected edges.
+  std::optional<std::array<float, 4>> edge_delays_ps{};
+  [[nodiscard]] float delay(unsigned t, bool hold) const {
+    if (edge_delays_ps) {
+      return (*edge_delays_ps)[(hold ? 0 : 2) + t];
+    }
+    return hold && early_set ? early_delay_ps : delay_ps;
+  }
 };
 struct Output_delay {
   std::string port, clock;
@@ -137,6 +147,11 @@ struct Constraints {
   // any of this, at the same cost.
   uint32_t groups = 1;
   uint32_t default_input_group = 0;
+  // Synthesis keeps input launches apart from state. Only the setup budget of
+  // paths touching a primary port uses the optional second period per clock.
+  uint32_t port_groups = 0;
+  std::vector<float> port_period_ps;
+  [[nodiscard]] bool from_port(size_t group) const { return (port_groups >> group) & 1u; }
   // [group * clocks + capture clock]: for setup, the time from the launch edge
   // of the group to the capture edge that checks it (the period, for one
   // clock); +inf: not checked. Empty: the period of the capture clock.
@@ -428,7 +443,10 @@ public:
   // Per clock, the period at which every path it captures would pass setup,
   // with the arrivals as they are. 0 when it checks nothing. What set_max_delay
   // limits is left out.
-  [[nodiscard]] std::vector<float> needed_periods() const;
+  struct Path_periods {
+    float registers = 0, ports = 0;
+  };
+  [[nodiscard]] std::vector<float> needed_periods(std::vector<Path_periods>* paths = nullptr) const;
   [[nodiscard]] std::span<const uint8_t> timed_combinational() const {
     return timed_combinational_;
   }
@@ -572,6 +590,17 @@ public:
   // During relative area recovery an already failing endpoint outside
   // the protected band may spend slack down to failing_floor_ps.
   [[nodiscard]] bool preserves_setup(size_t mark, double guard, float failing_floor_ps = 0);
+  // For a sweep with multiple setup relations. A shared endpoint may have
+  // different guards on two launches even when its worst slack is unchanged.
+  struct Setup_guards {
+    float least_ps = std::numeric_limits<float>::infinity();
+    std::vector<float> floor_ps;  // endpoint, slot
+  };
+  [[nodiscard]] Setup_guards setup_guards(double window_percent, bool relative) const;
+  [[nodiscard]] bool preserves_guards(size_t mark, const Setup_guards& guards);
+  // Spare setup slack per pin, taking the minimum across the independent
+  // windows of every relation through it. Leaves the critical ranking intact.
+  [[nodiscard]] std::vector<float> window_room(double window_percent);
   void rollback(size_t mark);
   // Drop the entries after `mark` that rollback(mark) does not need: of a value
   // stored several times, all but its first entry. Marks taken after `mark` are
@@ -740,6 +769,7 @@ private:
     uint32_t hold_clock =
         no_index; // output min delay may refer to a different clock
     float output_min_ps = 0;
+    bool external_output = false;
   };
   // The state of a pin is kept per slot: a Liberty corner in a launch group
   // (slot = group * corners + corner).
@@ -840,6 +870,8 @@ private:
   [[nodiscard]] bool approximate_families() const;
   [[nodiscard]] float relation_slack(size_t endpoint, size_t slot) const;
   void criticality_pass();
+  template <bool Room>
+  void walk_windows(const Critical_target_policy& policy, std::span<float> room);
   void forward_early(bool trace_origins = false);
   Hold_path hold_path(size_t endpoint,
                       std::array<float, 2> *by_edge = nullptr) const;

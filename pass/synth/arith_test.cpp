@@ -692,6 +692,38 @@ struct Network {
   int gates() const { return static_cast<int>(hashed.size()); }
 };
 
+TEST(abc_arith, standalone_comparison_and_reduction_depth) {
+  for (int width : {1, 3, 8, 13, 16, 32, 47}) {
+    Network inputs;
+    const auto a = inputs.signals(width), b = inputs.signals(width);
+    const int levels = std::bit_width(static_cast<unsigned>(width - 1));
+    for (bool uns : {false, true}) {
+      for (bool swap : {false, true}) {
+        auto tree = inputs;
+        const auto& x = swap ? a : b;
+        const auto& y = swap ? b : a;
+        const auto less = build_lt(Adder_kind::brent, 4, tree, x, y, uns, true);
+        for (int at = 0; at < 64; ++at) {
+          const bool expected = uns ? tree.value(x, at) < tree.value(y, at) : tree.signed_value(x, at) < tree.signed_value(y, at);
+          EXPECT_EQ((tree.pattern(less) >> at) & 1U, expected);
+        }
+        EXPECT_LE(tree.depth(less), 2 * levels + 1);
+        EXPECT_TRUE(std::ranges::none_of(tree.hashed, [](const auto& gate) { return gate.first[0] != 0; })) << "carry only, no XOR";
+      }
+    }
+    auto eq = inputs;
+    const auto equal = build_eq<uint32_t>(eq, {a, b});
+    EXPECT_LE(eq.depth(equal), levels + 1);
+    auto bits = a;
+    const auto any = balanced_reduce(bits, [&](auto x, auto y) { return eq.or_(x, y); });
+    EXPECT_LE(eq.depth(any), levels);
+    for (int at = 0; at < 64; ++at) {
+      EXPECT_EQ((eq.pattern(equal) >> at) & 1U, eq.value(a, at) == eq.value(b, at));
+      EXPECT_EQ((eq.pattern(any) >> at) & 1U, eq.value(a, at) != 0);
+    }
+  }
+}
+
 TEST(abc_arith, nary_sum_of_signals_and_constants) {
   Network random;
   for (const auto kind : kKinds) {

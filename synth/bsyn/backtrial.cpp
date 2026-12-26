@@ -48,6 +48,9 @@ Trial_session::Trial_session(Timer& timer, const Score& seed, const Score& curre
   over_ = std::move(over);
   if (timer.options.mode == Mode::cells) {
     crossings_ = std::make_shared<absl::flat_hash_map<uint32_t, Timer::Crossing>>(timer.crossings());
+    if ((timer.options.cell_sweeps || timer.options.cell_trade) && !engine_.constraints().single_period()) {
+      guards_ = std::make_shared<fast::Engine::Setup_guards>(engine_.setup_guards(timer.options.match_window_percent, true));
+    }
   }
   const void* last = nullptr;
   std::vector<uint32_t>* list = nullptr;
@@ -89,6 +92,7 @@ Trial_session::Trial_session(const Trial_session& from, const fast::Netlist& net
     , modules_(from.modules_)
     , read_(from.read_)
     , floors_(from.floors_)
+    , guards_(from.guards_)
     , limits_(from.limits_)
     , over_(from.over_)
     , crossings_(from.crossings_)
@@ -156,6 +160,9 @@ Trial_session::Result Trial_session::result() { return {engine_.wns(), engine_.t
 
 bool Trial_session::protects(const Result& next) {
   engine_.settle_slack();
+  if (guards_ && !engine_.preserves_guards(saved_.back().mark, *guards_)) {
+    return false;
+  }
   constexpr float eps = 0.0001f;
   Score now{};
   now.worst = next.worst;

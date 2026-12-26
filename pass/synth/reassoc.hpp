@@ -44,10 +44,16 @@ namespace livehd::synth {
 // (its single consumer edge names a unique root). Returns the number of cells
 // absorbed; false-y budgets refuse like any other preparation step.
 struct Reassoc_stats {
+  size_t shared = 0;    // pairs of guarded sums/products sharing a common operand
+  size_t late = 0;      // guarded differences with a late select moved to the result
   size_t guarded = 0;   // `c ? a OP x : a` links rewritten to `a OP (c ? x : id)`
   size_t roots = 0;     // n-ary cells that absorbed at least one link
   size_t absorbed = 0;  // two-or-more-input links folded into a root
 };
+
+// BSYN private copy only, before the region cut. The final result keeps
+// its identity. Every intermediate reused for the rewrite is private.
+[[nodiscard]] bool reassociate_arithmetic(hhds::Graph& graph, Reassoc_stats& stats, Preparation_budget* budget = nullptr);
 
 // The cells a rewrite may touch, as a link, as the cell a link merges into or
 // as either half of a guarded link. Empty: every cell. prepare_design passes

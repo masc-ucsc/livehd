@@ -506,6 +506,43 @@ TEST(FastEngine, CriticalWindowUsesTheRequestedPeriodWhenSetupPasses) {
   EXPECT_EQ(run(1000, 999, 0), (std::pair{.5f, -1.f}));
 }
 
+TEST(FastEngine, SharedEndpointChecksEveryLaunchGuardAfterAnEdit) {
+  Bench b({1.0});
+  const auto x = b.port_pin(b.netlist->add_input_port("x"));
+  const auto y = b.port_pin(b.netlist->add_input_port("y"));
+  const auto comb = b.cell("XOR2");
+  const auto sink = b.pin(comb, "B");
+  const auto out = b.port_pin(b.netlist->add_output_port("out"));
+  b.netlist->connect(x, b.pin(comb, "A"));
+  b.netlist->connect(y, sink);
+  b.netlist->connect(b.pin(comb, "Y"), out);
+  b.netlist->finalize();
+  auto constraints = single_clock(100);
+  constraints.clocks.front().port.clear();
+  constraints.groups = 2;
+  constraints.setup_relation_ps = {100, 100};
+  constraints.hold_relation_ps = {0, 0};
+  constraints.inputs.push_back({"x", "clk", 90, 0, 0});
+  constraints.inputs.push_back({"y", "clk", 60, 0, 1});
+  constraints.outputs.push_back({"out", "clk", 0, 0});
+  fast::Engine engine(*b.netlist, std::move(constraints));
+  engine.evaluate();
+  const auto guards = engine.setup_guards(10, true);
+  // x has -17 ps of slack. y has 13 ps and must retain 10 ps.
+  const auto room = engine.window_room(10);
+  EXPECT_NEAR(room[x], -11.7, 1e-4);
+  EXPECT_NEAR(room[y], 3, 1e-4);
+  EXPECT_FLOAT_EQ(room[out], room[x]);
+  EXPECT_TRUE(engine.cell_criticality().empty());
+  for (const float delay : {1.f, 5.f}) {
+    const auto mark = engine.mark();
+    engine.set_net_wire(b.netlist->net_of(sink), std::array{0.f}, std::array{sink}, std::array{delay}, std::array{0.f});
+    EXPECT_FLOAT_EQ(engine.wns(), -17);
+    EXPECT_EQ(engine.preserves_guards(mark, guards), delay == 1.f);
+    engine.rollback(mark);
+  }
+}
+
 TEST(FastEngine, CriticalWindowSeparatesSynchronousCaptureBudgets) {
   Bench b({1.0});
   const auto input = b.netlist->add_input_port("in");

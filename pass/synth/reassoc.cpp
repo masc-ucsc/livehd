@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -448,7 +450,263 @@ private:
     stats_.absorbed += absorbed.size();
   }
 };
+
+using Pin = hhds::Pin_class;
+using Node = hhds::Node_class;
+
+bool word_cell(Node n) {
+  return !gu::is_builtin_node(n) && !gu::has_runtime_check(n) && rewritable(n) && n.out_sorted_pins().size() == 1 && !n.get_driver_pin(0).is_invalid();
+}
+
+bool private_word(Pin p, Node consumer) {
+  if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p) || p.get_port_id() != 0) {
+    return false;
+  }
+  const auto n = p.get_master_node();
+  Pin sink;
+  return word_cell(n) && !gu::has_name(n) && gu::pin_name_of(p).empty() && single_consumer(n, sink) && sink.get_master_node() == consumer;
+}
+
+bool same_word(Pin a, Pin b) { return gu::bits_of(a) > 0 && gu::bits_of(a) == gu::bits_of(b) && gu::is_unsign(a) == gu::is_unsign(b); }
+
+template <size_t N>
+bool word_inputs(Node n, std::array<Pin, N>& in, unsigned stride = 1) {
+  size_t i = 0;
+  for (auto sink : n.inp_sorted_pins()) {
+    if (i == N || sink.get_port_id() != i * stride || sink.get_driver_pin().is_invalid()) {
+      return false;
+    }
+    in[i++] = sink.get_driver_pin();
+  }
+  return i == N;
+}
+
+struct Zero_gate {
+  Pin select, data;
+  bool active_high;
+};
+
+// A Boolean gate may be a mux or a bitwise mask after extraction.
+std::optional<Zero_gate> zero_gate(Pin p, Node consumer) {
+  if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
+    return {};
+  }
+  const auto n = p.get_master_node();
+  const auto op = gu::type_op_of(n);
+  if ((op != Ntype_op::Mux && op != Ntype_op::And) || !private_word(p, consumer)) {
+    return {};
+  }
+  if (op == Ntype_op::Mux) {
+    std::array<Pin, 3> in;
+    if (!word_inputs(n, in) || in[0].is_const() || gu::bits_of(in[0]) != 1) {
+      return {};
+    }
+    for (int i : {1, 2}) {
+      if (in[i].is_const() && gu::const_of(in[i]).is_known_zero() && !in[3 - i].is_const() && same_word(p, in[3 - i])) {
+        return Zero_gate{in[0], in[3 - i], i == 1};
+      }
+    }
+  } else {
+    std::array<Pin, 2> in;
+    if (!word_inputs(n, in) || in[0].is_const() || in[1].is_const()) {
+      return {};
+    }
+    for (int i : {0, 1}) {
+      const auto mask = in[i].get_master_node();
+      if (gu::type_op_of(mask) != Ntype_op::Sext || gu::is_unsign(in[i]) || !same_word(p, in[1 - i])) {
+        continue;
+      }
+      const auto sel = gu::get_driver_of_sink_name(mask, "a"), length = gu::get_driver_of_sink_name(mask, "b");
+      if (!sel.is_invalid() && !sel.is_const() && gu::bits_of(sel) == 1 && length.is_const() && gu::const_of(length).is_just_i64()
+          && !gu::const_of(length).has_unknowns() && gu::const_of(length).to_just_i64() == 1) {
+        return Zero_gate{sel, in[1 - i], true};
+      }
+    }
+  }
+  return {};
+}
+
+void replace_word(Node n, Node root, Ntype_op op, std::initializer_list<Pin> operands, Pin shape, unsigned stride = 1) {
+  for (auto sink : n.inp_pins_snapshot()) {
+    sink.del_sink();
+  }
+  gu::clear_proven(n);
+  gu::set_type_op(n, op);
+  hhds::Port_id pid = 0;
+  for (auto operand : operands) {
+    n.create_sink_pin(pid).connect_driver(operand);
+    pid += stride;
+  }
+  const auto out = n.get_driver_pin(0);
+  gu::is_unsign(shape) ? gu::set_ubits(out, gu::bits_of(shape)) : gu::set_sbits(out, gu::bits_of(shape));
+  // Absorbed words have no other uses. Moving them to the root's region
+  // only shortens incoming paths to that region.
+  gu::has_color(root) ? gu::set_color(n, gu::color_of(root)) : gu::del_color(n);
+}
+
+int arrival(Pin pin, int& work, int depth = 0);
+
+// Share the operation in s ? a*x : (t ? 0 : b*x). An early zero guard
+// can gate x in parallel with the data mux. A late guard stays after the
+// product, as does the zero guard on an addition (zero isn't absorbing).
+bool share_guarded(hhds::Graph& graph, Node root) {
+  std::array<Pin, 3> in;
+  if (!word_inputs(root, in)) {
+    return false;
+  }
+  for (int i : {1, 2}) {
+    const auto plain = in[3 - i];
+    if (plain.is_const() || gu::is_graph_input_pin(plain)) {
+      continue;
+    }
+    const auto arithmetic = plain.get_master_node();
+    const auto op = gu::type_op_of(arithmetic);
+    if ((op != Ntype_op::Sum && op != Ntype_op::Mult) || !private_word(plain, root) || !word_cell(root)) {
+      continue;
+    }
+    const auto gate = zero_gate(in[i], root);
+    if (!gate || !private_word(gate->data, in[i].get_master_node()) || !same_word(gate->data, plain)) {
+      continue;
+    }
+    const auto other = gate->data.get_master_node();
+    // Addition uses pids 0,2. Pids 0,1 denote subtraction.
+    const unsigned stride = op == Ntype_op::Sum ? 2 : 1;
+    std::array<Pin, 2> a, b;
+    if (gu::type_op_of(other) != op || !word_inputs(arithmetic, a, stride) || !word_inputs(other, b, stride) || a[0].is_const() || a[1].is_const()
+        || b[0].is_const() || b[1].is_const()) {
+      continue;
+    }
+    for (int x : {0, 1}) {
+      for (int y : {0, 1}) {
+        const auto left = a[1 - x], right = b[1 - y];
+        if (a[x] != b[y] || left == right || !same_word(left, right)) {
+          continue;
+        }
+        int work = 128;
+        const int outer = arrival(in[0], work);
+        const int common = arrival(a[x], work);
+        const int first = arrival(left, work);
+        const int varying = std::max(first, arrival(right, work));
+        // Moving a late outer select in front of the arithmetic would
+        // put the entire carry delay on the select path.
+        if (outer < 0 || outer > std::max(common, varying) + 1) {
+          return false;
+        }
+        const int inner = arrival(gate->select, work);
+        const auto result = root.get_driver_pin(0);
+        const auto always = gu::create_const(graph, *Dlop::create_integer(gate->active_high ? 1 : 0));
+        const auto zero = gu::create_const(graph, *Dlop::create_integer(0));
+        replace_word(other, root, Ntype_op::Mux, {in[0], i == 1 ? right : left, i == 1 ? left : right}, left);
+        replace_word(in[i].get_master_node(), root, Ntype_op::Mux, {in[0], i == 1 ? gate->select : always, i == 1 ? always : gate->select}, gate->select);
+        // A wider result may require extending the already-truncated
+        // product. Keep the original intermediate in that case.
+        if (op == Ntype_op::Mult && gu::bits_of(result) <= gu::bits_of(plain) && gu::bits_of(a[x]) <= gu::bits_of(result) && common >= 0 && inner >= 0
+            && std::max(common, inner) <= varying) {
+          replace_word(arithmetic, root, Ntype_op::Mux, {in[i], gate->active_high ? zero : a[x], gate->active_high ? a[x] : zero}, a[x]);
+          replace_word(root, root, op, {plain, gate->data}, result);
+        } else {
+          replace_word(arithmetic, root, op, {a[x], gate->data}, plain, stride);
+          replace_word(root, root, Ntype_op::Mux, {in[i], gate->active_high ? zero : plain, gate->active_high ? plain : zero}, result);
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Local gate levels before technology mapping. Treat registers as starts,
+// wiring as free and a balanced carry as two levels per doubling. A cone
+// outside the look-back budget is left in its original order.
+int arrival(Pin pin, int& work, int depth) {
+  if (pin.is_const() || gu::is_graph_input_pin(pin)) {
+    return 0;
+  }
+  const auto node = pin.get_master_node();
+  const auto op = gu::type_op_of(node);
+  if (Ntype::is_loop_last(op)) {
+    return op == Ntype_op::Sub ? -1 : 0;
+  }
+  if (depth >= 12) {
+    return -1;
+  }
+  int latest = 0, width = 1, count = 0;
+  for (auto sink : node.inp_sorted_pins()) {
+    const auto driver = sink.get_driver_pin();
+    if (--work < 0 || driver.is_invalid()) {
+      return -1;
+    }
+    const int at = arrival(driver, work, depth + 1);
+    if (at < 0) {
+      return -1;
+    }
+    latest = std::max(latest, at);
+    width = std::max(width, gu::bits_of(driver));
+    ++count;
+  }
+  const int levels = std::bit_width(static_cast<unsigned>(width - 1));
+  switch (op) {
+    case Ntype_op::Get_mask:
+    case Ntype_op::Set_mask:
+    case Ntype_op::Concat  :
+    case Ntype_op::Sext    : return latest;
+    case Ntype_op::LT      :
+    case Ntype_op::GT      :
+    case Ntype_op::Sum     : return latest + 2 * levels + 1;
+    case Ntype_op::Ror     :
+    case Ntype_op::EQ      : return latest + levels + 1;
+    case Ntype_op::Mux     : return latest + 2;
+    case Ntype_op::And     :
+    case Ntype_op::Or      :
+    case Ntype_op::Xor     : return latest + static_cast<int>(std::bit_width(static_cast<unsigned>(std::max(0, count - 1))));
+    case Ntype_op::Not     : return latest + 1;
+    default                : return -1;
+  }
+}
+
+bool move_late_guard(Node root) {
+  std::array<Pin, 2> in;
+  if (!word_inputs(root, in) || in[0].is_const()) {
+    return false;
+  }
+  const auto gate = zero_gate(in[1], root);
+  if (!gate || !word_cell(root) || gu::bits_of(root.get_driver_pin(0)) < 4) {
+    return false;
+  }
+  int work = 128;
+  const int a = arrival(in[0], work), b = arrival(gate->data, work), s = arrival(gate->select, work);
+  if (a < 0 || b < 0 || s <= std::max(a, b) + 1) {
+    return false;
+  }
+  // Only the subtrahend may be zero. Keep the same result stamp on both
+  // the difference and the final mux so signed extension and wrap agree.
+  const auto result = root.get_driver_pin(0);
+  replace_word(in[1].get_master_node(), root, Ntype_op::Sum, {in[0], gate->data}, result);
+  replace_word(root, root, Ntype_op::Mux, {gate->select, gate->active_high ? in[0] : in[1], gate->active_high ? in[1] : in[0]}, result);
+  return true;
+}
 }  // namespace
+
+bool reassociate_arithmetic(hhds::Graph& graph, Reassoc_stats& stats, Preparation_budget* budget) {
+  std::vector<Node> muxes, sums;
+  for (auto node : graph.body().nodes()) {
+    if (!admit_preparation(budget, "reassoc-words")) {
+      return false;
+    }
+    if (gu::type_op_of(node) == Ntype_op::Mux) {
+      muxes.push_back(node);
+    } else if (gu::type_op_of(node) == Ntype_op::Sum) {
+      sums.push_back(node);
+    }
+  }
+  for (auto mux : muxes) {
+    stats.shared += share_guarded(graph, mux);
+  }
+  for (auto sum : sums) {
+    stats.late += gu::type_op_of(sum) == Ntype_op::Sum && move_late_guard(sum);
+  }
+  return true;
+}
 
 bool reassociate_chains(hhds::Graph* graph, Reassoc_stats& stats, Preparation_budget* budget, const Reassoc_scope& scope, Reassoc_trees trees) {
   if (!graph) {

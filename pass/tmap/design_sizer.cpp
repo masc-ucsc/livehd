@@ -69,7 +69,7 @@ bool same_ports(const hhds::GraphIO &io, const synth::Cell_type &type) {
     }
   }
   const auto &out = io.get_output_pin_decls();
-  return out.size() == 1 && out.front().name == type.output;
+  return out.size() == 1 && out.front().name == type.output && out.front().port_id == static_cast<hhds::Port_id>(in.size() + 1);
 }
 
 // The values of net or pin `at`, one per corner, appended to `out`. A wire table
@@ -139,6 +139,16 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
 
   // The drive strengths of every cell type: one function over the same pins in
   // the same order, smallest first.
+  // set_subnode retains the numeric IDs of all connected pins. Check both
+  // ends of a swap: a master already declared during placement can number
+  // its pins differently, even when their Liberty names agree.
+  std::vector<bool> matching_ports(cells.size(), true);
+  for (uint32_t gate = 0; gate < cells.size(); ++gate) {
+    const auto& cell = cells.cells().type(gate);
+    if (const auto declared = library.find_io(cell.name)) {
+      matching_ports[gate] = same_ports(*declared, cell);
+    }
+  }
   std::vector<uint32_t> ladder_of(types.types(), kNone);
   std::vector<std::vector<Size>> ladders;
   {
@@ -152,6 +162,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           by_pins;
       for (const auto id : cells.sizes(gate)) {
         seen[id] = true;
+        if (!matching_ports[id]) {
+          continue;
+        }
         if (const auto type = types.find(cells.gate(id).name); type != kNone) {
           const auto &cell = cells.cells().type(id);
           by_pins[{cell.inputs, cell.output}].push_back(
@@ -257,8 +270,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
             }
           }
         }
-        const auto declared = node.get_subnode_io();
-        if (declared && (ladder_of[type] != kNone || !alike.empty() || (options.max_fanout >= 2 && !explicit_cell[c])) && same_ports(*declared, ports)) {
+        if (matching_ports[gate_of[type]] && (ladder_of[type] != kNone || !alike.empty() || (options.max_fanout >= 2 && !explicit_cell[c]))) {
           found->second = static_cast<uint32_t>(groups.size());
           groups.emplace_back();
           original.push_back(type);
@@ -586,8 +598,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     double gap = std::numeric_limits<double>::infinity();
     for (uint32_t gate = 0; gate < cells.size(); ++gate) {
       const auto &other = cells.cells().type(gate);
-      if (other.truth != want || other.inputs != me.inputs ||
-          other.output != me.output) {
+      if (!matching_ports[gate] || other.truth != want || other.inputs != me.inputs || other.output != me.output) {
         continue;
       }
       if (const auto t = types.find(cells.gate(gate).name);
@@ -999,6 +1010,84 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     return out != kNone && data(input_net(c)) && data(netlist.net_of(out));
   };
 
+  // A heavily loaded output can be slow even when it has ample slack.
+  // Compare a bypass against the timed, sized buffer at the same port.
+  std::map<uint32_t, std::vector<uint32_t>> outputs;
+  if (options.size_output_buffers && stats.searched && inputs.critical_targets->max_cell_percent > 0) {
+    auto& engine = session.engine();
+    for (const auto& port : netlist.ports()) {
+      if (port.input || port.internal || !(engine.output_load_ff(port.cell) > 0)) {
+        continue;
+      }
+      const auto pin = netlist.pin(port.cell, 0U);
+      const auto net = netlist.net_of(pin);
+      if (net == kNone || netlist.driver_of(net) == kNone || (roles[net] & (attrs::signal_clock | attrs::signal_reset))) {
+        continue;
+      }
+      const auto cell = netlist.cell_of(netlist.driver_of(net));
+      const auto type = netlist.type_of(cell);
+      if (ladder_of[type] == kNone || !cells.cells().is_identity(gate_of[type])) {
+        continue;
+      }
+      if (const auto group = group_of(cell); group != kNone && plan.active(group) && !dissolved[group]) {
+        outputs[group].push_back(pin);
+      }
+    }
+  }
+  const auto output_slack = [](const fast::Engine& engine, std::span<const uint32_t> pins) {
+    float worst = std::numeric_limits<float>::infinity();
+    for (const auto pin : pins) {
+      // A load alone does not create a setup check.
+      const auto slack = engine.endpoint_setup_slack(pin);
+      worst = std::min(worst, std::isfinite(slack) ? slack : -std::max(engine.arrival(pin, kCorner, 0), engine.arrival(pin, kCorner, 1)));
+    }
+    return worst;
+  };
+  // Rank the ladder with the upstream load shift and time the best candidates.
+  const auto size_output = [&](fast::Engine& engine, uint32_t group, std::span<const uint32_t> pins) {
+    const auto current = netlist.type_of(groups[group].front());
+    const auto estimate_port = [&](uint32_t type) {
+      float latest = -std::numeric_limits<float>::infinity();
+      for (const auto pin : pins) {
+        const auto c = netlist.cell_of(netlist.driver_of(netlist.net_of(pin)));
+        latest = std::max(latest, arrival_as(engine, c, type));
+      }
+      return latest;
+    };
+    const auto initial = estimate_port(current);
+    std::vector<std::pair<float, uint32_t>> choices;
+    for (const auto& size : sizes(group, current)) {
+      if (size.type != current) {
+        if (const float at = estimate_port(size.type); at + kGain < initial) {
+          choices.emplace_back(at, size.type);
+        }
+      }
+    }
+    if (choices.empty() || !admitted()) {
+      return;
+    }
+    std::ranges::stable_sort(choices, {}, [](const auto& choice) { return choice.first; });
+    const auto wns = engine.wns();
+    float best = output_slack(engine, pins);
+    uint32_t chosen = current;
+    for (const auto& [delay, type] : choices | std::views::take(kTries)) {
+      const auto mark = engine.mark();
+      if (!attempt(engine, mark, group, current, type)) {
+        continue;
+      }
+      if (engine.wns() >= wns - kTie && output_slack(engine, pins) > best + kGain && engine.preserves_setup(mark, std::max(0., options.setup_guard))
+          && !electrical(engine, group)) {
+        best = output_slack(engine, pins);
+        chosen = type;
+      }
+      engine.rollback(mark);
+    }
+    if (chosen != current) {
+      resize(engine, group, chosen);
+      engine.accept_edits();
+    }
+  };
+
   // Price an actual branch and its driver together. A size alone sees only
   // the buffer input, while a bypass alone can overload the weak driver.
   // Work on definition groups so repeated instances agree on the edit.
@@ -1088,8 +1177,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         for (const auto gate : cells.sizes(gate_of[twin])) {
           const auto& candidate = cells.cells().type(gate);
           const auto& timed = cells.gate(gate);
-          if (candidate.inputs != ports.inputs || candidate.output != ports.output || candidate.area > budget + kTie || timed.arcs[0].delay.empty()
-              || (timed.max_fanout && netlist.sinks_of(output).size() > *timed.max_fanout)) {
+          if (!matching_ports[gate] || candidate.inputs != ports.inputs || candidate.output != ports.output || candidate.area > budget + kTie
+              || timed.arcs[0].delay.empty() || (timed.max_fanout && netlist.sinks_of(output).size() > *timed.max_fanout)) {
             continue;
           }
           const auto delay = timed.loaded_delay(0, slew, load);
@@ -1241,7 +1330,6 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       if (dissolved[branch]) {
         continue;
       }
-      const auto wns = engine.wns(), tns = total();
       if (std::ranges::any_of(groups[branch], [&](auto c) {
             const auto net = input_net(c);
             return net == kNone || (roles[net] & (attrs::signal_clock | attrs::signal_reset));
@@ -1265,6 +1353,14 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       if (tree_kind(groups[branch].front()) != 1 || (common_driver && dissolved[parent])) {
         continue;
       }
+      std::span<const uint32_t> pins;
+      if (const auto it = outputs.find(branch); it != outputs.end()) {
+        pins = it->second;
+        engine.accept_edits();
+        size_output(engine, branch, pins);
+      }
+      const auto wns = engine.wns(), tns = total(), slack = output_slack(engine, pins);
+      const auto safe_bypass = [&](size_t mark) { return output_slack(engine, pins) >= slack - kTie && no_worse(mark, wns, tns); };
       // Different instantiations can have different drivers, including
       // registers without a sizing ladder. Try the existing strengths together.
       if (!common_driver) {
@@ -1290,7 +1386,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           engine.rollback(mark);
           continue;
         }
-        const auto good = [&] { return std::ranges::all_of(fronts, legal) && no_worse(mark, wns, tns); };
+        const auto good = [&] { return std::ranges::all_of(fronts, legal) && safe_bypass(mark); };
         if (!good()) {
           // The registers in front, all of one family and strength, grow together.
           const auto trial = engine.mark();
@@ -1355,8 +1451,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         continue;
       }
       const auto trial = engine.mark();
-      const auto allowed
-          = [&](uint32_t type) { return attempt(engine, trial, parent, old, type) && electrical(engine, parent) == 0 && no_worse(mark, wns, tns); };
+      const auto allowed = [&](uint32_t type) { return attempt(engine, trial, parent, old, type) && electrical(engine, parent) == 0 && safe_bypass(mark); };
       uint32_t best = allowed(old) ? old : kNone;
       if (best == kNone && ladder_of[old] != kNone) {
         const auto saved = types.type(original[branch]).area * groups[branch].size();
@@ -1803,10 +1898,13 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           }
           ++stats.trials;
           const float t = total(), w = worst(), raw = engine.wns();
-          if ((met ? raw > met_slack + kGain && t >= tns - kTie &&
-                         electrical(engine, group, limits) <= limits
-                   : gains(t, w, tns, wns)) &&
-              safe(mark)) {
+          // Moving feedback in front of a loaded output buffer can cost the
+          // already late output a little slack while shortening the register
+          // path. Keep passing checks closed and the old WNS as the floor.
+          const bool split_tree
+              = options.realized && !met && options.setup_guard == 0 && !engine.constraints().port_period_ps.empty() && outputs.contains(group_of(up.last));
+          if ((met ? raw > met_slack + kGain && t >= tns - kTie && electrical(engine, group, limits) <= limits : gains(t, w, tns, wns))
+              && (safe(mark) || (split_tree && engine.preserves_setup(mark, 0, wns)))) {
             pending.insert_or_assign(input_key(cell, i), source_of(up.last, 0));
             rewires.push_back({group, i, 0, up.levels});
             tns = t;
@@ -1897,13 +1995,20 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     auto &engine = session.engine();
     const auto arcs = engine.cell_criticality();
     // In a speed run even short paths can have negative slack. Use the
-    // same boundary as the critical-arc selector for a single relation.
-    // A design that passes by now has the plain guard band.
+    // same boundary as the critical-arc selector for each setup relation.
+    // A design that passes uses its own period for each guard band.
     const float worst_slack = engine.wns();
     const bool relative = options.size_passing_path && !options.area_priority && !(worst_slack >= 0);
     float area_guard = guard;
-    if (relative) {
-      if (engine.critical_relations() != 1 || engine.approximate_criticality() || arcs.empty()) {
+    const bool multiple = engine.critical_relations() > 1 && !engine.approximate_criticality();
+    fast::Engine::Setup_guards guards;
+    if (multiple) {
+      guards = engine.setup_guards(inputs.critical_targets->window_percent, relative);
+      // Only a prefilter. Every touched launch/capture pair must also
+      // pass its own guard before any trial can commit.
+      area_guard = guards.least_ps;
+    } else if (relative) {
+      if (!engine.critical_relations() || engine.approximate_criticality() || arcs.empty()) {
         break;
       }
       float budget = 0;
@@ -1921,6 +2026,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     // An edit can change another path through its input load. Check all
     // affected endpoints, including shared occurrences and passing paths.
     const auto safe_area = [&](size_t mark) {
+      if (multiple && !engine.preserves_guards(mark, guards)) {
+        return false;
+      }
       return !relative || (engine.wns() >= worst_slack - kTie && engine.tns() >= stats.tns_before_ps - kTie
                            && engine.preserves_setup(mark, 0, area_guard));
     };
@@ -1957,7 +2065,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     std::vector<uint32_t> order;
     for (uint32_t group = 0; group < groups.size(); ++group) {
       const auto current = netlist.type_of(groups[group].front());
-      bool free = plan.active(group) && !dissolved[group] && ladder_of[current] != kNone && ladders[ladder_of[current]].front().type != current;
+      bool free = !outputs.contains(group) && plan.active(group) && !dissolved[group] && ladder_of[current] != kNone
+                  && ladders[ladder_of[current]].front().type != current;
       for (const auto c : groups[group]) {
         if (!free) {
           break;
@@ -2190,7 +2299,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         taken.clear();
       };
       for (uint32_t group = 0; group < groups.size() && !stats.stopped && !out_of_work(); ++group) {
-        if (!plan.active(group) || dissolved[group] || tree_kind(groups[group].front()) != 1) {
+        if (!plan.active(group) || dissolved[group] || outputs.contains(group) || tree_kind(groups[group].front()) != 1) {
           continue;
         }
         std::vector<uint32_t> nets;
@@ -2239,6 +2348,22 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     }
   }
 
+  // Reprice surviving stages against the final source strengths.
+  if (!outputs.empty() && !stats.stopped && !out_of_work()) {
+    auto& engine = session.engine();
+    engine.accept_edits();
+    engine.defer_required(true);
+    for (const auto& [group, pins] : outputs) {
+      if (stats.stopped || out_of_work()) {
+        break;
+      }
+      if (!dissolved[group]) {
+        size_output(engine, group, pins);
+      }
+    }
+    engine.defer_required(false);
+  }
+
   // ---- The result, timed from scratch; a pass that lost is undone.
   if (stats.searched) {
     evaluate();
@@ -2253,13 +2378,13 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     engine.replan_edited_trees(true);
     engine.defer_required(true);
     bool changed = false;
-    std::vector<uint32_t> outputs;
+    std::vector<uint32_t> virtual_outputs;
     for (uint32_t group = 0; group < groups.size(); ++group) {
       const auto old = netlist.type_of(groups[group].front());
       if (!plan.active(group) || dissolved[group] || ladder_of[old] == kNone) {
         continue;
       }
-      outputs.clear();
+      virtual_outputs.clear();
       const auto& port = cells.cells().type(gate_of[old]).output;
       size_t loads = 0;
       for (const auto c : groups[group]) {
@@ -2271,10 +2396,10 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         const auto& vt = engine.wire().net_virtual[net];
         loads = std::max(loads, netlist.sinks_of(net).size());
         if (engine.timed_as_tree(net) && !vt.boundary && netlist.sinks_of(net).size() <= vt.fanout) {
-          outputs.push_back(net);
+          virtual_outputs.push_back(net);
         }
       }
-      if (outputs.empty()) {
+      if (virtual_outputs.empty()) {
         continue;
       }
       if (!admitted()) {
@@ -2295,7 +2420,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         }
         const auto extra = (size.area - types.type(old).area) * groups[group].size();
         if (engine.virtual_buffer_count() < count && engine.virtual_buffer_area() + extra <= cost + 1e-6
-            && std::ranges::none_of(outputs, [&](uint32_t n) { return engine.timed_as_tree(n); }) && engine.preserves_setup(mark, 0)
+            && std::ranges::none_of(virtual_outputs, [&](uint32_t n) { return engine.timed_as_tree(n); }) && engine.preserves_setup(mark, 0)
             && !electrical(engine, group) && engine.wns() >= wns - kTie && engine.tns() >= tns - kTie) {
           engine.accept_edits();
           changed = true;

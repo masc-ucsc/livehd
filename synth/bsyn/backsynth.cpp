@@ -461,11 +461,11 @@ class Scheduler {
       if (!std::isfinite(value.arrival)) {
         return {};
       }
-      for (unsigned t = 0; t < 2; ++t) {
-        if (!std::isfinite(value.arrivals[t])) {
-          value.arrivals[t] = value.arrival;
-          value.slews[t] = value.slew;
-        }
+      // A side input from another group has only a scalar estimate. Within
+      // the group, keep an unlaunched transition absent through the path.
+      if (!std::isfinite(value.arrivals[0]) && !std::isfinite(value.arrivals[1])) {
+        value.arrivals.fill(value.arrival);
+        value.slews.fill(value.slew);
       }
       r.available.push_back(value);
     }
@@ -972,9 +972,24 @@ class Scheduler {
   // Give a turn to every cell, not only to those on the slowest paths. A chain goes from a cell that had none back through the
   // latest inputs, to one that had or to a register. What its slack leaves above slack_to_keep() it may lose for nothing. A chain
   // that is not among the slowest looks for area alone: the design gains nothing when it gets faster.
-  size_t sweep(size_t most) {
+  size_t sweep(size_t most, std::span<const float> room) {
     constexpr size_t held = 1024;     // chains whose windows wait together
     constexpr float nothing = 1e-3f;  // of a ps: time to spare for no edit
+    // The path search above can still improve a port. The area sweep
+    // must not trade away its final buffer's drive for spare slack.
+    // Mark the definition so a different occurrence cannot shrink it.
+    for (const auto& port : nl.ports()) {
+      if (port.input || port.internal || !(engine.output_load_ff(port.cell) > 0)) {
+        continue;
+      }
+      const auto net = nl.net_of(nl.pin(port.cell, 0U));
+      if (net != none && nl.driver_of(net) != none) {
+        const auto driver = nl.cell_of(nl.driver_of(net));
+        if (eligible(driver) && cells.cells().is_identity(gate(driver))) {
+          visited.insert(name_of(driver));
+        }
+      }
+    }
     const auto keep = slack_to_keep();
     size_t count = 0;
     for (const auto pin : nl.order() | std::views::reverse) {
@@ -990,6 +1005,9 @@ class Scheduler {
       };
       const auto last = nl.cell_of(pin);
       if (!turn(last) || output(last) != pin) {
+        continue;
+      }
+      if (!room.empty() && (!(room[pin] > nothing) || !std::isfinite(room[pin]))) {
         continue;
       }
       uint32_t group = 0;
@@ -1015,7 +1033,8 @@ class Scheduler {
       }
       std::ranges::reverse(run);
       std::ranges::reverse(transitions);
-      count += select(run, transitions, group, std::max(slack > engine.wns() + nothing ? nothing : 0.F, slack - keep));
+      const float spare = room.empty() ? std::max(slack > engine.wns() + nothing ? nothing : 0.F, slack - keep) : room[pin];
+      count += select(run, transitions, group, spare);
       visited.insert(name_of(last));
       if (waiting.size() >= held) {
         selections();
@@ -1821,6 +1840,13 @@ public:
     }
     const bool match = !restrict_to && !choices && !timer.options.clock_priority && !timer.options.clock_balance && engine.wns() < 0;
     auto endpoints = engine.endpoint_pins();
+    // No single area/delay exchange rate applies to independent clocks.
+    // Slow paths keep priority. Leave the others to the area sweep with
+    // the least spare time across every setup window through each pin.
+    const auto room = round.sweep && !engine.constraints().single_period() ? engine.window_room(timer.options.match_window_percent) : std::vector<float>{};
+    if (!room.empty()) {
+      std::erase_if(endpoints, [&](auto pin) { return room[pin] > 0; });
+    }
     // A short path can share a cut with a critical one. Test the slack of
     // the cut across all readers and instances, not just the traced endpoint.
     if (match) {
@@ -2043,7 +2069,7 @@ public:
         out.swept = out.sharing.size();
         deep = round.last_sweep ? deep : nullptr;
         const auto part = std::max<size_t>(256, nl.cells() / 32);
-        swept = sweep(part);
+        swept = sweep(part, room);
         swept_all = swept < part;
         selections();
         had_turn.merge(visited);
@@ -2144,13 +2170,23 @@ std::shared_ptr<hhds::Graph> root(Library& lib, std::string_view name) {
 
 // Decides if a cell round may exchange area and delay in a design that starts at `start`, and the terms. `aimed`: the period is
 // not the requested one, and being faster is worth something at any speed.
-void set_trade(Options& options, double period, const Score& start, bool aimed) {
-  options.cell_trade = options.cell_trade && options.mode == Mode::cells && period > 0 && std::isfinite(period) && std::isfinite(options.delay_exponent)
-                       && options.delay_exponent != 0 && start.area > 0;
+void set_trade(Options& options, const fast::Constraints& constraints, const Score& start, bool aimed) {
+  const auto single = constraints.single_period();
+  auto period = single.value_or(0.F);
+  const bool enabled
+      = options.cell_trade && options.mode == Mode::cells && std::isfinite(options.delay_exponent) && options.delay_exponent != 0 && start.area > 0;
+  // Without a price per ps, a cell round cannot spend any area even
+  // on the worst path. Price a gain against the limiting check's own
+  // delay. This never changes another check's deadline or slack guard.
+  if (enabled && !single) {
+    period = start.limiting_budget();
+  }
+  options.cell_sweeps = options.cell_sweeps && enabled && !constraints.clocks.empty();
+  options.cell_trade = enabled && period > 0;
   options.trade_period = period;
-  options.trade_floor = options.cell_trade && !aimed ? period * (1 - options.match_window_percent / 100) : 0;
+  options.trade_floor = options.cell_trade && single && !aimed ? period * (1 - options.match_window_percent / 100) : 0;
   constexpr double kYield = .0005;  // of the longest delay: about what one more load costs a net with many
-  const bool yields = options.cell_trade && start.worst < 0;
+  const bool yields = options.cell_trade && single && start.worst < 0;
   options.yield = yields ? static_cast<float>(kYield * (period - start.worst)) : 0;
   options.least_worst = yields ? start.worst - options.yield : std::numeric_limits<float>::infinity();
   options.trade_failing
@@ -2246,8 +2282,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   // The one period the cover ranking measures delay against, when the design has one.
   double period = 0;
   const auto terms_of_trade = [&] {
-    period = timer.timing.engine().constraints().single_period().value_or(0.F);
-    set_trade(options, period, reference, timer.timing.aimed());
+    options.cell_trade = requested.cell_trade;
+    options.cell_sweeps = requested.cell_sweeps;
+    set_trade(options, timer.timing.engine().constraints(), reference, timer.timing.aimed());
+    period = options.trade_period;
   };
   terms_of_trade();
   // With every path on target there is nothing left to improve. A target that was only an aim then moves on, and every score is
@@ -2563,7 +2601,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   // A round looks at the slowest paths, unless the requested clock is met, and at the next part of a sweep over all cells. The
   // cells off the slowest paths give back the area they do not need for their speed. There are two sweeps: composed forms cost
   // several times the search of the others and wait for the second one. More of them save next to nothing.
-  bool sweeping = cells_only && options.cell_trade && options.cell_sweeps, last_sweep = false;
+  bool sweeping = cells_only && options.cell_sweeps, last_sweep = false;
   std::set<std::pair<std::string, std::string>> had_turn;
   const auto end_of_sweep = [&] {
     sweeping = deep && !std::exchange(last_sweep, true);
@@ -3453,7 +3491,7 @@ Stats optimize_cells(Library& library, std::string_view top, const fast::Report_
       // The restored cells were sized around the design of the last run. Where that does not pay, every color is open.
       const auto& start = timer.initial;
       auto terms = options;
-      set_trade(terms, timer.timing.engine().constraints().single_period().value_or(0.F), start, timer.timing.aimed());
+      set_trade(terms, timer.timing.engine().constraints(), start, timer.timing.aimed());
       if (done.after >= start.worst || trade_pays(start.worst, start.total, start.area, done.after, done.tns_after, done.area_after, terms)) {
         for (const auto gid : library.all_gids()) {
           library.delete_graphio(library.find_io(gid));

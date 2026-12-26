@@ -45,6 +45,8 @@ Stage find_stage(std::span<const tmap::Paired_cell> cells, unsigned inputs) {
   return {};
 }
 
+std::string Plan::region_key(std::string_view definition, int color) { return std::format("region_{:016x}_{}", hash_util::fnv1a64(definition), color); }
+
 unsigned Plan::group(std::string_view recipe) {
   if (recipe.starts_with(kFastest) || recipe == "brent" || recipe == "han_carlson" || recipe == "kogge_stone" || recipe == "sklansky"
       || recipe == "ladner_fischer") {
@@ -2284,7 +2286,7 @@ void Generator::extract(synth::Prepared_design& design) const {
     auto& [tag, count] = module->second;
     auto instance = std::format("{}{}_{:08x}_{}", kIdentityPrefix, op == Ntype_op::Mult ? "mult" : "add", tag, count++);
     const auto pin = direct_pin(n);
-    const auto recipe = pin.empty() ? std::string(plan.recipe(instance)) : pin;
+    const auto recipe = pin.empty() ? std::string(plan.recipe(instance, Plan::region_key(graph->get_name(), gu::node_color_of(n)))) : pin;
     if (recipe == Plan::kLogic) {
       return {};
     }
@@ -2305,7 +2307,7 @@ std::string Generator::recipe_of(const partition::Region_body& rb) const {
       return pin == "false" ? std::string(Plan::kLogic) : pin;
     }
   }
-  return std::string(plan.recipe(std::format("@{}", rb.module_name)));
+  return std::string(plan.recipe(std::format("@{}", rb.module_name), Plan::region_key(rb.src->get_name(), rb.color)));
 }
 
 bool Generator::claim(std::string_view name, const Node& memory, const Node& source) {

@@ -474,6 +474,7 @@ cc_test(
     deps = [
         ":synth",
         "//graph",
+        "//pass/lec:lec_query",
         "@abseil-cpp//absl/container:node_hash_map",
         "@googletest//:gtest_main",
         "@hhds//hhds:graph",

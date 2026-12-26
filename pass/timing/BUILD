@@ -27,6 +27,8 @@ filegroup(
         "placed_wire.hpp",
         "physical_rank.cpp",
         "physical_rank.hpp",
+        ":sdc_srcs",
+        "sdc_resolve.cpp",
         "si.cpp",
         "si.hpp",
         "virtual_tree.hpp",
