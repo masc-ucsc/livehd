@@ -443,6 +443,8 @@ public:
   // Per clock, the period at which every path it captures would pass setup,
   // with the arrivals as they are. 0 when it checks nothing. What set_max_delay
   // limits is left out.
+  // `paths` takes the paths that touch a primary data port apart from those
+  // between registers. The later of the two gives the period of the clock.
   struct Path_periods {
     float registers = 0, ports = 0;
   };
@@ -597,7 +599,8 @@ public:
     std::vector<float> floor_ps;  // endpoint, slot
   };
   [[nodiscard]] Setup_guards setup_guards(double window_percent, bool relative) const;
-  [[nodiscard]] bool preserves_guards(size_t mark, const Setup_guards& guards);
+  // A relation that fails may lose `yield_ps` below its floor.
+  [[nodiscard]] bool preserves_guards(size_t mark, const Setup_guards& guards, float yield_ps = 0);
   // Spare setup slack per pin, taking the minimum across the independent
   // windows of every relation through it. Leaves the critical ranking intact.
   [[nodiscard]] std::vector<float> window_room(double window_percent);
@@ -869,6 +872,12 @@ private:
   [[nodiscard]] Setup_families setup_families() const;
   [[nodiscard]] bool approximate_families() const;
   [[nodiscard]] float relation_slack(size_t endpoint, size_t slot) const;
+  // [pin * 2 + transition]: the arrivals of a slot by where the path starts,
+  // with the delays as they are. The later of the two is the arrival.
+  struct Launches {
+    std::vector<float> ports, registers;
+  };
+  [[nodiscard]] Launches launches(size_t slot) const;
   void criticality_pass();
   template <bool Room>
   void walk_windows(const Critical_target_policy& policy, std::span<float> room);

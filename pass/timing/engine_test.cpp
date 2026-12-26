@@ -541,6 +541,23 @@ TEST(FastEngine, SharedEndpointChecksEveryLaunchGuardAfterAnEdit) {
     EXPECT_EQ(engine.preserves_guards(mark, guards), delay == 1.f);
     engine.rollback(mark);
   }
+  struct Case {
+    uint32_t sink;
+    float delay, yield;
+    bool kept;
+  };
+  // Only the launch that fails already may yield.
+  for (const auto& [pin, delay, yield, kept] : {
+           Case{b.pin(comb, "A"), .02f, 0, false},
+           Case{b.pin(comb, "A"), .02f, .03f, true},
+           Case{b.pin(comb, "A"), .05f, .03f, false},
+           Case{sink, 5, 3, false}
+  }) {
+    const auto mark = engine.mark();
+    engine.set_net_wire(b.netlist->net_of(pin), std::array{0.f}, std::array{pin}, std::array{delay}, std::array{0.f});
+    EXPECT_EQ(engine.preserves_guards(mark, guards, yield), kept) << delay << " " << yield;
+    engine.rollback(mark);
+  }
 }
 
 TEST(FastEngine, CriticalWindowSeparatesSynchronousCaptureBudgets) {

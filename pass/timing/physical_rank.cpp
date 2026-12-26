@@ -359,9 +359,6 @@ void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
   // The constraint file is run against this netlist: its object queries and its own checks see these names.
   constraints_ = read_constraints(options_.sdc_text, sdc_units_, netlist, names_.get());
   complete_constraints(constraints_, netlist, options_.sdc_text.empty(), options_.default_constraints, options_.default_period_ps, options_.output_load_ff);
-  if (options_.separate_port_paths) {
-    separate_port_paths(constraints_, netlist);
-  }
   if (options_.propagate_clocks) {
     for (auto& clock : constraints_.clocks) {
       clock.propagated = true;
@@ -1140,8 +1137,7 @@ public:
         internal_ports.emplace(port.cell, port.clock);
       }
     }
-    const auto& constraints = engine().constraints();
-    const bool write_ports = !edge_delays.empty() || constraints.port_groups || !constraints.port_period_ps.empty() || !internal_ports.empty();
+    const bool write_ports = !edge_delays.empty() || !internal_ports.empty();
     const bool write_coverage = !o_.bound_->mapping_complete() || !fixed_setup.empty() || write_ports;
     const bool write_edges = write_coverage || !engine().constraints().nominal_edges_ps.empty();
     const bool write_groups = write_edges || !register_groups.empty();
@@ -1190,7 +1186,7 @@ public:
           binary_message::put(a, fixed_setup);
         }
         if (write_ports) {
-          binary_message::put(a, edge_delays, constraints.port_groups, constraints.port_period_ps, internal_ports);
+          binary_message::put(a, edge_delays, internal_ports);
         }
       }
     }
@@ -1636,13 +1632,9 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   std::map<uint32_t, uint32_t> internal_ports;
   if (!reader.bytes.empty()) {
     std::vector<std::pair<uint32_t, std::array<float, 4>>> edge_delays;
-    auto& constraints = owner->constraints_;
-    binary_message::fields(reader, edge_delays, constraints.port_groups, constraints.port_period_ps, internal_ports);
-    if (!constraints.port_period_ps.empty() && constraints.port_period_ps.size() != constraints.clocks.size()) {
-      throw std::runtime_error("invalid frozen port periods");
-    }
+    binary_message::fields(reader, edge_delays, internal_ports);
     for (const auto& [index, delays] : edge_delays) {
-      constraints.inputs.at(index).edge_delays_ps = delays;
+      owner->constraints_.inputs.at(index).edge_delays_ps = delays;
     }
   }
   owner->mapping_.layout = std::move(layout);

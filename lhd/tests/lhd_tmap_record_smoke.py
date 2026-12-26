@@ -130,11 +130,11 @@ assert shard.read_text() == first
 
 
 def again(tag, *extra):
-    for stale in ('bsyn_cache/tmap', 'bsyn_cache/backsynth', 'physical_cache', 'place_cache', 'sta_cache', 'logs'):
+    for stale in ('bsyn_cache/backsynth', 'physical_cache', 'place_cache', 'sta_cache', 'logs'):
         shutil.rmtree(work / stale, ignore_errors=True)
-    # A winning alternate cover keeps its own mapped regions. Leave its
-    # physical measurements in place for the same cold remap as the base.
-    for stale in (work / 'bsyn_cache').glob('cover_*/tmap'):
+    # The first mapping, the one for the reachable clock and the covers of both keep their own mapped regions, and any of
+    # them can win. Leave their physical measurements in place for the same cold remap.
+    for stale in list((work / 'bsyn_cache').rglob('tmap')):
         shutil.rmtree(stale)
     data = place(tag, *extra)
     assert data['qor']['abc']['incremental']['misses'] > 0, data['qor']['abc']['incremental']

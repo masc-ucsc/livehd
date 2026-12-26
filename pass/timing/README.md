@@ -195,11 +195,12 @@ against the relation between that group and its capture clock:
 - `set_max_delay` is a relation too: between two clocks, or of some endpoints (for every group, or for the
   group of the ports it starts from).
 
-Two clocks can share a group when they relate to every capture clock in the same way. Synthesis and timing
-reports keep primary input launches separate from state launches even when the SDC relations match.
-This preserves both arrivals at a common endpoint when the search moves one deadline.
-With G groups the per-pin state and the walks are G times larger. A group that does not reach a
-pin costs no table lookup there. `Engine::arrival(pin, corner, transition)` is the latest over the groups and
+Two clocks can share a group when they relate to every capture clock in the same way. With G groups the
+per-pin state and the walks are G times larger. A group that does not reach a pin costs no table lookup
+there. Primary inputs therefore share the group of the registers, unless synthesis gives the paths of ports
+a period of their own. A shared group still tells both limits of a clock. `Engine::needed_periods` takes the
+two kinds of paths apart in one more forward pass over the stored delays, and the slower kind agrees with the
+slacks of the report. `Engine::arrival(pin, corner, transition)` is the latest over the groups and
 `required` the earliest; `slack` pairs each group's arrival with its own requirement.
 
 ## Timing during sizing trials

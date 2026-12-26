@@ -1143,6 +1143,15 @@ TEST(Sdc, PortAimSeparatesInputAndOutputPathsFromState) {
   const auto before = original.needed_periods(&paths);
   ASSERT_GT(paths.at(0).ports, paths[0].registers);
   EXPECT_FLOAT_EQ(paths[0].ports, before.at(0));
+  {  // Shared launch groups cost less in every edit, and tell the same.
+    fast::Engine shared(*d.netlist, d.read(std::string(feedthrough_clock) + "set_output_delay 100 -clock clk [get_ports out]\n"));
+    shared.evaluate();
+    EXPECT_LT(shared.groups(), original.groups());
+    std::vector<fast::Engine::Path_periods> both;
+    EXPECT_FLOAT_EQ(shared.needed_periods(&both).at(0), before[0]);
+    EXPECT_FLOAT_EQ(both.at(0).ports, paths[0].ports);
+    EXPECT_FLOAT_EQ(both[0].registers, paths[0].registers);
+  }
   const auto port_key = fast::port_period_key("clk", constraints.clocks);
   fast::set_setup_periods(constraints, {
                                            {   "clk", 400},

@@ -19,8 +19,8 @@ struct Options {
   uint64_t work = 4000000;
   uint64_t cell_work = 4000000;
   unsigned cell_inputs = 9, cell_gates = 9;  // of a window of the cell rounds
-  // Let a cell round exchange area and delay where area x delay^exponent falls. optimize() turns it off for a design
-  // without one period or with a ranking on timing or area alone, and counts the endpoints that fail at the start.
+  // Let a cell round exchange area and delay where area x delay^exponent falls. optimize() turns it off with a ranking on
+  // timing or area alone, and counts the endpoints that fail at the start.
   bool cell_trade = true;
   bool cell_sweeps = true;  // and look at the cells off the slowest paths too, for area. Needs cell_trade
   double trade_period = 0;

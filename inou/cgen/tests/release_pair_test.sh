@@ -55,7 +55,7 @@ lacks "1'bz" driver.v
 
 # --- every stored form gives the same Verilog ---
 compile again.v again prp/design.prp
-sed -i 's/tt_0/t/g' again.v  # the exported file names the instance itself
+sed -i.bak 's/tt_0/t/g' again.v  # the exported file names the instance itself
 compile ln.v from_ln ln:ln/
 compile lg.v from_lg lg:lg/
 compile warm.v work design.prp
@@ -67,7 +67,7 @@ has 'io:U4@[]:[drive=io_oe, pad=io_in]' prp/design.prp
 has 'p:(x:U4, y:U2)@[]:[drive=c]' prp/design.prp
 
 # --- a warm cache notices the attribute ---
-sed -i 's/q:U8@\[\]:\[drive=q_oe\], q_oe/q:U8@[], q_oe/' design.prp
+sed -i.bak 's/q:U8@\[\]:\[drive=q_oe\], q_oe/q:U8@[], q_oe/' design.prp
 compile plain.v work design.prp
 module outs plain.v
 grep -Eq 'output .*\bq_oe$' outs.v || fail "the cached unit kept a pair its source dropped"

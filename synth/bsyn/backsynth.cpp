@@ -2186,7 +2186,7 @@ void set_trade(Options& options, const fast::Constraints& constraints, const Sco
   options.trade_period = period;
   options.trade_floor = options.cell_trade && single && !aimed ? period * (1 - options.match_window_percent / 100) : 0;
   constexpr double kYield = .0005;  // of the longest delay: about what one more load costs a net with many
-  const bool yields = options.cell_trade && single && start.worst < 0;
+  const bool yields = options.cell_trade && start.worst < 0;
   options.yield = yields ? static_cast<float>(kYield * (period - start.worst)) : 0;
   options.least_worst = yields ? start.worst - options.yield : std::numeric_limits<float>::infinity();
   options.trade_failing

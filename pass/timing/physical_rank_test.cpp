@@ -513,7 +513,6 @@ TEST(PhysicalRank, AMemoryPinIsSampledByTheClockOfTheMemory) {
 TEST(PhysicalRank, InputTransitionsAndPathGroupsSurviveFrozenCheckpoint) {
   Design design;
   auto config = options();
-  config.separate_port_paths = true;
   const double unit = lt::parse(config.liberty_texts.front()).time_unit_ps;
   config.sdc_text
       += std::format("set_input_delay -rise {} -clock clk [get_ports d]\nset_input_delay -fall {} -clock clk [get_ports d]\n", 30.0 / unit, 100.0 / unit);
@@ -529,8 +528,6 @@ TEST(PhysicalRank, InputTransitionsAndPathGroupsSurviveFrozenCheckpoint) {
     EXPECT_FLOAT_EQ(timer->engine()->arrival(d, 0, 1), 100);
     const auto& constraints = timer->engine()->constraints();
     ASSERT_EQ(constraints.inputs.size(), 1u);
-    EXPECT_TRUE(constraints.from_port(constraints.inputs.front().group));
-    EXPECT_FALSE(constraints.from_port(constraints.clocks.front().group));
     std::vector<fast::Engine::Path_periods> paths;
     const auto periods = timer->engine()->needed_periods(&paths);
     ASSERT_FALSE(paths.empty());

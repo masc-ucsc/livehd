@@ -1509,7 +1509,13 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
     s.clock_plan->bind(s.bound, s.constraints);
   }
   s.setup_periods = inputs.setup_periods;
-  separate_port_paths(s.constraints, *s.bound.netlist);
+  // Paths of ports only need launch groups of their own while they have a period of their own. Every group adds to the cost of an edit.
+  const auto& clocks = s.constraints.clocks;
+  if (std::ranges::any_of(clocks, [&](const Clock& clock) { return s.setup_periods.contains(port_period_key(clock.name, clocks)); })) {
+    separate_port_paths(s.constraints, *s.bound.netlist);
+  } else if (!s.setup_periods.empty()) {
+    complete_clock_phases(s.constraints, *s.bound.netlist);
+  }
   s.requested = s.constraints;
   set_setup_periods(s.constraints, s.setup_periods);
   s.options.predict_gate_insertion = inputs.predict_gate_insertion && !s.clock_plan;
@@ -1832,7 +1838,6 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   options.engine.critical_targets = inputs.critical_targets;
   options.sdc_text = inputs.sdc_text;
   options.default_constraints = true;
-  options.separate_port_paths = true;
   options.propagate_clocks = inputs.physical_clock_tree;
   options.output_load_ff = inputs.io_load_ff;
   const auto engine_options = options.engine;

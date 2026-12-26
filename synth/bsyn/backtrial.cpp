@@ -160,10 +160,11 @@ Trial_session::Result Trial_session::result() { return {engine_.wns(), engine_.t
 
 bool Trial_session::protects(const Result& next) {
   engine_.settle_slack();
-  if (guards_ && !engine_.preserves_guards(saved_.back().mark, *guards_)) {
+  constexpr float eps = 0.0001f;
+  const bool yields = next.total > current_.total + eps && next.worst + eps >= timer_.options.least_worst;
+  if (guards_ && !engine_.preserves_guards(saved_.back().mark, *guards_, yields ? timer_.options.yield : 0)) {
     return false;
   }
-  constexpr float eps = 0.0001f;
   Score now{};
   now.worst = next.worst;
   now.total = next.total;

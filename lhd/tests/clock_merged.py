@@ -63,6 +63,9 @@ settings = [
     "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.after_gr=false" if early else "synth.clock.tree.after_gr=true",
     "synth.clock.tree.skew_period_fraction=0.20",
+    # Hold is repaired after routing. The automatic margin sits right at the slack
+    # of the restored bits: a small change in the placement would refuse the tree.
+    "synth.clock.tree.skew_hold_margin_ps=4",
 ]
 
 
