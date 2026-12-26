@@ -22054,6 +22054,16 @@ bool uPass_runner::try_detuple_store_impl() {
         detuple_commit_pending_split(pending);
         detuple_splits_.at(var).dimension = dim;
       }
+    } else if (const auto row = detuple_index_aliases_.find(rest.front().get_name()); row != detuple_index_aliases_.end()) {
+      // An indexed memory read materializes an inline value. Its temporary
+      // has no split of its own. Retain the element layout on an inferred
+      // mutable copy so subsequent subrecord assignments project each leaf.
+      const auto source = detuple_splits_.find(row->second.memory);
+      const auto facts = upass::decl_facts::lookup(symbol_table_, ln.get(), var);
+      if (source != detuple_splits_.end() && facts && facts->mode == upass::Mode::mut_kind) {
+        Detuple_pending_decl pending{.nid = node, .name = var, .mode = "mut", .fields = source->second.fields};
+        detuple_commit_pending_split(pending);
+      }
     } else if (src != detuple_splits_.end() && !src->second.memory && src->second.mode.starts_with("const")) {
       const auto facts = upass::decl_facts::lookup(symbol_table_, ln.get(), var);
       if (facts && facts->mode == upass::Mode::mut_kind) {

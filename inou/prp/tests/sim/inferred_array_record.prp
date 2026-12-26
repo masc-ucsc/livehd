@@ -1,0 +1,27 @@
+/*
+:name: inferred_array_record
+:type: simulation
+*/
+// An indexed register read supplies the layout of a mutable copy.
+// Updating a nested tuple must retain each sibling field.
+pub type Item  = (low:U4, high:U4)
+pub type Entry = (code:U8, pair:Item, valid:U1)
+pub mod tuple(clock:Clock, write:U1, index:U3, pair:Item) -> (v:U4@[]) {
+  reg entries:[8]Entry = nil
+  v = entries[index].pair.high
+  if write != 0 {
+    mut packetMeta = entries[index]
+    packetMeta.code  &= 7
+    packetMeta.pair  = pair
+    packetMeta.valid = 1
+    entries[index]   = packetMeta
+  }
+}
+test tuple.change {
+  mut d = tuple
+  d.index = 2
+  d.pair  = (high=7, low=2)
+  d.write = 1
+  step
+  assert(d.v == 7)
+}
