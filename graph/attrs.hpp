@@ -95,6 +95,14 @@ struct pin_name_t {
 };
 inline constexpr pin_name_t pin_name{};
 
+// On the output of a cell that took the place of one the mapper made: the name of that one. The net computes what it did, so the
+// next run finds it there when it compares its own mapping with the last.
+struct mapped_net_t {
+  using value_type = std::string;
+  using storage = hhds::flat_storage;
+};
+inline constexpr mapped_net_t mapped_net{};
+
 // Per-pin delay (combinational delay annotation, float seconds).
 // Replaces Lgraph_attributes::node_pin_delay_map.
 struct pin_delay_t {
@@ -661,6 +669,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, bits, driver_pin, always)                 \
   APPLY(X, pin_offset, any_pin, always)              \
   APPLY(X, pin_name, edge, names)                    \
+  APPLY(X, mapped_net, driver_pin, always)           \
   APPLY(X, pin_delay, driver_pin, always)            \
   APPLY(X, hier_pin_delay, driver_pin, skip_raw)     \
   APPLY(X, signal_roles, driver_pin, always)         \

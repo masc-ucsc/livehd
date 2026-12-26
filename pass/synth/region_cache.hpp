@@ -26,7 +26,9 @@
 // discharged, not a hash whose collision would be a miscompile.
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -100,6 +102,11 @@ public:
   [[nodiscard]] Compare_result lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body, std::string_view recipe,
                                               bool numeric_ports = false);
 
+  // The part of the lookups that reads only a region and the row of its name, for many regions side by side. `proven` runs in the
+  // same worker for each region whose row has its logic. The next lookup of a region takes what was found out here.
+  void prove_ahead(std::span<const livehd::partition::Region_body* const> regions, bool numeric_ports, unsigned threads,
+                   const std::function<void(const livehd::partition::Region_body&, const Row&)>& proven = {});
+
   // The regions about to be looked up. An edit can rename a region, because the name goes by its registers and the logic behind
   // its outputs. One without a row under its name then follows the rows that no region has now and that share at least half of
   // its ports.
@@ -172,6 +179,28 @@ public:
 
 private:
   void save_to(const std::string& directory, bool strict);
+
+  // What the lookup of a region reads from its logic, and whether a row has that logic.
+  struct Logic {
+    uint64_t digest0 = 0, digest1 = 0;
+    bool digest_valid = false;
+    bool annotated = false;  // with physical exclusions
+  };
+  struct Proof {
+    bool same = false;
+    bool by_position = false;  // the ports agree by their numbers and not by their names
+    std::string_view why;      // it is not, for the log
+  };
+  struct Ahead {
+    const hhds::Graph* of = nullptr;  // the logic that was read
+    Logic logic;
+    std::optional<Proof> proof;  // of the row with the name of the region
+  };
+  [[nodiscard]] static Logic read_logic(hhds::Graph* pre_body);
+  [[nodiscard]] static Proof prove(const Row& row, const livehd::partition::Region_body& rb, hhds::Graph* pre_body, hhds::Graph* cached_pre,
+                                   bool numeric_ports, bool annotated);
+  absl::flat_hash_map<std::string, Ahead> ahead_;  // by region, until its lookup
+
   std::string dir_;
   std::string pre_dir_;  // dir_ + "_pre": the pre-body library (see cached_pre_lib)
   // The output library the deferred mapped bodies live in until save(). Set by

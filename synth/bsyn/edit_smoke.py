@@ -13,8 +13,8 @@ lib = "tech/lhdfake2n/base/cells.lib"
 rtl, sdc, work = root / "m.v", root / "m.sdc", root / "work"
 sdc.write_text("create_clock -name clk -period 0.01 [get_ports clk]\n")  # out of reach
 # The colors of y and p meet on one slow path. The sum of z is a color beside it.
-source = """module m(input clk, input [11:0] a, b, c, input [15:0] d, e, input [1:0] s, output reg [11:0] y, output reg [15:0] z, output reg p);
-  reg [11:0] ra, rb, rc; reg [15:0] rd, re; reg [1:0] rs;
+source = """module m(input clk, input [11:0] a, b, c, input [39:0] d, e, input [1:0] s, output reg [11:0] y, output reg [39:0] z, output reg p);
+  reg [11:0] ra, rb, rc; reg [39:0] rd, re; reg [1:0] rs;
   wire [11:0] sum = ra + rb;
   wire [11:0] mix = sum < rc ? sum ^ {rc[5:0], rb[11:6]} : (sum & rc) | ra;
   always @(posedge clk) begin
@@ -55,6 +55,13 @@ def goes_on():
     return found and (found[1], int(found[2]))
 
 
+def carried():
+    """The modules that took back their finished netlist, all modules, the cells that the others kept of theirs, all of their
+    cells, and if the run ended there: without a search."""
+    found = re.search(r"goes on from the last netlist: (\d+) of (\d+) modules as they were, (\d+) of (\d+) cells of the others, (\w+)", log)
+    return found and (*map(int, found.groups()[:4]), found[5] == "kept")
+
+
 def prove():
     run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{root}/cells", "--top", "m",
         "--set", "formal.effort=proof", "--workdir", root / "proof", "--result-json", root / "proof.json")
@@ -67,16 +74,16 @@ run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workd
 first, _, net = synth(source)
 assert missed(first[0]) == set(first[0]), first
 
-# Without an edit nothing is mapped, and no color goes through the cell rounds.
+# Without an edit nothing is mapped, and every color takes back its finished netlist.
 same, rounds, again = synth(source)
-assert goes_on() == ("joined", 0), log
-assert not any(map(missed, same)) and rounds and not any(rounds) and again == net, (same, rounds)
+assert goes_on() == ("joined", 0) and carried()[0] == carried()[1] and carried()[-1], log
+assert not any(map(missed, same)) and not rounds and again == net, (same, rounds)
 
 # Beside the slow path: its own color, in each mapping.
 beside = source.replace("rd + re", "rd - re")
 mappings, rounds, _ = synth(beside)
-assert not goes_on(), "one of so few regions is a large part of the design"
-own, group = missed(mappings[0]), set(mappings[2]) - set(mappings[0])
+assert not goes_on(), "that color is more than a quarter of the design"
+own, group = missed(mappings[0]), set(mappings[2]) - missed(mappings[0])  # the group can have the name of a color in it
 assert len(own) == 1 and len(group) == 1 and all(missed(mapping) <= own for mapping in mappings), (own, group, mappings)
 assert rounds and max(rounds) == 1, rounds
 prove()
@@ -84,7 +91,7 @@ prove()
 # On the slow path: its own color and the group. The color of the earlier edit comes from the cache now.
 mappings, rounds, _ = synth(beside.replace("mix + rc", "mix + ~rc"))
 assert len(missed(mappings[0])) == 1 and not any(own & missed(mapping) for mapping in mappings), (own, mappings)
-assert group & missed(mappings[2]), (group, mappings)
+assert group & missed(mappings[-1]), (group, mappings)
 assert rounds and all(rounds), rounds
 prove()
 
@@ -98,6 +105,9 @@ assert len(first[0]) > 10, first
 changed, options = many.replace("rd + (re ^ 16'd2741)", "rd - (re ^ 16'd2741)"), ("--set", "lhd.jobs=1")
 mappings, rounds, _ = synth(changed)
 assert goes_on() == ("joined", 1) and all(len(missed(mapping)) <= 1 for mapping in mappings), (log, mappings)
+# It starts from the finished netlist: all other modules as they were, and the edited one keeps the cells that the edit left alone.
+same, modules, kept, cells, _ = carried()
+assert modules - 2 <= same < modules and 0 < kept < cells, log
 prove()
 mappings, _, edited = synth(changed)
 assert goes_on() == ("joined", 1) and not any(map(missed, mappings)), (log, mappings)

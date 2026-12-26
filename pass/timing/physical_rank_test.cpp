@@ -512,6 +512,16 @@ TEST(PhysicalRank, FixedSetupDelayCannotPredictClockFrequencyEvenWhenItEqualsThe
   EXPECT_FALSE(ranker.whatif().setup_analysis().full_cycle);
   auto frozen = fast::Physical_ranker::from_frozen_checkpoint(ranker.whatif().frozen_checkpoint());
   EXPECT_FALSE(frozen->whatif().setup_analysis().full_cycle);
+  // The unconstrained input still launches against the period, even though
+  // the register-to-register deadline happens to be numerically identical.
+  for (const auto* timer : {&ranker, frozen.get()}) {
+    auto constraints = timer->engine()->constraints();
+    fast::set_setup_periods(constraints, {
+                                             {"clk", 2000}
+    });
+    EXPECT_FLOAT_EQ(constraints.setup_relation_ps.at(constraints.clocks.front().group), 1000);
+    EXPECT_FLOAT_EQ(constraints.setup_relation_ps.at(constraints.default_input_group), 2000);
+  }
 }
 
 TEST(PhysicalRank, CrossingNetJournalMatchesFullTimingWithReconvergenceAndAClockException) {

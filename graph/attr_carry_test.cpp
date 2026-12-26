@@ -159,6 +159,7 @@ TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
   src.attr(la::pin_signed).set();
   src.attr(la::pin_delay).set(float{2.5});
   src.attr(la::signal_roles).set(la::signal_clock | la::signal_reset);
+  src.attr(la::mapped_net).set(std::string{"g12"});
   src.attr(la::pcrs_clock_driver).set(1);
   src.attr(la::preroute_net_exclude).set();
   src.attr(la::pin_place).set(Ann_place{10, 20, 0, 0});
@@ -169,7 +170,7 @@ TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
   src.attr(la::time_range).set(la::time_range_t::value_type{.min = 0, .max = 3});
   src.attr(la::pending_time).set(la::pending_time_t::value_type{.min = 1, .max = 2});
   src.attr(la::declared_port_range).set(la::declared_port_range_t::value_type{.min = 0, .max = 4});
-  static_assert(kPinTagsStamped == 14, "a pin-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  static_assert(kPinTagsStamped == 15, "a pin-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_pin_attrs(src, dst);
 
@@ -178,6 +179,7 @@ TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
   EXPECT_FLOAT_EQ(dst.attr(la::pin_delay).get(), 2.5F);
   EXPECT_TRUE(dst.attr(la::pcrs_clock_driver).has());
   EXPECT_EQ(dst.attr(la::signal_roles).get(), la::signal_clock | la::signal_reset);
+  EXPECT_EQ(dst.attr(la::mapped_net).get(), "g12");
   EXPECT_TRUE(dst.attr(la::preroute_net_exclude).has());
   EXPECT_EQ(dst.attr(la::pin_place).get(), Ann_place(10, 20, 0, 0));
   EXPECT_EQ(dst.attr(la::place_weight).get(), 2.0);

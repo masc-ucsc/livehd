@@ -294,6 +294,7 @@ Pair_stats pack_design_pairs(hhds::GraphLibrary& library, std::string_view top, 
             const auto output = node.create_driver_pin(pair.lanes[l].output);
             const auto old = lanes[l]->out;
             gu::carry_pin_attrs(old, output, {.names = false});
+            synth::keep_mapped_net(old, output);
             gu::set_ubits(output, 1);
             for (const auto& edge : old.out_edges()) {
               edit.detached.emplace_back(old, edge.sink);

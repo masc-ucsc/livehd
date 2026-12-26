@@ -694,4 +694,9 @@ std::vector<Physical_sample::Port> region_ports(hhds::Graph& body) {
   return ports;
 }
 
+std::string memory_port(const hhds::Node_class& memory, uint32_t port, bool input) {
+  const auto name = gu::node_name_of(memory);
+  return name.empty() ? std::string{} : std::format("{}:{}_{}", name, input ? "in" : "out", port);
+}
+
 }  // namespace livehd::synth

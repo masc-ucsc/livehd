@@ -130,6 +130,7 @@ cc_library(
     deps = [
         ":lnet",
         "//core",
+        "//core:file_name",
         "//graph",
         "//inou/lefdef:inou_lefdef",
         "//pass/timing:fast_timing",  # Elmore delays of measured root nets

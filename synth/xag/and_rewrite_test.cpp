@@ -166,6 +166,29 @@ TEST(And_rewrite, AFastPrefixNetworkStaysFastWhenAsked) {
   EXPECT_LE(result.report.cost_after, result.report.cost_before);
 }
 
+// A chain that computes nothing makes every output look deep. The rest of their logic must not become as deep as it.
+TEST(And_rewrite, ARedundantChainDoesNotSlowTheLogicBesideIt) {
+  Design design;
+  auto& g = design.graph;
+  std::vector<Xsignal> inputs;
+  for (uint32_t i = 0; i < 8; ++i) {
+    inputs.push_back(g.input("i" + std::to_string(i)));
+  }
+  const auto select = g.input("select");
+  auto valid = g.input("valid");
+  for (uint32_t i = 0; i < 20; ++i) {
+    valid = ~g.land(~g.land(valid, select), ~g.land(valid, ~select));  // the same value either way
+  }
+  for (const auto all : prefixes(g, inputs)) {
+    design.outputs.push_back(g.land(all, valid));
+  }
+  const auto result = rewrite(design, {.keep_depth = true});
+  ASSERT_TRUE(result.network);
+  for (const auto output : result.network->outputs) {
+    EXPECT_LE(result.network->graph.node(output.id).level, 5U);
+  }
+}
+
 // Neither output is built before the other, so each has to see the gates of the other one.
 TEST(And_rewrite, SharesBetweenOutputsOfTheSameLevel) {
   Design design;

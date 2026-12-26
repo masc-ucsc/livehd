@@ -197,6 +197,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     return options.reset_max && net < roles.size() && (roles[net] & attrs::signal_reset) && !(roles[net] & attrs::signal_clock) ? options.reset_max
                                                                                                                                 : net_limits.at(net);
   };
+  // A finished cell changes neither its size nor its place.
+  const auto settled = options.settled && !options.settled->empty() ? bound.cells_of(*options.settled, top) : std::vector<bool>{};
+  const auto finished = [&](uint32_t c) -> bool { return !settled.empty() && settled[c]; };
   // Explicit gates participate in drive selection only. They are never tree
   // stages to bypass, pin-swap candidates or input-complemented twins.
   std::vector<bool> explicit_cell(netlist.cells());
@@ -214,7 +217,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       const auto &node = bound.cell_node[c];
       explicit_cell[c] = node.is_valid() && node.attr(attrs::user_cell).has();
       const auto type = netlist.type_of(c);
-      if (registers_of[type] && node.is_valid() && !explicit_cell[c] && sizable_target(c)) {
+      if (registers_of[type] && node.is_valid() && !explicit_cell[c] && sizable_target(c) && !finished(c)) {
         const auto key = node.get_definition_index();
         register_cells[{key.gid, key.value}].push_back(c);
       }
@@ -261,7 +264,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     return !explicit_cell[groups[group].front()] || cells.gate(gate_of[original[group]]).footprint == cells.gate(gate_of[type]).footprint;
   };
   const auto sizes = [&](uint32_t group, uint32_t type) {
-    return ladders[ladder_of[type]] | std::views::filter([&, group](const Size& size) { return compatible(group, size.type); });
+    return ladders[ladder_of[type]]
+           | std::views::filter([&, group](const Size& size) { return !finished(groups[group].front()) && compatible(group, size.type); });
   };
   const auto area = [&] {
     double sum = 0;
@@ -933,7 +937,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   }
   stats.reused = plan.reused;
   stats.boundary = plan.boundary;
-  stats.searched = groups.size() - stats.reused + stats.boundary;
+  stats.searched = groups.size() - stats.reused + stats.boundary - plan.settled;
 
   // What decides a refused cell: the slew, load and order of its inputs and its
   // own load. A later sweep asks again only once one of them moved; a shift of
@@ -978,7 +982,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     return it == index.end() ? kNone : it->second;
   };
   const auto data_stage = [&](uint32_t c) {
-    if (!tree_kind(c)) {
+    if (!tree_kind(c) || finished(c)) {
       return false;
     }
     const auto gate = gate_of[netlist.type_of(c)];
@@ -1501,7 +1505,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       const auto first = targets.cells().first(std::min(targets.cells().size(), ceiling));
       stats.violating = static_cast<size_t>(std::count_if(first.begin(), first.end(), [](const auto& t) { return t.violating(); }));
     }
-    if (plan.reused && !stats.searched) {
+    if ((plan.reused || plan.settled) && !stats.searched) {
       break;
     }
     ++stats.sweeps;

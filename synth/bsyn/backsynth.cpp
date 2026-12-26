@@ -126,6 +126,12 @@ class Scheduler {
     return {std::string(b.cell_node[c].get_graph()->get_name()), std::string(b.cell_node[c].get_name())};
   }
   bool in_scope(uint32_t c) const { return !open || open->contains(b.cell_node[c].get_graph()->get_name()); }
+  // Had its rounds in the last run, though the color did change.
+  bool finished(uint32_t c) const {
+    const auto& parts = timer.options.finished.cells;
+    const auto at = parts.empty() ? parts.end() : parts.find(b.cell_node[c].get_graph()->get_name());
+    return at != parts.end() && at->second.contains(b.cell_node[c].get_name());
+  }
   // A window rewrites only seeded colors inside the incremental scope.
   bool seeded(uint32_t c) const {
     return (seeds.regions.empty() || seeds.regions.contains(std::string(b.cell_node[c].get_graph()->get_name()))) && in_scope(c);
@@ -970,7 +976,8 @@ class Scheduler {
         continue;
       }
       const auto turn = [&](uint32_t c) {
-        return eligible(c) && seeded(c) && std::isfinite(engine.slack(output(c))) && !visited.contains(name_of(c)) && !had_turn.contains(name_of(c));
+        return eligible(c) && seeded(c) && std::isfinite(engine.slack(output(c))) && !finished(c) && !visited.contains(name_of(c))
+               && !had_turn.contains(name_of(c));
       };
       const auto last = nl.cell_of(pin);
       if (!turn(last) || output(last) != pin) {
@@ -1616,6 +1623,9 @@ class Scheduler {
           const auto t = std::isfinite(engine.arrival(p, 0, 0, group)) ? 0U : 1U;
           if (std::isfinite(engine.arrival(p, 0, t, group))) {
             for (size_t j = 0; j < i; ++j) {
+              if (finished(cone.cells.back()) && finished(cones[j].first.cells.back())) {
+                continue;
+              }
               constexpr uint64_t kFirst = 0x5555555555555555;  // of each master
               const auto other = cones[j].second;
               if ((lane & (other >> 1U) & kFirst) || ((lane >> 1U) & other & kFirst)) {
@@ -1758,6 +1768,7 @@ class Scheduler {
 public:
   std::set<std::pair<std::string, std::string>> had_turn;  // the cells the present sweep has been at
   size_t swept = 0;                                        // the chains this round added to it
+  bool swept_all = false;                                  // no cell is left without a turn
   // `price`: what the worst slack pays for the design growing by its own area, in ps. None: splits are not priced.
   Scheduler(Timer& tm, const synth::Backsynth_seeds& snapshots, const std::vector<tmap::Paired_cell>& masters, xag::Budget& budget,
             std::optional<float> price = {}, const std::set<std::string, std::less<>>* scope = nullptr, bool rank = true)
@@ -2022,7 +2033,9 @@ public:
       if (round.sweep) {
         out.swept = out.sharing.size();
         deep = round.last_sweep ? deep : nullptr;
-        swept = sweep(std::max<size_t>(256, nl.cells() / 32));
+        const auto part = std::max<size_t>(256, nl.cells() / 32);
+        swept = sweep(part);
+        swept_all = swept < part;
         selections();
         had_turn.merge(visited);
       }
@@ -2204,6 +2217,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   stats.before = incumbent.worst;
   stats.tns_before = incumbent.total;
   stats.area_before = incumbent.area;
+  stats.period = timer.shortest_period();
   std::vector<tmap::Paired_cell> pairs;
   if ((options.rounds || options.replay != Replay::off) && options.calls > 2) {
     auto timing = liberty::timing::parse(inputs.liberty_text);
@@ -2435,7 +2449,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     entry.regions = Replay_timing::region_slack(timer);
   }
   // An unchanged color reopens when its worst slack lost more than this and is now below what the whole design ended with
-  // the last time. A color that got slower beside faster logic than that has nothing to win back.
+  // the last time. A color that got slower beside faster logic than that has nothing to win back. Neither has one that still
+  // meets the requested clock.
   constexpr float reopen_ps = 1.0f;
   std::set<std::string, std::less<>> open;
   if (journal && options.scope && options.replay == Replay::adaptive) {
@@ -2445,7 +2460,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   std::map<std::string, bool> colors;
   if (cells_only) {
     for (const auto& [name, slack] : entry.regions) {
-      colors.emplace(name, options.finished.contains(name));
+      colors.emplace(name, options.finished.modules.contains(name));
     }
   } else {
     for (const auto& [name, region] : seeds.regions) {
@@ -2455,7 +2470,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   const bool scoped = journal && options.scope && options.replay == Replay::adaptive && !previous.regions.empty()
                       && (cells_only ? !options.finished.empty() : !colors.empty());
   if (scoped) {
-    const auto ended = std::ranges::min(previous.regions | std::views::values);
+    auto ended = std::ranges::min(previous.regions | std::views::values);
+    if (options.trade_floor > 0) {
+      ended = std::min(ended, 0.f);
+    }
     for (const auto& [name, same] : colors) {
       if (!same) {
         open.insert(name);
@@ -2526,6 +2544,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     // The cell rounds end when no path gains. Their credits are one ceiling for all of them, not a share per round.
     // The round of the paired masters visits each cell once. It has no share in them.
     const bool pairing = std::exchange(adders, false);
+    const unsigned part_of = sweeping ? 1 + last_sweep : 0;
     if (pairing) {
       paired = {incumbent.worst, incumbent.total};
     }
@@ -2559,10 +2578,18 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       scheduler.had_turn = std::move(had_turn);
       batch = scheduler.run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr, terms);
       had_turn = std::move(scheduler.had_turn);
-      if (sweeping && !scheduler.swept) {
+      // The cells that this round builds had their turn: a sweep does not come back for them.
+      if (sweeping && scheduler.swept_all) {
         end_of_sweep();
         pair_again();
       }
+    }
+    if (cells_only) {
+      livehd::diag::info("pass.tmap", "backward-batch", "time")
+          .msg("round {} {}: {} proposals, {} swept, {} windows", round,
+               pairing ? "pairs" : part_of ? part_of == 2 ? "sweep 2" : "sweep 1" : narrow ? "paths, small" : "paths", batch.sharing.size(), scheduler.swept,
+               stats.windows)
+          .emit();
     }
     if (!pairing) {
       work.absorb(round_work);
@@ -3159,6 +3186,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     stats.clocks = timer.clock_reach();
   }
   std::map<std::string, uint64_t, std::less<>> history;  // module -> a digest of the edits in it so far
+  std::vector<Finished::Names> linked;                   // the modules of each group that edits across colors link
   for (const auto& edit : installed) {
     stats.edited.insert(edit.module);
     // An edit can read a cell that an earlier one built.
@@ -3171,12 +3199,27 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       stats.read_only += !x.writes_source;
       const auto digest = hash_util::fnv1a64(std::format("{:x} {:x}", own, history[x.source]));
       history[x.source] = digest;
-      auto touched = x.wrappers;
-      touched.insert(touched.end(), {edit.module, x.parent, x.source});
-      for (const auto& module : touched) {
-        auto& all = stats.crossing[module];
+      Finished::Names touched(x.wrappers.begin(), x.wrappers.end());
+      touched.insert({edit.module, x.source});
+      auto changed = touched;
+      changed.insert(x.parent);  // its wires alone, if it is none of the others
+      for (const auto& module : changed) {
+        auto& all = stats.crossing[module].first;
         all = hash_util::fnv1a64(std::format("{:x} {:x}", all, digest));
       }
+      std::erase_if(linked, [&](auto& group) {
+        const bool meets = std::ranges::any_of(group, [&](const auto& module) { return touched.contains(module); });
+        if (meets) {
+          touched.merge(group);
+        }
+        return meets;
+      });
+      linked.push_back(std::move(touched));
+    }
+  }
+  for (size_t i = 0; i < linked.size(); ++i) {
+    for (const auto& module : linked[i]) {
+      stats.crossing[module].second = i + 1;
     }
   }
   if (stats.commits && !cells_only) {
@@ -3260,16 +3303,47 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   return stats;
 }
 
+namespace {
+// The modules with the logic of the last run, except those that this run has edited since. None: there is no record.
+std::optional<Finished::Modules> unchanged(const Finished& record, const Options& options) {
+  auto same = options.replay == Replay::adaptive ? record.unchanged(options.mapped) : std::nullopt;
+  if (same) {
+    std::erase_if(*same, [&](const auto& module) { return options.edited.contains(module.first); });
+  }
+  return same;
+}
+
+Finished record_of(std::string_view top, const fast::Report_inputs& inputs, const Options& options) {
+  const synth::Backsynth_seeds no_seeds;
+  const Cache cache(options, top, no_seeds, inputs.liberty_text, inputs.predict_gate_insertion);
+  return {cache.netlists(), cache.key(inputs), options.mapper_directory};
+}
+}  // namespace
+
+Finished::Names restore_finished(Library& library, std::string_view top, const fast::Report_inputs& inputs, const Options& options) {
+  const auto record = record_of(top, inputs, options);
+  const auto same = unchanged(record, options);
+  return same ? record.restore(library, *same) : Finished::Names{};
+}
+
+Finished::Carried carry_finished(Library& library, std::string_view top, const fast::Report_inputs& inputs, const tmap::Match_library& cells, Options& options,
+                                 std::span<const std::vector<liberty::Dff_cell>> registers) {
+  return options.replay == Replay::adaptive ? record_of(top, inputs, options).carry(library, options.mapped, cells, registers, inputs.threads) : Finished::Carried{};
+}
+
 Stats optimize_cells(Library& library, std::string_view top, const fast::Report_inputs& inputs, const tmap::Match_library& cells, const Options& requested) {
   const synth::Backsynth_seeds no_seeds;
-  const Cache cache(requested, top, no_seeds, inputs.liberty_text, inputs.predict_gate_insertion);
-  const Finished record(cache.netlists(), cache.key(inputs));
+  const auto record = record_of(top, inputs, requested);
   auto options = requested;
   options.mode = Mode::cells;
   std::optional<Stats> result;
-  const auto last = options.replay == Replay::adaptive ? record.unchanged(options.mapped) : std::nullopt;
-  auto same = last.value_or(Finished::Names{});
-  std::erase_if(same, [&](const auto& name) { return options.edited.contains(name); });
+  const auto last = unchanged(record, options);
+  auto same = last.value_or(Finished::Modules{});
+  std::erase_if(options.finished.modules, [&](const auto& name) { return !same.contains(name); });
+  if (!options.finished.empty()) {
+    result = optimize(library, top, inputs, cells, no_seeds, options);
+    result->replayed = static_cast<unsigned>(options.finished.modules.size());
+  }
   const auto copy_of = [&](Library& from) {
     auto copy = std::make_unique<Library>();
     if (!copy_with_callees(*copy, from, top)) {
@@ -3277,7 +3351,7 @@ Stats optimize_cells(Library& library, std::string_view top, const fast::Report_
     }
     return copy;
   };
-  if (!same.empty()) {
+  if (!result && !same.empty()) {
     Stats measured;
     const auto prepared = [&](Library& from) {
       auto copy = copy_of(from);
@@ -3293,12 +3367,12 @@ Stats optimize_cells(Library& library, std::string_view top, const fast::Report_
     // driver. The modules on such a net keep the netlist of this run.
     const auto broken_before = timer.broken_drivers();
     for (bool fits = false; !fits;) {
-      options.finished.clear();
+      options.finished = {};
       if (same.empty()) {
         break;
       }
       trial = copy_of(library);
-      options.finished = record.restore(*trial, same);
+      options.finished.modules = record.restore(*trial, same);
       const auto timed = prepared(*trial);
       timer.measure(*root(*timed, top));
       const auto& bound = timer.timing.bound();
@@ -3325,7 +3399,7 @@ Stats optimize_cells(Library& library, std::string_view top, const fast::Report_
     }
     if (!options.finished.empty()) {
       auto done = optimize(*trial, top, inputs, cells, no_seeds, options);
-      done.replayed = static_cast<unsigned>(options.finished.size());
+      done.replayed = static_cast<unsigned>(options.finished.modules.size());
       // The restored cells were sized around the design of the last run. Where that does not pay, every color is open.
       const auto& start = timer.initial;
       auto terms = options;
@@ -3342,7 +3416,7 @@ Stats optimize_cells(Library& library, std::string_view top, const fast::Report_
     }
   }
   if (!result) {
-    options.finished.clear();
+    options.finished = {};
     result = optimize(library, top, inputs, cells, no_seeds, options);
   }
   result->recorded = last.has_value();

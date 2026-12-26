@@ -197,6 +197,7 @@ setup = design['setup_summary']
 assert report['time_unit'] == 'ns' and setup['clock_periods_ps'] == {'core': 10000}, report
 assert setup['frequency_status'] == 'available', setup
 assert abs(1000 / setup['frequency_mhz'] - (10 - design['wns'])) < 1e-6, setup
+assert abs(setup['clock_frequencies']['core']['frequency_mhz'] - setup['frequency_mhz']) < 0.01, setup
 assert 'shortest_periods_ps' not in setup, setup
 assert json.loads(proc.stdout)['qor']['timing_target']['met']
 # A tight budget produces a measured violation. Restore hints on replay even
@@ -247,10 +248,78 @@ for hit in (0, 1):
     setup = partial['setup_summary']
     assert setup['worst_setup']['path'] and setup['frequency_mhz'] is None, setup
     assert setup['frequency_status'] == 'unbound_capture_clock', setup
+    assert setup['clock_frequencies']['core']['frequency_mhz'] is None, setup
     assert 'timing_target' not in qor, qor
     issue = json.loads(hints.read_text())['issues'][0]
     assert issue['code'] == 'incomplete-timing' and any('no ideal clock' in s for s in issue['unsupported']), issue
     assert issue['unclocked_flops'] == 2 and 'clock bindings' in issue['suggestion'], issue
+
+# The same two register pairs, now independently constrained. Only aux misses setup.
+# A third clock with no paths must not report the requested frequency as achievable.
+clocks = """create_clock -name core -period 2 [get_ports clk]
+create_clock -name aux -period 0.05 [get_ports other]
+create_clock -name spare -period 4
+set_clock_groups -asynchronous -group core -group aux
+set_clock_uncertainty 0.1 [get_clocks aux]
+set_output_delay 0 -clock core [get_ports {a b}]
+set_output_delay 0 -clock aux [get_ports {c e}]
+"""
+single_clock.write_text(clocks)
+result = subprocess.run(proc.args, check=True, capture_output=True, text=True)
+design = json.loads(result.stdout)['qor']['sta']['designs'][0]
+setup = design['setup_summary']
+assert setup['frequency_mhz'] is None and setup['frequency_status'] == 'multiple_clocks', setup
+rows = setup['clock_frequencies']
+assert set(rows) == {'core', 'aux', 'spare'}, rows
+assert rows['spare']['frequency_mhz'] is None and rows['spare']['frequency_status'] == 'no_constrained_endpoints', rows
+assert rows['core']['wns_ps'] > 0 > rows['aux']['wns_ps'], rows
+assert abs(1000 * design['wns'] - rows['aux']['wns_ps']) < 1e-5, design
+assert abs(1000 * design['tns'] - rows['aux']['tns_ps']) < 1e-5, design
+for name, period in [('core', 2000), ('aux', 50)]:
+    row = rows[name]
+    assert row['period_ps'] == period and row['frequency_status'] == 'available', row
+    assert abs(row['min_period_ps'] - (period - row['wns_ps'])) < 0.001, row
+    assert abs(1e6 / row['frequency_mhz'] - row['min_period_ps']) < 1e-6, row
+
+# --stats must work on a cache hit and on a bare replay of a run without --stats.
+stats = ['--stats', '--diag-fmt', 'pretty']
+replay = subprocess.run([Path('lhd/lhd').resolve(), 'synth', *stats], cwd=unplaced / 'synth', check=True, capture_output=True, text=True)
+warm = subprocess.run([*proc.args, *stats], check=True, capture_output=True, text=True)
+assert json.loads((unplaced / 'synth/timing.json').read_text())['incremental']['hits'] == 1
+for output in (warm.stdout, replay.stdout):
+    assert output.count("synth[stats]: clock='") == 3, output
+    for name in ('core', 'aux'):
+        assert f"clock='{name}' setup fmax={rows[name]['frequency_mhz']:.2f} MHz" in output, output
+    assert "clock='spare' setup fmax=n/a (no_constrained_endpoints)" in output, output
+
+inferred = subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'sync2', '--set', f'synth.liberty={lib}/cells.lib', *stats, '-q'],
+                          check=True, capture_output=True, text=True)
+assert set(re.findall(r"clock='(\w+)' setup fmax=[\d.]+ MHz .* default=", inferred.stdout)) == {'clk', 'other'}, inferred.stdout
+
+single_clock.write_text(clocks + 'set_max_delay 0.01 -to [get_clocks aux]\n')
+fixed = subprocess.run(proc.args, check=True, capture_output=True, text=True)
+rows = json.loads(fixed.stdout)['qor']['sta']['designs'][0]['setup_summary']['clock_frequencies']
+assert rows['core']['frequency_mhz'] > 0 and rows['aux']['frequency_mhz'] is None, rows
+assert rows['aux']['frequency_status'] == 'no_period_dependent_checks', rows
+single_clock.write_text('create_clock -name core -period 10 [get_ports clk]\n')
+
+# Placed, both clocks pass. The falling-edge output check limits core to a half cycle.
+sdc.write_text("""create_clock -name core -period 2 [get_ports clk]
+create_clock -name aux -period 3 [get_ports other]
+set_clock_groups -asynchronous -group core -group aux
+set_output_delay 0.2 -clock core -clock_fall [get_ports {a b}]
+set_output_delay 0 -clock aux [get_ports {c e}]
+""")
+placed = subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'sync2', '--workdir', str(root / 'placed'),
+                         '--set', f'synth.liberty={lib}/cells.lib', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={lib}/tech.lef,{lib}/cells.lef',
+                         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--diag-fmt', 'pretty', '-q'],
+                        check=True, capture_output=True, text=True)
+assert "synth[stats]: clock=" not in placed.stdout
+design = json.loads((root / 'placed/synth/timing.json').read_text())['designs'][0]
+rows = design['setup_summary']['clock_frequencies']
+assert set(rows) == {'core', 'aux'} and design['wns'] > 0, rows
+assert abs(1e6 / rows['core']['frequency_mhz'] - (2000 - 2 * 1000 * design['wns'])) < 0.001, rows
+assert abs(1e6 / rows['aux']['frequency_mhz'] - (3000 - rows['aux']['wns_ps'])) < 0.001, rows
 
 # The native initialized state cuts a path. Another, fully mapped pair
 # still has a timed endpoint, which must not yield a design frequency.
@@ -268,6 +337,7 @@ partial = json.loads((unplaced / 'synth' / 'timing.json').read_text())['designs'
 assert partial['native_state_nodes'] and not partial['timing_cells_complete'], partial
 assert partial['setup_summary']['frequency_status'] == 'incomplete_mapping', partial
 assert partial['setup_summary']['frequency_mhz'] is None, partial
+assert partial['setup_summary']['clock_frequencies']['core']['frequency_mhz'] is None, partial
 assert issues[0]['code'] == 'incomplete-timing' and issues[0]['native_state_nodes'], issues
 assert any('including ' in detail for detail in issues[0]['unsupported']), issues
 print('PASS')

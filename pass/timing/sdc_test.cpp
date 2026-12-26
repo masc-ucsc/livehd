@@ -1093,6 +1093,12 @@ TEST(Sdc, MaxDelayMakesAnOutputWithoutADelayAnEndpointOfThatPath) {
   EXPECT_NEAR(all_ends.required(d.pin("ffd", "D"), 0, 0, g), 70 - 10, 1e-3);
   EXPECT_FLOAT_EQ(all_ends.required(d.out_pin, 0, 0, g), 70);
   EXPECT_NEAR(all_ends.required(d.pin("ffq", "D"), 0, 0, from_only.clocks[0].group), 1000 - 10, 1e-3);
+  auto slower = from_only;
+  fast::set_setup_periods(slower, {
+                                      {"clk", 2000}
+  });
+  EXPECT_FLOAT_EQ(slower.setup_relation_ps[g], 70);
+  EXPECT_FLOAT_EQ(slower.setup_relation_ps[slower.clocks[0].group], 2000);
 }
 
 TEST(Sdc, MaxDelayBetweenClocksAndToAPin) {
@@ -1107,6 +1113,14 @@ TEST(Sdc, MaxDelayBetweenClocksAndToAPin) {
   fast::Engine engine(*d.netlist, c);
   engine.evaluate();
   EXPECT_NEAR(engine.required(d.pin("ffb", "D"), 0, 0, ga), 300 - 10, 1e-3);
+  // The only path captured by b has an absolute deadline. Slowing b cannot fix it.
+  EXPECT_FLOAT_EQ(engine.needed_periods().at(1), 0);
+  auto slower = c;
+  fast::set_setup_periods(slower, {
+                                      {"b", 3000}
+  });
+  EXPECT_FLOAT_EQ(slower.setup_relation_ps[ga * 2 + 1], 300);
+  EXPECT_FLOAT_EQ(slower.setup_relation_ps[gb * 2 + 1], 3000);
 
   // A false path or asynchronous groups between the two clocks win over the delay.
   for (const char* stronger : {"set_false_path -from [get_clocks a] -to [get_clocks b]\n", "set_clock_groups -asynchronous -group a -group b\n"}) {

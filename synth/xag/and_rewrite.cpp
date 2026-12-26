@@ -87,15 +87,18 @@ std::optional<Cut> merge(const Cut& a, bool not_a, const Cut& b, bool not_b) {
 }
 
 enum class Move : uint8_t { cuts, cones };
+enum class Depth : uint8_t {
+  any,
+  gates,    // no gate gets deeper than it is
+  outputs,  // no output does
+};
 
 // One pass. The graph is rebuilt level by level, and every new gate can be replaced right away. A gate can only share
 // what is there. So all the gates of a level come first, whatever output they belong to, and then the search for each.
 class Pass {
 public:
-  // `deepest`: the level that each output may reach, empty without a limit.
-  Pass(const Residual_network& network, std::span<const uint32_t> deepest, const Rewrite_options& options, Residual_report& report, Budget& work, Move move,
-       bool equal)
-      : source_(network), deepest_(deepest), o_(options), r_(report), total_(work), move_(move), equal_(equal), ledger_(g_, one_per_and, report.reference_visits) {}
+  Pass(const Residual_network& network, Depth depth, const Rewrite_options& options, Residual_report& report, Budget& work, Move move, bool equal)
+      : source_(network), depth_(depth), o_(options), r_(report), total_(work), move_(move), equal_(equal), ledger_(g_, one_per_and, report.reference_visits) {}
 
   std::optional<Residual_network> run() {
     const auto& from = source_.graph;
@@ -115,20 +118,21 @@ public:
         ledger_.change(map[id].id, static_cast<int64_t>(plan->references[id]), rebuild);
       }
     }
+    const auto level = [&](Id id) { return from.node(id).level; };
     // The level that each gate may reach.
-    std::vector<uint32_t> latest(deepest_.empty() ? 0 : from.size(), kAnyLevel);
-    for (size_t i = 0; i < deepest_.size(); ++i) {
-      auto& limit = latest[source_.outputs[i].id];
-      limit = std::min(limit, deepest_[i]);
-    }
-    for (auto id = latest.size(); id-- > 1;) {
-      if (const auto& n = from.node(static_cast<Id>(id)); n.kind == Xag::Kind::and_gate && latest[id] != kAnyLevel) {
-        for (const auto in : n.inputs) {
-          latest[in.id] = std::min(latest[in.id], latest[id] - 1);
+    std::vector<uint32_t> latest(depth_ == Depth::outputs ? from.size() : 0, kAnyLevel);
+    if (depth_ == Depth::outputs) {
+      for (const auto output : source_.outputs) {
+        latest[output.id] = level(output.id);
+      }
+      for (auto id = latest.size(); id-- > 1;) {
+        if (const auto& n = from.node(static_cast<Id>(id)); n.kind == Xag::Kind::and_gate && latest[id] != kAnyLevel) {
+          for (const auto in : n.inputs) {
+            latest[in.id] = std::min(latest[in.id], latest[id] - 1);
+          }
         }
       }
     }
-    const auto level = [&](Id id) { return from.node(id).level; };
     std::ranges::stable_sort(plan->order, {}, level);
     bool searching = true;
     for (auto first = plan->order.begin(); first != plan->order.end();) {
@@ -144,7 +148,7 @@ public:
       for (const auto id : std::span(first, last)) {
         chosen_ = map[id];
         anchors_ = static_cast<int64_t>(plan->references[id]);
-        latest_ = latest.empty() ? kAnyLevel : latest[id];
+        latest_ = depth_ == Depth::any ? kAnyLevel : depth_ == Depth::gates ? level(id) : latest[id];
         if (!searching || g_.node(chosen_.id).kind != Xag::Kind::and_gate) {
           continue;
         }
@@ -178,7 +182,7 @@ public:
 private:
   static constexpr uint32_t kAnyLevel = ~0U;
   const Residual_network& source_;
-  const std::span<const uint32_t> deepest_;
+  const Depth depth_;
   const Rewrite_options& o_;
   Residual_report& r_;
   Budget& total_;
@@ -623,27 +627,23 @@ Residual_result rewrite_ands(const Xag& graph, std::span<const Xsignal> outputs,
     }
     return !work.resource_exhausted;
   };
-  std::vector<uint32_t> deepest;
-  if (o.keep_depth) {
-    for (const auto output : current->outputs) {
-      deepest.push_back(current->graph.node(output.id).level);
-    }
-  }
-  const auto round = [&](bool equal) {
-    return keep(Pass(*current, deepest, o, result.report, work, Move::cuts, equal).run())
-           && keep(Pass(*current, deepest, o, result.report, work, Move::cones, equal).run());
+  const auto round = [&](Depth depth, bool equal) {
+    return keep(Pass(*current, depth, o, result.report, work, Move::cuts, equal).run())
+           && keep(Pass(*current, depth, o, result.report, work, Move::cones, equal).run());
   };
-  auto going = round(false);
+  const auto fewer_levels = [&] {
+    const auto balanced = balance_xag(current->graph, current->outputs, work, o.max_nodes, 128);
+    return balanced.status == Status::feasible ? keep(compact(balanced.graph, balanced.outputs, one_per_and, work)) : !work.resource_exhausted;
+  };
+  // A chain that computes nothing makes an output look deep, and the rest of its logic could become as deep. So such chains
+  // go first, while every gate keeps its level.
+  auto going = o.keep_depth ? round(Depth::gates, false) && fewer_levels() : round(Depth::any, false);
   for (bool pays = true; going && pays;) {
     const auto before = current->estimated_cost;
-    going = round(true);
+    going = round(o.keep_depth ? Depth::outputs : Depth::any, true);
     pays = (before - current->estimated_cost) * o.gain_share > before;
   }
-  if (going) {
-    // The same gates in fewer levels.
-    const auto balanced = balance_xag(current->graph, current->outputs, work, o.max_nodes, 128);
-    going = balanced.status == Status::feasible ? keep(compact(balanced.graph, balanced.outputs, one_per_and, work)) : !work.resource_exhausted;
-  }
+  going = going && fewer_levels();
   if (!going) {
     return result;
   }

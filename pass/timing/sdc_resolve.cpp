@@ -55,6 +55,7 @@ void merge(Relations& into, uint32_t key, float value) {
 // of their own for it.
 struct Launch {
   std::vector<float> setup, hold, nominal;
+  std::vector<uint8_t> fixed_setup;
   std::vector<std::pair<uint32_t, float>> relations;
   auto operator<=>(const Launch&) const = default;
 };
@@ -683,6 +684,7 @@ private:
         launch.nominal.assign(nominal_.begin() + l * n, nominal_.begin() + (l + 1) * n);
       }
       launch.setup.assign(setup_.begin() + static_cast<long>(l * n), setup_.begin() + static_cast<long>((l + 1) * n));
+      launch.fixed_setup.assign(delayed_.begin() + l * n, delayed_.begin() + (l + 1) * n);
       launch.hold.assign(hold_.begin() + static_cast<long>(l * n), hold_.begin() + static_cast<long>((l + 1) * n));
       if (const auto it = clock_relations_.find(static_cast<uint32_t>(l)); it != clock_relations_.end()) {
         launch.relations.assign(it->second.begin(), it->second.end());
@@ -708,6 +710,7 @@ private:
         any.nominal.push_back(edge);
       }
       any.setup.push_back(given == any_to_.end() ? edge : given->second);
+      any.fixed_setup.push_back(given != any_to_.end() && given->second != inf);
       any.hold.push_back(given != any_to_.end() && given->second == inf ? inf : edge - period);
     }
 
@@ -755,16 +758,21 @@ private:
     }
     const auto apply_start = [&](uint32_t pin, Launch launch) {
       if (const auto it = start_all_.find(pin); it != start_all_.end()) {
-        for (auto& relation : launch.setup) {
-          relation = relation == inf ? inf : it->second;
+        for (size_t c = 0; c < n; ++c) {
+          if (launch.setup[c] != inf) {
+            launch.setup[c] = it->second;
+            launch.fixed_setup[c] = 1;
+          }
         }
       }
       if (const auto it = start_clocks_.find(pin); it != start_clocks_.end()) {
         for (const auto& [c, v] : it->second) {
           if (v == inf) {
             launch.setup[c] = launch.hold[c] = inf;
+            launch.fixed_setup[c] = 0;
           } else if (launch.setup[c] != inf) {
             launch.setup[c] = v;
+            launch.fixed_setup[c] = 1;
           }
         }
       }
@@ -881,6 +889,10 @@ private:
         std::ranges::copy(launches[g].nominal, out_.nominal_edges_ps.begin() + g * n);
       }
       std::copy(launches[g].setup.begin(), launches[g].setup.end(), out_.setup_relation_ps.begin() + static_cast<long>(g * n));
+      if (std::ranges::contains(launches[g].fixed_setup, 1)) {
+        out_.fixed_setup.resize(out_.groups * n);
+        std::ranges::copy(launches[g].fixed_setup, out_.fixed_setup.begin() + g * n);
+      }
       std::copy(launches[g].hold.begin(), launches[g].hold.end(), out_.hold_relation_ps.begin() + static_cast<long>(g * n));
       for (const auto& [pin, v] : launches[g].relations) {
         out_.endpoint_relations.push_back({pin, static_cast<uint32_t>(g), v});
@@ -1141,10 +1153,13 @@ void set_setup_periods(Constraints& constraints, const Clock_periods& periods) {
       *high *= factor[c];
     }
   }
-  for (auto* edges : {&constraints.setup_relation_ps, &constraints.nominal_edges_ps}) {
-    for (size_t i = 0; i < edges->size(); ++i) {
-      (*edges)[i] *= factor[i % n];  // [group * clocks + capture clock], an unchecked relation is infinite and stays so
+  for (size_t i = 0; i < constraints.setup_relation_ps.size(); ++i) {
+    if (constraints.fixed_setup.empty() || !constraints.fixed_setup.at(i)) {
+      constraints.setup_relation_ps[i] *= factor[i % n];
     }
+  }
+  for (size_t i = 0; i < constraints.nominal_edges_ps.size(); ++i) {
+    constraints.nominal_edges_ps[i] *= factor[i % n];
   }
 }
 

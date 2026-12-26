@@ -449,6 +449,10 @@ void Pass_color::color(Eprp_var& var) {
     Def_color_sizes flat_sizes;
     Color_opts o = opts;
     o.sizes = stats ? &flat_sizes : nullptr;
+    o.instance = [&](const hhds::Node_class& node) {
+      const auto at = origin.find(node);
+      return at == origin.end() ? std::string_view{} : at->second.occurrence_prefix();
+    };
     run_one(alg, flat.get(), o, var);
 
     if (info != nullptr) {

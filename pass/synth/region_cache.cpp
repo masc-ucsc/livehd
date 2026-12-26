@@ -12,6 +12,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <print>
 #include <stdexcept>
 #include <string>
@@ -32,6 +33,7 @@
 #include "rapidjson/document.h"
 #include "region_qor.hpp"
 #include "semdiff.hpp"  // structural_identical
+#include "worker_pool.hpp"
 
 namespace livehd::synth {
 
@@ -326,10 +328,144 @@ hhds::GraphLibrary& Region_cache::cached_pre_lib() {
   return scoped_libraries_ ? scoped_library(scoped_pre_, pre_dir_) : livehd::Hhds_graph_library::instance(pre_dir_);
 }
 
+Region_cache::Logic Region_cache::read_logic(hhds::Graph* pre_body) {
+  const auto digest = livehd::semdiff::canonical_digest(pre_body, {}, livehd::semdiff::Sub_fold::interface, /*matching_io_names=*/false);
+  return {.digest0 = digest.h0, .digest1 = digest.h1, .digest_valid = digest.valid, .annotated = has_preroute_exclusions(*pre_body)};
+}
+
+Region_cache::Proof Region_cache::prove(const Row& row, const livehd::partition::Region_body& rb, hhds::Graph* pre_body, hhds::Graph* cached_pre,
+                                        bool numeric_ports, bool annotated) {
+  const auto cached_io = cached_pre->get_io();
+  const bool cross_name = row.module != rb.module_name;
+  bool compare_ids = cross_name;
+  if (!cross_name) {
+    // replace_body_from binds by ID. Require identical port layout.
+    // BSYN may reuse an anonymous boundary whose producer hash moved
+    // only after proving the pre-bodies equal with the SAME positional
+    // comparison used for digest-discovered cross-name matches.
+    auto fresh_io = pre_body->get_io();
+    auto same_layout = [&](const auto& cached, const auto& fresh, std::string_view prefix) {
+      if (cached.size() != fresh.size()) {
+        return false;
+      }
+      const auto generated = [&](std::string_view port) {
+        return port.size() == 18 && port.starts_with(prefix) && port.find_first_not_of("0123456789abcdef", 2) == std::string_view::npos;
+      };
+      absl::flat_hash_map<hhds::Port_id, const hhds::GraphIO::DeclaredIoPin*> ports;
+      for (const auto& port : cached) {
+        ports.emplace(port.port_id, &port);
+      }
+      for (const auto& port : fresh) {
+        auto it = ports.find(port.port_id);
+        if (it == ports.end()) {
+          return false;
+        }
+        const auto& old = *it->second;
+        if (old.name != port.name) {
+          if (!numeric_ports || !generated(old.name) || !generated(port.name)) {
+            return false;
+          }
+          compare_ids = true;
+        }
+        if (numeric_ports && (old.bits != port.bits || old.unsign != port.unsign || old.loop_break != port.loop_break)) {
+          return false;
+        }
+      }
+      return true;
+    };
+    if (!cached_io || !fresh_io || !same_layout(cached_io->get_input_pin_decls(), fresh_io->get_input_pin_decls(), "i_")
+        || !same_layout(cached_io->get_output_pin_decls(), fresh_io->get_output_pin_decls(), "o_")) {
+      return {.why = "same-name boundary changed numeric port layout"};
+    }
+  }
+  // The structural compare: name-blind on internal temporaries, name-anchored
+  // on IO + state. The digest only found this candidate; this exact proof is
+  // what authorizes reuse.
+  livehd::semdiff::Semdiff_options so;
+  so.matching_names = true;
+  so.matching_io_names = !compare_ids;
+  so.blackbox_subs = livehd::debug::env<"LHD_ABC_INCR_NO_BLACKBOX">() == nullptr;
+  so.verbose = incr_debug() && livehd::debug::env<"LHD_ABC_INCR_VERBOSE">() != nullptr;
+  if (annotated || has_preroute_exclusions(*cached_pre)) {
+    // The logical fast path deliberately ignores these physical annotations.
+    // Verify every marked location under an exact graph bijection instead;
+    // adding, removing, or moving a marker must invalidate the cache.
+    if (!livehd::semdiff::structural_equivalent_traversal(
+            cached_pre, pre_body, so, [&](const auto& a, const auto& b) { return same_preroute_annotations(a, b, so.matching_io_names); })) {
+      return {.why = "routing annotations or exact structural correspondence changed"};
+    }
+  } else if (!livehd::semdiff::structural_identical(cached_pre, pre_body, so)) {
+    bool rescued = livehd::debug::env<"LHD_ABC_INCR_NO_TRAVERSAL">() == nullptr && livehd::semdiff::structural_equivalent_traversal(cached_pre, pre_body, so);
+    if (!rescued) {
+      if (incr_debug()) {
+        auto m = livehd::semdiff::structural_match(cached_pre, pre_body, so);
+        std::print(
+            "[abc-incr] MISS {} -- structural NOT equal (a_unmatched={} b_unmatched={} cut_violated={} cut_unknown={} "
+            "seed_pairs={} full_pairs={})\n",
+            rb.module_name, m.a_unmatched, m.b_unmatched, m.cut_violated, m.cut_unknown, m.state.seed_pairs, m.state.full_pairs);
+      }
+      return {};
+    }
+    if (incr_debug()) {
+      std::print("[abc-incr] RESCUE {} -- exact traversal proved equivalent past a stalled signature\n", rb.module_name);
+    }
+  }
+  return {.same = true, .by_position = compare_ids};
+}
+
+void Region_cache::prove_ahead(std::span<const livehd::partition::Region_body* const> regions, bool numeric_ports, unsigned threads,
+                               const std::function<void(const livehd::partition::Region_body&, const Row&)>& proven) {
+  ahead_.clear();
+  struct Pair {
+    const livehd::partition::Region_body* rb;
+    const Row* row;
+    Ahead found;
+  };
+  std::vector<Pair> pairs;
+  for (const auto* rb : regions) {
+    if (const auto at = rows_.find(rb->module_name); at != rows_.end() && rb->reuse_eligible && rb->pre_body) {
+      pairs.push_back({rb, &at->second, {}});
+    }
+  }
+  if (pairs.empty()) {
+    return;
+  }
+  // The large regions first: one left for the end would run alone.
+  std::ranges::stable_sort(pairs, std::greater{}, [](const Pair& pair) { return pair.rb->nodes.size(); });
+  // Load the two libraries before the workers share them. They lock the access to their bodies, and each body has one reader.
+  auto& bodies = cached_pre_lib();
+  auto& netlists = lib();
+  parallel_for_each(pairs.size(), std::min<size_t>(std::max(1U, threads), pairs.size()), [&] {
+    return [&](size_t i) {
+      auto& [rb, row, found] = pairs[i];
+      found.of = rb->pre_body;
+      found.logic = read_logic(rb->pre_body);
+      const auto io = bodies.find_io(row->pre);
+      const auto cached = io ? io->get_graph() : nullptr;
+      if (!cached) {
+        return;
+      }
+      found.proof = prove(*row, *rb, rb->pre_body, cached.get(), numeric_ports, found.logic.annotated);
+      if (!found.proof->same) {
+        return;
+      }
+      if (const auto netlist = row->in_outlib ? nullptr : netlists.find_io(row->module)) {
+        (void)netlist->get_graph();  // reuse_hit copies it
+      }
+      if (proven) {
+        proven(*rb, *row);
+      }
+    };
+  });
+  for (auto& [rb, row, found] : pairs) {
+    ahead_.emplace(rb->module_name, std::move(found));
+  }
+}
+
 Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body, std::string_view recipe,
                                                           bool numeric_ports) {
   Compare_result res;
-  auto dbg = [&](const char* why) {
+  auto dbg = [&](std::string_view why) {
     if (incr_debug()) {
       std::print("[abc-incr] MISS {} -- {}\n", rb.module_name, why);
     }
@@ -342,14 +478,20 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
     dbg("pre-body rebuild failed");
     return res;
   }
-  const bool annotated = has_preroute_exclusions(*pre_body);
-  const auto digest = livehd::semdiff::canonical_digest(pre_body, {}, livehd::semdiff::Sub_fold::interface, /*matching_io_names=*/false);
+  std::optional<Ahead> ahead;
+  if (const auto at = ahead_.find(rb.module_name); at != ahead_.end()) {
+    if (at->second.of == pre_body) {
+      ahead = at->second;
+    }
+    ahead_.erase(at);
+  }
+  const auto logic = ahead ? ahead->logic : read_logic(pre_body);
   std::vector<const Row*> candidates;
   if (auto it = rows_.find(rb.module_name); it != rows_.end()) {
     candidates.push_back(&it->second);
   }
-  if (digest.valid) {
-    if (auto it = digest_index_.find(digest_key(digest.h0, digest.h1, recipe)); it != digest_index_.end()) {
+  if (logic.digest_valid) {
+    if (auto it = digest_index_.find(digest_key(logic.digest0, logic.digest1, recipe)); it != digest_index_.end()) {
       for (const auto& name : it->second) {
         if (name == rb.module_name) {
           continue;
@@ -369,12 +511,18 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
     const Row& row = *candidate;
     const bool cross_name = row.module != rb.module_name;
     if (row.recipe != recipe) {
+      if (incr_debug()) {
+        // From the start of the setting (`|name=value`) that differs.
+        const auto at = static_cast<size_t>(std::ranges::mismatch(row.recipe, recipe).in1 - row.recipe.begin());
+        const auto from = std::min(row.recipe.rfind('|', at), at);
+        dbg(std::format("recipe '{}' was '{}'", recipe.substr(from, 120), std::string_view(row.recipe).substr(from, 120)));
+      }
       continue;
     }
     // Same-name reuse predates the digest and remains governed by the exact
     // comparison. A digest is a cross-name discovery index, never a rejection
     // oracle for the established path.
-    if (cross_name && (!digest.valid || !row.digest_valid || digest.h0 != row.digest0 || digest.h1 != row.digest1)) {
+    if (cross_name && (!logic.digest_valid || !row.digest_valid || logic.digest0 != row.digest0 || logic.digest1 != row.digest1)) {
       continue;
     }
     auto pio = cached_pre_lib().find_io(row.pre);
@@ -390,81 +538,12 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
       dbg("cached pre-body instantiates a child whose interface changed this run");
       continue;
     }
-    bool compare_ids = cross_name;
-    if (!cross_name) {
-      // replace_body_from binds by ID. Require identical port layout.
-      // BSYN may reuse an anonymous boundary whose producer hash moved
-      // only after proving the pre-bodies equal with the SAME positional
-      // comparison used for digest-discovered cross-name matches.
-      auto fresh_io = pre_body->get_io();
-      auto same_layout = [&](const auto& cached, const auto& fresh, std::string_view prefix) {
-        if (cached.size() != fresh.size()) {
-          return false;
-        }
-        const auto generated = [&](std::string_view port) {
-          return port.size() == 18 && port.starts_with(prefix) && port.find_first_not_of("0123456789abcdef", 2) == std::string_view::npos;
-        };
-        absl::flat_hash_map<hhds::Port_id, const hhds::GraphIO::DeclaredIoPin*> ports;
-        for (const auto& port : cached) {
-          ports.emplace(port.port_id, &port);
-        }
-        for (const auto& port : fresh) {
-          auto it = ports.find(port.port_id);
-          if (it == ports.end()) {
-            return false;
-          }
-          const auto& old = *it->second;
-          if (old.name != port.name) {
-            if (!numeric_ports || !generated(old.name) || !generated(port.name)) {
-              return false;
-            }
-            compare_ids = true;
-          }
-          if (numeric_ports && (old.bits != port.bits || old.unsign != port.unsign || old.loop_break != port.loop_break)) {
-            return false;
-          }
-        }
-        return true;
-      };
-      if (!fresh_io || !same_layout(pio->get_input_pin_decls(), fresh_io->get_input_pin_decls(), "i_")
-          || !same_layout(pio->get_output_pin_decls(), fresh_io->get_output_pin_decls(), "o_")) {
-        dbg("same-name boundary changed numeric port layout");
-        continue;
+    const auto proof = !cross_name && ahead && ahead->proof ? *ahead->proof : prove(row, rb, pre_body, cached_pre.get(), numeric_ports, logic.annotated);
+    if (!proof.same) {
+      if (!proof.why.empty()) {
+        dbg(proof.why);
       }
-    }
-    // The structural compare: name-blind on internal temporaries, name-anchored
-    // on IO + state. The digest only found this candidate; this exact proof is
-    // what authorizes reuse.
-    livehd::semdiff::Semdiff_options so;
-    so.matching_names = true;
-    so.matching_io_names = !compare_ids;
-    so.blackbox_subs = livehd::debug::env<"LHD_ABC_INCR_NO_BLACKBOX">() == nullptr;
-    so.verbose = incr_debug() && livehd::debug::env<"LHD_ABC_INCR_VERBOSE">() != nullptr;
-    if (annotated || has_preroute_exclusions(*cached_pre)) {
-      // The logical fast path deliberately ignores these physical annotations.
-      // Verify every marked location under an exact graph bijection instead;
-      // adding, removing, or moving a marker must invalidate the cache.
-      if (!livehd::semdiff::structural_equivalent_traversal(
-              cached_pre.get(), pre_body, so, [&](const auto& a, const auto& b) { return same_preroute_annotations(a, b, so.matching_io_names); })) {
-        dbg("routing annotations or exact structural correspondence changed");
-        continue;
-      }
-    } else if (!livehd::semdiff::structural_identical(cached_pre.get(), pre_body, so)) {
-      bool rescued
-          = livehd::debug::env<"LHD_ABC_INCR_NO_TRAVERSAL">() == nullptr && livehd::semdiff::structural_equivalent_traversal(cached_pre.get(), pre_body, so);
-      if (!rescued) {
-        if (incr_debug()) {
-          auto m = livehd::semdiff::structural_match(cached_pre.get(), pre_body, so);
-          std::print(
-              "[abc-incr] MISS {} -- structural NOT equal (a_unmatched={} b_unmatched={} cut_violated={} cut_unknown={} "
-              "seed_pairs={} full_pairs={})\n",
-              rb.module_name, m.a_unmatched, m.b_unmatched, m.cut_violated, m.cut_unknown, m.state.seed_pairs, m.state.full_pairs);
-        }
-        continue;
-      }
-      if (incr_debug()) {
-        std::print("[abc-incr] RESCUE {} -- exact traversal proved equivalent past a stalled signature\n", rb.module_name);
-      }
+      continue;
     }
 
     // A stable-name stitch: a missing port is a miss, never a guess.
@@ -478,7 +557,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
       fout.insert(p.name);
     }
     bool ports_match = row.in.size() == fin.size() && row.out.size() == fout.size();
-    if (!compare_ids) {
+    if (!proof.by_position) {
       for (const auto& s : row.in) {
         ports_match &= fin.contains(s);
       }
@@ -492,7 +571,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
 
     res.hit = true;
     res.row = &row;
-    if (!compare_ids) {
+    if (!proof.by_position) {
       res.crit_output = fout.contains(row.crit_output) ? row.crit_output : std::string{};
     } else if (!row.crit_output.empty()) {
       auto cached_io = cached_pre->get_io();
@@ -711,6 +790,7 @@ bool Region_cache::store(const livehd::partition::Region_body& rb, hhds::GraphLi
   row.in_outlib = true;  // body still only in `outlib`; save() flushes it
   row.stored_this_run = true;
 
+  ahead_.erase(rb.module_name);
   rows_[rb.module_name] = std::move(row);
   const auto& stored = rows_.at(rb.module_name);
   if (stored.digest_valid) {

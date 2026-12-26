@@ -132,6 +132,12 @@ private:
   std::atomic<unsigned> active_backend_{0};
   // Reuse private sessions across bounded partition batches.
   std::vector<std::unique_ptr<Region_driver>> parallel_drivers_;
+  // The evidence of the regions of a batch that the cache has, until their lookup.
+  struct Opened {
+    uint64_t hash = 0;  // of its bytes
+    std::shared_ptr<const void> evidence;
+  };
+  absl::flat_hash_map<std::string, Opened> opened_;
   // The per-region overrides of the backend's own command strings.
   struct Backend_overrides {
     std::optional<std::string> flow, load, pre;

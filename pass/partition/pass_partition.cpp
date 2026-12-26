@@ -549,6 +549,7 @@ private:
   absl::flat_hash_map<uint64_t, std::string> file_of_srcid_;
   void collect_region_files(uint32_t r);
   std::vector<int> region_color_;
+  std::vector<std::string> region_names_;  // of the regions named after what they hold
   // Per-region reuse eligibility for incremental synth: cleared when two
   // crossing inputs share a producer-cone signature (a genuine automorphism
   // whose by-name stitch is not reproducible across recompiles). Sized in
@@ -595,6 +596,7 @@ private:
 
   bool collect();
   void name_ports();
+  void name_regions(const std::vector<uint32_t>& regs);
   void diagnose_colors();
   void build_module(uint32_t r);
   void build_module_as_top(uint32_t r);
@@ -988,9 +990,9 @@ void Partitioner::name_ports() {
   // DISTINCT within its region (the cache's structural compare, not the name,
   // is what proves a hit; a tie still refuses reuse), so it is built from a
   // BOUNDED neighborhood: `depth` levels of the same producer/consumer hashing,
-  // stopping early at the same named anchors. A port is deepened (8, 16 levels,
-  // then the full cone) only while it TIES with another port of its region, so
-  // an edit renames only ports within a few levels of it.
+  // stopping early at the same named anchors. A port is deepened (the rungs
+  // below, then the full cone) only while it TIES with another port of its
+  // region, so an edit renames only ports within a few levels of it.
   absl::flat_hash_map<std::pair<hhds::Pin_class, int>, uint64_t> prod_k_memo, fwd_k_memo;
   std::function<uint64_t(const hhds::Pin_class&, int)> prod_k;
   prod_k = [&](const hhds::Pin_class& pin, int k) -> uint64_t {
@@ -1028,22 +1030,31 @@ void Partitioner::name_ports() {
     fwd_k_memo.emplace(key, v);
     return v;
   };
-  // Escalation ladder: bounded depths, then the full cone (level kFullLevel).
-  static constexpr std::array<int, 3> kLocalDepths{4, 8, 16};
-  static constexpr size_t kFullLevel = kLocalDepths.size();
+  // Escalation ladder: what the port is (a register or an input of the design
+  // has a name), what drives it, and only then its other readers too. Those are
+  // the logic of other regions: when an edit there reordered two operands of an
+  // adder, a region with the same logic was mapped again. The full cone is last.
+  struct Rung {
+    int depth;
+    bool consumers;
+  };
+  static constexpr std::array<Rung, 5> kRungs{
+      {{0, false}, {4, false}, {4, true}, {8, true}, {16, true}}
+  };
+  static constexpr size_t kFullLevel = kRungs.size();
   // Name each port's signature at the shallowest level that is unique within
   // its region. `full` reports the ports that needed the whole cone.
-  const auto local_signatures = [&](const auto& drivers, bool with_consumers, absl::flat_hash_set<hhds::Pin_class>& full) {
+  const auto local_signatures = [&](const auto& drivers, absl::flat_hash_set<hhds::Pin_class>& full) {
     absl::flat_hash_map<hhds::Pin_class, uint64_t> sig;
     absl::flat_hash_map<hhds::Pin_class, size_t> level;
     const auto compute = [&](const hhds::Pin_class& d) {
       const size_t l = level[d];
       if (l >= kFullLevel) {
         full.insert(d);
-        return with_consumers ? sig_mix(sig_memo.at(d), fwd_memo.at(d)) : sig_memo.at(d);
+        return sig_mix(sig_memo.at(d), fwd_memo.at(d));
       }
-      const int depth = kLocalDepths[l];
-      return with_consumers ? sig_mix(prod_k(d, depth), fwd_k(d, depth)) : prod_k(d, depth);
+      const auto [depth, consumers] = kRungs[l];
+      return consumers ? sig_mix(prod_k(d, depth), fwd_k(d, depth)) : prod_k(d, depth);
     };
     for (const auto& d : drivers) {
       level.emplace(d, 0);
@@ -1220,7 +1231,7 @@ void Partitioner::name_ports() {
         // to the contentless cyclic residue on parallel feedback lanes.
         // Full-cone coarse signatures and unresolved input ties still
         // refuse reuse below.
-        const auto ext = local_signatures(tied, /*with_consumers=*/true, full);
+        const auto ext = local_signatures(tied, full);
         for (const auto& d : tied) {
           sig[d] = sig_mix(sig[d], ext.at(d));
         }
@@ -1680,6 +1691,59 @@ void Partitioner::collect_region_files(uint32_t r) {
   region_files_[r].assign(files.begin(), files.end());
 }
 
+// What the last run knows about a region (its request, the group it was joined to, its finished netlist) is found by name.
+// So an edit that adds or drops a few registers or outputs must not rename it: a single one gives the name, the smallest by
+// hash of those that no other region has. A register or memory stays through more edits than an output, and an output with a
+// name of its own through more than one that is named by its logic.
+void Partitioner::name_regions(const std::vector<uint32_t>& regs) {
+  admit("name_regions", 0);
+  constexpr uint64_t seed = 0xcbf29ce484222325ULL;
+  enum Kind : uint8_t { state, named, anonymous, input };
+  std::vector<std::vector<std::pair<Kind, uint64_t>>> anchors(region_nodes_.size());
+  absl::flat_hash_map<uint64_t, uint32_t> regions_with;
+  for (const auto r : regs) {
+    admit("name_regions-step");
+    auto& list = anchors[r];
+    const auto add = [&](Kind kind, std::string_view name) {
+      list.emplace_back(kind, sig_str(sig_mix(seed, kind == state ? 1 : kind == input ? 3 : 2), name));
+    };
+    for (const auto& node : region_nodes_[r]) {
+      if (node.is_loop_break()) {
+        if (const auto name = gu::node_name_of(node); !name.empty()) {
+          add(state, name);
+        }
+      }
+    }
+    for (const auto& port : module_outputs_[r]) {
+      add(gu::pin_name_of(port.driver).empty() ? anonymous : named, port.name);
+    }
+    if (list.empty()) {
+      for (const auto& port : module_inputs_[r]) {
+        add(input, port.name);
+      }
+    }
+    std::ranges::sort(list);
+    list.erase(std::ranges::unique(list).begin(), list.end());
+    for (const auto& [kind, key] : list) {
+      ++regions_with[key];
+    }
+  }
+  region_names_.resize(region_nodes_.size());
+  for (const auto r : regs) {
+    const auto& list = anchors[r];
+    const auto own = std::ranges::find_if(list, [&](const auto& anchor) { return regions_with.at(anchor.second) == 1; });
+    auto key = seed;
+    if (own != list.end()) {
+      key = own->second;
+    } else {
+      for (const auto& anchor : list) {
+        key = sig_mix(key, anchor.second);
+      }
+    }
+    region_names_[r] = std::format("{}__a_{:016x}", top_, key);
+  }
+}
+
 void Partitioner::build_module(uint32_t r) {
   admit("build_module", 0);
   collect_region_files(r);
@@ -1689,8 +1753,8 @@ void Partitioner::build_module(uint32_t r) {
   if (!group.empty()) {
     name = std::format("{}__g_{}", top_, group);
   } else {
-    // Legacy exact walls retain their published names. Automatic regions use
-    // stable output/state anchors, never the dense color allocation order.
+    // Legacy exact walls retain their published names. The others are named after what they hold (name_regions), never
+    // after the dense color allocation order.
     const auto* opts = livehd::coloring_info::member(coloring_, "region_opts");
     const bool legacy = (opts && livehd::coloring_info::member(*opts, std::to_string(color).c_str()))
                         || (livehd::coloring_info::flag(coloring_, "seeded") && !coloring_.HasMember("synth_groups"))
@@ -1698,29 +1762,7 @@ void Partitioner::build_module(uint32_t r) {
     if (legacy) {
       name = std::format("{}__c{}", top_, color);
     } else {
-      std::vector<std::string> anchors;
-      for (const auto& node : region_nodes_[r]) {
-        if (node.is_loop_break()) {
-          const auto anchor = gu::node_name_of(node);
-          if (!anchor.empty()) {
-            anchors.push_back("state:" + std::string(anchor));
-          }
-        }
-      }
-      for (const auto& port : module_outputs_[r]) {
-        anchors.push_back("out:" + port.name);
-      }
-      if (anchors.empty()) {
-        for (const auto& port : module_inputs_[r]) {
-          anchors.push_back("in:" + port.name);
-        }
-      }
-      std::sort(anchors.begin(), anchors.end());
-      uint64_t key = 0xcbf29ce484222325ULL;
-      for (const auto& anchor : anchors) {
-        key = sig_str(sig_mix(key, anchor.size()), anchor);
-      }
-      name = std::format("{}__a_{:016x}", top_, key);
+      name = region_names_[r];
     }
   }
   // Disambiguate if this color has multiple regions.
@@ -2245,6 +2287,7 @@ bool Partitioner::run() {
     return true;
   }
   name_ports();
+  name_regions(regs);
   for (const auto& r : regs) {
     admit("run-step");
     build_module(r);

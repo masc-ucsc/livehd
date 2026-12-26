@@ -160,7 +160,7 @@ cc_binary(
     srcs = ["cell_types_probe.cpp"],
     copts = COPTS,
     tags = ["manual"],
-    deps = [":fast_timing"],
+    deps = [":fast_timing", "//pass/liberty:liberty_text"],
 )
 
 # Time a mapped design with the fast engine and report its cost; --opentimer-json prints OpenTimer beside it.
@@ -173,6 +173,7 @@ cc_binary(
         ":bind_graph",
         ":fast_timing",
         "//graph",
+        "//pass/liberty:liberty_text",
         "@rapidjson",
     ],
 )

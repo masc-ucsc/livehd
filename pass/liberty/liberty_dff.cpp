@@ -2469,12 +2469,19 @@ void emit_dff_model(hhds::GraphLibrary& outlib, const Dff_cell& dff) {
 }
 
 std::vector<Memory_cell> scan_memory_cells(const std::string& lib_files, std::vector<Memory_skip>* skipped) {
-  Interface_visitor scan;
-  scan_liberty_files(lib_files, scan);
+  struct Memories {
+    std::vector<Memory_cell> cells;
+    std::vector<Memory_skip> skips;
+  };
+  auto found = memo_files<Memories>("memories", lib_files, [&] {
+    Interface_visitor scan;
+    scan_liberty_files(lib_files, scan);
+    return Memories{std::move(scan.cells), std::move(scan.skips)};
+  });
   if (skipped != nullptr) {
-    skipped->insert(skipped->end(), scan.skips.begin(), scan.skips.end());
+    skipped->insert(skipped->end(), found.skips.begin(), found.skips.end());
   }
-  return std::move(scan.cells);
+  return std::move(found.cells);
 }
 
 std::vector<Memory_cell> scan_memory_cells_text(const std::string& contents, std::vector<Memory_skip>* skipped) {
@@ -2694,7 +2701,8 @@ Wire_load_library wire_load_library(const std::string& lib_files) {
   return std::move(scan.result);
 }
 
-std::optional<Tech_proxy> tech_proxy(const std::string& lib_files, std::string* why) {
+namespace {
+std::optional<Tech_proxy> scan_proxy(const std::string& lib_files) {
   // ONE pass: the combinational inventory, the register pick and the supply.
   Each<Comb_visitor, Cell_scan_visitor, Voltage_visitor> scan;
   scan_liberty_files(lib_files, scan);
@@ -2709,9 +2717,6 @@ std::optional<Tech_proxy> tech_proxy(const std::string& lib_files, std::string* 
     }
   }
   if (!pick) {
-    if (why) {
-      *why = "the Liberty has no single-input NOT cell with an area";
-    }
     return std::nullopt;
   }
   proxy.not_cell = pick->name;
@@ -2734,6 +2739,15 @@ std::optional<Tech_proxy> tech_proxy(const std::string& lib_files, std::string* 
   const auto v = std::strtod(voltage.c_str(), &end);
   if (!voltage.empty() && end != voltage.c_str() && *end == 0 && std::isfinite(v) && v > 0) {
     proxy.voltage = v;
+  }
+  return proxy;
+}
+}  // namespace
+
+std::optional<Tech_proxy> tech_proxy(const std::string& lib_files, std::string* why) {
+  auto proxy = memo_files<std::optional<Tech_proxy>>("proxy", lib_files, [&] { return scan_proxy(lib_files); });
+  if (!proxy && why) {
+    *why = "the Liberty has no single-input NOT cell with an area";
   }
   return proxy;
 }

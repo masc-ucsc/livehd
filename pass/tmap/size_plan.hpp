@@ -33,6 +33,7 @@ public:
   std::vector<Rewire> connections;
   std::vector<std::pair<uint32_t, std::string>> sizes;
   size_t reused = 0, boundary = 0;  // groups of the modules found in the record, and those of them to search all the same
+  size_t settled = 0;               // groups of cells that the caller has finished
 
 private:
   std::string path;

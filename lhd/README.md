@@ -833,6 +833,30 @@ reports the solution of a timed backward search. `pass.abc.*` options apply to t
 ABC flow and `pass.bsyn.*` to BSYN. `synth.fanout.replicate` and `synth.tune.*` are read
 by the ABC flow only.
 
+### Maximum frequency per clock
+
+With the default fast timer, `lhd synth --stats` prints one row per capture
+clock. For example, a clock constrained to 500 MHz with 400 ps of setup
+slack on a full-cycle path might show
+
+```text
+synth[stats]: clock='core' setup fmax=625.00 MHz min_period=1600.000 ps target=500.00 MHz WNS=400.000 ps TNS=0.000 ps
+```
+
+`fmax` estimates the highest frequency allowed by the clock's setup checks
+using the final timing model of this run. Before placement, it uses the
+synthesis wire estimate. Without an SDC, `default` labels the frequency
+used to compute slack. Rising and falling edges share one limit. Related
+clocks retain their configured edge relationships. Changing their ratios
+requires another timing run. Check hold and fixed delay constraints separately.
+
+`W/synth/timing.json` stores the same rows by clock name under
+`designs[0].setup_summary.clock_frequencies`. The result JSON puts them
+under `qor.sta` at the same path. Incomplete timing or a clock with no
+period-dependent checks yields `fmax=n/a`, with a null `frequency_mhz` and
+a reason in `frequency_status`. The design-wide frequency stays null for
+multiple clocks. Run `lhd synth --stats` in `W/synth` to display saved rows.
+
 ## ABC-free build
 
 The normal build retains ABC for alternative synthesis and optional services.

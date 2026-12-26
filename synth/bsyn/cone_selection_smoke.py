@@ -40,10 +40,15 @@ def synth(rtl, mode="auto", *opts, rounds=0, trees="true"):
               "--set", f"synth.backsynth.rounds={rounds}", *(x for flag in opts for x in ("--set", flag)))
     data = json.loads(result.read_text())
     if mode == "auto":
-        assert "critical cones:" in log and "cover group:" not in log, log
+        # A run that goes on from the last one maps the cover of that one, and selects regions only when the design got slower.
+        assert ("critical cones:" in log) != resumed(log) and "cover group:" not in log, log
         assert all(p["name"] != "pass.tmap.covers" for p in data["phases"])
     incr = json.loads((work / "synth/qor.json").read_text())["incremental"]
     return log, incr, (work / "m.v").read_bytes()
+
+
+def resumed(log):
+    return "covers: 1 mapped and sized, " in log and "backward cover " not in log
 
 
 add = design("add", "a+b")
@@ -54,7 +59,7 @@ assert re.search(r"critical cones: 1/\d+ regions, 1 prefix, 0 reverse", log), lo
 assert re.search(r"cones_due\d* kept", log) and cold["misses"] == 1 and cold["hits"] > 0, (cold, log)
 assert re.search(r"sizing scope: [1-9]\d* reused", log), log
 log, warm, again = synth(add, "auto", one_clock)
-assert warm["misses"] == 0 and net == again, (log, warm)
+assert resumed(log) and warm["misses"] == 0 and net == again, (log, warm)
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
 run("lec", "--ref", f"verilog:{add}", "--impl", f"lg:{root}/add-auto/synth/net", "--lib", f"lg:{root}/cells",
     "--top", "m", "--set", "formal.effort=proof", "--workdir", root / "proof", "--result-json", root / "proof.json")
@@ -119,9 +124,7 @@ lost = json.loads(memo.read_text())["lost"]
 assert lost and "lost the recorded search" not in log, (lost, log)
 assert "native" in lost and "backward cover native " in log, (lost, log)
 log, warm, again = synth(loser, "auto", "synth.ware.direct=auto")
-assert "backward cover native " not in log, log
-assert warm["misses"] == 0 and net == again, log
-assert f"covers: {len(lost)} lost the recorded search, 0 tried again" in log or "ware" in lost, log
+assert resumed(log) and warm["misses"] == 0 and net == again, log
 assert int(tried(log)[0]) < int(first[0]) and tried(log)[1] == first[1], (first, log)
 # The winner no longer reaches the record: a cover that lost by far stays out, one that would beat it now is mapped, and
 # the record says what that one reached.
@@ -134,7 +137,8 @@ for native_wins in (False, True):
         record["lost"]["native"] = [[0.5 * delay, area]]
     memo.write_text(json.dumps(record))
     log, _, again = synth(loser, "auto", "synth.ware.direct=auto")
-    assert ("backward cover native " in log) == native_wins and net == again, log
+    assert "backward cover cones_due" in log and ("backward cover native " in log) == native_wins and net == again, log
+    assert native_wins or f"covers: {len(lost)} lost the recorded search, 0 tried again" in log or "ware" in lost, log
 assert json.loads(memo.read_text())["lost"] == lost, memo.read_text()
 
 log, _, _ = synth(add, "full")

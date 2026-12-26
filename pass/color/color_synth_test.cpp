@@ -4,13 +4,17 @@
 
 #include "color_synth.hpp"
 
+#include <algorithm>
 #include <initializer_list>
 #include <map>
+#include <ranges>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "color_common.hpp"
 #include "graph_library_singleton.hpp"
@@ -607,6 +611,79 @@ TEST(ColorSynth, BoundedSmallColorPacking) {
     }
     EXPECT_LT(count.size(), words.size());
   }
+}
+
+// A larger design has more colors, not larger ones. Small colors have a budget of their own.
+TEST(ColorSynth, ColorsDoNotGrowWithTheDesign) {
+  const auto largest = [](int chains, livehd::color::Synth_rules rules, const std::string& name) {
+    Net n(name);
+    n.input("a", 32);
+    n.outputs(chains);
+    std::vector<Pin> words;
+    for (int i = 0; i < chains; ++i) {
+      words.push_back(n.flop(n.chain(n.in("a"), n.konst(100 + i), 2, 32), 32));  // about 128 units
+      n.out(words.back());
+    }
+    Color_synth({}, rules).label(&n.graph());
+    std::map<int, int> count;
+    for (const auto& p : words) {
+      ++count[color_of(p)];
+    }
+    return std::ranges::max(count | std::views::values);
+  };
+  const livehd::color::Synth_rules free{.small_size = 512, .floor_size = 1024, .color_size = UINT64_MAX, .group_size = UINT64_MAX};
+  EXPECT_GT(largest(200, free, "a_tenth"), 8) << "a tenth of this design";
+  auto bounded = free;
+  bounded.color_size = 1024;
+  EXPECT_LE(largest(200, bounded, "bounded"), 8);
+  auto groups = free;
+  groups.group_size = 512;
+  EXPECT_LE(largest(200, groups, "groups"), 4);
+}
+
+// Islands go together by instance, so an edit in one instance cannot move those of another. A few go with the instance around.
+TEST(ColorSynth, IslandsStayWithTheirInstance) {
+  std::vector<std::pair<size_t, size_t>> sizes;
+  for (const int more : {0, 3}) {  // words that an edit adds to the first instance
+    const std::vector<std::pair<std::string_view, int>> instances{
+        {      "a.", 9 + more},
+        {      "b.",        9},
+        {"b.small.",        1},
+        {      "c.",        9}
+    };
+    Net n("instances_" + std::to_string(more));
+    n.input("a", 32);
+    n.outputs(28 + more);
+    absl::flat_hash_map<hhds::Class_index, std::string_view> path_of;
+    std::vector<std::pair<std::string_view, Pin>> words;
+    for (const auto& [path, count] : instances) {
+      for (int i = 0; i < count; ++i) {
+        const auto value = n.konst(100 + static_cast<int>(words.size()));
+        const auto one = n.op2(Ntype_op::Xor, 32, n.in("a"), value), two = n.op2(Ntype_op::And, 32, one, value);
+        words.emplace_back(path, n.flop(two, 32));
+        n.out(words.back().second);
+        for (const auto& p : {one, two, words.back().second}) {
+          path_of.emplace(p.get_master_node().get_class_index(), path);
+        }
+      }
+    }
+    Color_opts opts;
+    opts.instance = [&](const hhds::Node_class& node) {
+      const auto at = path_of.find(node.get_class_index());
+      return at == path_of.end() ? std::string_view{} : at->second;
+    };
+    Color_synth(std::move(opts), {.small_size = 512, .floor_size = 1024}).label(&n.graph());
+    std::map<std::string_view, std::set<int>> colors;
+    for (const auto& [path, word] : words) {
+      colors[path].insert(color_of(word));
+    }
+    for (const auto c : colors["b."]) {
+      EXPECT_FALSE(colors["a."].contains(c) || colors["c."].contains(c)) << c;
+    }
+    EXPECT_TRUE(std::ranges::includes(colors["b."], colors["b.small."]));
+    sizes.emplace_back(colors["b."].size(), colors["c."].size());
+  }
+  EXPECT_EQ(sizes.front(), sizes.back());
 }
 
 // A small design is one color when it fits the least budget: its pieces have logic in common that no mapper run would see.

@@ -127,8 +127,8 @@ cc_test(
 
 cc_library(
     name = "bsyn",
-    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp", "clock_aim.cpp", "color_groups.cpp", "cone_record.cpp", "cover_cache.cpp", "finished.cpp", "geometry.cpp"],
-    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp", "clock_aim.hpp", "color_groups.hpp", "cone_record.hpp", "cover_cache.hpp", "finished.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt", "//synth/xag:xag_salt"],
+    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp", "clock_aim.cpp", "color_groups.cpp", "cone_record.cpp", "cover_cache.cpp", "cross_wires.cpp", "finished.cpp", "gate_view.cpp", "geometry.cpp", "kept_logic.cpp"],
+    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp", "clock_aim.hpp", "color_groups.hpp", "cone_record.hpp", "cover_cache.hpp", "cross_wires.hpp", "finished.hpp", "gate_view.hpp", "geometry.hpp", "kept_logic.hpp", "region_edits.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt", "//synth/xag:xag_salt"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -183,10 +183,17 @@ cc_test(
 )
 
 cc_test(
+    name = "kept_logic_test",
+    srcs = ["kept_logic_test.cpp"],
+    copts = COPTS,
+    deps = [":bsyn", "//graph", "//pass/tmap:test_library", "@googletest//:gtest_main"],
+)
+
+cc_test(
     name = "finished_test",
     srcs = ["finished_test.cpp"],
     copts = COPTS,
-    deps = [":bsyn", "//graph", "@googletest//:gtest_main"],
+    deps = [":bsyn", "//graph", "//pass/tmap:test_library", "@googletest//:gtest_main"],
 )
 
 cc_test(

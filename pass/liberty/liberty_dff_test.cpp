@@ -9,13 +9,18 @@
 
 #include "liberty_dff.hpp"
 
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "liberty_memo.hpp"
 
 namespace {
 
@@ -58,6 +63,47 @@ TEST(LibertyFunctionCells, RequiresACompleteLibraryFile) {
   EXPECT_FALSE(livehd::liberty::scan_function_cells(path));
   EXPECT_FALSE(livehd::liberty::scan_function_cells(write_lib("missing_group.lib", "library")));
   EXPECT_TRUE(livehd::liberty::scan_function_cells(write_lib("empty_group.lib", "library(x) {}")));
+}
+
+// A command starts the scans of its library ahead of the steps that need them.
+TEST(LibertyMemo, ThreadsThatAskForARunningScanWaitForIt) {
+  std::atomic<int> scans = 0, asked = 0;
+  const auto ask = [&](std::string_view text) {
+    ++asked;
+    return livehd::liberty::memo_text<std::string>("wait", text, [&] {
+      ++scans;
+      while (asked < 8) {
+        std::this_thread::yield();
+      }
+      return std::string("result");
+    });
+  };
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 8; ++i) {
+    threads.emplace_back([&, i] { EXPECT_EQ(ask(i % 2 ? "library(x) {}" : "library(x) {}\n\n"), "result"); });
+  }
+  for (auto& thread : threads) {
+    thread.join();
+  }
+  EXPECT_EQ(scans, 1);
+  EXPECT_EQ(ask("library(y) {}"), "result");
+  EXPECT_EQ(scans, 2);
+}
+
+TEST(LibertyMemo, AFailedScanRunsAgain) {
+  int scans = 0;
+  const auto ask = [&] {
+    return livehd::liberty::memo_text<int>("fail", "library(x) {", [&]() -> int {
+      if (++scans == 1) {
+        throw std::invalid_argument("unclosed");
+      }
+      return 7;
+    });
+  };
+  EXPECT_THROW(ask(), std::invalid_argument);
+  EXPECT_EQ(ask(), 7);
+  EXPECT_EQ(ask(), 7);
+  EXPECT_EQ(scans, 2);
 }
 
 TEST(LibertyDff, BufferedFilesAndCommentsPreserveCellBoundaries) {

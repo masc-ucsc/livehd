@@ -4,6 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <utility>
+
+#include "attrs.hpp"
+#include "hhds/attrs/name.hpp"
 
 namespace livehd::synth {
 
@@ -34,6 +38,25 @@ Cell_decl declare_cell(hhds::GraphLibrary& outlib, const Cell_type& type) {
     desc.io->set_bits(desc.output_name, 1);
   }
   return desc;
+}
+
+std::string mapped_net_of(const hhds::Pin_class& output) {
+  if (const auto name = output.attr(attrs::mapped_net); name.has()) {
+    return std::string(name.get());
+  }
+  const auto node = output.get_master_node();
+  const auto io = node.get_subnode_io();
+  std::string name(node.get_name());
+  if (!name.empty() && io && io->get_output_pin_decls().size() > 1) {
+    name += std::format("/{}", output.get_port_id());
+  }
+  return name;
+}
+
+void keep_mapped_net(const hhds::Pin_class& from, const hhds::Pin_class& to) {
+  if (auto name = mapped_net_of(from); !name.empty()) {
+    to.attr(attrs::mapped_net).set(std::move(name));
+  }
 }
 
 uint32_t Cell_library::add(Cell_type type) {

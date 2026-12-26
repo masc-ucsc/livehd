@@ -58,9 +58,15 @@ captures on move with its period (`set_setup_periods`), half cycles and multicyc
 one look at the endpoints gives the answer. An open latch passes on time that does depend on it. Then the design is timed
 again at the period the paths ask for until both agree, 12 times at most.
 
+The final fast STA report records `setup_summary.clock_frequencies` for passing and failing clocks.
+The limiting check determines `min_period_ps` and `frequency_mhz` is one million divided by that period.
+Both clock edges contribute to the same row. WNS and TNS use the original deadlines, including fixed
+`set_max_delay` checks. Those fixed checks cannot determine a clock period. Placed latch trials reuse
+the settled wire model. See [the synthesis report](../../lhd/README.md#maximum-frequency-per-clock).
+
 At a clock far out of reach the borrowed time adds up over the cycles, and the worst slack says little about the clock
-the design can run at. The unplaced report therefore lists `setup_summary.shortest_periods_ps` when setup fails. A
-search can also time a design against other clocks than the requested ones, with `Report_inputs::setup_periods`.
+the design can run at. The unplaced report also lists `setup_summary.shortest_periods_ps` when setup fails.
+A search can time a design against other clocks with `Report_inputs::setup_periods`.
 
 ### Gate control deadlines
 
@@ -370,7 +376,7 @@ files of the HighTide designs (asap7, gt2n, nangate45, sky130hd) read without an
 
 ```
 bazel build //pass/timing:cell_types_probe //pass/timing:fast_timing_probe
-cell_types_probe ss=ss.lib tt=tt.lib ff=ff.lib                         # a .gz is read through zcat; a corner may list several files
+cell_types_probe ss=ss.lib tt=tt.lib ff=ff.lib                         # a corner may list several plain or gzipped files
 fast_timing_probe --lg lg_dir --top top --corner tt=tt.lib --clock-port clk --period-ps 10000 \
                   [--corner ss=ss.lib ...] [--no-input-launch] [--opentimer-json timing.json]
 fast_timing_probe --lg lg_dir --top top --corner tt=tt.lib --sdc design.sdc    # the constraints of an SDC file

@@ -6,7 +6,10 @@
 // Natural cone boundaries limit the impact of local edits. When packing is
 // enabled, budget about a tenth of the graph per color, rounded up in units
 // of 512, and at least 4096: smaller colors of a small design hide the logic
-// they have in common. Walls and indivisible operators can exceed it.
+// they have in common. At most 16384: an edit maps its whole color again, so
+// a larger design gets more colors and not larger ones. What the border of a
+// color hides on a slow path, the synthesis joins later. Walls and indivisible
+// operators can exceed the budget.
 //
 //   1. WALLS. A memory, a stateful instance, an adder wider than 12 bits, a
 //      multiplier or divider from about 12 x 12 bits, and a barrel shifter are
@@ -38,7 +41,9 @@
 //
 //   6. PACKING. Gather shared enable terms from the sampled end first. Small
 //      colors prefer combinational neighbors over register crossings. Pack
-//      remaining islands in bounded groups. Walls and clock/reset colors stay fixed.
+//      remaining islands by instance. Walls and clock/reset colors stay fixed.
+//      These groups have a budget of their own, 4096: filling the colors of rule
+//      3 up to theirs would let an edit push small colors from one to the next.
 //
 // Nodes that compute the same value count as one and get one color, because one
 // mapper run builds them once. Constants, constant wiring and the inversion of
@@ -58,6 +63,8 @@ struct Synth_rules {
   uint64_t operator_size = 1024;  // Mult/Div/shift: predicted size of a wall (a 12 x 12 multiplier)
   uint64_t small_size = 512;      // a color of a smaller predicted size joins a neighbor; 0: structural cones only, without size budgeting
   uint64_t floor_size = 4096;     // the least size budget of a color, whatever the size of the graph
+  uint64_t color_size = 16384;    // the largest one
+  uint64_t group_size = 4096;     // the budget where small colors join
   uint32_t shift_stages = 4;      // a shift by fewer select bits is a mux, not a barrel
 };
 

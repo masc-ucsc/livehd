@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <format>
+#include <numeric>
 #include <span>
 #include <stdexcept>
 #include <tuple>
@@ -275,6 +276,25 @@ void Netlist::find_discrete_clock_gates() {
       });
 }
 
+namespace {
+// By driver and then by sink. Both are pin numbers, so two counting passes sort them.
+void sort_connections(std::vector<std::pair<uint32_t, uint32_t>>& connections, size_t pins) {
+  std::vector<uint32_t> at(pins + 1);
+  std::vector<std::pair<uint32_t, uint32_t>> sorted(connections.size());
+  for (const auto key : {&std::pair<uint32_t, uint32_t>::second, &std::pair<uint32_t, uint32_t>::first}) {
+    std::ranges::fill(at, 0);
+    for (const auto& connection : connections) {
+      ++at[connection.*key + 1];
+    }
+    std::partial_sum(at.begin(), at.end(), at.begin());
+    for (const auto& connection : connections) {
+      sorted[at[connection.*key]++] = connection;
+    }
+    connections.swap(sorted);
+  }
+}
+}  // namespace
+
 void Netlist::finalize() {
   const size_t pin_count = pins();
   pin_net_.assign(pin_count, no_index);
@@ -283,7 +303,7 @@ void Netlist::finalize() {
   net_sinks_.clear();
 
   // Nets in driver order, sinks in pin order: the same netlist always gives the same arrays.
-  std::sort(connections_.begin(), connections_.end());
+  sort_connections(connections_, pin_count);
   connections_.erase(std::unique(connections_.begin(), connections_.end()), connections_.end());
   for (const auto& [driver, sink] : connections_) {
     if (pin_net_[sink] != no_index) {
@@ -369,14 +389,25 @@ void Netlist::levelize() {
       ++waiting[p];
     }
   }
+  // A wide cell has dozens of arcs, one per condition, between two pins: count them once per type.
+  std::vector<std::vector<uint32_t>> arcs_into(types_->types());
   for (uint32_t cell = 0; cell < cells(); ++cell) {
     if (!timed_cell(cell)) {
       continue;
     }
-    for (const auto& arc : types_->arcs(cell_type_[cell])) {
-      if (timed_arc(arc)) {
-        ++waiting[first_pin_[cell] + arc.to];
+    const auto type = cell_type_[cell];
+    const uint32_t count = first_pin_[cell + 1] - first_pin_[cell];
+    auto& into = arcs_into[type];
+    if (into.empty() && count != 0) {
+      into.resize(count);
+      for (uint32_t local = 0; local < count; ++local) {
+        for (const auto& link : types_->links_into(type, local)) {
+          into[local] += link.timed;
+        }
       }
+    }
+    for (uint32_t local = 0; local < count; ++local) {
+      waiting[first_pin_[cell] + local] += into[local];
     }
   }
   order_.clear();
@@ -466,13 +497,11 @@ void Netlist::levelize() {
     if (!timed_cell(cell)) {
       continue;
     }
-    for (const auto& arc : types_->arcs(cell_type_[cell])) {
-      if (timed_arc(arc) && arc.from == local) {
-        const uint32_t out = first_pin_[cell] + arc.to;
-        if (!queued[out] && --waiting[out] == 0) {
-          order_.push_back(out);
-          queued[out] = 1;
-        }
+    for (const auto& link : types_->links_from(cell_type_[cell], local)) {
+      const uint32_t out = first_pin_[cell] + link.pin;
+      if (link.timed != 0 && !queued[out] && (waiting[out] -= link.timed) == 0) {
+        order_.push_back(out);
+        queued[out] = 1;
       }
     }
   }

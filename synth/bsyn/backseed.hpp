@@ -82,27 +82,29 @@ namespace livehd::synth {
 // all of them. Names come from the partition, never from a cell-name prefix.
 struct Cone_choice {
   bool prefix = false, reverse = false, clean = false;
-  // Region input bit -> arrival in inverter delays, for the late ones. Whole units: a small change upstream does not
-  // remap the region.
+  // Region input bit, or output bit of a memory in the region (synth::memory_port) -> arrival in inverter delays, for the late
+  // ones. Whole units: a small change upstream does not remap the region.
   std::map<std::string, uint32_t, std::less<>> late;
   bool split_late = false;
   // Delay target of the region in ps, from the same clock edge as `late`. Zero keeps the budget of the flow, which
   // starts at the region inputs: with late inputs almost every output would miss it and lose its area recovery.
   float target = 0;
-  // Region output bit -> the time the rest of the design needs it, in inverter delays from the same clock edge. An
-  // output with time to spare is mapped for area next to a late one. Only read with a target.
+  // Region output bit, or input bit of a memory in the region -> the time the rest of the design needs it, in inverter delays
+  // from the same clock edge. An output with time to spare is mapped for area next to a late one. Only read with a target.
   std::map<std::string, int32_t, std::less<>> due;
   // Area worth one ps of the design. Set: the region maps its forms one knob at a time against `late` and `due` and keeps the
   // cheapest. `prefix` and `reverse` then say which knobs it has. Zero: the form named above.
   float price = 0;
   // The form (Region_form) an earlier round chose for the region: map that one only.
   std::optional<uint32_t> form;
-  // Output bit of the region, or = and the bit of a register in it -> how much later than in the form above it may be, in ps.
+  // Output bit of the region, input bit of a memory in it, or = and the bit of a register in it -> how much later than in the
+  // form above it may be, in ps.
   // The region then also tries that form with later required times, and its small forms.
   std::map<std::string, float, std::less<>> spare;
   bool operator==(const Cone_choice&) const = default;
 };
 // A driver pin of the source that the partition cuts: its node and port. Every mapping of a design starts from the same source.
+// For the times at the pins of a memory inside a region: the memory and its port, with the top bit of the port set for an input.
 using Source_pin = std::pair<uint64_t, uint32_t>;
 // Colors of one definition that are mapped as one region: along the slowest paths, or because they have logic in common.
 struct Cone_group {
@@ -142,13 +144,13 @@ struct Backsynth_seeds {
   struct Place {
     std::string definition;
     int color = 0;
-    std::map<std::string, Source_pin, std::less<>> drivers;  // of each port
+    std::map<std::string, Source_pin, std::less<>> drivers;  // of each port, and the pins of its memories
     std::map<Source_pin, int> reads, writes;                 // the bits at its ports. A register is no logic it writes
   };
   std::map<std::string, Place> places;  // where the partition found each region
   bool ware_already_fastest = false;
   std::mutex mutex;
   std::string recipe;
-  std::map<std::string, std::unique_ptr<const bsyn::Backseed>> regions;
+  std::map<std::string, std::shared_ptr<const bsyn::Backseed>> regions;
 };
 }  // namespace livehd::synth

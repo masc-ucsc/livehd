@@ -36,6 +36,7 @@
 #include "diag.hpp"
 #include "fanout_budget.hpp"
 #include "fanout_trees.hpp"
+#include "file_name.hpp"
 #include "hash_util.hpp"
 #include "hhds/attrs/name.hpp"
 #include "hhds/attrs/srcid.hpp"
@@ -55,9 +56,8 @@ namespace gu = livehd::graph_util;
 
 namespace {
 // The logic of a region as its first mapping gets it, for a benchmark of the optimizers that run in front of a mapper.
-void save_logic(const std::filesystem::path& dir, std::string name, const Lnet& net) {
-  std::ranges::replace(name, '/', '_');
-  if (const auto path = dir / (name + ".blif"); !std::filesystem::exists(path)) {
+void save_logic(const std::filesystem::path& dir, const std::string& name, const Lnet& net) {
+  if (const auto path = dir / (unit_file_stem(name) + ".blif"); !std::filesystem::exists(path)) {
     std::ofstream out(path);
     write_blif(net, name, out);
   }
@@ -891,6 +891,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
   if (!refusal_.empty()) {
     return;
   }
+  const unsigned limit = synthesis_thread_limit(opts_.threads, std::thread::hardware_concurrency());
   {
     absl::flat_hash_map<Region_cache*, std::vector<const livehd::partition::Region_body*>> of;
     for (const auto& rb : regions) {
@@ -898,12 +899,24 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
         of[cache].push_back(&rb);
       }
     }
+    opened_.clear();
     for (auto& [cache, bodies] : of) {
       cache->follow(bodies);
+      if (limit == 1 || bodies.size() < 2 || opts_.force_remap) {
+        continue;
+      }
+      // Most regions of an edited design come from the cache, and what takes time there is to compare their logic.
+      std::mutex opened;
+      cache->prove_ahead(bodies, opts_.cache_numeric_ports, limit, [&](const livehd::partition::Region_body& rb, const Region_cache::Row& row) {
+        if (const auto bytes = opts_.evidence_open && !row.stored_this_run ? cache->read_evidence(row) : nullptr) {
+          auto evidence = opts_.evidence_open(*bytes);
+          const std::lock_guard guard(opened);
+          opened_.insert_or_assign(rb.module_name, Opened{row.evidence_hash, std::move(evidence)});
+        }
+      });
     }
   }
   const auto ware_begin = ware_regions_.size();
-  const unsigned limit = synthesis_thread_limit(opts_.threads, std::thread::hardware_concurrency());
   parallel_stats_.limit = limit;
   parallel_stats_.memory_limit = parallel_memory_limit();
   if (limit == 1 || regions.size() < 2 || parallel_stats_.memory_limit == 0) {
@@ -1451,23 +1464,21 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     }
   }
   report_stamp.fanout = opts_.region_fanout;
-  if (!ware_trial_) {
+  if (!ware_trial_ && opts_.tune_store) {
     auto key = tune_key(rb, opts_, overrides.flow.value_or(""), overrides.load.value_or("") + "|pre=" + overrides.pre.value_or(""), opts_.tune_salt);
     auto* owner = coordinator_ ? coordinator_ : this;
     owner->tune_keys_[rb.module_name] = key;
     bool replay = false;
-    if (opts_.tune_store && opts_.tune_profile == "auto" && !key.empty()) {  // `on` explores afresh from the defaults; `off` ignores the store
+    if (opts_.tune_profile == "auto" && !key.empty()) {  // `on` explores afresh from the defaults; `off` ignores the store
       const auto stored = opts_.tune_store->find(key);
       if (!stored.empty()) {
         replay_tune(opts_, stored);
         replay = true;
       }
     }
-    if (opts_.tune_store) {
-      opts_.tune_store->applied(rb.module_name,
-                                std::format("{{\"key\":{},\"options\":{},\"origin\":\"{}\",\"operations\":{}}}", synth_attr::quote(key), tune_options(opts_),
-                                            replay ? "stored" : "source/default", applied_operations(rb.nodes, opts_, replay ? "stored" : "global")));
-    }
+    opts_.tune_store->applied(rb.module_name,
+                              std::format("{{\"key\":{},\"options\":{},\"origin\":\"{}\",\"operations\":{}}}", synth_attr::quote(key), tune_options(opts_),
+                                          replay ? "stored" : "source/default", applied_operations(rb.nodes, opts_, replay ? "stored" : "global")));
   }
   region_delay_targets_[rb.module_name] = ware_delay_target(opts_.delay);
   // The region's delay BUDGET: the target minus the register margin when the
@@ -1575,7 +1586,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       share.cap = fanout_water_level(share.asks, opts_.post_fanout);
       return share;
     };
-    std::string shares;
+    std::string shares, used;  // all of them for the trace, and the ones that shape a tree here for the cache key
     input_share.resize(rb.inputs.size(), 0);
     broadcast.resize(rb.inputs.size());
     for (size_t i = 0; i < rb.inputs.size(); ++i) {
@@ -1588,7 +1599,9 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
         recipe += std::format("|broadcast={}", i);
       }
       if (input_share[i] != 0) {
-        shares += std::format("i{}:{},", i, input_share[i]);
+        const auto text = std::format("i{}:{},", i, input_share[i]);
+        shares += text;
+        used += broadcast[i] ? "" : text;  // an edit of another reader moves a share that no tree here looks at
       }
     }
     output_share.resize(rb.outputs.size(), 0);
@@ -1597,12 +1610,16 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       // Reserve one root slot for the boundary in addition to local loads.
       output_share[o] = share.receivers ? opts_.post_fanout - 1 : share.cap;
       if (output_share[o] != 0) {
-        shares += std::format("o{}:{},", o, output_share[o]);
+        const auto text = std::format("o{}:{},", o, output_share[o]);
+        shares += text;
+        used += text;
       }
+    }
+    if (!used.empty()) {
+      recipe += "|fshare=" + used;
     }
     if (!shares.empty()) {
       shared_net = true;
-      recipe += "|fshare=" + shares;
       if (diag::enabled("synth.fanout", "fanout-share")) {
         diag::info("synth.fanout", "fanout-share", "progress")
             .msg("region '{}': ports whose net other regions read too keep this share of max_fanout {} (i=input, o=output): {}", rb.module_name,
@@ -1675,16 +1692,20 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     }
     if (pre_g != nullptr && !opts_.force_remap) {
       auto res = incr_->lookup_compare(rb, pre_g, recipe, opts_.cache_numeric_ports);
-      std::shared_ptr<const std::string> evidence;
-      if (res.hit && opts_.evidence_valid) {
-        evidence = incr_->read_evidence(*res.row);
-        res.hit = evidence && opts_.evidence_valid(res.row->module, *evidence);
+      std::shared_ptr<const void> evidence;
+      if (res.hit && opts_.evidence_open) {
+        auto& opened = (coordinator_ ? *coordinator_ : *this).opened_;
+        if (const auto at = opened.find(rb.module_name); at != opened.end() && res.row->module == rb.module_name && at->second.hash == res.row->evidence_hash) {
+          evidence = std::move(at->second.evidence);
+          opened.erase(at);
+        } else if (const auto bytes = incr_->read_evidence(*res.row)) {
+          evidence = opts_.evidence_open(*bytes);
+        }
+        res.hit = evidence != nullptr;
       }
       const bool incr_dbg = livehd::debug::env<"LHD_ABC_INCR_DEBUG">() != nullptr;
-      if (incr_dbg && res.hit && opts_.evidence_valid && !evidence) {
-        std::print("[abc-incr] MISS {} -- cached evidence unreadable\n", rb.module_name);
-      } else if (incr_dbg && res.row != nullptr && !res.hit) {
-        std::print("[abc-incr] MISS {} -- evidence rejected\n", rb.module_name);
+      if (incr_dbg && res.row != nullptr && !res.hit) {
+        std::print("[abc-incr] MISS {} -- its evidence is missing or damaged\n", rb.module_name);
       }
       const bool reused = res.hit && incr_->reuse_hit(rb, res, outlib_);
       if (incr_dbg && res.hit && !reused) {
@@ -1692,7 +1713,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       }
       if (reused) {
         if (opts_.evidence_replay && evidence) {
-          opts_.evidence_replay(rb.module_name, res.row->module, *evidence);
+          opts_.evidence_replay(rb.module_name, std::move(evidence));
         }
         Region_qor q;
         q.module = rb.module_name;

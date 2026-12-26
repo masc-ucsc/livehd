@@ -123,8 +123,8 @@ A chain that is not one of the slowest looks for area alone. Only forms smaller 
 the search drops a form as soon as its area shows that it cannot be one of them. This makes a turn many times cheaper.
 
 Every cell gets two turns. The first one looks at the cell itself and at pairs of cells. The second one adds the forms
-composed of several cells, which cost more to find. When the aim moves, the rounds that follow only look at the slowest
-paths.
+composed of several cells, which cost more to find. The cells that these edits build get no turn of their own, because they
+were the best choice a moment ago. When the aim moves, the rounds that follow only look at the slowest paths.
 
 A clock that is met needs no more speed. The rounds then leave the slowest paths alone, and in area × delay² a delay
 below the requested period less `synth.timing.window_percent` counts as that period. So the design gives its spare time
@@ -143,12 +143,16 @@ total slack do not fall.
 The rounds start from the cells that sizing and buffering chose for the whole design. Any edit of the design moves those, so
 the swaps of the last run no longer fit. With a named workdir the finished netlist of every color is kept instead, one set
 for each aim (`cells1`, `cells2`, ... in the backward cache). The next run compares what the mapper made of each color. A
-color with the same mapped netlist takes back its finished one as a whole, before the first round. Colors that an edit
-[across two colors](README.md#cross-color-edits) changed count by their netlist after that edit, because it can give a port
-another meaning.
+color with the same mapped netlist takes back its finished one as a whole. That happens ahead of the fanout trees already
+(`restore_finished`), so the trees and the sizes on top of them are only for the others. Colors that an edit
+[across two colors](README.md#cross-color-edits) changed also have to have the same edits, because one can give a port
+another meaning. A run that goes on [without a search](README.md#after-an-rtl-edit) takes the edits back with the colors, and
+an edited color keeps the finished cells that still fit.
 
 The rounds then look at the open colors only: the ones with new logic, and the ones that are slower than last time and
-slower than the whole design was at the end. With no open color there is no round. A color stays out of this when its ports
+slower than the whole design was at the end. One that still meets the requested clock stays closed. With no open color there is
+no round. The turns pass the finished cells of an edited color, and only a slow path gives them another one. A color stays out of
+this when its ports
 or those of its cells differ, or when a net it shares would break a fanout rule: too many pins, or a reader that needs a
 buffer at the driver. The module around a memory counts with the nets that the memory drives. If the result is
 worse than the design the run started from, and the exchange of area for time does not pay either, the rounds start again

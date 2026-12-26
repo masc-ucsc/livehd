@@ -332,7 +332,7 @@ lost-hold counterexample.
    identities, widths and signs before returning it, and discards partial results.
    `tmap_cache` wraps the existing region cache with bounded snapshot integrity
    checks and atomic generation publication for the native mapping. It
-   retains old generations for concurrent readers, uses scoped graph libraries,
+   retains the replaced generation and any still held by readers, uses scoped graph libraries,
    and propagates process/time refusal independently of ordinary cache I/O failure.
 6. **Read-back.** `region_writer.cpp` writes the backend's `Cell_netlist`
    (`cell_netlist.hpp`) into the region body: cells, registers with their

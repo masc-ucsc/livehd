@@ -51,6 +51,9 @@ the rewritten ANDs alone. It keeps the smaller result when both meet the budget
 of the region, and the one with the smaller area × delay² otherwise. The rewriter
 only counts gates, so an output can end deeper. A region that is remapped for
 the critical paths therefore also tries a rewrite that makes no output deeper.
+A chain that computes nothing would hide that limit: the outputs behind it look
+deep, and the rest of their logic could become as deep. Such chains go first, in
+rounds that let no gate get deeper.
 
 `--set pass.bsyn.topology=mixed` maps each region once, with a weaker optimizer
 for the AND-only structure: it sweeps equivalent functions, balances logic and
@@ -708,6 +711,8 @@ The next mapping cuts the source with these colors merged (`Cone_plan::groups`):
 - The regions outside the groups keep their requests, and so their cells.
 - The name of a port depends on the logic around it, so the times measured at the ports go by the source pin that drives
   them. An output waits only for its readers outside the group.
+- A memory in the region stays a box. The time its outputs come and the time its inputs are needed count like those at the
+  ports.
 - None of its cells moves, so the nets inside a group keep the total length they had as separate colors. The region and
   its module get a wire share for that (`Cone_group::wire_share`, see [the timing README](../../pass/timing/README.md)).
   Estimated as one color of that size, a large group would look slower than the pieces it replaces.
@@ -785,7 +790,7 @@ changes the late inputs without changing the RTL to test a warm decision.
 An incremental run maps the base and the last winner only. `synth/cover_choice.json`
 in the workdir records the covers that lost and what each of them reached, with the delay of the
 winner. When the winner gets more than 0.5% slower than that, the covers whose recorded result would beat it
-now are tried again. All of them are when the logic of more than 10% of the regions changed since the search, or when
+now are tried again. All of them are when the regions that changed since the search hold more than a quarter of the logic, or when
 an option, library or constraint changes. Remove the file to force a search.
 
 The same holds for the forms of a region. Its cache row has the choices it had and the form that won. When the logic of
@@ -1137,7 +1142,8 @@ named workdir saves the worst setup slack of each color beside the journal
 * unchanged colors whose worst slack, after replay, is more than 1 ps worse
   than the saved value and below what the whole design ended with. An edit
   propagates to a neighbor only through timing, and a color that is still
-  faster than the design was has nothing to win back.
+  faster than the design was has nothing to win back. For the cell rounds that
+  is also true of a color that still meets the requested clock.
 
 The path walk keeps the worst endpoints whose traced path has a driver in an
 open color. A cross-color window needs one open side, so an edit reaches
@@ -1175,17 +1181,36 @@ regions, neither sized nor timed, and goes straight to that mapping and then tha
 replaces, in the form that won there. The run searches from the start instead when
 
 - the options or the text of the SDC changed,
-- a tenth of the regions got new logic since the last search, summed over the runs, or
+- the regions with new logic since the last search hold a quarter of the logic of the design (`Region_edits`), or
 - the last run ended more than 1% behind the slack that its search recorded, or on a cover of another kind.
 
-In a design of a few colors every edit is a large part, so only a rerun without an edit takes the short way.
-`--stats` prints `goes on from the last run`. The requests of the mappings that were left out stay in the record.
+A region counts once, however often it is edited. In a design of a few colors every edit is a large part, so only a rerun
+without an edit takes the short way.
+`--stats` prints `goes on from the last run`, or why it does not. The requests of the mappings that were left out stay in the record.
 
-The [cell rounds](cell_choices.md#after-an-edit) work on the finished netlist, whose sizes an edit moves everywhere. A color
-with the same logic takes back the netlist it ended with, and only the open colors go through the rounds.
+**The finished netlist.** Sizing, buffers, the search and the cell rounds improve what the mapper left, and after a small edit
+most of that still holds. So the run first tries to go on from the netlist that the last one ended with (`Finished::carry`):
 
-`--stats` counts the requests that stayed (`requests as in the last run`) and the colors that are open. Reusing a color or a
-group never changes its function, and [a test](edit_smoke.py) proves the netlists after both kinds of edit.
+- *A color with the same logic comes back as a whole.* The logic is the same when the mapper gave the color the same netlist.
+  An edit of the search across two colors changed both of them, so they come back together. Its wires in the module around them
+  are connected again when that module changed (`Cross_wires`). This takes the two colors to read the same nets as before, and
+  no other reader on a net that they had for themselves.
+- *An edited color keeps the cells that still fit* (`keep_logic`). The workdir has each color as the mapper left it and as the
+  run finished it. The nets of the old and the new mapping are paired by the cells around them. The finished cells
+  behind a net stay when they compute, from the nearest paired nets, what the new mapping computes from them. All patterns of
+  these inputs are compared, so a wrong pair costs a cell and never the function.
+- The fanout trees, the sizes on top of them and the [cell rounds](cell_choices.md#after-an-edit) then work on the new cells and
+  what is around them. The sizing on virtual trees and the search are left out.
+
+The result has to end like the last search did: the clocks are met, or it is at most 0.5% slower. The new cells also have to be
+at most a tenth of the design, because without the full sizing and the search they are larger. Otherwise nothing of this
+stays, and the run sizes and searches the mapping as above. Only the finished colors come back then, ahead of the fanout trees.
+
+A color goes by one of its registers or outputs, so its name survives an edit of anything else in it (`Partitioner`).
+
+`--stats` counts the requests that stayed (`requests as in the last run`), the colors and cells that came back (`goes on from the
+last netlist`) and the colors that are open. Reusing any of them never changes a function, and [a test](edit_smoke.py) proves the
+netlists after each kind of edit.
 
 `--stats` and `qor.bsyn` report `call_limit` and `budget_reason` for adaptive
 search. A scoped run adds `scope=open/colors` and `reopened`, the open colors

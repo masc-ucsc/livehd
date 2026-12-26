@@ -12,6 +12,7 @@
 
 #include "backseed.hpp"
 #include "clock_aim.hpp"
+#include "region_edits.hpp"
 
 namespace livehd::bsyn {
 
@@ -30,8 +31,8 @@ public:
 
   // The seeds of the first mapping: a region that did not come from the cache has new logic.
   void start(const synth::Backsynth_seeds& first);
-  [[nodiscard]] size_t changed() const { return changed_.size(); }
-  [[nodiscard]] size_t regions() const { return regions_; }
+  // The regions that have new logic since the last run.
+  [[nodiscard]] const Region_edits& edits() const { return edits_; }
 
   // Clock_aim::move, where an aim close to the one the last run had after `stage` stays there.
   bool move(Clock_aim& aim, std::string_view stage, const timing::fast::Clock_reaches& reached, double fraction, bool enlist);
@@ -63,15 +64,34 @@ public:
     std::string delay;                                         // the budget of the regions without a measured time
     timing::fast::Clock_periods at_rest, at_search, at_cover;  // the aims while these were mapped, and before the covers
     std::map<std::string, uint32_t, std::less<>> forms;        // the form that each region of the cover ended with
-    size_t edited = 0;                                         // regions with new logic since the search that found it
+    Region_edits::Names edited;                                // regions with new logic since the search that found it
+    // How that search ended the design, with the steps after it. None: it left no finished netlists.
+    struct End {
+      timing::fast::Clock_periods aims;  // while the last step worked on it
+      float worst = 0, period = 0;       // its setup slack under these aims, and the shortest period
+      unsigned pass = 1;                 // of the cell rounds, the last one
+      bool area = false;                 // the search was for area
+      // The design with an edit in it ends with this slack: about as fast. The record stays, so small losses do not add up.
+      [[nodiscard]] bool holds(float now) const { return now >= 0 || (worst < 0 && worst - now <= kNoise * (period - worst)); }
+      static constexpr float kNoise = .005F;  // of the delay
+    };
+    std::optional<End> end;
   };
   void lead(Lead lead) { now_.lead = std::move(lead); }
+  void ended(Lead::End end) {
+    if (now_.lead) {
+      now_.lead->end = std::move(end);
+    }
+  }
   // None when too much of the design is new. That is known after start().
   [[nodiscard]] std::optional<Lead> lead(std::string_view setting) const;
+  // What has new logic since the search that found it.
+  [[nodiscard]] Region_edits::Since edited() const { return edits_.since(last_.lead ? last_.lead->edited : Region_edits::Names{}); }
   // This run starts from it, so it asks for nothing in the mappings before. Their requests stay for the next search.
   void resumed(const synth::Backsynth_seeds& first);
-  // Whether the last run left one.
-  [[nodiscard]] bool has_lead(std::string_view setting) const { return last_.lead && last_.lead->setting == setting; }
+  // Whether the last run left one, and whether it was found for this setting.
+  [[nodiscard]] bool has_lead() const { return last_.lead.has_value(); }
+  [[nodiscard]] bool has_lead(std::string_view setting) const { return has_lead() && last_.lead->setting == setting; }
   // The requests of the last run in the mapping `name`, of the whole design or of a cover on `rest`. A region with new logic
   // keeps its request: under another name, when the edit gave it other registers, it takes the one of the region it replaces.
   std::shared_ptr<const synth::Cone_plan> repeat(std::string_view name, const synth::Backsynth_seeds& mapped);
@@ -106,9 +126,8 @@ private:
   static std::string print(const Run& run);
 
   std::string file_, identity_;
-  std::set<std::string, std::less<>> changed_;
+  Region_edits edits_;
   std::map<std::string, synth::Backsynth_seeds::Place> first_;  // the regions of the first mapping
-  size_t regions_ = 0;
   Settled settled_;
   Run last_, now_, skipped_;
 };

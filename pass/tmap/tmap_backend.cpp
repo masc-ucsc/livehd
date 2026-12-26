@@ -140,14 +140,33 @@ bool use_peephole(const Backend_options& base, const synth::Region_ctx& ctx) {
   return base.peephole && (base.backsynth_seed == "off" || base.backsynth_seed == "native" || (ctx.options.form & synth::Region_form::compact) != 0);
 }
 
-// The outputs of the subject as Cone_choice::spare names them: the bits of the region outputs, then those of its registers.
+std::string port_bit(const partition::Region_body::Port& port, int bit) {
+  return port.bits <= 1 ? std::string(port.name) : std::format("{}[{}]", port.name, bit);
+}
+
+std::string memory_bit(const synth::Bbox& box, int port, int bit, bool input) {
+  return box.op == Ntype_op::Memory ? std::format("{}[{}]", synth::memory_port(box.node, static_cast<uint32_t>(port), input), bit) : std::string{};
+}
+
+// The outputs of the subject as Cone_choice names them: the bits of the region outputs, what the pins of its memories read,
+// then its registers. Several pins can read one output.
 template <typename Visit>
 void each_output(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const Subject& subject, const Visit& visit) {
+  std::vector<std::string> names(1);
   for (size_t i = 0; i < blast.po_order.size(); ++i) {
     const auto [p, bit] = blast.po_order[i];
-    const auto& decl = ctx.rb.outputs.at(p);
-    visit(i, decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit));
+    names.front() = port_bit(ctx.rb.outputs.at(p), bit);
+    visit(i, names);
   }
+  for (size_t i = 0; i < blast.bbox_po.size(); ++i) {
+    names.clear();
+    for (const auto& [box, input, bit] : blast.bbox_po[i]) {
+      const auto& b = blast.bboxes.at(box);
+      names.push_back(memory_bit(b, b.ins.at(input).port_id, bit, true));
+    }
+    visit(blast.po_order.size() + i, names);
+  }
+  names.resize(1);
   size_t bits = 0;
   for (const auto& flop : blast.flops) {
     bits += static_cast<size_t>(flop.bits);
@@ -158,7 +177,8 @@ void each_output(const synth::Region_ctx& ctx, const synth::Region_blast& blast,
   auto at = subject.outputs.size() - subject.latches;
   for (const auto& flop : blast.flops) {
     for (int b = 0; b < flop.bits; ++b) {
-      visit(at++, "=" + (flop.bits == 1 ? flop.root : livehd::bus_name::bit(flop.root, b)));
+      names.front() = "=" + (flop.bits == 1 ? flop.root : livehd::bus_name::bit(flop.root, b));
+      visit(at++, names);
     }
   }
 }
@@ -218,14 +238,17 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
           std::fill(options.arrival.end() - subject.latches, options.arrival.end(), ctx.launch_ps);
           std::fill(options.required.end() - subject.latches, options.required.end(), std::max(unit, options.target - (ctx.margin_ps - ctx.launch_ps)));
         }
-        for (size_t i = 0; i < blast.po_order.size(); ++i) {
-          const auto [p, bit] = blast.po_order[i];
-          const auto& decl = ctx.rb.outputs.at(p);
-          const auto found = ctx.options.due_outputs.find(decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit));
-          if (found != ctx.options.due_outputs.end()) {
-            options.required.at(i) = std::max(unit, unit * found->second);
+        each_output(ctx, blast, subject, [&](size_t i, std::span<const std::string> names) {
+          std::optional<int32_t> due;
+          for (const auto& name : names) {
+            if (const auto found = ctx.options.due_outputs.find(name); found != ctx.options.due_outputs.end()) {
+              due = std::min(due.value_or(found->second), found->second);
+            }
           }
-        }
+          if (due) {
+            options.required.at(i) = std::max(unit, unit * *due);
+          }
+        });
       }
     }
   }
@@ -470,13 +493,16 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
         late.resize(net.inputs().size());
         for (size_t i = 0; i < blast.all_pi_order.size(); ++i) {
           const auto [kind, index] = blast.all_pi_order[i];
-          if (kind != synth::Pi_kind::region_input) {
-            continue;
+          std::string name;
+          if (kind == synth::Pi_kind::region_input) {
+            const auto [p, bit] = blast.pi_order.at(index);
+            name = port_bit(ctx.rb.inputs.at(p), bit);
+          } else if (kind == synth::Pi_kind::bbox_output) {
+            const auto [box, output, bit] = blast.bbox_pi.at(index);
+            const auto& b = blast.bboxes.at(box);
+            name = memory_bit(b, b.outs.at(output).port_id, bit, false);
           }
-          const auto [p, bit] = blast.pi_order.at(index);
-          const auto& decl = ctx.rb.inputs.at(p);
-          const auto found = ctx.options.late_inputs.find(decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit));
-          if (found != ctx.options.late_inputs.end()) {
+          if (const auto found = ctx.options.late_inputs.find(name); found != ctx.options.late_inputs.end()) {
             late.at(i) = found->second;
           }
         }
@@ -629,11 +655,14 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       for (size_t i = 0; i < result.stats.arrival.size(); ++i) {
         q.limits.emplace_back(static_cast<float>(result.stats.planned.at(i)), static_cast<float>(result.stats.arrival[i]));
       }
-      each_output(ctx, blast, seed->subject, [&](size_t i, const std::string& name) {
-        if (const auto found = ctx.options.spare_outputs.find(name); found != ctx.options.spare_outputs.end()) {
-          q.limits.at(i).first += found->second;
-          q.limits.at(i).second += found->second;
+      each_output(ctx, blast, seed->subject, [&](size_t i, std::span<const std::string> names) {
+        auto spare = std::numeric_limits<float>::infinity();
+        for (const auto& name : names) {
+          const auto found = ctx.options.spare_outputs.find(name);
+          spare = std::min(spare, found == ctx.options.spare_outputs.end() ? 0.F : found->second);
         }
+        q.limits.at(i).first += spare;
+        q.limits.at(i).second += spare;
       });
       q.miss = q.mean_miss = 0;
     }
@@ -644,7 +673,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
     }
     // One of several forms of a region may map last and still lose: the driver publishes the one it keeps.
     q.publish = [seeds = base_.backsynth_seeds, kept = std::make_shared<std::unique_ptr<bsyn::Backseed>>(std::move(seed)),
-                 cached = bool(base_.evidence_valid)](synth::Region_qor& mapped) {
+                 cached = bool(base_.evidence_open)](synth::Region_qor& mapped) {
       (*kept)->tight = mapped.tight;
       if (cached) {
         mapped.evidence = std::make_shared<const std::string>((*kept)->bindings());

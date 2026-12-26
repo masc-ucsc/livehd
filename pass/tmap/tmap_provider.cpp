@@ -240,22 +240,21 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   if (output->cache_enabled) {
     options.cache_numeric_ports = true;
     options.backend_recipe += std::format("|bsyn={}/{}/{}/{}", bsyn::kBsynSrcSalt, xag::kXagSrcSalt, seeds->recipe, options.prove_seed);
-    options.evidence_valid = [](std::string_view, std::string_view bytes) { return bool(bsyn::Backseed::restore(bytes)); };
-    options.evidence_replay = [seeds](std::string_view module, std::string_view, std::string_view bytes) {
-      auto seed = bsyn::Backseed::restore(bytes);
+    options.evidence_open = [](std::string_view bytes) { return std::shared_ptr<const bsyn::Backseed>(bsyn::Backseed::restore(bytes)); };
+    options.evidence_replay = [seeds](std::string_view module, std::shared_ptr<const void> opened) {
       std::lock_guard guard(seeds->mutex);
-      seeds->regions.insert_or_assign(std::string(module), std::move(seed));
+      seeds->regions.insert_or_assign(std::string(module), std::static_pointer_cast<const bsyn::Backseed>(std::move(opened)));
     };
     const auto salt
         = synth::Region_cache::make_salt(livehd::fold_salt_mix(kTmapSrcSalt), options.library, options.map_register, options.memory_fold,
                                          options.memory_max_bits, liberty::dff_selection_descriptor(cells, options.dff_cell) + "|" + options.backend_recipe);
-    cache = std::make_unique<synth::Tmap_cache>(cache_directory, salt, livehd::cost::configured_budget_bytes(), request.admission);
+    cache = std::make_unique<synth::Tmap_cache>(cache_directory, salt, livehd::cost::configured_budget_bytes(), request.admission, threads);
     output->cache_invalid = cache->invalid();
     if (cache->refused()) {
       return {Tmap_status::refused, {}, "caller refused mapping cache admission"};
     }
     if (borrowed && !request.cache_directory.empty()) {
-      changed = std::make_unique<synth::Tmap_cache>(request.cache_directory, salt, livehd::cost::configured_budget_bytes(), request.admission);
+      changed = std::make_unique<synth::Tmap_cache>(request.cache_directory, salt, livehd::cost::configured_budget_bytes(), request.admission, threads);
       output->cache_invalid += changed->invalid();
       if (changed->refused()) {
         return {Tmap_status::refused, {}, "caller refused cone cache admission"};
@@ -298,6 +297,27 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
         }
       });
     }
+    // The pins of a memory have times too, although they are no ports. An input can have the number of an output.
+    using Named_pins = std::vector<std::pair<std::string, synth::Source_pin>>;
+    Named_pins read, written;
+    for (const auto& node : rb.nodes) {
+      if (graph_util::type_op_of(node) != Ntype_op::Memory || !graph_util::has_name(node)) {
+        continue;
+      }
+      const auto id = static_cast<uint64_t>(node.get_debug_nid());
+      const auto add = [&](Named_pins& pins, hhds::Port_id at, bool input) {
+        const auto port = static_cast<uint32_t>(at);
+        pins.emplace_back(synth::memory_port(node, port, input), synth::Source_pin{id, input ? port | uint32_t{1} << 31U : port});
+      };
+      for (const auto& pin : node.out_sorted_pins()) {
+        add(read, pin.get_port_id(), false);
+      }
+      for (const auto& pin : node.inp_sorted_pins()) {
+        add(written, pin.get_port_id(), true);
+      }
+    }
+    place.drivers.insert(read.begin(), read.end());
+    place.drivers.insert(written.begin(), written.end());
     const auto* request_of = plan ? plan->find(rb.module_name) : nullptr;
     synth::Cone_choice joined;
     if (plan && plan->rest) {
@@ -313,7 +333,7 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
         joined = available;
         joined.target = group->target;
         joined.price = group->price;
-        const auto take = [&](const auto& ports, const auto& from, auto& into) {
+        const auto take = [&](const auto& ports, const Named_pins& pins, const auto& from, auto& into) {
           each_port(ports, [&](const auto& port, const auto& driver) {
             for (int bit = 0; bit < std::max(1, port.bits); ++bit) {
               if (const auto at = from.find({driver, bit}); at != from.end()) {
@@ -321,9 +341,14 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
               }
             }
           });
+          for (const auto& [name, pin] : pins) {
+            for (auto at = from.lower_bound({pin, 0}); at != from.end() && at->first.first == pin; ++at) {
+              into.insert_or_assign(std::format("{}[{}]", name, at->first.second), at->second);
+            }
+          }
         };
-        take(rb.inputs, group->late, joined.late);
-        take(rb.outputs, group->due, joined.due);
+        take(rb.inputs, read, group->late, joined.late);
+        take(rb.outputs, written, group->due, joined.due);
         request_of = &joined;
       }
     }

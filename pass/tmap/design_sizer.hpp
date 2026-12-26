@@ -47,6 +47,10 @@
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/timing/report.hpp"
 
+namespace livehd::timing::fast {
+struct Design_part;
+}
+
 namespace livehd::tmap {
 
 // Per independent sizing pass. An all-zero budget permits unlimited work.
@@ -77,6 +81,8 @@ struct Design_size_options {
   // Registers of one function and pin interface, at least two strengths each. With them a register can grow to take over
   // the loads of a buffer behind it.
   std::span<const std::vector<liberty::Dff_cell>> register_ladders{};
+  // Cells that are finished: they keep their sizes, pins and buffers.
+  const timing::fast::Design_part* settled = nullptr;
   bool area_priority = false;  // recover area inside the critical window too, subject to the same slack guard
   // Direct BSYN delay objective after tree realization. A design that already passes with the guard band to spare recovers
   // area instead.

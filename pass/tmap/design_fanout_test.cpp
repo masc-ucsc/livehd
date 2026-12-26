@@ -4,6 +4,7 @@
 #include <format>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -1007,6 +1008,32 @@ TEST(DesignFanout, RealizeKeepsADirectCrossingWithinItsLimits) {
     EXPECT_EQ(stats.buffers > 0, !direct || cap < 4);
     EXPECT_LE(Design::widest(*graph), cap);
     EXPECT_EQ(tmap::check_design_fanout(*graph, d.inputs, d.cells, cap, {.color_edges = true, .direct_data = true}).over, 0u);
+  }
+}
+
+TEST(DesignFanout, ANetAmongFinishedCellsStaysAsItIs) {
+  // One inverter drives four loads in another module. That crossing would get a buffer at the entry.
+  struct Case {
+    timing::fast::Design_part settled;
+    uint32_t cap;
+    bool buffered;
+  };
+  for (const auto& [settled, cap, buffered] : {
+           Case{{},                                   4, true },
+           Case{{.modules = {"driver", "reader"}},    4, false},
+           Case{{.modules = {"driver", "reader"}},    3, false}, // finished before this step, whatever its limit is now
+           Case{{.modules = {"driver"}},              4, false}, // the other end changed: a crossing within the limit stays direct
+           Case{{.modules = {"reader"}},              3, true },
+           Case{{.modules = {"driver"}, .cells = {{"reader", {"g0_INVx1", "g1_INVx1", "g2_INVx1", "g3_INVx1"}}}}, 3, false},
+           Case{{.modules = {"driver"}, .cells = {{"reader", {"g0_INVx1", "g1_INVx1", "g2_INVx1"}}}},          3, true }
+  }) {
+    SCOPED_TRACE(std::format("{} modules and cells of {} finished, cap {}", settled.modules.size(), settled.cells.size(), cap));
+    Design d;
+    const auto region = d.reader("reader", 4);
+    d.top(region, 4, 1);
+    const auto stats
+        = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, cap, {.realize = true, .color_edges = true, .settled = &settled});
+    EXPECT_EQ(stats.buffers > 0, buffered);
   }
 }
 

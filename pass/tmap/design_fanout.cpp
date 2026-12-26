@@ -1743,11 +1743,20 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         }
       }
     }
+    std::vector<bool> settled;
+    if (options.settled && !options.settled->empty()) {
+      settled = bound.cells_of(*options.settled, top);
+    }
+    const auto in_settled = [&](uint32_t pin) -> bool { return !settled.empty() && settled[netlist.cell_of(pin)]; };
     for (uint32_t net = 0; net < netlist.nets(); ++net) {
       const auto driver = netlist.driver_of(net);
       const auto sinks = netlist.sinks_of(net);
       const bool clock = roles[net] & attrs::signal_clock;
       const bool reset = !clock && (roles[net] & attrs::signal_reset);
+      const bool shared = driver != kNone && (in_settled(driver) || std::ranges::any_of(sinks, in_settled));
+      if (shared && in_settled(driver) && std::ranges::all_of(sinks, in_settled)) {
+        continue;
+      }
       const auto source_it = binding.sources.find(driver);
       const bool primary = source_it != binding.sources.end() && source_it->second.primary;
       max_fanout = clock ? (primary_clock[net] ? options.clock_max : options.icg_fanout) : reset && options.reset_max ? options.reset_max : limits[net];
@@ -1799,7 +1808,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       const bool ingress = options.realize && !clock && primary && ware_input(bound, net);
       const bool crossing = !buffered_clock && edge.needs_buffer(primary, branch);
-      const bool direct = crossing && options.direct_data && !clock && !reset && !wide
+      const bool direct = crossing && (options.direct_data || shared) && !clock && !reset && !wide
                           && !needs_tree_isolation(bound, binding, cells, gate_of, driver, net, options.register_ladders);
       const bool boundary = ingress || (crossing && !direct);
       net_cap = max_fanout;

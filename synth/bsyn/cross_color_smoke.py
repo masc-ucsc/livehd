@@ -136,12 +136,14 @@ for i, replacement in enumerate(("a ^ b", "t ^ c", "~(u | d)")):
     expressions = list(chain)
     expressions[i] = replacement
     changed = synth(f"edit{i}", expressions[0], "only", *expressions[1:])
-    # Editing C also renames B's generated inputs. The stored lane route
-    # must match before the A→B edit may run again.
-    assert changed["skipped"] == 2 and changed["crossed"] == changed["trials"] == 0, changed
+    # The B→C edit uses the gate of the A→B edit, so a change of A or B stops both. A change of C leaves A, B and the order
+    # of their ports as they were, and the A→B edit runs again.
+    again = 1 if i == 2 else 0
+    assert changed["replayed"] == changed["crossed"] == again and changed["skipped"] == 2 - again and changed["trials"] == 0, changed
     rows = json.loads((work / "synth/qor.json").read_text())["regions"]
     hits = {row["module"]: row["cache"] for row in rows}
     assert hits[f"fold.fold__c{i+1}"] == "miss", hits
     for neighbor in ((2,), (1,), (1, 2))[i]:
         assert hits[f"fold.fold__c{neighbor}"] == "hit", hits
-    assert all("bsx_" not in path.read_text() for path in (root / f"edit{i}").glob("*.v"))
+    crossed = {path.stem for path in (root / f"edit{i}").glob("*.v") if "bsx_" in path.read_text()}
+    assert crossed == ({"fold.fold", "fold.fold__c1", "fold.fold__c2"} if again else set()), crossed

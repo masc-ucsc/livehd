@@ -3,8 +3,11 @@
 `lhd pass color synth` (`color_synth.cpp`, the coloring `lhd synth` always
 uses) decides which logic one mapper run sees. The partition has no options.
 For incremental reuse, ordinary cones and merges target at most a tenth of
-the graph's estimated cost, rounded up in 512-unit steps with a 4096-unit
-floor. Cost includes one unit per stored bit in addition to predicted AIG
+the graph's estimated cost, rounded up in 512-unit steps, between 4096 and
+16384 units. An edit maps its whole color again, so a larger design gets more
+colors and not larger ones. The synthesis joins colors where a slow path
+crosses between them (`synth/bsyn/README.md`), so their size costs little
+quality. Cost includes one unit per stored bit in addition to predicted AIG
 size. This is a heuristic. An indivisible operation, a wall or a dedicated
 clock or reset group may exceed the target.
 
@@ -37,8 +40,11 @@ clock or reset group may exceed the target.
    packing, including predicates shared with data. Join neighboring colors
    backwards from the sampled end while they fit. Colors below 512 units then
    prefer neighbors with the most connected bits, weighting combinational
-   edges 16 times as heavily as register crossings. Pack remaining islands
-   in bounded groups. Walls and clock and reset colors stay fixed.
+   edges 16 times as heavily as register crossings. The remaining islands go
+   together by instance, those of a small instance with the ones around it.
+   These groups stay within 4096 units: with small colors that fill large ones
+   up to their budget, one edit moves colors all over the design. Walls and
+   clock and reset colors stay fixed.
 
 Nodes that compute the same value under different names (two instances that
 decode one bus) count as one node and get one color, because one mapper run

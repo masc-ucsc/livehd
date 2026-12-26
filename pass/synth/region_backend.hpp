@@ -78,12 +78,11 @@ struct Driver_options {
   // A changed producer can rename an anonymous port on an unchanged
   // consumer. Permit exact comparison by pin ID for generated names.
   bool cache_numeric_ports = false;
-  // The backend's evidence for a region (Region_qor::evidence) travels with its cache row:
-  // evidence_valid(cached_region, evidence) is checked before a cached body is
-  // copied, and evidence_replay(current_region, cached_region, evidence) runs
-  // after the copy succeeded.
-  std::function<bool(std::string_view, std::string_view)> evidence_valid;
-  std::function<void(std::string_view, std::string_view, std::string_view)> evidence_replay;
+  // The backend's evidence for a region (Region_qor::evidence) travels with its cache row. evidence_open reads it before the
+  // cached body is copied, for several regions at once, and a null result refuses the row. Once the copy succeeded,
+  // evidence_replay(region, opened) runs.
+  std::function<std::shared_ptr<const void>(std::string_view)> evidence_open;
+  std::function<void(std::string_view, std::shared_ptr<const void>)> evidence_replay;
 
   // Re-map each arithmetic/shifter ware region under the alternative adder,
   // multiplier and barrel lowerings and keep the best stitched result.

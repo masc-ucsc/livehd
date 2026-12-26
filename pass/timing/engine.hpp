@@ -140,6 +140,9 @@ struct Constraints {
   // of the group to the capture edge that checks it (the period, for one
   // clock); +inf: not checked. Empty: the period of the capture clock.
   std::vector<float> setup_relation_ps;
+  // Same layout. A set_max_delay can replace the edge separation for a
+  // whole launch group. Such a deadline does not scale with the clock.
+  std::vector<uint8_t> fixed_setup;
   // Same layout, for hold: the capture edge that must not catch the data,
   // relative to the launch edge (0 for one clock, never positive); +inf: not
   // checked. Empty: 0.

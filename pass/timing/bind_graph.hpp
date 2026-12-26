@@ -3,7 +3,9 @@
 
 #include <cstddef>
 #include <memory>
+#include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -30,6 +32,14 @@
 // was not mapped (the sink behind it is left undriven), sinks driven by a constant.
 namespace livehd::timing::fast {
 
+// Some modules of a design, and single cells of others by their names.
+struct Design_part {
+  using Names = std::set<std::string, std::less<>>;
+  Names modules;
+  std::map<std::string, Names, std::less<>> cells;  // by module
+  [[nodiscard]] bool empty() const { return modules.empty() && cells.empty(); }
+};
+
 struct Bound_graph {
   std::unique_ptr<Netlist> netlist;
   // Per netlist cell; an invalid node for a port cell. After bind_hier it is the DEFINITION node the occurrence is an
@@ -46,11 +56,23 @@ struct Bound_graph {
   std::vector<std::string> prefixes;
   std::vector<std::string> cell_name;
   std::vector<int32_t> cell_color;
+  // The memory bits among the port cells.
+  struct Memory_pin {
+    uint32_t cell;
+    hhds::Node_class memory;  // of the module that holds it
+    uint32_t port;
+    int bit;
+    bool input;  // of the memory
+  };
+  std::vector<Memory_pin> memory_pins;
   std::vector<std::string> unsupported;
   size_t mapped_cells = 0, opaque_cells = 0, unmapped_nodes = 0, memory_nodes = 0;
   size_t constant_sinks = 0, undriven_sinks = 0, multiple_driver_sinks = 0, unresolved_sinks = 0;
 
   [[nodiscard]] bool mapping_complete() const { return unsupported.empty() && !memory_nodes && !undriven_sinks; }
+
+  // Whether each cell is in this part: the pins of a memory belong to the module that holds it, those of the design to `top`.
+  [[nodiscard]] std::vector<bool> cells_of(const Design_part& part, std::string_view top) const;
 
   std::vector<uint8_t> frozen_editable;
   [[nodiscard]] bool target_editable(uint32_t cell, bool size_explicit_cells = false) const;

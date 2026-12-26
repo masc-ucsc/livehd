@@ -94,6 +94,7 @@ public:
     bool always;
   };
   absl::flat_hash_map<uint32_t, Crossing> crossings() const;
+  [[nodiscard]] float shortest_period();  // of the clocks setup is checked against
   // Net indices are local to one binding. Compare the instance and output pin across edits.
   using Drivers = std::set<std::pair<std::string, std::string>>;
   Drivers broken_drivers() const;
@@ -180,7 +181,7 @@ public:
   // Go on with setup checked against these periods (Report_inputs::setup_periods): time the baseline and the leading
   // cover again. Neither this nor clock_reach() spends the budget of the trials.
   void work_towards(fast::Clock_periods periods);
-  float shortest_period();  // of the clocks setup is checked against
+  float shortest_period() { return timer.shortest_period(); }
   // A plan with every region of the baseline in `rest`: the times measured there and the form it has. Mapped so, a region
   // spends the delay the design has to spare around it, and the ones on the critical paths stay fast. `mapped` has the
   // seeds of the baseline.
@@ -191,7 +192,7 @@ public:
   // nothing joins.
   // With what the `last` run joined, those groups stay. Only a changed region, or one that was in a group with it, joins others.
   std::shared_ptr<const synth::Cone_plan> join_critical(const synth::Backsynth_seeds& mapped, double fraction, size_t limit,
-                                                        const std::optional<Cone_record::Joined>& last = {}, bool again = false);
+                                                        const std::optional<Cone_record::Joined>& last = {});
   float inverter_ps() const { return cells->reference_delay_ps(); }  // the unit of the times in a plan
   // A plan where every region that more time could make smaller may slow each output down by `share` of the slack it has in the
   // baseline. The others keep their form, and what a slow path joined keeps its request. Null when no output can wait. With a

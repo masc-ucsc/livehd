@@ -37,6 +37,10 @@
 #include "match_library.hpp"
 #include "pass/timing/report.hpp"
 
+namespace livehd::timing::fast {
+struct Design_part;
+}
+
 namespace livehd::tmap {
 
 struct Design_fanout_stats {
@@ -74,6 +78,9 @@ struct Design_fanout_options {
   bool direct_data = false;         // after timed cleanup, retain direct data crossings within the fanout limit
   bool virtual_all = false;         // placement owns realization
   bool area_priority = false;       // allow slack-rich nets to use minimum trees even on the worst path
+  // Cells that are finished, with their trees. A net among them stays as it is. One that they share with others keeps its
+  // direct crossings like after a timed cleanup.
+  const timing::fast::Design_part* settled = nullptr;
   // Window above worst slack for optional data isolation, a fraction of the time the worst path takes. Drivers with
   // more slack than the worst path can reach by its own isolation are left alone.
   float shield_window = 0;

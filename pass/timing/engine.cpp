@@ -315,6 +315,8 @@ Engine::Engine(Netlist &netlist, Constraints constraints, Options options)
       groups_ * std::max<size_t>(1, constraints_.clocks.size());
   if ((!constraints_.setup_relation_ps.empty() &&
        constraints_.setup_relation_ps.size() != relations) ||
+      (!constraints_.fixed_setup.empty() &&
+       constraints_.fixed_setup.size() != relations) ||
       (!constraints_.hold_relation_ps.empty() &&
        constraints_.hold_relation_ps.size() != relations) ||
       (!constraints_.nominal_edges_ps.empty() &&
@@ -3372,17 +3374,19 @@ float Engine::setup_budget_ps(uint32_t pin) const {
 std::vector<float> Engine::needed_periods() const {
   std::vector<float> periods(constraints_.clocks.size(), 0.f);
   for (size_t e = 0; e < endpoints_.size(); ++e) {
+    const auto clock = endpoints_[e].clock;
     for (size_t slot = 0; slot < slots_; ++slot) {
       const auto group = slot / corners_;
-      if (!(options_.setup_corners >> (slot % corners_) & 1u) || std::isfinite(endpoint_override_[e * groups_ + group])) {
+      if (!(options_.setup_corners >> (slot % corners_) & 1u) || std::isfinite(endpoint_override_[e * groups_ + group])
+          || (!constraints_.fixed_setup.empty() && constraints_.fixed_setup[group * periods.size() + clock])) {
         continue;
       }
       // The time between the edges is a fixed share of the period.
       const auto budget = endpoint_budget(e, group);
       const auto slack = relation_slack(e, slot);
       if (std::isfinite(budget) && budget > 0 && std::isfinite(slack)) {
-        const auto clock = endpoints_[e].clock;
-        periods[clock] = std::max(periods[clock], constraints_.clocks[clock].period_ps * (1 - slack / budget));
+        const auto period = constraints_.clocks[clock].period_ps;
+        periods[clock] = std::max(periods[clock], (budget - slack) * (period / budget));
       }
     }
   }

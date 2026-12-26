@@ -12,6 +12,8 @@
 #include <fstream>
 #include <initializer_list>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -188,6 +190,58 @@ TEST(AbcIncr, StructuralEqualReuse) {
   EXPECT_TRUE(livehd::graph_util::preroute_net_excluded(reused_output));
   EXPECT_TRUE(reused_output.get_master_node().attr(livehd::attrs::preroute_exclude).has());
   EXPECT_FALSE(livehd::graph_util::preroute_net_excluded(f2.rb.body->get_input_pin("a")));
+}
+
+// Side by side with others, a region gets the answer that its own lookup would find: the same logic hits, other logic misses, and
+// one without a row under its name still finds the row with its logic.
+TEST(AbcIncr, ManyRegionsAreProvedAheadOfTheirLookups) {
+  constexpr int kRegions = 40;
+  const auto changed = [](int i) { return i % 5 == 0; };
+  const auto renamed = [](int i) { return i % 7 == 3; };
+  const auto name_of = [](int i) { return "top__c" + std::to_string(i); };
+  const auto bits_of = [](int i) { return 8 + i; };  // no two regions are alike
+  auto& out1 = livehd::Hhds_graph_library::instance("lgdb_ahead_out1");
+  {
+    Region_cache writer("lgdb_ahead_cache", 5);
+    for (int i = 0; i < kRegions; ++i) {
+      const auto f = make_region(("lgdb_ahead_src" + std::to_string(i)).c_str(), out1, name_of(i).c_str(), Ntype_op::Xor, "st", bits_of(i));
+      ASSERT_TRUE(writer.store(f.rb, *f.slib, f.src_name, Region_qor{}, "R", &out1));
+    }
+    writer.save();
+  }
+  for (const unsigned threads : {1U, 8U}) {
+    const auto tag = "lgdb_ahead_new" + std::to_string(threads) + "_";
+    auto& out2 = livehd::Hhds_graph_library::instance(tag + "out");
+    std::vector<std::string> names;
+    std::vector<Fixture> fresh;
+    for (int i = 0; i < kRegions; ++i) {
+      names.push_back(renamed(i) ? "top__new" + std::to_string(i) : name_of(i));
+      fresh.push_back(make_region((tag + std::to_string(i)).c_str(), out2, names.back().c_str(), changed(i) ? Ntype_op::Or : Ntype_op::Xor, "st", bits_of(i)));
+    }
+    std::vector<const Region_body*> regions;
+    for (const auto& f : fresh) {
+      regions.push_back(&f.rb);
+    }
+    Region_cache reader("lgdb_ahead_cache", 5);
+    std::mutex mutex;
+    std::set<std::string> proven;
+    reader.prove_ahead(regions, false, threads, [&](const Region_body& rb, const Region_cache::Row& row) {
+      EXPECT_EQ(rb.module_name, row.module);
+      const std::lock_guard guard(mutex);
+      proven.insert(rb.module_name);
+    });
+    for (int i = 0; i < kRegions; ++i) {
+      EXPECT_EQ(proven.contains(names[i]), !changed(i) && !renamed(i)) << i;
+      const auto found = reader.lookup_compare(fresh[i].rb, fresh[i].src.get(), "R");
+      ASSERT_EQ(found.hit, !changed(i)) << i;
+      EXPECT_FALSE(reader.lookup_compare(fresh[i].rb, fresh[i].src.get(), "another recipe").hit) << i;
+      EXPECT_EQ(reader.lookup_compare(fresh[i].rb, fresh[i].src.get(), "R").hit, found.hit) << i;
+      if (found.hit) {
+        EXPECT_EQ(found.row->module, name_of(i));
+        EXPECT_TRUE(reader.reuse_hit(fresh[i].rb, found, &out2)) << i;
+      }
+    }
+  }
 }
 
 TEST(AbcIncr, IdenticalRoutingAnnotationsReuseAcrossRebuild) {

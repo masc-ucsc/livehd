@@ -4,7 +4,9 @@
 #include <array>
 #include <format>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
+#include <set>
 #include <string>
 #include <tuple>
 
@@ -82,6 +84,31 @@ std::string cell_of(hhds::Graph& g, std::string_view prefix) {
     }
   }
   return "?";
+}
+// a -> one module after the other, each with the inverters `first` and `last` -> y. `strong`: the module with a larger last one.
+void modules(Design& d, std::initializer_list<std::string> names, const std::string& strong = "") {
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_output("y", 2);
+  const auto g = top->create_graph();
+  auto prev = g->get_input_pin("a");
+  for (const auto& name : names) {
+    auto stage = d.library.create_io(name);
+    stage->add_input("a", 1);
+    stage->add_output("y", 2);
+    const auto sg = stage->create_graph();
+    const auto a = d.cell(*sg, "INVx1", "first");
+    const auto b = d.cell(*sg, name == strong ? "INVx2" : "INVx1", "last");
+    sg->get_input_pin("a").connect_sink(a.create_sink_pin("A"));
+    a.create_driver_pin("Y").connect_sink(b.create_sink_pin("A"));
+    b.create_driver_pin("Y").connect_sink(sg->get_output_pin("y"));
+    auto node = gu::create_typed_node(*g, Ntype_op::Sub);
+    node.set_subnode(stage);
+    node.attr(hhds::attrs::name).set("u" + name);
+    prev.connect_sink(node.create_sink_pin(1));
+    prev = node.create_driver_pin(2);
+  }
+  prev.connect_sink(g->get_output_pin("y"));
 }
 double area_of(hhds::Graph& g, const tmap::Match_library& cells) {
   double sum = 0;
@@ -1111,28 +1138,7 @@ TEST(DesignSizer, ReopenOnlyTheFirstCellAcrossAChangedBoundary) {
     const tmap::Design_size_options opts{.history = testing::TempDir() + (cross ? "/sizing/cross" : "/sizing/local"), .cross_boundary = cross};
     for (bool edit : {false, true}) {
       Design d(300);
-      auto top = d.library.create_io("top");
-      top->add_input("a", 1);
-      top->add_output("y", 2);
-      const auto g = top->create_graph();
-      auto prev = g->get_input_pin("a");
-      for (std::string name : {"A", "B", "C"}) {
-        auto stage = d.library.create_io(name);
-        stage->add_input("a", 1);
-        stage->add_output("y", 2);
-        const auto sg = stage->create_graph();
-        const auto a = d.cell(*sg, "INVx1", "first");
-        const auto b = d.cell(*sg, edit && name == "A" ? "INVx2" : "INVx1", "last");
-        sg->get_input_pin("a").connect_sink(a.create_sink_pin("A"));
-        a.create_driver_pin("Y").connect_sink(b.create_sink_pin("A"));
-        b.create_driver_pin("Y").connect_sink(sg->get_output_pin("y"));
-        auto node = gu::create_typed_node(*g, Ntype_op::Sub);
-        node.set_subnode(stage);
-        node.attr(hhds::attrs::name).set("u" + name);
-        prev.connect_sink(node.create_sink_pin(1));
-        prev = node.create_driver_pin(2);
-      }
-      prev.connect_sink(g->get_output_pin("y"));
+      modules(d, {"A", "B", "C"}, edit ? "A" : "");
       const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, opts);
       EXPECT_EQ(stats.reused, edit ? 4u : 0u);
       EXPECT_EQ(stats.boundary, edit && cross ? 1u : 0u);
@@ -1140,6 +1146,76 @@ TEST(DesignSizer, ReopenOnlyTheFirstCellAcrossAChangedBoundary) {
       EXPECT_EQ(stats.upsized, 1u);
       EXPECT_GE(stats.wns_after_ps, 0);
     }
+  }
+}
+
+TEST(DesignSizer, AFinishedModuleKeepsItsCells) {
+  // The inverter that drives the output has to grow. It is in B.
+  for (const std::string name : {"", "A", "B"}) {
+    SCOPED_TRACE(name);
+    Design d(300);
+    modules(d, {"A", "B"});
+    timing::fast::Design_part finished;
+    if (!name.empty()) {
+      finished.modules.insert(name);
+    }
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.realized = true, .settled = &finished});
+    EXPECT_EQ(stats.searched, name.empty() ? 4u : 2u);
+    EXPECT_EQ(stats.wns_after_ps >= 0, name != "B");
+    for (const auto* cell : {"first", "last"}) {
+      EXPECT_TRUE(name.empty() || cell_of(*d.library.find_io(name)->get_graph(), cell) == "INVx1") << cell;
+    }
+    EXPECT_FALSE(stats.reverted);
+  }
+}
+
+TEST(DesignSizer, ASingleCellCanBeFinished) {
+  for (const std::string name : {"first", "last"}) {
+    SCOPED_TRACE(name);
+    Design d(300);
+    modules(d, {"A", "B"});
+    const timing::fast::Design_part finished{
+        .cells = {{"B", {name}}}
+    };
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.realized = true, .settled = &finished});
+    EXPECT_EQ(stats.searched, 3u);
+    EXPECT_EQ(stats.wns_after_ps >= 0, name != "last");
+    EXPECT_EQ(cell_of(*d.library.find_io("B")->get_graph(), name), "INVx1");
+  }
+}
+
+TEST(DesignSizer, AFinishedModuleKeepsItsBuffers) {
+  // The buffer in B has one load, and the net in front of it has room for that one.
+  for (const bool finished : {false, true}) {
+    Design d(2000);
+    const auto a = d.library.create_io("A"), b = d.library.create_io("B"), top = d.library.create_io("top");
+    for (const auto& io : {a, b, top}) {
+      io->add_input("i", 1);
+      io->add_output("o", 2);
+    }
+    const auto drive = d.cell(*a->create_graph(), "INVx2", "drive");
+    a->get_graph()->get_input_pin("i").connect_sink(drive.create_sink_pin("A"));
+    drive.create_driver_pin("Y").connect_sink(a->get_graph()->get_output_pin("o"));
+    const auto gb = b->create_graph();
+    const auto tree = d.cell(*gb, "BUFx1", "tree"), load = d.cell(*gb, "INVx1", "load");
+    gb->get_input_pin("i").connect_sink(tree.create_sink_pin("A"));
+    tree.create_driver_pin("Y").connect_sink(load.create_sink_pin("A"));
+    load.create_driver_pin("Y").connect_sink(gb->get_output_pin("o"));
+    const auto gt = top->create_graph();
+    auto prev = gt->get_input_pin("i");
+    for (const auto& io : {a, b}) {
+      auto node = gu::create_typed_node(*gt, Ntype_op::Sub);
+      node.set_subnode(io);
+      node.attr(hhds::attrs::name).set("u" + std::string(io->get_name()));
+      prev.connect_sink(node.create_sink_pin(1));
+      prev = node.create_driver_pin(2);
+    }
+    prev.connect_sink(gt->get_output_pin("o"));
+    const timing::fast::Design_part settled = finished ? timing::fast::Design_part{.modules = {"B"}} : timing::fast::Design_part{};
+    const auto stats
+        = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 4, .cross_boundary = true, .realized = true, .settled = &settled});
+    EXPECT_FALSE(stats.reverted);
+    EXPECT_EQ(has(*gb, "tree"), finished);
   }
 }
 

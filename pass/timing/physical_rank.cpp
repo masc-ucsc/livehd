@@ -1162,7 +1162,8 @@ public:
     const auto& register_groups = engine().constraints().register_groups;
     // Missing graph cells cannot be rediscovered from the frozen numeric netlist.
     // Append coverage after the existing optional fields so older checkpoints still load.
-    const bool write_coverage = !o_.bound_->mapping_complete();
+    const auto& fixed_setup = engine().constraints().fixed_setup;
+    const bool write_coverage = !o_.bound_->mapping_complete() || !fixed_setup.empty();
     const bool write_edges = write_coverage || !engine().constraints().nominal_edges_ps.empty();
     const bool write_groups = write_edges || !register_groups.empty();
     const bool write_phases = !falling_clocks.empty() || write_groups;
@@ -1205,6 +1206,9 @@ public:
         if (write_coverage) {
           const auto& bound = *o_.bound_;
           binary_message::put(a, bound.unsupported, bound.memory_nodes, bound.undriven_sinks, bound.unmapped_nodes, bound.opaque_cells);
+        }
+        if (!fixed_setup.empty()) {
+          binary_message::put(a, fixed_setup);
         }
       }
     }
@@ -1643,6 +1647,9 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   if (!reader.bytes.empty()) {
     auto& bound = *owner->bound_;
     binary_message::fields(reader, bound.unsupported, bound.memory_nodes, bound.undriven_sinks, bound.unmapped_nodes, bound.opaque_cells);
+  }
+  if (!reader.bytes.empty()) {
+    binary_message::fields(reader, owner->constraints_.fixed_setup);
   }
   owner->mapping_.layout = std::move(layout);
   if (!reader.bytes.empty() || types.size() != owner->frozen_names_.size()) {

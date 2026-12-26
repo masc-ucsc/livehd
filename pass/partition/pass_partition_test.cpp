@@ -281,6 +281,70 @@ TEST(PartitionNames, DeepReconvergentProducerCones) {
 
 // Nested repeated definitions must retain the flat algorithm's four distinct
 // regions, including through save/load and a subsequent recoloring/clear.
+// What the last run knows about a region is found by its name. One register gives it, so most edits of the others keep it.
+TEST(PartitionNames, ARegionKeepsItsNameThroughAnEdit) {
+  namespace gu = livehd::graph_util;
+  using Registers = std::vector<std::string>;
+  // The names of two regions with these registers.
+  const auto names_of = [](const Registers& first, const Registers& second) {
+    hhds::GraphLibrary input, output;
+    auto io = input.create_io("names");
+    hhds::Port_id port = 1;
+    io->add_input("d", port++);
+    for (const auto* registers : {&first, &second}) {
+      for (const auto& name : *registers) {
+        io->add_output("out_" + name, port++);
+      }
+    }
+    for (const auto& decl : io->get_output_pin_decls()) {
+      io->set_bits(decl.name, 4);
+    }
+    io->set_bits("d", 4);
+    auto graph = io->create_graph();
+    int color = 0;
+    for (const auto* registers : {&first, &second}) {
+      ++color;
+      auto from = graph->get_input_pin("d");
+      for (const auto& name : *registers) {
+        auto logic = gu::create_typed_node(*graph, Ntype_op::Not, 4);
+        from.connect_sink(logic.create_sink_pin(0));
+        auto flop = gu::create_typed_node(*graph, Ntype_op::Flop, 4);
+        flop.attr(hhds::attrs::name).set(name);
+        logic.create_driver_pin(0).connect_sink(flop.create_sink_pin(3));
+        gu::set_color(logic, color);
+        gu::set_color(flop, color);
+        from = flop.create_driver_pin(0);
+        gu::set_ubits(from, 4);
+        from.connect_sink(graph->get_output_pin("out_" + name));
+      }
+    }
+    std::map<int, std::string> names;
+    EXPECT_TRUE(Pass_partition::build_decomposition(
+        {graph}, &output, "names", false, [&](const livehd::partition::Region_body& region) { names[region.color] = region.body->get_name(); },
+        livehd::partition::Flatten_mode::off, true));
+    return std::pair{names[1], names[2]};
+  };
+  const Registers registers{"count", "head", "tail", "valid"}, others{"state", "data"};
+  const auto [name, other] = names_of(registers, others);
+  EXPECT_NE(name, other);
+  unsigned renamed = 0;
+  for (size_t i = 0; i < registers.size(); ++i) {
+    auto fewer = registers;
+    fewer.erase(fewer.begin() + static_cast<ptrdiff_t>(i));
+    const auto now = names_of(fewer, others);
+    renamed += now.first != name;
+    EXPECT_EQ(now.second, other);
+  }
+  EXPECT_EQ(renamed, 1U) << "only the register that gave the name";
+  renamed = 0;
+  for (int i = 0; i < 20; ++i) {
+    auto more = registers;
+    more.push_back("added" + std::to_string(i));
+    renamed += names_of(more, others).first != name;
+  }
+  EXPECT_LT(renamed, 10U);
+}
+
 TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary library;
@@ -750,6 +814,60 @@ TEST(PartitionReuse, NamedConsumersDisambiguateFeedbackOutputs) {
     runs.push_back(std::move(names));
   }
   EXPECT_EQ(runs[0], runs[1]);
+}
+
+// The operands of a sum look alike inside its region. What another region reads of one of them must not reorder them: the
+// cached netlist of the sum goes by the order of its ports.
+TEST(PartitionReuse, OtherReadersOfAnInputDoNotReorderThePorts) {
+  namespace gu = livehd::graph_util;
+  std::set<std::vector<std::string>> orders;
+  const std::vector readers{Ntype_op::Not, Ntype_op::Ror, Ntype_op::Sum, Ntype_op::And, Ntype_op::Xor, Ntype_op::Or, Ntype_op::Mult, Ntype_op::EQ};
+  for (size_t i = 0; i < 2 * readers.size(); ++i) {
+    const std::string_view read = i % 2 ? "right" : "left";
+    hhds::GraphLibrary input, output;
+    auto io = input.create_io("operands");
+    io->add_input("d", 1);
+    io->add_output("sum", 2);
+    io->add_output("other", 3);
+    for (const auto* name : {"d", "sum", "other"}) {
+      io->set_bits(name, 4);
+      io->set_unsign(name, true);
+    }
+    auto graph = io->create_graph();
+    auto sum = gu::create_typed_node(*graph, Ntype_op::Sum, 5);
+    gu::set_color(sum, 1);
+    sum.create_driver_pin(0).connect_sink(graph->get_output_pin("sum"));
+    auto other = gu::create_typed_node(*graph, readers[i / 2], 4);
+    gu::set_color(other, 2);
+    other.create_driver_pin(0).connect_sink(graph->get_output_pin("other"));
+    for (const auto* name : {"left", "right"}) {
+      auto flop = gu::create_typed_node(*graph, Ntype_op::Flop, 4);
+      gu::set_color(flop, 3);
+      flop.attr(hhds::attrs::name).set(name);
+      graph->get_input_pin("d").connect_sink(flop.create_sink_pin(3));
+      auto q = flop.create_driver_pin(0);
+      gu::set_ubits(q, 4);
+      q.connect_sink(sum.create_sink_pin(0));
+      if (name == read) {
+        q.connect_sink(other.create_sink_pin(0));
+      }
+    }
+    std::vector<std::string> order;
+    ASSERT_TRUE(Pass_partition::build_decomposition(
+        {graph}, &output, "operands", false,
+        [&](const livehd::partition::Region_body& region) {
+          if (region.color == 1) {
+            EXPECT_TRUE(region.reuse_eligible);
+            for (const auto& port : region.inputs) {
+              order.emplace_back(gu::node_name_of(port.src_driver.get_master_node()));
+            }
+          }
+        },
+        livehd::partition::Flatten_mode::off, true));
+    ASSERT_EQ(order.size(), 2U);
+    orders.insert(std::move(order));
+  }
+  EXPECT_EQ(orders.size(), 1U);
 }
 
 // Without named consumers or another stable anchor, feedback lanes remain

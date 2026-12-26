@@ -48,6 +48,11 @@ struct Cell_decl {
 };
 Cell_decl declare_cell(hhds::GraphLibrary& outlib, const Cell_type& type);
 
+// The net that a mapped cell drives goes by the name of the cell. One that takes the place of a cell the mapper made says so on its
+// output, because it computes the same net: a later run finds it by the name that the mapper gives.
+std::string mapped_net_of(const hhds::Pin_class& output);
+void keep_mapped_net(const hhds::Pin_class& from, const hhds::Pin_class& to);
+
 class Cell_library {
 public:
   // Types are added in the backend's library order: the inverting-twin choice

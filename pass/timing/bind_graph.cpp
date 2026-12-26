@@ -2,6 +2,7 @@
 #include "bind_graph.hpp"
 
 #include <format>
+#include <map>
 #include <optional>
 #include <stdexcept>
 
@@ -139,11 +140,12 @@ public:
     for (auto cell = first_cell; cell < past_cell; ++cell) {
       const auto ctx = out_.cell_context[cell];
       const auto node = out_.cell_node[cell];
+      const auto type = netlist.type_of(cell);
+      const auto& callee = callee_of(node);
       for (const auto sink : node.inp_sorted_pins()) {
-        const auto [name, bits] = declared_pin(sink);
-        const auto type = netlist.type_of(cell);
-        if (const auto local = types_.find_pin(type, name); local != no_index) {
-          connect(ctx, sink.get_driver_pins(), 0, netlist.pin(cell, local), [&] { return name_of(ctx, node) + ":" + name; });
+        const auto& [name, bits, local_pin] = callee.pin(sink);
+        if (local_pin != no_index) {
+          connect(ctx, sink.get_driver_pins(), 0, netlist.pin(cell, local_pin), [&] { return name_of(ctx, node) + ":" + name; });
           if (bits > 1) {
             out_.unsupported.push_back(std::format("scalar Liberty pin for {}-bit port: {}:{}", bits, name_of(ctx, node), name));
           }
@@ -243,6 +245,9 @@ public:
           const auto name = std::format("{}:in_{}[{}]", name_of(ctx, node), sink.get_port_id(), b);
           const auto cell = netlist.add_output_port(name, true);
           add_port_row(name, ctx, gu::node_color_of(node));
+          if (!reg) {
+            out_.memory_pins.push_back({cell, node, static_cast<uint32_t>(sink.get_port_id()), b, true});
+          }
           netlist.connect(terminal.pin, netlist.pin(cell, 0u));
         }
       }
@@ -250,7 +255,9 @@ public:
     // Resolution is finished. Release the per-bit and per-cell tables
     // before allocating name counts and the finalized pin adjacency.
     memo_.clear();
-    cell_of_node_.clear();
+    for (auto& context : contexts_) {
+      context.cells = {};
+    }
     lanes_.clear();
     input_bit_.clear();
     if (hier_) {
@@ -280,7 +287,62 @@ private:
     std::vector<hhds::Hier_attr_step> steps;            // the instance path, as hierarchical attributes key it
     int32_t mapped_color = 0;                           // a mapped region stamps its input node once for all its leaf cells
     absl::flat_hash_map<hhds::Nid, uint32_t> children;  // Sub (nid) in this graph -> its context
+    std::vector<uint32_t> cells;                        // by the place of a node in this graph: its cell
+    bool roles = false, published = false;              // some pin of this graph has signal roles, is a published clock
+
+    [[nodiscard]] uint32_t cell(hhds::Nid nid) const {
+      const auto at = place(nid);
+      return at < cells.size() ? cells[at] : no_index;
+    }
+    [[nodiscard]] static size_t place(hhds::Nid nid) { return static_cast<size_t>(nid) >> 2U; }
   };
+  // What the instances of one declaration share: its body, or its cell type and where its ports are in that type.
+  struct Callee {
+    struct Pin {
+      std::string name;
+      int bits = 1;
+      uint32_t local = no_index;  // no_index also for a bus that the type has as one pin per bit
+    };
+    std::shared_ptr<hhds::GraphIO> io;
+    std::shared_ptr<hhds::Graph> body;
+    uint32_t type = no_index;
+    std::vector<std::pair<hhds::Port_id, Pin>> inputs, outputs;
+    Pin undeclared;
+
+    [[nodiscard]] const Pin& pin(const hhds::Pin_class& of) const {
+      const auto port = of.get_port_id();
+      for (const auto& [id, declared] : of.is_sink() ? inputs : outputs) {
+        if (id == port) {
+          return declared;
+        }
+      }
+      return undeclared;
+    }
+  };
+  const Callee& callee_of(const hhds::Node_class& node) {
+    auto& callee = callees_[node.get_subnode_gid()];
+    if (!callee) {
+      auto made = std::make_unique<Callee>();
+      made->io = node.get_subnode_io();
+      if (made->io) {
+        made->body = made->io->get_graph();
+      }
+      if (made->io && !made->body) {
+        made->type = types_.find(made->io->get_name());
+      }
+      if (made->type != no_index) {
+        const auto pins = [&](const auto& declarations, auto& list) {
+          for (const auto& d : declarations) {
+            list.emplace_back(d.port_id, Callee::Pin{d.name, std::max<int>(1, static_cast<int>(d.bits)), types_.find_pin(made->type, d.name)});
+          }
+        };
+        pins(made->io->get_input_pin_decls(), made->inputs);
+        pins(made->io->get_output_pin_decls(), made->outputs);
+      }
+      callee = std::move(made);
+    }
+    return *callee;
+  }
   // The declared ports of a definition, for the boundary hops.
   struct Port_decl {
     std::string name;
@@ -303,6 +365,8 @@ private:
       context.mapped_color = gu::node_color_of(input);
     }
     auto* graph = contexts_[ctx].graph;
+    context.roles = graph->has_attr(attrs::signal_roles);
+    context.published = graph->has_attr(attrs::pcrs_clock_driver);
     for (auto node : graph->body().nodes(hhds::Node_order::forward)) {
       if (node.get_debug_nid() == hhds::Graph::INPUT_NODE || node.get_debug_nid() == hhds::Graph::OUTPUT_NODE) {
         continue;
@@ -325,13 +389,13 @@ private:
         }
         continue;
       }
-      const auto declaration = node.get_subnode_io();
-      if (declaration && declaration->get_graph()) {
+      const auto& callee = callee_of(node);
+      if (callee.body) {
         if (hier_ && !node.is_loop_subnode()) {
           // An instance of a module: a context of its own, walked in place.
           const auto child = static_cast<uint32_t>(contexts_.size());
           Context c;
-          c.graph = declaration->get_graph().get();
+          c.graph = callee.body.get();
           c.parent = ctx;
           c.inst = node;
           c.steps = contexts_[ctx].steps;
@@ -348,20 +412,24 @@ private:
         ++out_.opaque_cells;
         continue;
       }
-      if (!declaration) {
+      if (!callee.io) {
         out_.unsupported.push_back("not a flat cell instance: " + name_of(ctx, node));
         ++out_.opaque_cells;
         continue;
       }
-      const auto type = types_.find(declaration->get_name());
-      if (type == no_index) {
-        out_.unsupported.push_back(std::format("uncharacterized cell: {} ({})", name_of(ctx, node), std::string(declaration->get_name())));
+      if (callee.type == no_index) {
+        out_.unsupported.push_back(std::format("uncharacterized cell: {} ({})", name_of(ctx, node), std::string(callee.io->get_name())));
         ++out_.opaque_cells;
         continue;
       }
-      const auto cell = out_.netlist->add_cell(type);
+      const auto cell = out_.netlist->add_cell(callee.type);
       add_cell_row(ctx, node);
-      cell_of_node_.emplace(Handle_key{ctx, static_cast<uint64_t>(node.get_debug_nid()), 0}, cell);
+      auto& cells = contexts_[ctx].cells;
+      const auto at = Context::place(node.get_debug_nid());
+      if (at >= cells.size()) {
+        cells.resize(std::max(at + 1, cells.size() * 2), no_index);
+      }
+      cells[at] = cell;
       ++out_.mapped_cells;
     }
   }
@@ -500,7 +568,7 @@ private:
         if (fanout_ && terminal.entry != no_index) {
           fanout_->entry_of.emplace(sink, terminal.entry);
         }
-        if (gu::is_published_clock_driver(drivers.front())) {
+        if (contexts_[ctx].published && gu::is_published_clock_driver(drivers.front())) {
           out_.netlist->publish_clock_driver(terminal.pin);
         }
         break;
@@ -538,12 +606,16 @@ private:
       }
       return {Terminal::Kind::constant, no_index, value.bit_test(b)};
     }
-    const auto key = Handle_key{ctx, static_cast<uint64_t>(pin.get_debug_pid()), b};
-    if (const auto found = memo_.find(key); found != memo_.end()) {
-      return found->second;
+    // Most drivers are cells of the same graph.
+    if (const auto cell = contexts_[ctx].cell(pin.get_debug_nid()); cell != no_index) {
+      return output_of(ctx, cell, pin, b);
     }
-    if (!busy_.insert(key).second) {
-      throw std::runtime_error("loop in the wiring");
+    const auto key = Handle_key{ctx, static_cast<uint64_t>(pin.get_debug_pid()), b};
+    if (const auto [found, fresh] = memo_.try_emplace(key); !fresh) {
+      if (!found->second) {
+        throw std::runtime_error("loop in the wiring");
+      }
+      return *found->second;
     }
     const auto node = pin.get_master_node();
     const auto input = [&](std::string_view name, int which) {
@@ -601,20 +673,6 @@ private:
               out.output = static_cast<uint32_t>(regions_->outputs.size() - 1);
             }
           }
-        }
-      }
-    } else if (const auto cell = cell_of_node_.find(Handle_key{ctx, static_cast<uint64_t>(node.get_debug_nid()), 0}); cell != cell_of_node_.end()) {
-      const auto type = out_.netlist->type_of(cell->second);
-      const auto [name, bits] = declared_pin(pin);
-      const auto local = types_.find_pin(type, name);
-      if (local != no_index && b == 0) {
-        out = {Terminal::Kind::driver, out_.netlist->pin(cell->second, local), false};
-      } else if (b >= bits) {
-        out = {Terminal::Kind::constant, no_index, false};  // only extend beyond the declared output width
-      } else if (const auto member = cell_pin_of_bit(types_, type, name, bits, b); member != no_index) {
-        out = {Terminal::Kind::driver, out_.netlist->pin(cell->second, member), false};  // a macro bus output bit
-        if (fanout_) {
-          fanout_->sources.emplace(out.pin, Fanout_binding::Source{pin, b, bits, ctx, false});
         }
       }
     } else {
@@ -715,14 +773,35 @@ private:
         }
       }  // anything else (a memory, an unmapped operator) leaves the terminal unknown
     }
-    if (fanout_ && out.kind == Terminal::Kind::driver) {
-      if (const auto roles = gu::signal_roles_of(pin)) {
-        fanout_->roles[out.pin] |= roles;
+    add_roles(ctx, pin, out);
+    memo_.find(key)->second = out;
+    return out;
+  }
+
+  Terminal output_of(uint32_t ctx, uint32_t cell, const hhds::Pin_class& pin, int b) {
+    const auto type = out_.netlist->type_of(cell);
+    const auto& [name, bits, local] = callee_of(pin.get_master_node()).pin(pin);
+    Terminal out;
+    if (local != no_index && b == 0) {
+      out = {Terminal::Kind::driver, out_.netlist->pin(cell, local), false};
+    } else if (b >= bits) {
+      out = {Terminal::Kind::constant, no_index, false};  // only extend beyond the declared output width
+    } else if (const auto member = cell_pin_of_bit(types_, type, name, bits, b); member != no_index) {
+      out = {Terminal::Kind::driver, out_.netlist->pin(cell, member), false};  // a macro bus output bit
+      if (fanout_) {
+        fanout_->sources.emplace(out.pin, Fanout_binding::Source{pin, b, bits, ctx, false});
       }
     }
-    busy_.erase(key);
-    memo_.emplace(key, out);
+    add_roles(ctx, pin, out);
     return out;
+  }
+
+  void add_roles(uint32_t ctx, const hhds::Pin_class& pin, const Terminal& source) {
+    if (fanout_ && contexts_[ctx].roles && source.kind == Terminal::Kind::driver) {
+      if (const auto roles = gu::signal_roles_of(pin)) {
+        fanout_->roles[source.pin] |= roles;
+      }
+    }
   }
 
   // The start point of one read-data bit of a memory: an input port cell, made on first use.
@@ -733,6 +812,9 @@ private:
     }
     const auto cell = out_.netlist->add_input_port(name, true);
     add_port_row(name, ctx, gu::node_color_of(node));
+    if (gu::type_op_of(node) == Ntype_op::Memory) {
+      out_.memory_pins.push_back({cell, node, static_cast<uint32_t>(pin.get_port_id()), b, false});
+    }
     const auto start = out_.netlist->pin(cell, 0u);
     if (fanout_) {
       fanout_->sources.emplace(start, Fanout_binding::Source{pin, b, std::max(1, gu::bits_of(pin)), ctx, false});
@@ -754,17 +836,44 @@ private:
   std::vector<std::pair<uint32_t, hhds::Node_class>> memories_;
   absl::flat_hash_map<hhds::Graph*, Ports> ports_;
   absl::flat_hash_map<std::string, uint32_t> prefix_index_;
-  absl::flat_hash_map<Handle_key, uint32_t> cell_of_node_;
+  absl::flat_hash_map<hhds::Gid, std::unique_ptr<const Callee>> callees_;
   absl::flat_hash_map<std::string, uint32_t> input_bit_;
-  absl::flat_hash_map<Handle_key, Terminal> memo_;
+  absl::flat_hash_map<Handle_key, std::optional<Terminal>> memo_;  // by pin bit; empty while it is being resolved
   struct Concat_cache {
     std::vector<gu::Concat_lane> lanes;
     std::vector<int32_t> lane_of_bit;
   };
   absl::flat_hash_map<Handle_key, Concat_cache> lanes_;
-  absl::flat_hash_set<Handle_key> busy_;
 };
 }  // namespace
+
+std::vector<bool> Bound_graph::cells_of(const Design_part& part, std::string_view top) const {
+  struct Module {
+    bool whole = false;
+    const Design_part::Names* cells = nullptr;
+  };
+  std::vector<bool> result(cell_node.size(), part.modules.contains(top));
+  std::map<hhds::Gid, Module> known;
+  const auto module_of = [&](const hhds::Node_class& node) {
+    const auto [at, fresh] = known.try_emplace(node.get_definition_index().gid);
+    if (fresh) {
+      const auto name = node.get_graph()->get_name();
+      const auto some = part.cells.find(name);
+      at->second = {part.modules.contains(name), some == part.cells.end() ? nullptr : &some->second};
+    }
+    return at->second;
+  };
+  for (size_t c = 0; c < cell_node.size(); ++c) {
+    if (cell_node[c].is_valid()) {
+      const auto module = module_of(cell_node[c]);
+      result[c] = module.whole || (module.cells && module.cells->contains(cell_node[c].get_name()));
+    }
+  }
+  for (const auto& pin : memory_pins) {
+    result[pin.cell] = module_of(pin.memory).whole;
+  }
+  return result;
+}
 
 Bound_graph bind_graph(const hhds::Graph& flat, const Cell_types& types) {
   Bound_graph out;

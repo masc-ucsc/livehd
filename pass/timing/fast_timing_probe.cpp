@@ -11,7 +11,7 @@
 // corner) instead of the clock and delay options, and what the reader made of it is printed first.
 //
 // DIR is the lg: library of a mapped netlist (`lhd synth --emit-dir lg:DIR`). The hierarchy under NAME is
-// read in place. A corner is one or more Liberty files, concatenated (a `.gz` goes through zcat).
+// read in place. A corner is one or more Liberty files, concatenated (a `.gz` file is decompressed).
 // With --opentimer-json (the timing.json of `lhd pass opentimer`) the worst slack, the total negative slack
 // and the longest arrival of OpenTimer are printed next to the engine's, as a diagnostic.
 // --path TEXT prints the path to the latest endpoint whose `instance:pin` name contains TEXT.
@@ -21,17 +21,20 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
 #include <map>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "bind_graph.hpp"
 #include "engine.hpp"
 #include "graph_library_singleton.hpp"
+#include "pass/liberty/liberty_text.hpp"
 #include "rapidjson/document.h"
 
 namespace fast = livehd::timing::fast;
@@ -39,20 +42,11 @@ namespace lt = livehd::liberty::timing;
 
 namespace {
 std::string read_file(const std::string& path) {
-  const bool gz = path.size() > 3 && path.substr(path.size() - 3) == ".gz";
-  FILE* file = gz ? popen(("zcat '" + path + "'").c_str(), "r") : fopen(path.c_str(), "rb");
-  std::string text;
-  if (file == nullptr) {
-    std::fprintf(stderr, "cannot read %s\n", path.c_str());
-    std::exit(2);
+  if (auto text = livehd::liberty::read_liberty_file(path)) {
+    return std::move(*text);
   }
-  char buffer[1 << 16];
-  size_t got;
-  while ((got = fread(buffer, 1, sizeof(buffer), file)) > 0) {
-    text.append(buffer, got);
-  }
-  gz ? pclose(file) : fclose(file);
-  return text;
+  std::fprintf(stderr, "cannot read %s\n", path.c_str());
+  std::exit(2);
 }
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 double rss_mb() {
@@ -125,6 +119,10 @@ int main(int argc, char** argv) {
   std::vector<std::string> names;
   for (const auto& spec : corner_specs) {
     const auto eq = spec.find('=');
+    if (eq == std::string::npos || eq == 0 || eq + 1 == spec.size()) {
+      std::fprintf(stderr, "expected --corner NAME=FILE[,FILE...]\n");
+      return 2;
+    }
     std::string text;
     for (size_t at = eq + 1; at <= spec.size();) {
       auto comma = spec.find(',', at);
@@ -155,6 +153,11 @@ int main(int argc, char** argv) {
   const auto bound = fast::bind_hier(*io->get_graph(), types);
   const double t_bind = now();
   const double rss_bound = rss_mb();
+  // The first binding also reads the bodies from the disk. A synthesis run binds a loaded design many times.
+  for (int i = 0; i < 3; ++i) {
+    (void)fast::bind_hier(*io->get_graph(), types);
+  }
+  const double t_bound = now(), rebind = (t_bound - t_bind) / 3;
 
   fast::Constraints constraints;
   if (!sdc_file.empty()) {
@@ -215,9 +218,9 @@ int main(int argc, char** argv) {
   std::printf("unbound: constants %zu, undriven %zu, multi-driver %zu, unresolved %zu, unmapped nodes %zu\n", bound.constant_sinks, bound.undriven_sinks,
               bound.multiple_driver_sinks, bound.unresolved_sinks, bound.unmapped_nodes);
   std::printf(
-      "time: liberty %.2f s, load top %.2f s, bind hierarchy %.2f s, engine build %.2f s, rank %.3f s, evaluate %.3f s (repeat "
+      "time: liberty %.2f s, load top %.2f s, bind hierarchy %.2f s (repeat %.3f s), engine build %.2f s, rank %.3f s, evaluate %.3f s (repeat "
       "%.3f s)\n",
-      t_lib - t_start, t_load - t_lib, t_bind - t_load, t_engine - t_bind, t_rank - t_engine, t_eval - t_rank, again);
+      t_lib - t_start, t_load - t_lib, t_bind - t_load, rebind, t_engine - t_bound, t_rank - t_engine, t_eval - t_rank, again);
   std::printf(
       "memory: cell tables %.1f MB, netlist %.1f MB (%.0f B/pin), engine %.1f MB (%.0f B/pin, %.0f B/cell); rss %.0f MB after "
       "bind, %.0f MB end\n",

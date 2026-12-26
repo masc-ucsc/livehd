@@ -44,7 +44,7 @@ struct Timed {
   const livehd::timing::Feedback* feedback = nullptr;  // the placed evaluation (physical_pins), else null
   // The module a cell belongs to (its region), with the color: false for a port cell.
   std::function<bool(uint32_t, const hhds::GraphIO*&, int&)> region;
-  Clock_reaches reach;  // Synth_timing::clock_reach of a design that misses setup
+  Clock_reaches reach;  // shortest setup periods at the report's wire model
 };
 
 std::string write_report(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
@@ -559,9 +559,67 @@ void write_logic_depth(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engi
   w.EndObject();
 }
 
-// Setup evidence for the GUI. Walk all checks for coverage, then trace only the worst path.
+// Report each capture clock once. The engine keeps the falling edge as a separate clock,
+// but both edges have to meet the same period. A clock with only fixed deadlines has no Fmax.
+void write_clock_frequencies(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, const Clock_reaches& reach) {
+  const auto& report = engine.report();
+  const auto& falling = engine.constraints().falling_clocks;
+  w.Key("clock_frequencies");
+  w.StartObject();
+  for (size_t c = 0; c < report.clocks.size(); ++c) {
+    const auto& clock = report.clocks[c];
+    const auto found = reach.find(clock.name);
+    if (found == reach.end()) {
+      continue;  // falling-edge companion
+    }
+    const auto& limit = found->second;
+    auto endpoints = clock.endpoints;
+    auto wns = clock.wns_ps, tns = clock.tns_ps;
+    if (c < falling.size()) {
+      const auto& other = report.clocks[falling[c]];
+      if (other.endpoints && (!endpoints || other.wns_ps < wns)) {
+        wns = other.wns_ps;
+      }
+      endpoints += other.endpoints;
+      tns += other.tns_ps;
+    }
+    const char* reason = !bound.mapping_complete()           ? "incomplete_mapping"
+                         : report.unclocked_flops            ? "unbound_capture_clock"
+                         : !report.unsupported.empty()       ? "incomplete_timing"
+                         : !endpoints                        ? "no_constrained_endpoints"
+                         : !(limit.shortest_ps > 0)          ? "no_period_dependent_checks"
+                         : !std::isfinite(limit.shortest_ps) ? "invalid_period"
+                                                             : nullptr;
+    w.Key(clock.name.c_str());
+    w.StartObject();
+    w.Key("period_ps");
+    w.Double(limit.requested_ps);
+    w.Key("endpoints");
+    w.Uint64(endpoints);
+    if (endpoints) {
+      w.Key("wns_ps");
+      w.Double(wns);
+      w.Key("tns_ps");
+      w.Double(tns);
+    }
+    w.Key("frequency_status");
+    w.String(reason ? reason : "available");
+    w.Key("frequency_mhz");
+    if (reason) {
+      w.Null();
+    } else {
+      w.Double(1e6 / limit.shortest_ps);
+      w.Key("min_period_ps");
+      w.Double(limit.shortest_ps);
+    }
+    w.EndObject();
+  }
+  w.EndObject();
+}
+
+// Setup evidence for the GUI and the final timing report. Walk all checks for coverage, then trace only the worst path.
 void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, double unit_div, bool include_corner,
-                         const Clock_reaches& reach = {}) {
+                         const Clock_reaches& reach = {}, bool include_shortest = false) {
   const auto& constraints = engine.constraints();
   const auto period = constraints.single_full_cycle_period();
   uint32_t worst_endpoint = no_index;
@@ -603,6 +661,9 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
   }
   w.EndObject();
   if (!reach.empty()) {
+    write_clock_frequencies(w, engine, bound, reach);
+  }
+  if (include_shortest && !reach.empty()) {
     w.Key("shortest_periods_ps");
     w.StartObject();
     for (const auto& [name, clock] : reach) {
@@ -1443,25 +1504,24 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
   s.engine->evaluate();
 }
 
-Clock_reaches Synth_timing::clock_reach(const Wire_adjust& adjust) {
-  auto& s = *state_;
-  const auto clocks = s.engine->constraints().clocks;
+namespace {
+// A retiming can replace the initial engine. Keep its clock identities and first answer
+// before asking for any new periods. With only edge-triggered paths that answer is final.
+Clock_reaches measure_clock_reach(const Engine& initial, const Netlist& netlist, const Constraints& requested,
+                                  const std::function<std::vector<float>(const Clock_periods&)>& retime) {
+  const auto clocks = initial.constraints().clocks;
   // The falling edge of a clock is a clock of its own to the engine. Both have one period.
-  const auto falling = s.engine->constraints().falling_clocks;
+  const auto falling = initial.constraints().falling_clocks;
   std::vector<bool> shadow(clocks.size(), false);
   for (const auto c : falling) {
     shadow[c] = true;
   }
-  const auto time_with = [&](const Clock_periods& periods) {
-    s.constraints = s.requested;
-    set_setup_periods(s.constraints, periods);
-    evaluate(adjust);
-  };
   std::vector<float> now;
   for (const auto& clock : clocks) {
     now.push_back(clock.period_ps);
   }
   auto timed = now;
+  auto limits = initial.needed_periods();
   const auto needed = [&](std::span<const float> asked) {
     if (!std::ranges::equal(asked, timed)) {
       Clock_periods periods;
@@ -1470,32 +1530,47 @@ Clock_reaches Synth_timing::clock_reach(const Wire_adjust& adjust) {
           periods.emplace(clocks[c].name, asked[c]);
         }
       }
-      time_with(periods);
+      limits = retime(periods);
       timed.assign(asked.begin(), asked.end());
     }
-    auto periods = s.engine->needed_periods();
     for (size_t c = 0; c < falling.size(); ++c) {
-      periods[c] = periods[falling[c]] = std::max(periods[c], periods[falling[c]]);
+      limits[c] = limits[falling[c]] = std::max(limits[c], limits[falling[c]]);
     }
-    return periods;
+    return limits;
   };
-  const auto& netlist = *s.bound.netlist;
   bool latches = false;
   for (uint32_t cell = 0; cell < netlist.cells() && !latches; ++cell) {
-    latches = netlist.types().type(netlist.type_of(cell)).latch;
+    latches = netlist.types().type(netlist.type_of(cell)).characterized_latch;
   }
   const auto shortest = latches ? shortest_periods(now, needed) : needed(now);
-  if (timed != now) {
-    time_with(s.setup_periods);
-  }
   Clock_reaches reaches;
-  for (const auto& clock : s.requested.clocks) {
+  for (const auto& clock : requested.clocks) {
     const auto c = static_cast<size_t>(std::ranges::find(clocks, clock.name, &Clock::name) - clocks.begin());
     if (c < clocks.size() && !shadow[c]) {
       reaches[clock.name] = {clock.period_ps, shortest[c]};
     }
   }
   return reaches;
+}
+}  // namespace
+
+Clock_reaches Synth_timing::clock_reach(const Wire_adjust& adjust) {
+  auto& s = *state_;
+  const auto time_with = [&](const Clock_periods& periods) {
+    s.constraints = s.requested;
+    set_setup_periods(s.constraints, periods);
+    evaluate(adjust);
+  };
+  bool retimed = false;
+  auto reach = measure_clock_reach(*s.engine, *s.bound.netlist, s.requested, [&](const Clock_periods& periods) {
+    time_with(periods);
+    retimed = true;
+    return s.engine->needed_periods();
+  });
+  if (retimed) {
+    time_with(s.setup_periods);
+  }
+  return reach;
 }
 
 Engine& Synth_timing::engine() { return *state_->engine; }
@@ -1531,14 +1606,10 @@ std::string report_json(hhds::GraphLibrary& library, std::string_view top, const
   }
   // Synthesis: the mapped hierarchy is timed in place. The hierarchical traversal binds every cell occurrence to the
   // numeric netlist (no flattened copy), the wire estimate goes straight into the engine's per-net arrays, and the
-  // design is evaluated once.
+  // design is evaluated once unless latch borrowing calls for another period.
   Synth_timing session(*io->get_graph(), inputs);
   Timed timed;
-  // The slack against a clock far out of reach is no measure of the clock the design can run at: the time that open
-  // latches pass on adds up over the cycles.
-  if (session.engine().wns() < 0) {
-    timed.reach = session.clock_reach();
-  }
+  timed.reach = session.clock_reach();
   const auto& engine = session.engine();
   const auto& bound = session.bound();
   timed.unsupported = session.unsupported();
@@ -1582,6 +1653,7 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   options.default_constraints = true;
   options.propagate_clocks = inputs.physical_clock_tree;
   options.output_load_ff = inputs.io_load_ff;
+  const auto engine_options = options.engine;
   Physical_ranker ranker(std::move(options));
   if (inputs.clock_audit) {
     ranker.trace_worst_setup();
@@ -1604,6 +1676,17 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   timed.unsupported = ranker.unsupported();
   timed.feedback = &feedback;
   const auto* bound = ranker.bound();
+  // Latch trials use the settled RC (including SI), leaving the ranker's requested-period
+  // slacks, hold checks and path predecessors intact.
+  const auto& engine = *timed.engine;
+  timed.reach = measure_clock_reach(engine, *bound->netlist, engine.constraints(), [&](const Clock_periods& periods) {
+    auto constraints = engine.constraints();
+    set_setup_periods(constraints, periods);
+    Engine trial(*bound->netlist, std::move(constraints), engine_options);
+    trial.set_wire(engine.wire());
+    trial.evaluate();
+    return trial.needed_periods();
+  });
   timed.region = [&](uint32_t cell, const hhds::GraphIO*& def, int& color) {
     const auto& node = bound->cell_node[cell];
     if (node.is_invalid()) {
@@ -1811,7 +1894,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   }
   if (placed || propagated || !constraints.clocks.empty()) {
     w.Key("setup_summary");
-    write_setup_summary(w, engine, bound, unit_div, inputs.clock_audit, timed.reach);
+    write_setup_summary(w, engine, bound, unit_div, inputs.clock_audit, timed.reach, !placed && timed.wns.value_or(0) < 0);
   }
   if (inputs.report_depth) {
     w.Key("logic_depth");

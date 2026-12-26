@@ -4,42 +4,43 @@
 //
 //   cell_types_probe NAME=FILE[,FILE...] [NAME=FILE[,FILE...] ...]
 //
-// A corner is one or more Liberty files (a `.gz` file is read through zcat); the files of one corner are
+// A corner is one or more Liberty files (a `.gz` file is decompressed); the files of one corner are
 // concatenated, so the cells of a split library form one corner.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "cell_types.hpp"
+#include "pass/liberty/liberty_text.hpp"
 
 namespace fast = livehd::timing::fast;
 namespace lt = livehd::liberty::timing;
 
 namespace {
 std::string read_file(const std::string& path) {
-  const bool gz = path.size() > 3 && path.substr(path.size() - 3) == ".gz";
-  FILE* file = gz ? popen(("zcat '" + path + "'").c_str(), "r") : fopen(path.c_str(), "rb");
-  std::string text;
-  if (file == nullptr) {
-    std::fprintf(stderr, "cannot read %s\n", path.c_str());
-    std::exit(2);
+  if (auto text = livehd::liberty::read_liberty_file(path)) {
+    return std::move(*text);
   }
-  char buffer[1 << 16];
-  size_t got;
-  while ((got = fread(buffer, 1, sizeof(buffer), file)) > 0) {
-    text.append(buffer, got);
-  }
-  gz ? pclose(file) : fclose(file);
-  return text;
+  std::fprintf(stderr, "cannot read %s\n", path.c_str());
+  std::exit(2);
 }
 double seconds(std::chrono::steady_clock::time_point since) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count(); }
 }  // namespace
 
 int main(int argc, char** argv) {
+  const auto usage = [] {
+    std::fprintf(stderr, "usage: cell_types_probe NAME=FILE[,FILE...] ...\n");
+    return 2;
+  };
+  if (argc < 2) {
+    return usage();
+  }
   std::vector<lt::Library> libraries;
   std::vector<std::string> names;
   size_t text_bytes = 0;
@@ -47,9 +48,8 @@ int main(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string spec = argv[i];
     const auto eq = spec.find('=');
-    if (eq == std::string::npos) {
-      std::fprintf(stderr, "usage: cell_types_probe NAME=FILE[,FILE...] ...\n");
-      return 2;
+    if (eq == std::string::npos || eq == 0 || eq + 1 == spec.size()) {
+      return usage();
     }
     std::string text;
     for (size_t at = eq + 1; at <= spec.size();) {

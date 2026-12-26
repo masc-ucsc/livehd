@@ -261,6 +261,51 @@ TEST_F(NativeTmap, AGroupOfColorsIsOneRegionWithTheTimesOfItsSourcePins) {
   EXPECT_EQ(gu::color_of(y.get_master_node()), 2);
 }
 
+TEST_F(NativeTmap, AGroupMapsTheLogicOfItsMemoryForTheTimesAtItsPins) {
+  // The AO22 is small and slow. The NAND2s that can replace it are large and fast.
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'), test::timed_cell("AO22x1", 3, 1, {"A", "B", "C", "D"}, {400, 400, 400, 400}, 0, "(A&B)|(C&D)"));
+  synth::Tmap_options options;
+  options.library = directory + "/cells.lib";
+  std::ofstream(options.library) << text;
+  options.backsynth_seed = "balanced";
+  open("buffered", {"a", "b", "c"}, {"q"});
+  auto memory = gu::create_typed_node(*top, Ntype_op::Memory);
+  memory.attr(hhds::attrs::name).set("words");
+  gu::set_color(memory, 1);
+  const auto word = memory.create_driver_pin(0);
+  gu::set_ubits(word, 1);
+  word.connect_sink(top->get_output_pin("q"));
+  const auto a = top->get_input_pin("a"), b = top->get_input_pin("b"), c = top->get_input_pin("c");
+  gate(Ntype_op::Or, {gate(Ntype_op::And, {a, word}, 1), gate(Ntype_op::And, {b, c}, 1)}, 1).connect_sink(memory.create_sink_pin(3));
+  const auto apart = map_design(top, options);
+  ASSERT_TRUE(apart.design) << apart.reason;
+  ASSERT_EQ(apart.design->backsynth_seeds->places.size(), 1U);
+  const auto& pins = apart.design->backsynth_seeds->places.begin()->second.drivers;
+  ASSERT_TRUE(pins.contains("words:in_3") && pins.contains("words:out_0"));
+  EXPECT_NE(pins.at("words:in_3").second, pins.at("words:out_0").second);
+  const auto unit = Match_library(test::timed_library_of(text)).reference_delay_ps();
+  const auto area = [&](double written, double read) {
+    auto rest = std::make_shared<synth::Cone_plan>();
+    rest->groups.push_back({.definition = "buffered",
+                            .colors = {1},
+                            .target = 1000,
+                            .price = 0.01f,
+                            .late = {{{pins.at("words:out_0"), 0}, static_cast<uint32_t>(read / unit)}},
+                            .due = {{{pins.at("words:in_3"), 0}, static_cast<int32_t>(written / unit)}}});
+    auto plan = std::make_shared<synth::Cone_plan>();
+    plan->rest = rest;
+    options.cone_plan = plan;
+    const auto mapped = map_design(top, options);
+    EXPECT_TRUE(mapped.design) << mapped.reason;
+    return mapped.design->regions.front().area;
+  };
+  const auto slow = area(1000, 0);
+  EXPECT_EQ(area(500, 0), slow);
+  EXPECT_GT(area(300, 0), slow) << "the memory reads its data before the AO22 can be ready";
+  EXPECT_GT(area(500, 200), slow) << "and the word it writes back comes late";
+}
+
 // The name of a region goes by the logic behind its outputs, so an edit changes it. The search for the form does not start
 // again.
 TEST_F(NativeTmap, AnEditedRegionKeepsTheFormOfItsLastSearch) {

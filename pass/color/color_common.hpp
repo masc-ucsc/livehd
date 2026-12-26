@@ -15,6 +15,7 @@
 // apply_coloring, which writes the flat per-definition color.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -111,6 +112,9 @@ struct Color_opts {
   // parameter; the driver re-points it per def and owns the cross-def
   // aggregation (an algorithm only ever sees one def).
   Def_color_sizes* sizes = nullptr;
+
+  // Of a flat view: the path of the instance that a node comes from (`a.b.`), empty at the top (synth).
+  std::function<std::string_view(const hhds::Node_class&)> instance;
 };
 
 // A node participates in partitioning iff it is a regular (non-builtin) node

@@ -430,6 +430,7 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
         output = invert(output);
       }
       gu::carry_pin_attrs(from, output, {.names = false});
+      synth::keep_mapped_net(from, output);
       gu::set_ubits(output, 1);
       replace(from, output);
     }
@@ -502,6 +503,7 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
     auto out = values.at(edit.plan.output);
     if (edit.plan.output >= r.available.size()) {
       gu::carry_pin_attrs(old, out, {.names = false});
+      synth::keep_mapped_net(old, out);
     }
     replace(old, out);
   }

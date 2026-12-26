@@ -3,6 +3,7 @@
 
 #include "backseed.hpp"
 #include "design_fanout.hpp"
+#include "finished.hpp"
 #include "geometry.hpp"
 #include "paired_cells.hpp"
 #include "pass/timing/report.hpp"
@@ -52,11 +53,15 @@ struct Options {
   // colors whose worst slack got worse. Edges keep one open side.
   bool scope = true;
   std::function<bool(const tmap::Paired_cell&)> available;
-  // optimize_cells with a journal: a digest of each module as the mapper left it. A color with the one of the last run takes
-  // back the netlist it ended with (Finished).
-  std::map<std::string, std::string, std::less<>> mapped;
+  // optimize_cells with a journal: the logic of each module. A color with the one of the last run takes back the netlist it
+  // ended with (Finished).
+  Finished::Modules mapped;
   std::set<std::string, std::less<>> edited;    // except these: an earlier pass of this run found something better
-  std::set<std::string, std::less<>> finished;  // set by optimize_cells: the colors that took it back
+  // The colors that took it back: optimize_cells decides. From a caller of restore_finished: `library` holds them already, and
+  // the steps in between made the rest of the design for them. Single cells of the other colors can have had their rounds too:
+  // the sweeps pass them, and only a path that is too slow gives them another one.
+  timing::fast::Design_part finished;
+  std::string mapper_directory;  // of the modules as the mapper left them (Finished)
   // SRAM modeling consumes the memory bodies. Apply it to timing copies only.
   std::function<void(hhds::GraphLibrary&)> prepare_timing;
   // The first sized cover sets the unplaced spacing reference for this invocation.
@@ -82,7 +87,7 @@ struct Stats {
   } boundary;
   unsigned cross_windows = 0, crossed = 0, read_only = 0;
   std::set<std::string, std::less<>> edited;    // the modules with an edit of the search
-  std::map<std::string, uint64_t, std::less<>> crossing;  // the modules that edits across two colors changed -> a digest of the edits
+  Finished::Crossings crossing;                 // the modules that edits across two colors changed
   unsigned rejected = 0, invalid = 0, journaled = 0, matched = 0, fallback = 0;
   size_t anchors = 0;
   unsigned retries = 0, replayed = 0, skipped = 0, stored = 0;
@@ -92,6 +97,7 @@ struct Stats {
   float before = 0, after = 0, tns_before = 0, tns_after = 0;
   double area_before = 0, area_after = 0;
   timing::fast::Clock_reaches clocks;  // measure_clocks: of the published design. Empty when it meets its clocks
+  float period = 0;                    // the shortest one that setup was checked against
   uint64_t work = 0, tie_work = 0;
   bool recorded = false;  // optimize_cells: the last run left a record of these rounds
   std::string report_json;
@@ -105,4 +111,11 @@ Stats optimize(hhds::GraphLibrary& library, std::string_view top, const timing::
 // those whose slack got worse, go through them.
 Stats optimize_cells(hhds::GraphLibrary& library, std::string_view top, const timing::fast::Report_inputs& inputs, const tmap::Match_library& cells,
                      const Options& options);
+// The first step of optimize_cells, for a caller with steps in front of it: every module with the logic of the last run takes
+// back the netlist it ended with. Returns their names. Those steps only have the others to work on.
+Finished::Names restore_finished(hhds::GraphLibrary& library, std::string_view top, const timing::fast::Report_inputs& inputs, const Options& options);
+// The same for a design as the mapper left it, that goes on without a search: the edits of the last one come back too, and the
+// other modules keep what is the same in them (Finished::carry). Notes the edits in options.mapped.
+Finished::Carried carry_finished(hhds::GraphLibrary& library, std::string_view top, const timing::fast::Report_inputs& inputs,
+                                 const tmap::Match_library& cells, Options& options, std::span<const std::vector<liberty::Dff_cell>> registers = {});
 }  // namespace livehd::bsyn

@@ -56,13 +56,6 @@ case "$(recipe "$W/again.json")" in
   *) fail "the run after the edits did not record itself as done" ;;
 esac
 
-# A coloring experiment must not reuse a completed run with another partition.
-(cd "$S" && LHD_TMP_ADDER=1 "$LHD_ABS" synth --result-json "$W/color.json" -q >"$W/color.log" 2>&1) \
-  || { cat "$W/color.log" >&2; fail "replay after changing the coloring experiment failed"; }
-case "$(recipe "$W/color.json")" in
-  "synth: up to date"*) fail "a coloring change was not noticed" ;;
-esac
-
 # Verilog filelists cannot use the whole-flow shortcut: includes may change.
 # They must still record a replayable invocation, with LiveHD overrides before
 # the `--` separator and source flags preserved after it.

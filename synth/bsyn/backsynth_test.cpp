@@ -583,6 +583,44 @@ TEST(Backsynth, AColorBesideTheSlowestPathJoinsIt) {
   EXPECT_EQ(joined(8), (Groups{{1, 2}})) << "with room for two regions of four nodes: the slowest crossing first";
 }
 
+// `first` holds a memory. No other color sees its pins, so only the design can tell their times.
+TEST(Backsynth, AJoinedColorKnowsTheTimesOfItsMemory) {
+  auto text = tmap::test::sized_library();
+  for (const auto delay : {40, 300}) {
+    text.insert(text.rfind('}'), tmap::test::timed_cell(std::format("AND{}", delay), 1, 1, {"A", "B"}, {double(delay), double(delay)}, 0, "A&B"));
+  }
+  Fixture f(1, text);
+  f.inputs.sdc_text = "create_clock -name v -period 200\nset_input_delay -clock v 30 [all_inputs]\nset_output_delay -clock v 50 [all_outputs]\n";
+  f.inputs.io_load_ff = 0;
+  const auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+  f.color("second", "AND300", f.color("first", "AND300", a, b, false), b, false).connect_sink(f.top->get_output_pin("y0"));
+  const auto top = std::exchange(f.top, f.library.find_io("first")->get_graph());
+  auto memory = gu::create_typed_node(*f.top, Ntype_op::Memory);
+  memory.attr(hhds::attrs::name).set("words");
+  auto word = memory.create_driver_pin(0);
+  gu::set_ubits(word, 1);
+  f.make("next", "AND40", {word, f.top->get_input_pin("y")}).connect_sink(memory.create_sink_pin(3));
+  f.top = top;
+  const synth::Source_pin of_first{1, 0}, read{2, 0}, written{2, 3};
+  f.seeds.places = {
+      { "first", {.definition = "top", .color = 1, .drivers = {{"z", of_first}, {"words:in_3", written}, {"words:out_0", read}}}},
+      {"second",                                                 {.definition = "top", .color = 2, .drivers = {{"x", of_first}}}}
+  };
+  auto lib = std::make_unique<hhds::GraphLibrary>();
+  ASSERT_TRUE(copy_with_callees(*lib, f.library, "top"));
+  auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
+  const auto units = [&](double ps) { return static_cast<int>(ps / cells->reference_delay_ps()); };
+  Cover_search search(std::move(lib), "top", f.inputs, cells, {});
+  const auto plan = search.join_critical(f.seeds, 0.5, 1000);
+  ASSERT_TRUE(plan);
+  ASSERT_EQ(plan->rest->groups.size(), 1U);
+  const auto& group = plan->rest->groups.front();
+  ASSERT_TRUE(group.late.contains({read, 0}));
+  EXPECT_EQ(group.late.at({read, 0}), units(30));
+  ASSERT_TRUE(group.due.contains({written, 0}));
+  EXPECT_EQ(group.due.at({written, 0}), units(150) / 2) << "for half of the clock";
+}
+
 // first -> second -> third is the slowest path, and `third` alone drives another slow output.
 TEST(Backsynth, OnlyAChangedRegionJoinsOthersThanTheLastRunDid) {
   auto text = tmap::test::sized_library();
@@ -939,7 +977,7 @@ protected:
 
   struct Design {
     Fixture f;
-    Finished::Digests mapped;
+    Finished::Modules mapped;
     explicit Design(const std::string& text) : f(2, text, 6) {}
   };
   // `longer`: the logic of color `two` has one more gate. `folded`: this run found the better cell of both by itself.
@@ -1030,6 +1068,100 @@ TEST_F(Finished_cells, OnlyTheColorsThatChangedGoThroughTheRounds) {
   EXPECT_EQ(cells(*changed, "two").size(), 2U);
 }
 
+// The steps in front of the rounds then have only the other colors to work on.
+TEST_F(Finished_cells, TheColorsOfTheLastRunCanComeBackAheadOfTheRounds) {
+  using Names = std::set<std::string, std::less<>>;
+  Options options;
+  options.cache_directory = directory_.string();
+  options.replay = Replay::adaptive;
+  const auto restored = [&](Design& d) {
+    options.mapped = d.mapped;
+    return restore_finished(d.f.library, "top", d.f.inputs, options);
+  };
+  EXPECT_EQ(restored(*design(false)), Names{}) << "no record yet";
+  const auto first = design(false);
+  rounds(*first, 4);
+
+  const auto changed = design(true);
+  EXPECT_EQ(restored(*changed), (Names{"one", "top"}));
+  EXPECT_EQ(cells(*changed, "one"), Cells{"AO21"});
+  EXPECT_EQ(cells(*changed, "two"), (Cells{"AND2", "AND2", "OR2"}));
+  // They can still build a tree in a finished color. The rounds keep it.
+  auto& f = changed->f;
+  const auto top = f.top;
+  f.top = f.library.find_io("one")->get_graph();
+  const auto port = f.top->get_output_pin("y");
+  const auto cell = port.get_driver_pin();
+  port.del_sink(cell);
+  f.make("tree", "BUFx1", {cell}).connect_sink(port);
+  f.top = top;
+  options.rounds = 4;
+  options.finished.modules = {"one", "top"};
+  const auto edit = optimize_cells(f.library, "top", f.inputs, f.cells, options);
+  EXPECT_EQ(edit.replayed, 2U);
+  EXPECT_EQ(edit.edited, Names{"two"}) << edit.report_json;
+  EXPECT_EQ(cells(*changed, "one"), (Cells{"AO21", "BUFx1"}));
+
+  options.finished = {};
+  options.edited = {"one"};  // this run has something else for it
+  const auto better = design(true);
+  EXPECT_EQ(restored(*better), (Names{"top", "two"}));
+  EXPECT_EQ(cells(*better, "one"), (Cells{"AND2", "OR2"}));
+}
+
+// The search of the last run changed `one` and the top together. This one goes on without a search.
+TEST_F(Finished_cells, ADesignThatGoesOnWithoutASearchTakesBackItsEdits) {
+  Options options{.rounds = 4};
+  options.cache_directory = directory_.string();
+  options.mapper_directory = directory_.string() + "/mapper";
+  options.replay = Replay::adaptive;
+  const auto first = design(false);
+  options.mapped = first->mapped;
+  Finished::save_mapper(options.mapper_directory, first->f.library, "top", options.mapped);
+  Finished::crossed(options.mapped, {
+                                        {"one", {7, 1}},
+                                        {"top", {7, 0}}
+  });
+  optimize_cells(first->f.library, "top", first->f.inputs, first->f.cells, options);
+
+  for (const bool longer : {false, true}) {
+    const auto now = design(longer);
+    options.mapped = now->mapped;
+    EXPECT_EQ(restore_finished(now->f.library, "top", now->f.inputs, options), longer ? Finished::Names{} : Finished::Names{"two"});
+    const auto carried = carry_finished(now->f.library, "top", now->f.inputs, now->f.cells, options);
+    EXPECT_EQ(carried.part.modules, longer ? (Finished::Names{"one", "top"}) : (Finished::Names{"one", "top", "two"}));
+    EXPECT_EQ(cells(*now, "one"), Cells{"AO21"});
+    EXPECT_EQ(options.mapped.at("one").edits, 7U) << "the rounds then find it unchanged, and the next run too";
+    options.finished = carried.part;
+    const auto rounds = optimize_cells(now->f.library, "top", now->f.inputs, now->f.cells, options);
+    EXPECT_EQ(rounds.replayed, carried.part.modules.size());
+    EXPECT_EQ(rounds.edited, Finished::Names{});
+    EXPECT_EQ(cells(*now, "two"), longer ? (Cells{"AND2", "AO21"}) : Cells{"AO21"}) << "the gate of the last run and the one that the edit added";
+    options.finished = {};
+  }
+  // The other way round the edits have nobody to work with: `one` changed. So the top is as this run mapped it.
+  auto other = design(false);
+  other->mapped.at("one").mapped = "another";
+  options.mapped = other->mapped;
+  EXPECT_EQ(carry_finished(other->f.library, "top", other->f.inputs, other->f.cells, options).part.modules, Finished::Names{});
+}
+
+// All paths get slower, by a heavier output load. The colors have the logic of the last run. Only a missed clock is worth another search.
+TEST_F(Finished_cells, ASlowerColorThatMeetsTheClockStaysAsItIs) {
+  for (const bool meets : {true, false}) {
+    std::filesystem::remove_all(directory_);
+    for (const bool heavy : {false, true}) {
+      const auto d = design(false);
+      d->f.inputs.sdc_text = std::format("create_clock -name v -period {}\nset_output_delay -clock v 0 [all_outputs]\n", meets ? 40 : 4);
+      d->f.inputs.io_load_ff = heavy ? 9 : 1;
+      const auto stats = rounds(*d, 4);
+      EXPECT_EQ(stats.after >= 0, meets) << stats.after;
+      EXPECT_EQ(stats.replayed, heavy ? 3U : 0U);
+      EXPECT_EQ(stats.reopened, heavy && !meets ? 2U : 0U) << stats.report_json;
+    }
+  }
+}
+
 TEST_F(Finished_cells, ARunThatFoundSomethingBetterKeepsIt) {
   auto first = design(false);
   rounds(*first, 0);  // records the slow cells of both colors
@@ -1081,9 +1213,9 @@ TEST_F(Finished_cells, AMemoryKeepsTheBufferThatAnEditedReaderNeeds) {
     }
     // The mapper leaves the module around the memory as it was. The fanout step adds the buffer.
     made->mapped = {
-        {"top", "same"},
-        {"one", inverts ? "edited" : "first"},
-        {"two", "same"}
+        {"top",                       {.mapped = "same"}},
+        {"one", {.mapped = inverts ? "edited" : "first"}},
+        {"two",                       {.mapped = "same"}}
     };
     return made;
   };

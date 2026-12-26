@@ -23,7 +23,7 @@ struct Mapped {
     int color = 0;
     for (const auto& name : names) {
       auto seed = std::make_unique<Backseed>();
-      seed->cached_nodes = changed.contains(name) ? 0 : 10;
+      changed.contains(name) ? seed->reverse.resize(10) : static_cast<void>(seed->cached_nodes = 10);
       seeds.regions.emplace(name, std::move(seed));
       seeds.places[name] = {
           "top", color, {{"in " + name, {pins + color, 0}}, {"out", {pins + 100 + color, 1}}}
@@ -290,7 +290,7 @@ TEST(Cone_record, AnAimStaysWhereTheLastRunHadIt) {
 }
 
 // What a run leaves that published the mapping "joined" and the cover "cones_due2" on it.
-Cone_record::Lead lead_of(size_t edited = 0) {
+Cone_record::Lead lead_of(Region_edits::Names edited = {}) {
   Cone_record::Lead lead{.setting = "setting",
                          .rest = "joined",
                          .cover = "cones_due2",
@@ -299,7 +299,7 @@ Cone_record::Lead lead_of(size_t edited = 0) {
                          .at_search = {},
                          .at_cover = {},
                          .forms = {},
-                         .edited = edited};
+                         .edited = std::move(edited)};
   lead.at_rest = {
       {"clk", 480.25F}
   };
@@ -327,10 +327,11 @@ TEST(Cone_record, TheNextRunStartsFromTheMappingThatWasPublished) {
     const Mapped mapped(names, changed, 1);
     Cone_record record(file, "options");
     record.start(mapped.seeds);
+    EXPECT_EQ(record.edits().changed(), Region_edits::Names(changed.begin(), changed.end()));
     EXPECT_FALSE(record.lead("another setting"));
     auto lead = record.lead("setting");
     if (leaves) {
-      record.lead(lead_of(lead ? lead->edited : 0));
+      record.lead(lead_of(lead ? lead->edited : Region_edits::Names{}));
     }
     record.save();
     return lead;
@@ -341,11 +342,29 @@ TEST(Cone_record, TheNextRunStartsFromTheMappingThatWasPublished) {
   const auto left = lead_of();
   EXPECT_EQ(std::tie(same->rest, same->cover, same->delay, same->at_rest, same->at_search, same->at_cover, same->forms, same->edited),
             std::tie(left.rest, left.cover, left.delay, left.at_rest, left.at_search, left.at_cover, left.forms, left.edited));
-  // Small edits add up: past a tenth of the regions the design is searched again.
-  EXPECT_EQ(run({"r1", "r2"}, true)->edited, 2U);
-  EXPECT_EQ(run({"r1", "r2"}, true)->edited, 4U);
-  EXPECT_FALSE(run({"r1"}, false));
+  // A module can be edited any number of times. Edits all over the design add up, and past a quarter of its logic it is searched again.
+  using Names = Region_edits::Names;
+  EXPECT_EQ(run({"r1", "r2"}, true)->edited, (Names{"r1", "r2"}));
+  EXPECT_EQ(run({"r1", "r2"}, true)->edited, (Names{"r1", "r2"}));
+  EXPECT_EQ(run({"r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"}, true)->edited.size(), 10U);
+  names[1] = "other";  // the edit renames its region
+  EXPECT_EQ(run({"other"}, true)->edited.size(), 10U);
+  EXPECT_FALSE(run({"r11"}, false));
   EXPECT_FALSE(run({}, true)) << "the last run left none";
+}
+
+// One large region is more of a design than many small ones.
+TEST(Cone_record, AnEditCountsByTheSizeOfItsLogic) {
+  Region_edits edits;
+  for (int i = 0; i < 30; ++i) {
+    edits.add(std::format("small{}", i), 1, i < 12);
+  }
+  edits.add("large", 39, false);
+  EXPECT_TRUE(edits.since({}).few());
+  EXPECT_EQ(edits.since({}).percent(), 24);
+  EXPECT_TRUE(edits.since({"small3", "gone"}).few());
+  EXPECT_FALSE(edits.since({"small12"}).few());
+  EXPECT_FALSE(edits.since({"large"}).few());
 }
 
 TEST(Cone_record, AnInvalidLeadIsNotReplayable) {
@@ -353,6 +372,7 @@ TEST(Cone_record, AnInvalidLeadIsNotReplayable) {
   const Mapped mapped(kNames, {}, 1);
   for (const auto& [rest, cover] : {
            std::pair{"../joined",        "cones_due"},
+           {  "joined2",        "cones_due"},
            {   "joined",            "other"},
            {   "joined", "cones_due2/extra"}
   }) {
@@ -365,6 +385,48 @@ TEST(Cone_record, AnInvalidLeadIsNotReplayable) {
     Cone_record next(file, "options");
     next.start(mapped.seeds);
     EXPECT_FALSE(next.lead("setting"));
+  }
+}
+
+// A run without a search has to come out about as well as the last search did. What that was stays in the record.
+TEST(Cone_record, AnEndHoldsWhenTheClockIsMetOrAboutAsFast) {
+  using End = Cone_record::Lead::End;
+  const End met{.worst = 3, .period = 1000};
+  EXPECT_TRUE(met.holds(0));
+  EXPECT_FALSE(met.holds(-.1F)) << "the clock was met";
+  const End missed{.worst = -100, .period = 400};  // a delay of 500
+  EXPECT_TRUE(missed.holds(-60)) << "faster";
+  EXPECT_TRUE(missed.holds(-102));
+  EXPECT_FALSE(missed.holds(-103));
+
+  const auto file = fresh_file("end");
+  const Mapped mapped(kNames, {}, 1);
+  const auto run = [&](const std::optional<End>& end) {
+    Cone_record record(file, "options");
+    record.start(mapped.seeds);
+    const auto last = record.lead("setting");
+    auto lead = lead_of();
+    lead.end = last ? last->end : std::nullopt;
+    record.lead(std::move(lead));
+    if (end) {
+      record.ended(*end);
+    }
+    record.save();
+    return last ? last->end : std::nullopt;
+  };
+  EXPECT_FALSE(run({}));
+  EXPECT_FALSE(run(End{
+      .aims = {{"clk", 470}, {"slow clock", 1900}},
+        .worst = -100.25F, .period = 400, .pass = 3, .area = true
+  })) << "the run before it ended without finished netlists";
+  for (int i = 0; i < 2; ++i) {
+    const auto last = run({});
+    ASSERT_TRUE(last) << i;
+    EXPECT_EQ(last->aims, (timing::fast::Clock_periods{
+                              {       "clk",  470},
+                              {"slow clock", 1900}
+    }));
+    EXPECT_EQ(std::tie(last->worst, last->period, last->pass, last->area), std::tuple(-100.25F, 400.F, 3U, true));
   }
 }
 
