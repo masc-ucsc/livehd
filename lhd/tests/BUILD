@@ -4441,3 +4441,24 @@ cc_test(
         "@hhds//hhds:graph",
     ],
 )
+
+sh_test(
+    name = "lhd_synth_released_output_smoke",
+    size = "small",
+    srcs = ["lhd_synth_released_output_smoke.py"],
+    data = ["//tech/lhdfake2n:base", "//lhd"],
+)
+
+# lhd synth picks the x of a net with several writers (pass/synth/unknown_choice.cpp): the graph LEC proves the netlist
+# against the source and the saved lg:, which keeps the x.
+[sh_test(
+    name = "lhd_unknown_choice_test" + suffix,
+    size = "small",
+    srcs = ["lhd_unknown_choice_test.sh"],
+    data = _FLOW_DATA + [
+        "unknown_choice.prp",
+        "unknown_choice.sv",
+        "//tech/lhdfake2n:base",
+    ],
+    env = {"MAPPER": mapper},
+) for suffix, mapper in _MAPPERS]

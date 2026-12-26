@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
@@ -72,6 +73,18 @@ private:
   // its operand signed so the implicit widening sign-extends), so a consumer
   // that needs to know how the net will re-read has to ask what was declared.
   absl::flat_hash_set<pin_key_t>                        pin2var_unsigned_;
+  // Print each release pair (attrs::drive_port) as ONE port: `output q` driven with `mask[i] ? value[i] : 1'bz`, `input a`
+  // whose mask is `a[i] !== 1'bz`, or one `inout`. The other ports of the pair become internal variables. Set for a
+  // module nothing instantiates.
+  bool pads_ = false;
+  struct Pad {
+    std::string port;   // the printed port
+    std::string value;  // the variables of the output side
+    std::string drive;
+    int32_t bits = 1;
+    hhds::Pin_class drive_sink{};  // the module's output pin of the mask
+  };
+  std::vector<Pad> pad_outputs_;
   // Width each graph-IO port was declared with (create_module_io); decl_bits_of
   // falls back to it for IO pins that carry no `bits` attr.
   absl::flat_hash_map<pin_key_t, int32_t>               io_decl_bits_;
@@ -205,6 +218,8 @@ private:
   std::string loop_instance_name(const hhds::Node_class& node, const hhds::Subnode_occurrence& occurrence);
 
   void        create_module_io(std::shared_ptr<File_output> fout, hhds::Graph* graph);
+  void declare_pads(const std::shared_ptr<File_output>& fout, hhds::Graph* graph);
+  void create_pads(const std::shared_ptr<File_output>& fout);
   void        create_memories(std::shared_ptr<File_output> fout, hhds::Graph* graph);
   void        create_subs(std::shared_ptr<File_output> fout, hhds::Graph* graph);
   void        create_clock_cells(std::shared_ptr<File_output> fout, hhds::Graph* graph);
@@ -245,6 +260,5 @@ public:
   static std::string output_filename(std::string_view name);
   std::string do_from_graph(const std::shared_ptr<hhds::Graph>& graph);
 
-  Cgen_verilog(std::string_view _odir, bool _srcmap = false,
-               const absl::flat_hash_map<std::string, std::string>* _flat_names = nullptr);
+  Cgen_verilog(std::string_view _odir, bool _srcmap = false, const absl::flat_hash_map<std::string, std::string>* _flat_names = nullptr, bool _pads = false);
 };

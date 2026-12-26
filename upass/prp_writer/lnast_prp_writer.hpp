@@ -279,6 +279,8 @@ private:
   // The first `stages` child of a node (io-port store / pipe declare), or an
   // invalid nid when there is none.
   Lnast_nid find_stages_child(Lnast_nid nid) const;
+  // The `:[drive=a, pad=b]` of a port signature ("" when it has neither).
+  std::string format_port_attrs(std::string_view drive, std::string_view pad, bool typed) const;
   // A statement that write_node() renders to nothing — a `type_spec` (folded
   // into a declaration) or a stage `declare` (re-attached to its store as
   // `stage[N] x = v`).  Skipped by the body emit loops so no blank line is left.
@@ -465,6 +467,7 @@ private:
   // printing unchanged.
   absl::flat_hash_map<int64_t, std::string> port_group_text_;
   absl::flat_hash_set<int64_t> port_group_skip_;
+  absl::flat_hash_set<std::string> escaped_ports_;  // `` `q.x` ``: one name, never a field of a rebuilt bundle
   void collect_port_groups(Lnast_nid io_nid, bool is_mod);
   // True if `name` is a known bundle field `base.field` (rendered unescaped).
   bool is_bundle_field(std::string_view name) const;

@@ -21,6 +21,7 @@
 #include "memory_ports.hpp"
 #include "memory_view.hpp"
 #include "node_util.hpp"
+#include "release_pair.hpp"
 #include "sim_names.hpp"
 
 static Pass_plugin sample("pass_lg2lnast", Pass_lg2lnast::setup);
@@ -3269,6 +3270,17 @@ std::shared_ptr<Lnast> Lowering::run(livehd::lnast_stream::Sink* stream) {
     auto st = b_.lnast->add_child(entry, Lnast_ntype::create_stages());
     b_.lnast->add_child(st, Lnast_node::create_const("nil"));
     b_.lnast->add_child(st, Lnast_node::create_const("nil"));
+  }
+  for (const auto& pair : livehd::graph_util::release_pairs(graph_)) {
+    for (auto entry = b_.lnast->get_first_child(pair.input ? in_tup : out_tup); !entry.is_invalid(); entry = b_.lnast->get_sibling_next(entry)) {
+      if (b_.lnast->get_name(b_.lnast->get_first_child(entry)) != pair.value) {
+        continue;
+      }
+      b_.lnast->add_port_attr(entry, pair.value, "drive", pair.drive);
+      if (!pair.pad.empty()) {
+        b_.lnast->add_port_attr(entry, pair.value, "pad", pair.pad);
+      }
+    }
   }
 
   if (sink_ != nullptr) {

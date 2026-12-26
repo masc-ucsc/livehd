@@ -1,0 +1,56 @@
+// Handwritten models of corners.sv (see buses_ref.prp).
+
+pub mod reset_from_net(clk:Clock, rst:Bool, e:Bool, a:U2) -> (q:U2@[1]) {
+  reg q:U2:[reset_pin=false] = 0ub??
+  q = if rst { if e { a } else { 1 } } else { a ^ 3 }  // wrong: q = if rst { 1 } else { a ^ 3 }
+}
+
+pub mod early_return(a:U2, e:Bool, f:Bool) -> (y:U2@[0], z:U2@[0]:[drive=z__drive], z__drive:U2@[0]) {
+  y = if e { a } elif f { a ^ 3 } else { 1 }  // wrong: y = if e { a } else { 1 }
+  z = if e { a } else { 0ub?? }  // wrong: z = 0
+  z__drive = if e { 3 } else { 0 }  // wrong: z__drive = 3
+}
+
+pub mod case_digits(a:U2, e:Bool) -> (w:U2@[0], x:U2@[0], y:U2@[0], z:U2@[0]) {
+  w = if e { 0 } else { 1 }  // wrong: w = if a < 2 { 1 } else { 0 }
+  x = if not e and a < 2 { 2 } else { 3 }  // wrong: x = 3
+  y = if e { 0 } else { 1 }  // wrong: y = if e { 0 } else { 2 }
+  z = if not e or a#[0] == a#[1] { 1 } else { 2 }  // wrong: z = if a#[0] == a#[1] { 1 } else { 2 }
+}
+
+pub mod case_on_test(d:U1, en:Bool) -> (y:U1@[0]) {
+  y = if en { 0 } else { 1 }  // wrong: y = d
+}
+
+pub mod mixed_sign(a:S2, b:U4, e:Bool, s:Bool) -> (y:U4@[0]:[drive=y__drive], y__drive:U4@[0]) {
+  y = if s and e { a#[0..=1] } elif s { 0ub00?? } else { b }  // wrong: y = if s and e { a#[0..=3] } elif s { 0ub00?? } else { b }
+  y__drive = if s and not e { 12 } else { 15 }  // wrong: y__drive = if s and not e { 0 } else { 15 }
+}
+
+pub mod signed_digits(a:U1) -> (y:S3@[0]:[drive=y__drive], y__drive:U3@[0], z:U5@[0]) {
+  y = 0sb01?  // wrong: y = -2
+  y__drive = 6  // wrong: y__drive = 7
+  z = 0ub111?0  // wrong: z = 4
+}
+
+pub mod signed_gate(a:U1, b:U1) -> (y:U1@[0]) {
+  y = if a == 0 and b == 0 { 1 } else { 0 }  // wrong: y = 0
+}
+
+pub mod undriven_wildcard(a:U2, b:U1) -> (y:U1@[0]) {
+  y = a#[1]  // wrong: y = b
+}
+
+pub mod side_effects(a:U2, d:U1) -> (q:U1@[0]:[drive=q__drive], q__drive:U1@[0], c:U2@[0]) {
+  const once:U2 = if a == 3 { 0 } elif a == 2 { 3 } elif a == 1 { 2 } else { 1 }
+  q = if a#[0] == 0 { d } else { 0ub? }  // wrong: q = 1
+  q__drive = a#[0] ^ 1  // wrong: q__drive = a#[0]
+  c = once  // wrong: c = a ^ 2
+}
+
+pub mod two_step_complement(a:U2:[drive=a__drive], a__drive:U2) -> (t:U1@[0], q:U2@[0]) {
+  t = if a__drive == 0 { 1 } else { 0 }  // wrong: t = 1
+  for i in 0..=1 {
+    q#[i] = if a__drive#[i] == 1 { a#[i] ^ 1 } else { 0ub? }  // wrong: q#[i] = 0
+  }
+}

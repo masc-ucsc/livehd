@@ -1,0 +1,13 @@
+/*
+:name: reg_partial_after_branch
+:type: equiv
+:verilog_top: reg_partial_after_branch
+:pyrope_top: reg_partial_after_branch
+*/
+// A partial register write after a branch that wrote another bit: the branch write stays.
+
+pub mod reg_partial_after_branch(clock:Clock, a:U2, b:U2, c:U1, e:Bool) -> (y:U2@[1]) {
+  reg y:U2:[reset_pin=false] = 0ub??
+  const low = if e { c } else { a#[0] & b#[0] }
+  y = low | (a#[0] << 1)
+}

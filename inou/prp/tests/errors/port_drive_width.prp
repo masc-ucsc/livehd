@@ -1,0 +1,12 @@
+/*
+:name: port_drive_width
+:type: error
+:error: port .q. of .*dut. has .drive=q_oe.: the widths differ .4 and 1 bits.
+:help: declare both ports with the same number of bits
+*/
+// One mask bit for each bit of the port: a single enable has to be repeated.
+
+pub mod dut(a:U4, en:Bool) -> (q:U4@[]:[drive=q_oe], q_oe:U1@[]) {  // locate_error_here
+  q = a
+  q_oe = if en { 1 } else { 0 }
+}

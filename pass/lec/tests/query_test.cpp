@@ -715,6 +715,74 @@ TEST(LecState, PowerOnInitialIsPerDesignWithOrWithoutOtherReset) {
     EXPECT_EQ(good_result.verdict, Verdict::Proven) << good_result.detail;
     auto bad_result = lec::prove_equal(ref.get(), bad.get(), opts);
     EXPECT_EQ(bad_result.verdict, Verdict::Refuted) << bad_result.detail;
+
+    // The implementation's own '?' reads 0, or any value under impl_x=free: a
+    // defined reference then accepts neither choice, and a '?' accepts both.
+    auto unknown = build("unknown", "10?1");
+    auto zero = build("zero", "1001");
+    auto one = build("one", "1011");
+    for (const char* engine : {"bmc", "ind"}) {
+      opts.engine = engine;
+      for (const char* impl_x : {"zero", "free"}) {
+        opts.impl_x = impl_x;
+        const bool free = opts.impl_x == "free";
+        const auto refuted = [&](const lec::Query_result& r) { return opts.engine == "bmc" ? r.verdict == Verdict::Refuted : r.verdict != Verdict::Proven; };
+        const auto vs_zero = lec::prove_equal(zero.get(), unknown.get(), opts);
+        EXPECT_EQ(vs_zero.verdict == Verdict::Proven, !free && opts.engine == "bmc") << impl_x << " " << vs_zero.detail;
+        EXPECT_EQ(refuted(vs_zero), free || opts.engine == "ind") << impl_x << " " << vs_zero.detail;
+        const auto vs_one = lec::prove_equal(one.get(), unknown.get(), opts);
+        EXPECT_TRUE(refuted(vs_one)) << impl_x << " " << vs_one.detail;
+        const auto vs_unknown = lec::prove_equal(ref.get(), unknown.get(), opts);
+        EXPECT_EQ(vs_unknown.verdict, Verdict::Proven) << engine << " " << impl_x << " " << vs_unknown.detail;
+      }
+    }
+  }
+}
+
+// An unknown enable or reset (an open child port) may take either level: under
+// impl_x=free no reference that fixes the level accepts it, and one that leaves
+// it unknown does.
+TEST(LecState, UnknownFlopControlIsFreeOnTheImplementation) {
+  for (const char* control : {"enable", "reset_pin"}) {
+    hhds::GraphLibrary lib;
+    auto build = [&](const std::string& name, const char* level) {
+      auto io = lib.create_io(name);
+      io->add_input("clock", 0);
+      io->set_bits("clock", 1);
+      io->set_unsign("clock", true);
+      io->add_input("d", 1);
+      io->set_bits("d", 4);
+      io->set_unsign("d", true);
+      io->add_output("out", 2);
+      io->set_bits("out", 4);
+      io->set_unsign("out", true);
+      auto g = io->create_graph();
+      auto f = graph_util::create_typed_node(*g, Ntype_op::Flop);
+      f.set_name("state");
+      auto q = f.create_driver_pin(0);
+      graph_util::set_ubits(q, 4);
+      q.connect_sink(g->get_output_pin("out"));
+      g->get_input_pin("d").connect_sink(graph_util::setup_sink_by_name(f, "din"));
+      g->get_input_pin("clock").connect_sink(graph_util::setup_sink_by_name(f, "clock_pin"));
+      graph_util::create_const(*g, *Dlop::create_integer(5)).connect_sink(graph_util::setup_sink_by_name(f, "initial"));
+      graph_util::create_const(*g, *Dlop::from_binary(level, /*unsigned_result=*/true)).connect_sink(graph_util::setup_sink_by_name(f, control));
+      return g;
+    };
+    auto low = build("low", "0");
+    auto high = build("high", "1");
+    auto open = build("open", "?");
+    auto same = build("same", "?");
+    lec::Lec_options opts;
+    opts.engine = "bmc";
+    opts.impl_x = "free";
+    for (const auto& defined : {low, high}) {
+      const auto r = lec::prove_equal(defined.get(), open.get(), opts);
+      EXPECT_EQ(r.verdict, Verdict::Refuted) << control << " " << r.detail;
+      const auto refined = lec::prove_equal(open.get(), defined.get(), opts);
+      EXPECT_EQ(refined.verdict, Verdict::Proven) << control << " " << refined.detail;
+    }
+    const auto r = lec::prove_equal(open.get(), same.get(), opts);
+    EXPECT_EQ(r.verdict, Verdict::Proven) << control << " " << r.detail;
   }
 }
 

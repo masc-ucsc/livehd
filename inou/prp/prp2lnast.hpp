@@ -802,6 +802,8 @@ protected:
                        std::vector<Param_attr>* attrs_out = nullptr, std::string_view lambda_kind = {}, bool is_io_output = false,
                        bool is_vararg_mod = false);
   void emit_arg_type(const Lnast_nid& assign_parent, TSNode type_node);
+  void visit_type_attributes(TSNode type_cast, const std::function<void(TSNode at, std::string_view key, TSNode value)>& visit) const;
+  void check_field_attributes(TSNode field, TSNode type_cast) const;
 
   // Current lambda-kind context while processing a body ("comb" /
   // "pipe" / "mod" / ...; empty stack = file scope). Gates `stage[N]`

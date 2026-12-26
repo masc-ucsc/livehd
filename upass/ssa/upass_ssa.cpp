@@ -236,6 +236,93 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
   }
   return ti;
 }
+
+// Every `drive`/`pad` attribute must name a companion the consumers can rely on (see Lnast_io_entry::drive). The widths
+// of a template are unknown; each specialization is checked instead. `site` locates the attribute of a port.
+void check_release_pairs(const Lnast& ln, const std::vector<Lnast_io_entry>& inputs, const std::vector<Lnast_io_entry>& outputs,
+                         const absl::flat_hash_map<std::string, Lnast_nid>& site) {
+  const auto paired = [](const Lnast_io_entry& e) { return !e.drive.empty() || !e.pad.empty(); };
+  if (std::ranges::none_of(inputs, paired) && std::ranges::none_of(outputs, paired)) {
+    return;
+  }
+  using Port_map = absl::flat_hash_map<std::string_view, const Lnast_io_entry*>;
+  const auto by_name = [](const std::vector<Lnast_io_entry>& ports) {
+    Port_map map;
+    map.reserve(ports.size());
+    for (const auto& e : ports) {
+      map.try_emplace(e.name, &e);
+    }
+    return map;
+  };
+  const Port_map input_map = by_name(inputs);
+  const Port_map output_map = by_name(outputs);
+  const auto find = [&](const std::vector<Lnast_io_entry>& ports, std::string_view name) -> const Lnast_io_entry* {
+    const auto& map = &ports == &inputs ? input_map : output_map;
+    const auto it = map.find(name);
+    return it == map.end() ? nullptr : it->second;
+  };
+  const auto width = [](const Lnast_io_entry& e) { return e.kind == Io_kind::boolean ? 1 : e.bits; };
+  absl::flat_hash_map<std::string, std::string> used;  // companion -> the port that names it
+  for (const auto* ports : {&inputs, &outputs}) {
+    const bool is_input = ports == &inputs;
+    for (const auto& e : *ports) {
+      const auto refuse = [&](std::string_view key, std::string_view value, std::string_view why, std::string_view hint) {
+        auto it = site.find(e.name);
+        if (it == site.end()) {
+          it = site.find(e.name.substr(0, e.name.find('.')));  // a leaf of a record port
+        }
+        const auto msg = std::format("port `{}` of `{}` has `{}={}`: {}", e.name, ln.get_top_module_name(), key, value, why);
+        livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                                           .code = "port-release-pair",
+                                                           .category = "type",
+                                                           .pass = "upass.ssa",
+                                                           .message = msg,
+                                                           .span = it == site.end() ? livehd::diag::Span{} : ln.span_of_nearest(it->second),
+                                                           .hint = std::string(hint)});
+        throw std::runtime_error(msg);
+      };
+      const auto check = [&](std::string_view key, const std::string& value, bool to_input) {
+        const auto* c = find(to_input ? inputs : outputs, value);
+        const std::string_view side = to_input ? "input" : "output";
+        if (value == e.name) {
+          refuse(key, value, "a port can not be its own companion", "name another port of the same width");
+        }
+        if (c == nullptr) {
+          const bool other = find(to_input ? outputs : inputs, value) != nullptr;
+          refuse(key, value, std::format("there is no {} `{}`{}", side, value, other ? " (it is on the other side)" : ""),
+                 std::format("declare `{}` as an {} of the same width", value, side));
+        }
+        if (const auto [it, fresh] = used.try_emplace(value, e.name); !fresh) {
+          refuse(key, value, std::format("`{}` already names it", it->second), "give each port its own companion");
+        }
+        if (ln.is_template()) {
+          return;
+        }
+        if (width(e) <= 0 || width(*c) <= 0) {
+          refuse(key, value, std::format("`{}` has no declared width", width(e) <= 0 ? e.name : value), "declare both ports with the same number of bits");
+        }
+        if (width(e) != width(*c)) {
+          refuse(key, value, std::format("the widths differ ({} and {} bits)", width(e), width(*c)), "declare both ports with the same number of bits");
+        }
+        if (key == "drive" && c->kind != Io_kind::boolean && c->is_signed) {
+          refuse(key, value, "a drive mask is unsigned", std::format("declare `{}` as `U{}`", value, width(e)));
+        }
+      };
+      if (!e.drive.empty()) {
+        check("drive", e.drive, is_input);
+        if (const auto* c = find(*ports, e.drive); !c->drive.empty() || !c->pad.empty()) {
+          refuse("drive", e.drive, "a drive mask can not be released itself", "drop the attributes of the companion");
+        }
+      }
+      if (!e.pad.empty()) {
+        if (is_input || e.drive.empty()) {
+          refuse("pad", e.pad, "`pad` goes on an output that also has `drive`", "write `p:T:[drive=<mask output>, pad=<input>]`");
+        }
+        check("pad", e.pad, /*to_input=*/true);
+      }
+    }
+  }
+}
 }  // namespace
 
 // ── is_user_var ──────────────────────────────────────────────────────────────
@@ -794,6 +881,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       }
     }
   };
+  absl::flat_hash_map<std::string, Lnast_nid> release_pair_site;  // port -> its first attribute, for the diagnostics
   flatten_assign = [&](Lnast_nid assign_nid, const std::string& prefix, bool collect_is_ref, std::vector<Flat_field>& out, int32_t inh_smin, int32_t inh_smax) {
     if (!Lnast_ntype::is_store(lnast->get_type(assign_nid))) {
       return;
@@ -833,33 +921,51 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     }
     auto full = prefix.empty() ? leaf_name : prefix + "." + leaf_name;
 
-    auto rhs_nid = lnast->get_sibling_next(name_nid);
-    auto type_nid = rhs_nid.is_invalid() ? rhs_nid : lnast->get_sibling_next(rhs_nid);
+    // `drive`/`pad` name whole ports: each leaf of a record port pairs with the
+    // same leaf of the companion.
+    struct Release_pair_scope {
+      std::string drive;
+      std::string pad;
+      size_t prefix_size;
+      std::vector<Flat_field>& leaves;
+      size_t first;
+      ~Release_pair_scope() {
+        for (size_t i = first; i < leaves.size(); ++i) {
+          const auto field = leaves[i].name.substr(prefix_size);
+          leaves[i].drive = drive.empty() ? drive : drive + field;
+          leaves[i].pad = pad.empty() ? pad : pad + field;
+        }
+      }
+    };
+    std::optional<Release_pair_scope> release_pair;
+    if (prefix.empty()) {
+      const auto drive = lnast->get_port_attr(assign_nid, "drive");
+      const auto pad = lnast->get_port_attr(assign_nid, "pad");
+      if (!drive.empty() || !pad.empty()) {
+        release_pair.emplace(std::string(drive), std::string(pad), full.size(), out, out.size());
+        for (auto c : lnast->children(assign_nid)) {
+          if (Lnast_ntype::is_attr_set(lnast->get_type(c))) {
+            release_pair_site.try_emplace(full, c);
+          }
+        }
+      }
+    }
 
-    // The trailing stages(min,max) annotation either follows the
-    // optional type child or stands in its place (untyped entry). Identify
-    // by ntype, harvest, and drop it from the type slot. A composite entry's
-    // stages propagates to every flattened leaf (each leaf is one output
-    // flop at the same depth).
+    auto rhs_nid = lnast->get_sibling_next(name_nid);
+    // The type child, wherever it sits: trees are append-only, so the generic
+    // specializer injects `-> (r:T@[N])`'s concrete type after the re-emitted
+    // stages slot (store(r, nil, stages, prim_type_int)).
+    auto type_nid = lnast->get_port_type(assign_nid);
+
+    // The stages(min,max) annotation. A composite entry's stages propagates to
+    // every flattened leaf (each leaf is one output flop at the same depth).
     int32_t smin = inh_smin;
     int32_t smax = inh_smax;
-    if (!type_nid.is_invalid() && Lnast_ntype::is_stages(lnast->get_type(type_nid))) {
-      std::tie(smin, smax) = read_stages(type_nid);
-      read_stage_refs(type_nid);
-      // A type may still FOLLOW the stages child: trees are append-only, so
-      // the generic specializer injects `-> (r:T@[N])`'s concrete type after
-      // the re-emitted stages slot (store(r, nil, stages, prim_type_int)).
-      auto after = lnast->get_sibling_next(type_nid);
-      if (!after.is_invalid() && !Lnast_ntype::is_stages(lnast->get_type(after))) {
-        type_nid = after;
-      } else {
-        type_nid = Lnast_nid();  // no real type child
-      }
-    } else if (!type_nid.is_invalid()) {
-      auto st_nid = lnast->get_sibling_next(type_nid);
-      if (!st_nid.is_invalid() && Lnast_ntype::is_stages(lnast->get_type(st_nid))) {
-        std::tie(smin, smax) = read_stages(st_nid);
-        read_stage_refs(st_nid);
+    for (auto c : lnast->children(assign_nid)) {
+      if (Lnast_ntype::is_stages(lnast->get_type(c))) {
+        std::tie(smin, smax) = read_stages(c);
+        read_stage_refs(c);
+        break;
       }
     }
 
@@ -1063,6 +1169,9 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       }
     }
   }
+  if (!release_pair_site.empty()) {
+    check_release_pairs(*lnast, flat_inputs, flat_outputs, release_pair_site);
+  }
   meta.invalidate_index();
   meta.inputs = flat_inputs;
   meta.outputs = flat_outputs;
@@ -1149,6 +1258,12 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         auto st = staging->add_child(a, Lnast_ntype::create_stages());
         staging->add_child(st, Lnast_node::create_const(f.stages_min < 0 ? "nil" : std::to_string(f.stages_min)));
         staging->add_child(st, Lnast_node::create_const(f.stages_max < 0 ? "nil" : std::to_string(f.stages_max)));
+      }
+      if (!f.drive.empty()) {
+        staging->add_port_attr(a, f.name, "drive", f.drive);
+      }
+      if (!f.pad.empty()) {
+        staging->add_port_attr(a, f.name, "pad", f.pad);
       }
     }
   };
@@ -1335,11 +1450,11 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // prior behavior, no regression).
   if (!reg_only_names.empty()) {
     auto is_temp_ref = [&](const Lnast_nid& nid) { return Lnast_ntype::is_ref(lnast->get_type(nid)) && !is_user_var(lnast->get_name(nid)); };
-    // Reg names a subtree (re)writes via a 2-child store, recursively.
+    // Reg names a subtree (re)writes via a 2-child store or an in-place set_mask, recursively.
     std::function<void(const Lnast_nid&, absl::flat_hash_set<std::string>&)> collect_reg_writes
         = [&](const Lnast_nid& sub, absl::flat_hash_set<std::string>& out) {
             for (auto c : lnast->children(sub)) {
-              if (Lnast_ntype::is_store(lnast->get_type(c))) {
+              if (Lnast_ntype::is_store(lnast->get_type(c)) || Lnast_ntype::is_set_mask(lnast->get_type(c))) {
                 auto d0 = lnast->get_first_child(c);
                 if (!d0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(d0)) && reg_only_names.contains(lnast->get_name(d0))) {
                   out.emplace(lnast->get_name(d0));

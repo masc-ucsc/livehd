@@ -75,6 +75,11 @@ public:
   // names the input port: the symbols of one port over all cycles share the
   // constants the design compares their fields against (see run()).
   void add_input(const cvc5::Term& term, int cycle = 0, std::string_view port = {});
+  // A free value the implementation takes on its own in `cycle` (its undefined
+  // bits, formal.lec.impl_x=free). Every trace draws one, and a search frees it
+  // with the inputs of its cycle, but it is no input vector: it is not counted
+  // and never named as an input.
+  void add_free(const cvc5::Term& term, int cycle) { free_values_.push_back({cycle, term}); }
   // DISTINCT(ref, impl) of a name-paired register's next state at `cycle`.
   // A reachable divergence is a LEAD, never a verdict: the sampler pins that
   // trace's inputs up to the divergence and asks for an OUTPUT mismatch in the
@@ -122,6 +127,10 @@ private:
     int cycle;
     cvc5::Term diff;
   };
+  struct Free_value {
+    int cycle;
+    cvc5::Term term;
+  };
   cvc5::TermManager& tm_;
   std::vector<cvc5::Term> inputs_;
   std::vector<int> input_cycles_;
@@ -130,6 +139,7 @@ private:
   std::set<uint64_t> input_ids_;
   std::vector<State_diff> state_diffs_;
   std::vector<Out_diff> out_diffs_;
+  std::vector<Free_value> free_values_;
   int horizon_ = 4;
   uint64_t cycles_ = 1;
   livehd::work_clock::time_point deadline_{};

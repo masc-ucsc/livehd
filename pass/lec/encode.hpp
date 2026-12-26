@@ -230,6 +230,9 @@ struct Encoded {
   };
   Io_name_map<Mem_whole> mem_whole;  // mem key -> bulk-update obligation
 
+  // The free values of an implementation's undefined bits (set_undef_const_free), in use order.
+  std::vector<cvc5::Term> free_undef;
+
   // Side constraints the caller must assert (EQUAL lhs rhs). Used to tie an
   // async read dout (a fresh symbol seeded before the combinational loop so
   // downstream logic can consume it) to its select(array, addr) once the read
@@ -548,6 +551,8 @@ public:
   // (Lec_options::unobserved_outputs): emitted as one constant on every side, so
   // a miter never compares them.
   void set_unobserved_outputs(const std::vector<std::string>* names) { unobserved_outputs_ = names; }
+  // The reference's released port bits are unknown (Lec_options::release_unknown).
+  void set_release_unknown(bool on) { release_unknown_ = on; }
   // Valid-qualified outputs of the encoded top (Lec_options::valid_outputs):
   // each (payload, valid) pair emits the payload as `valid != 0 ? payload : 0`,
   // so a miter compares it only where the valid is set.
@@ -636,6 +641,12 @@ public:
   // Such a read is not exported as a mergeable read port (Encoded::mem_rd):
   // its value is not a function of the array and the address.
   void set_undef_read_free(bool on) { undef_read_free_ = on; }
+  // formal.lec.impl_x=free: wherever set_undef_read_free holds, every use of a
+  // constant '?' bit (an undriven net and an open input are such constants, and
+  // so is a flop's reset value) and every division by zero reads a fresh value
+  // of its own too, listed in Encoded::free_undef. Two uses of one '?' are two
+  // values, as in Verilog, where `n ^ n` is X for an undriven `n`.
+  void set_undef_const_free(bool on) { undef_const_free_ = on; }
 
   // While true, each `fproperty` Sub (a user assert/assume/
   // assert_always materialized by tolg — see graph_util::fproperty_module_name)
@@ -761,8 +772,11 @@ private:
   const Io_name_map<std::string>* mem_keys_ = nullptr;
   int sub_depth_ = 0;  // Sub flattening recursion guard
   const Io_name_map<Mem_x_state>* memory_x_state_ = nullptr;
-  bool x_dontcare_ = false;       // ref-side X = don't-care (lec.gold_x=ignore)
-  bool undef_read_free_ = false;  // impl-side undefined read = free value
+  bool x_dontcare_ = false;        // ref-side X = don't-care (lec.gold_x=ignore)
+  bool release_unknown_ = false;   // ... and so are its released port bits
+  bool undef_read_free_ = false;   // impl-side undefined read = free value
+  bool undef_const_free_ = false;  // ... and so are its '?' bits and divisions by zero
+  int undef_free_count_ = 0;       // names Encoded::free_undef
   Initial_read initial_read_ = Initial_read::symbolic;
   bool emit_props_ = false;                                      // emit fproperty conds as \x04prop: outputs
   bool force_multi_clock_ = false;                               // see set_force_multi_clock
@@ -779,5 +793,7 @@ private:
 // sign-extension duplicates the (possibly unknown) top bit, a zero-extension
 // appends known-0 bits.
 cvc5::Term fit_x_mask_to(cvc5::TermManager& tm, const Val& v, int width);
+// `v` with its unknown bits (0 in the term, 1 in the plane) taken from `fresh`.
+cvc5::Term free_x_bits(cvc5::TermManager& tm, const Val& v, const cvc5::Term& fresh);
 
 }  // namespace livehd::lec

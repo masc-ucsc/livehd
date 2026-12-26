@@ -51,6 +51,7 @@
 #include "occurrence_materialize.hpp"
 #include "option_text.hpp"
 #include "register_replica.hpp"
+#include "release_align.hpp"
 #include "split_selfref.hpp"
 #include "state_match.hpp"
 #include "str_tools.hpp"
@@ -246,6 +247,14 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
   }
   return reset_negset;
 }
+
+// Says in the detail how many values Encoded::free_undef left open.
+std::string free_undef_note(size_t n) {
+  return n == 0 ? std::string{} : std::format("; {} undefined implementation value(s) left free (formal.lec.impl_x=free)", n);
+}
+
+// Introduces the values of Encoded::free_undef in a counterexample.
+constexpr std::string_view kFree_undef_label = "| undefined implementation values (formal.lec.impl_x=free, not driven by any input): ";
 
 // Strip the encoder's internal control prefixes so an unmatched cut point / output
 // reads cleanly in a diagnostic. Next-state outputs are "\x01nxt:<hier>", other
@@ -3697,6 +3706,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   Query_result res;
   res.detail = "solver=" + opts.solver + " (cvc5 direct, flop-cut inductive miter)";
   res.engine = opts.engine;  // the auto portfolio overrides this with the winning engine
+  const bool impl_x_free = opts.impl_x == "free";  // the implementation's own '?' bits are free values
 
   // Top-level ports the two sides declare at different widths, so the shared
   // symbol is the narrower declaration extended into the wider one (see
@@ -5201,7 +5211,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   };
 
   // A memory's constant power-on contents (its `initial` pin), keyed by its cut
-  // key, as a size*bits binary string (entry 0 in the low bits, `?` read as 0).
+  // key, as a size*bits binary string (entry 0 in the low bits, unknown bits spelled `?`).
   // A `$readmem` image is a startup command, not a constant, and is skipped.
   // `writable_only` keeps only the memories whose current contents the encoder
   // takes from the SHARED persistent array (encode.cpp is_comb / is_rom): a
@@ -5237,11 +5247,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       std::string bin = graph_util::const_of(init).to_binary();
       for (auto& ch : bin) {
         if (ch != '0' && ch != '1') {
-          ch = '0';
+          ch = '?';
         }
       }
       if (static_cast<int>(bin.size()) < width) {
-        bin.insert(bin.begin(), static_cast<size_t>(width - bin.size()), '0');
+        bin.insert(bin.begin(), static_cast<size_t>(width - bin.size()), bin.front() == '?' ? '?' : '0');
       } else if (static_cast<int>(bin.size()) > width) {
         bin.erase(0, bin.size() - static_cast<size_t>(width));
       }
@@ -5344,8 +5354,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // physical field size), concatenated first-leaf-MSB, against the flat value
   // fitted to W. False when either side's encoded outputs are missing a
   // member — the caller then falls back to unmatched bookkeeping (gates to
-  // Unknown, never a false verdict). NOTE the ref-X don't-care plane
-  // (formal.lec.gold_x=ignore) is not applied to bundle points (v1).
+  // Unknown, never a false verdict).
   auto bundle_out_terms = [&](const Port_bundle& b, const Encoded& renc, const Encoded& ienc, cvc5::Term& rt, cvc5::Term& it) -> bool {
     const Encoded& flat_e = b.flat_in_ref ? renc : ienc;
     const Encoded& leaf_e = b.flat_in_ref ? ienc : renc;
@@ -5354,6 +5363,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       return false;
     }
     std::vector<cvc5::Term> parts;
+    std::vector<cvc5::Term> planes;  // of the leaves
+    bool leaf_x = false;
     parts.reserve(b.leaves.size());
     for (const auto& [ln, lw] : b.leaves) {
       auto lv = leaf_e.outputs.find(ln);
@@ -5361,11 +5372,22 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         return false;
       }
       parts.push_back(fit_to(tm, lv->second, lw));
+      cvc5::Term u = fit_x_mask_to(tm, lv->second, lw);
+      leaf_x |= !u.isNull();
+      planes.push_back(u.isNull() ? tm.mkBitVector(static_cast<uint32_t>(lw), 0) : u);
     }
-    cvc5::Term cat = parts.size() == 1 ? parts[0] : tm.mkTerm(cvc5::Kind::BITVECTOR_CONCAT, parts);
+    auto join = [&](const std::vector<cvc5::Term>& bits) { return bits.size() == 1 ? bits[0] : tm.mkTerm(cvc5::Kind::BITVECTOR_CONCAT, bits); };
+    cvc5::Term cat = join(parts);
     cvc5::Term flat = fit_to(tm, fv->second, b.width);
     rt = b.flat_in_ref ? flat : cat;
     it = b.flat_in_ref ? cat : flat;
+    // The reference's unknown bits accept any value, as in the by-name compare.
+    cvc5::Term u = b.flat_in_ref ? fit_x_mask_to(tm, fv->second, b.width) : leaf_x ? join(planes) : cvc5::Term{};
+    if (!u.isNull()) {
+      const auto keep = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {u});
+      rt = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {rt, keep});
+      it = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {it, keep});
+    }
     return true;
   };
 
@@ -5433,6 +5455,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       denc.set_collapse_defs(collapse_ptr);
       denc.set_ignore_memory(&opts.ignore_memory);
       denc.set_unobserved_outputs(&opts.unobserved_outputs);
+      denc.set_release_unknown(opts.release_unknown);
       denc.set_valid_outputs(&opts.valid_outputs);
       denc.set_state_boxes(state_boxes_ptr);
       denc.set_comb_boxes(comb_boxes_ptr);
@@ -5443,6 +5466,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       denc.set_box_keys(s == 0 ? &ref_box_keys : &impl_box_keys);
       denc.set_mem_keys(s == 0 ? &ref_mem_cut_keys : &impl_mem_cut_keys);
       denc.set_undef_read_free(s == 1);
+      denc.set_undef_const_free(impl_x_free);
       Encoded de = denc.encode(s == 0 ? ref : impl, nullptr, s == 0 ? "wr_" : "wi_");
       if (!de.ok) {
         continue;
@@ -5523,6 +5547,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       return res;
     }
     Encoder enc(tm);
+    enc.set_undef_const_free(impl_x_free);
     // Stop before allocating more frames once the shared allowance is spent.
     // A proof check, like sampling, cannot use an unrolling it has no work left to solve.
     enc.set_encode_deadline(query_deadline);
@@ -5531,6 +5556,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     enc.set_collapse_defs(collapse_ptr);
     enc.set_ignore_memory(&opts.ignore_memory);
     enc.set_unobserved_outputs(&opts.unobserved_outputs);
+    enc.set_release_unknown(opts.release_unknown);
     enc.set_valid_outputs(&opts.valid_outputs);
     enc.set_state_boxes(state_boxes_ptr);
     enc.set_comb_boxes(comb_boxes_ptr);
@@ -5744,6 +5770,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // a reset pin. See `adopt_flops` below.
     absl::flat_hash_set<std::string> ref_uninit_flops;
     absl::flat_hash_set<std::string> impl_reset_pin_flops;
+    // The implementation's free power-on values (formal.lec.impl_x=free).
+    std::vector<cvc5::Term> impl_free_power_on;
     // The constant `initial` of each implementation flop that HAS a reset pin
     // (first wins, like `init`). Not a power-on value by itself (see
     // power_init); the memory power-on rule below reads it for the flop that
@@ -5767,6 +5795,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // and flops with a reset pin.
       absl::flat_hash_set<std::string> side_initial[2], side_reset[2];
       int side_ix = 0;
+      // A flop's own power-on value. Under formal.lec.impl_x=free the '?' bits
+      // of an implementation one are free values.
+      auto power_on_of = [&](const hhds::Occurrence_node& node, const std::string& key, int w) {
+        auto iv = flop_initial(tm, node, w, opts.gold_x != "zero");
+        if (impl_x_free && side_ix == 1 && iv && !iv->x_mask.isNull()) {
+          impl_free_power_on.push_back(tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(w)), "p0_" + key));
+          iv->term = free_x_bits(tm, *iv, impl_free_power_on.back());
+        }
+        return iv;
+      };
       auto collect_flops = [&](hhds::Graph* g) {
         // NOT fast_hier, despite the opaque scope now being honored by both: `fw` is
         // an explicit min-compare (order-free), but `init` below is FIRST-wins, and
@@ -5835,12 +5873,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           const auto reset_pin = gu::get_driver_of_sink_name(node, "reset_pin");
           const bool has_reset_pin = !reset_pin.is_invalid() && !reset_pin.is_known_false();
           if (nop == Ntype_op::Flop && !has_reset_pin && !power_init[side_ix].count(key)) {
-            if (auto iv = flop_initial(tm, node, w, opts.gold_x != "zero")) {
+            if (auto iv = power_on_of(node, key, w)) {
               power_init[side_ix][key] = *iv;
             }
           }
           if (nop == Ntype_op::Flop && has_reset_pin && side_ix == 1 && !impl_reset_flop_init.contains(key)) {
-            if (auto iv = flop_initial(tm, node, w, opts.gold_x != "zero")) {
+            if (auto iv = power_on_of(node, key, w)) {
               impl_reset_flop_init[key] = *iv;
             }
           }
@@ -6049,6 +6087,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       for (const auto& [key, value] : power_init[1]) {
         impl_state[key] = value;
+      }
+      // Without a reset sequence a register starts at its reset value, shared
+      // above by both sides: not the free bits of an implementation '?'.
+      if (impl_x_free && !phase_run) {
+        for (const auto& [key, value] : impl_reset_flop_init) {
+          if (!value.x_mask.isNull()) {
+            impl_state[key] = value;
+          }
+        }
       }
       // Candidates for the refinement rule: an uninitialized reference flop
       // (no `initial`, no reset pin) paired by key with an equally wide
@@ -6452,9 +6499,27 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     //     PROVEN-full: `initial mem[i] = 8'h5a` against no initializer.)
     // A `$readmem` image is not an initializer here (collect_memory_inits):
     // it is external state on the shared array.
-    auto apply_memory_init = [&](cvc5::Term arr, const Mem_sig& sig, const std::string& bin) {
-      const int width = sig.size * sig.bits;
-      cvc5::Term bus = tm.mkBitVector(static_cast<uint32_t>(width), bin, 2);
+    // `bin`'s '?' bits read as 0. They are the reference's don't-cares (its
+    // ref_mem_x below), and the implementation's are free values under
+    // formal.lec.impl_x=free (`free_name` names them).
+    auto known_ones = [](std::string bin) {
+      std::replace(bin.begin(), bin.end(), '?', '0');
+      return bin;
+    };
+    auto unknown_ones = [](std::string bin) {
+      for (auto& ch : bin) {
+        ch = ch == '?' ? '1' : '0';
+      }
+      return bin;
+    };
+    auto apply_memory_init = [&](cvc5::Term arr, const Mem_sig& sig, const std::string& bin, const std::string& free_name = {}) {
+      const auto width = static_cast<uint32_t>(sig.size * sig.bits);
+      cvc5::Term bus = tm.mkBitVector(width, known_ones(bin), 2);
+      if (!free_name.empty() && bin.contains('?')) {
+        impl_free_power_on.push_back(tm.mkConst(tm.mkBitVectorSort(width), free_name));
+        bus = tm.mkTerm(cvc5::Kind::BITVECTOR_OR,
+                        {bus, tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {impl_free_power_on.back(), tm.mkBitVector(width, unknown_ones(bin), 2)})});
+      }
       for (int i = 0; i < sig.size; ++i) {
         auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>((i + 1) * sig.bits - 1), static_cast<uint32_t>(i * sig.bits)});
         arr = tm.mkTerm(cvc5::Kind::STORE, {arr, tm.mkBitVector(static_cast<uint32_t>(sig.addr_w), static_cast<uint64_t>(i)), tm.mkTerm(op, {bus})});
@@ -6522,6 +6587,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       initialized_mem_keys.insert(item.first);
     }
     for (const auto& key : initialized_mem_keys) {
+      const std::string free_name = impl_x_free ? "m0x_" + key : std::string{};
       auto rs = ref_mem.find(key);
       auto is = impl_mem.find(key);
       auto ri = ref_mem_init.find(key);
@@ -6536,7 +6602,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // Two specified initial states are independently observable: preserve
         // both so conflicting initializers produce a counterexample.
         rs->second = apply_memory_init(rs->second, rg->second, ri->second);
-        is->second = apply_memory_init(is->second, ig->second, ii->second);
+        is->second = apply_memory_init(is->second, ig->second, ii->second, free_name);
       } else if (ri != ref_mem_init.end() && rs != ref_mem.end() && rg != ref_mem_sig.end()) {
         // The implementation's array stays the free (shared) one: see above.
         rs->second = apply_memory_init(rs->second, rg->second, ri->second);
@@ -6559,7 +6625,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // Do not apply the tie to ROMs: their contents can arrive through a
         // different encoding channel, and a one-sided ROM init must remain
         // observable (lec_mem_init_test).
-        auto paired = apply_memory_init(is->second, ig->second, ii->second);
+        auto paired = apply_memory_init(is->second, ig->second, ii->second, free_name);
         is->second = paired;
         if (unspecified_writable_pair) {
           rs->second = paired;
@@ -6630,6 +6696,18 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         ref_mem_x[key] = mem_x_fresh(tm, sig, true, "m0_" + key + ":xep");
       }
     }
+    // The '?' bits of a reference memory's stated power-on contents.
+    for (const auto& [key, bin] : ref_mem_init) {
+      const auto rg = ref_mem_sig.find(key);
+      if (opts.gold_x == "zero" || !bin.contains('?') || rg == ref_mem_sig.end() || rg->second.n_wr == 0 || !ref_mem_type.contains(key)
+          || ref_mem_type.at(key) == 2) {
+        continue;
+      }
+      const auto& sig = rg->second;
+      ref_mem_x[key]
+          = mem_x_restart(tm, mem_x_fresh(tm, sig, false, "m0_" + key + ":xep"), sig, tm.mkTrue(), tm.mkBitVector(static_cast<uint32_t>(sig.bits), 0),
+                          tm.mkBitVector(static_cast<uint32_t>(sig.size * sig.bits), unknown_ones(bin), 2));
+    }
 
     // Sync-read (type==1) registered douts: a per-side latency-1 state, threaded
     // forward like memory state. Empty at cycle 0 (encode mints a fresh power-on
@@ -6660,6 +6738,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     };
     std::vector<Wit_out> wit_outs;
     std::vector<Wit_in> wit_ins;
+    std::vector<Wit_in> wit_free;  // the implementation's free values (formal.lec.impl_x=free): no input drives them
+    size_t free_undef_n = 0;       // ... over all steps
     // Stage-0 cex-debug: per-cycle, per-flop NEXT-state of BOTH sides, paired by
     // canonical key (identical on both designs). On REFUTE the EARLIEST diverging
     // state cut is the ROOT that a diverging output merely inherits. Pure read-only
@@ -7112,6 +7192,17 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       enc.set_initial_read(opts.gold_x == "zero" ? Encoder::Initial_read::zero : Encoder::Initial_read::symbolic);
       Encoded ie = enc.encode(impl, &sh_impl, "i" + std::to_string(step) + "_", &impl_mem, &impl_reads);
       enc.set_undef_read_free(false);
+      if (step == 0) {
+        ie.free_undef.insert(ie.free_undef.end(), impl_free_power_on.begin(), impl_free_power_on.end());
+      }
+      free_undef_n += ie.free_undef.size();
+      for (const auto& t : ie.free_undef) {
+        sampler.add_free(t, cyc);
+        if (opts.witness) {
+          const auto name = t.getSymbol();  // <step tag>_<name>
+          wit_free.push_back({cyc, name.substr(name.find('_') + 1), t});
+        }
+      }
       if (!ie.ok) {
         res.verdict = Verdict::Undecided;
         res.unsupported = ie.unsupported;
@@ -7351,7 +7442,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
                  + (sample_effort ? " trace steps" : " checked steps") + (reset_hold ? " after " + std::to_string(reset_hold) + " reset-hold" : "")
                  + (init_no_reset ? (opts.gold_x == "zero" ? "; synthetic zero initialization (no reset)" : "; synthetic ? initialization (no reset)") : "")
                  + (!init_no_reset && unpaired_state_n > 0 ? "; " + std::to_string(unpaired_state_n) + " unmatched state cut(s) synthetically initialized" : "")
-                 + (reset_negset.empty() && opts.phase != "free_toreset" ? "; WARNING no primary reset input found" : "") + ")" + bundle_note;
+                 + (reset_negset.empty() && opts.phase != "free_toreset" ? "; WARNING no primary reset input found" : "") + ")" + bundle_note
+                 + free_undef_note(free_undef_n);
     disclose_reconciled();  // this arm ASSIGNS res.detail, so re-append the note
     // Bound bookkeeping for the auto bounded-Proven policy: N checked cycles and
     // the count of (output,cycle) comparisons actually run (0 => vacuous, no PASS).
@@ -7660,19 +7752,24 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
         }
         std::sort(dtoks.begin(), dtoks.end());
-        std::vector<std::string> itoks;
-        for (const auto& in : wit_ins) {
-          if (in.cyc > first_bad) {
-            continue;  // trace only up to the first diverging step
+        auto value_toks = [&](const std::vector<Wit_in>& trace) {
+          std::vector<std::string> toks;
+          for (const auto& in : trace) {
+            if (in.cyc > first_bad) {
+              continue;  // trace only up to the first diverging step
+            }
+            cvc5::Term v = solver.getValue(in.t);
+            if (v.isNull()) {
+              continue;
+            }
+            std::string lbl = in.cyc < reset_hold ? ("rst" + std::to_string(in.cyc)) : ("s" + std::to_string(in.cyc - reset_hold + 1));
+            toks.push_back(lbl + "." + display_name(in.name) + "=" + v.getBitVectorValue(10));
           }
-          cvc5::Term v = solver.getValue(in.t);
-          if (v.isNull()) {
-            continue;
-          }
-          std::string lbl = in.cyc < reset_hold ? ("rst" + std::to_string(in.cyc)) : ("s" + std::to_string(in.cyc - reset_hold + 1));
-          itoks.push_back(lbl + "." + in.name + "=" + v.getBitVectorValue(10));
-        }
-        std::sort(itoks.begin(), itoks.end());
+          std::sort(toks.begin(), toks.end());
+          return toks;
+        };
+        const auto itoks = value_toks(wit_ins);
+        const auto ftoks = value_toks(wit_free);
         // Stage-0: the EARLIEST diverging internal STATE cut — the ROOT a diverging
         // output merely inherits. A state computed at cycle C is the value going
         // INTO cycle C+1; report it as the root when it diverges no later than the
@@ -7745,6 +7842,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
                       + join_ordered(dtoks, 32);
         if (!itoks.empty()) {
           res.witness += " @ inputs " + join_ordered(itoks, 64);
+        }
+        if (!ftoks.empty()) {
+          res.witness += " " + std::string(kFree_undef_label) + join_ordered(ftoks, 16);
         }
         // Structured, UNCAPPED reproduction trace (the display witness above caps
         // its input tokens): every primary input's value for each cycle up to the
@@ -7940,7 +8040,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       if (ind_side_ix == 1) {
         if (auto init = graph_util::get_driver_of_sink_name(node, "initial"); !init.is_invalid()) {
-          ind_impl_init_text[key] = init.is_const() ? graph_util::const_of(init).serialize() : "?" + key;
+          // Two free '?' values are two values: never the same initial state.
+          const bool stated = init.is_const() && !(impl_x_free && graph_util::const_of(init).has_unknowns());
+          ind_impl_init_text[key] = stated ? graph_util::const_of(init).serialize() : "?" + key;
         }
       }
       if (ind_side_ix == 0) {
@@ -8184,12 +8286,18 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       impl_writable.insert(mem_cut_key(impl, node));
     }
+    // A reference '?' permits any value; an implementation '?' is 0, or any
+    // value under formal.lec.impl_x=free.
+    const auto contents_match = [&](const std::string& r, const std::string& i) {
+      return std::ranges::equal(
+          r, i, [&](char rb, char ib) { return (rb == '?' && opts.gold_x != "zero") || (!(ib == '?' && impl_x_free) && (rb == '1') == (ib == '1')); });
+    };
     std::vector<std::string> diverged;
     for (const auto& [key, bin] : ref_inits) {
       if (!shared_mems.contains(key)) {
         continue;
       }
-      if (auto it = impl_inits.find(key); it != impl_inits.end() ? it->second != bin : impl_writable.contains(key)) {
+      if (auto it = impl_inits.find(key); it != impl_inits.end() ? !contents_match(bin, it->second) : impl_writable.contains(key)) {
         diverged.push_back(key);
       }
     }
@@ -8736,12 +8844,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // reports Unknown and leaves the refutation to BMC-from-reset.
   if (ind_use_plan && (ind_ref_plan.multi || ind_impl_plan.multi)) {
     Encoder penc(tm);
+    penc.set_undef_const_free(impl_x_free);
     penc.set_encode_deadline(query_deadline);
     penc.set_sub_lib(sub_lib);
     penc.set_name_alias(&name_alias);
     penc.set_collapse_defs(collapse_ptr);
     penc.set_ignore_memory(&opts.ignore_memory);
     penc.set_unobserved_outputs(&opts.unobserved_outputs);
+    penc.set_release_unknown(opts.release_unknown);
     penc.set_valid_outputs(&opts.valid_outputs);
     penc.set_state_boxes(state_boxes_ptr);
     penc.set_comb_boxes(comb_boxes_ptr);
@@ -9240,12 +9350,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   }
 
   Encoder enc(tm);
+  enc.set_undef_const_free(impl_x_free);
   enc.set_encode_deadline(query_deadline);
   enc.set_sub_lib(sub_lib);
   enc.set_name_alias(&name_alias);
   enc.set_collapse_defs(collapse_ptr);
   enc.set_ignore_memory(&opts.ignore_memory);
   enc.set_unobserved_outputs(&opts.unobserved_outputs);
+  enc.set_release_unknown(opts.release_unknown);
   enc.set_valid_outputs(&opts.valid_outputs);
   enc.set_state_boxes(state_boxes_ptr);
   enc.set_comb_boxes(comb_boxes_ptr);
@@ -9407,6 +9519,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     res.detail += ie.budget_exhausted ? "; " + ie.error : "; impl encode failed: " + ie.error;
     return res;
   }
+  res.detail += free_undef_note(ie.free_undef.size());
 
   // ── Narrowed state: removed bits the reference still reads ───────────────
   // A sparse bit-blast group leaves the reference bits the implementation has
@@ -12180,6 +12293,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (!state_toks.empty()) {
       w += (w.empty() ? "" : " ") + std::string("| state: ") + join_sorted(state_toks);
     }
+    std::vector<std::string> free_toks;
+    for (const auto& t : ie.free_undef) {
+      if (cvc5::Term val = solver.getValue(t); !val.isNull()) {
+        free_toks.push_back(t.getSymbol() + "=" + val.getBitVectorValue(10));
+      }
+    }
+    if (!free_toks.empty()) {
+      w += (w.empty() ? "" : " ") + std::string(kFree_undef_label) + join_sorted(free_toks);
+    }
     return (diffs.empty() ? "" : "diff " + diffs + " @ ") + w;
   };
 
@@ -12974,6 +13096,30 @@ std::vector<std::string> summarize_loop_pairs(hhds::Graph* ref, hhds::Graph* imp
 
 static Query_result prove_equal_unchecked(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
                                           const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
+  // Both sides declare the same drive masks from here on, so the engines pair them by name like any port.
+  if (ref && impl) {
+    if (const auto masks = align_release_pairs(*ref, *impl); !masks.empty()) {
+      hhds::GraphLibrary ref_scratch, impl_scratch;
+      std::shared_ptr<hhds::Graph> ref_top, impl_top;
+      std::vector<std::shared_ptr<hhds::Graph>> ref_graphs, impl_graphs;
+      if ((!masks.ref.empty() && !copy_loop_scratch(ref, sub_lib, ref_scratch, ref_top, ref_graphs))
+          || (!masks.impl.empty() && !copy_loop_scratch(impl, sub_lib, impl_scratch, impl_top, impl_graphs))) {
+        Query_result failure;
+        failure.unsupported = true;
+        failure.detail = "could not copy a design with a released port into private LEC scratch state";
+        return failure;
+      }
+      if (ref_top) {
+        apply_release_edits(*ref_top, masks.ref);
+      }
+      if (impl_top) {
+        apply_release_edits(*impl_top, masks.impl);
+      }
+      auto result = prove_equal_unchecked(ref_top ? ref_top.get() : ref, impl_top ? impl_top.get() : impl, opts, sub_lib);
+      result.detail += release_alignment_note(masks);
+      return result;
+    }
+  }
   if (ref && impl && opts.phase == "after_reset" && opts.reset.empty() && opts.reset_cycles > 0) {
     // Normalize only verified physical flop replicas on private graph copies.
     // With a free initial state, or a caller-selected reset, the normal

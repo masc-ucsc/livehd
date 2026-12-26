@@ -1,0 +1,13 @@
+/*
+:name: port_drive_chain
+:type: error
+:error: port .q. of .*dut. has .drive=r.: a drive mask can not be released itself
+:help: drop the attributes of the companion
+*/
+// A drive mask always has a value.
+
+pub mod dut(a:U4, m:U4) -> (q:U4@[]:[drive=r], r:U4@[]:[drive=oe], oe:U4@[]) {  // locate_error_here
+  q = a
+  r = a
+  oe = m
+}

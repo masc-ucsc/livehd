@@ -19,6 +19,7 @@
 #include "file_name.hpp"
 #include "file_utils.hpp"
 #include "node_util.hpp"
+#include "release_pair.hpp"
 #include "specialize.hpp"
 #include "split_selfref.hpp"
 
@@ -115,11 +116,36 @@ void Inou_cgen::to_cgen_verilog(Eprp_var& var) {
     }
   }
 
+  // A released port prints as one port with a Z only where nothing instantiates the module: an instance connects the
+  // value and the drive mask separately.
+  absl::flat_hash_set<const hhds::Graph*> pads;
+  for (const auto& g : var.graphs) {
+    if (g && !livehd::graph_util::release_pairs(*g).empty()) {
+      pads.insert(g.get());
+    }
+  }
+  if (!pads.empty()) {
+    absl::flat_hash_set<std::string> instantiated;
+    for (const auto& g : var.graphs) {
+      if (!g) {
+        continue;
+      }
+      for (auto node : g->body().nodes()) {
+        if (livehd::graph_util::is_type_sub(node)) {
+          if (const auto io = node.get_subnode_io()) {
+            instantiated.emplace(io->get_name());
+          }
+        }
+      }
+    }
+    absl::erase_if(pads, [&](const hhds::Graph* g) { return instantiated.contains(g->get_name()); });
+  }
+
   for (const auto& g : var.graphs) {
     if (!g) {
       continue;
     }
-    Cgen_verilog p(dir, srcmap, &flat_names);
+    Cgen_verilog p(dir, srcmap, &flat_names, pads.contains(g.get()));
     var.emitted_files.push_back({std::string(g->get_name()), p.do_from_graph(g)});
   }
 }

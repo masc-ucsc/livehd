@@ -70,6 +70,8 @@ namespace {
 thread_local const slang::SourceManager* tls_emit_sm = nullptr;
 }  // namespace
 
+}  // namespace
+
 bool sym_emit_less(const slang::ast::Symbol* a, const slang::ast::Symbol* b) {
   if (a == b) {
     return false;
@@ -97,6 +99,8 @@ bool sym_emit_less(const slang::ast::Symbol* a, const slang::ast::Symbol* b) {
   }
   return a->getHierarchicalPath() < b->getHierarchicalPath();
 }
+
+namespace {
 
 // Sorted (sym_emit_less) copy of a pointer-keyed container — the KEYS for a
 // map, the elements for a set. Every loop in this reader that iterates a
@@ -175,6 +179,8 @@ bool field_forces_flat_bus(const slang::ast::Type& type) {
 // slang_context.hpp: slang_expr.cpp needs it too, as the cheap pre-test in
 // front of `resolve_packed_lvalue`.)
 
+}  // namespace
+
 // The real expression of an unknown-module (UninstantiatedDef) port
 // connection. slang binds these against the ERROR type (there is no port to
 // type them), wrapping the bound expression in an InvalidExpression — unwrap
@@ -197,6 +203,8 @@ const slang::ast::Expression* unknown_conn_expr(const slang::ast::AssertionExpr*
   }
   return e;
 }
+
+namespace {
 
 // Collect the symbols written by a statement subtree, split by style.
 struct Write_collector : public slang::ast::ASTVisitor<Write_collector, slang::ast::VisitFlags::AllGood> {
@@ -1382,6 +1390,8 @@ struct Seed_memo {
   // spells `cap_hit == cap_before`). A `visiting` cycle IS a property of the
   // symbol -- a net on a comb cycle depends on itself -- and stays memoized.
   bool depth_capped = false;
+  // Nets that several writers define: no writer alone gives their value.
+  const slang_release::Info* release = nullptr;
 };
 
 bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext& ctx, absl::flat_hash_set<const slang::ast::ValueSymbol*>& visiting,
@@ -1410,7 +1420,7 @@ bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext&
   if (ctx.findLocal(&sym) != nullptr) {
     return true;
   }
-  if (memo.failed.contains(&sym)) {
+  if (memo.failed.contains(&sym) || (memo.release != nullptr && memo.release->shared.contains(&sym))) {
     return false;
   }
   if (depth > 64) {
@@ -1453,38 +1463,6 @@ bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext&
     memo.failed.insert(&sym);
   }
   return ok;
-}
-
-// POS/NEG edge triggers in an `always` / `always_ff` event control; 0 for any
-// other procedural kind and for a block with no `@(...)` at all. `> 0` is
-// exactly "edge-sensitive"; the async-reset rung peel needs the count itself,
-// one if/else rung per trigger beyond the clock.
-int edge_trigger_count(const slang::ast::ProceduralBlockSymbol& pbs) {
-  if (pbs.procedureKind != slang::ast::ProceduralBlockKind::Always && pbs.procedureKind != slang::ast::ProceduralBlockKind::AlwaysFF) {
-    return 0;
-  }
-  const auto& stmt = pbs.getBody();
-  if (stmt.kind != StatementKind::Timed) {
-    return 0;
-  }
-  int n = 0;
-  auto scan = [&n](const slang::ast::TimingControl& tc) {
-    if (tc.kind == slang::ast::TimingControlKind::SignalEvent) {
-      const auto edge = tc.as<slang::ast::SignalEventControl>().edge;
-      if (edge == slang::ast::EdgeKind::PosEdge || edge == slang::ast::EdgeKind::NegEdge) {
-        ++n;
-      }
-    }
-  };
-  const auto& timing = stmt.as<slang::ast::TimedStatement>().timing;
-  if (timing.kind == slang::ast::TimingControlKind::EventList) {
-    for (const auto* ev : timing.as<slang::ast::EventListControl>().events) {
-      scan(*ev);
-    }
-  } else {
-    scan(timing);
-  }
-  return n;
 }
 
 // The generate-scope half of every member walk in this file: recurse `fn` into an
@@ -1570,6 +1548,7 @@ std::optional<slang::ConstantValue> Slang_context::try_eval_const_net(const slan
   slang::ast::EvalContext ctx(body_->asSymbol(), slang::ast::EvalFlags::IsScript);
   absl::flat_hash_set<const slang::ast::ValueSymbol*> visiting;
   Seed_memo memo;
+  memo.release = rel_;
   Named_value_collector col;
   expr.visit(col);
   for (const auto* dep : col.syms) {
@@ -1588,7 +1567,7 @@ std::optional<slang::ConstantValue> Slang_context::try_eval_const_net(const slan
 
 // Interface connections supply types and symbol identities beyond value parameters.
 // Slang's canonical module body can belong to another connected interface shape.
-static const slang::ast::InstanceBodySymbol* lowering_body(const slang::ast::InstanceSymbol& symbol) {
+const slang::ast::InstanceBodySymbol* lowering_body(const slang::ast::InstanceSymbol& symbol) {
   for (const auto* port : symbol.body.getPortList()) {
     if (port->kind == SymbolKind::InterfacePort) {
       return &symbol.body;
@@ -1730,6 +1709,10 @@ void Slang_context::emit_synth_marker(const livehd::synth_attr::Policy& policy, 
   }
 }
 
+static constexpr std::string_view kInoutHint
+    = "--set compile.slang.inout_pair=true lowers it as an input and an output with drive masks, and "
+      "--set compile.slang.inout_as_driven=true as the direction the module uses";
+
 void Slang_context::emit_module_io(const slang::ast::InstanceSymbol& symbol, const Lnast_nid& in_tup, const Lnast_nid& out_tup) {
   // Register exactly the body that lower_module walks: using another instance's
   // port symbols creates duplicate names and dangling clock / interface wires.
@@ -1751,8 +1734,12 @@ void Slang_context::emit_module_io(const slang::ast::InstanceSymbol& symbol, con
 
       if (!port_direction_supported(port)) {
         emit_unsupported(port.location, "unsupported-inout-port",
-                         std::string("port '") + std::string(port.name) + "' is inout/ref, which --reader slang cannot lower",
-                         "inout can be lowered as the direction the module uses with --set compile.slang.inout_as_driven=true");
+                         std::string("port '") + std::string(port.name) + "' is inout/ref, which --reader slang cannot lower", kInoutHint);
+        continue;
+      }
+
+      if (is_pair_port(port)) {
+        emit_inout_pair(port, in_tup, out_tup);
         continue;
       }
 
@@ -1891,6 +1878,7 @@ void Slang_context::emit_module_io(const slang::ast::InstanceSymbol& symbol, con
         ln.add_child(st, Lnast_node::create_const("nil"));
         ln.add_child(st, Lnast_node::create_const("nil"));
       }
+      emit_drive_port(port, is_out ? out_tup : in_tup, entry, var_name);
       ln.set_pending_srcid(hhds::SourceId_invalid);
     } else if (p->kind == SymbolKind::InterfacePort) {
       emit_interface_io(p->as<slang::ast::InterfacePortSymbol>(), in_tup, out_tup);
@@ -2323,6 +2311,8 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
   auto out_tup = builder_.lnast->add_child(io_nid, Lnast_ntype::create_tuple_add());
   builder_.idx_stmts = builder_.lnast->add_child(root_nid, Lnast_ntype::create_stmts());
   emit_synth_marker(synth_attributes(body->getCompilation().getAttributes(body->getDefinition()), 1));
+  rel_ = &release_info(*body);
+  note_release_ports();
 
   // Port-vector SROA is body-profitable and internal-only. The port symbols
   // belong to the canonical body, exactly like emit_module_io's registrations.
@@ -2808,7 +2798,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       // value read and written) puts entry 0 at bit 0, so memory-izing it
       // mirrored every element access against the whole value.
       if (reg_syms_.contains(sym) && !output_syms_.contains(sym) && !array_range_written.contains(sym) && !array_pattern_loaded.contains(sym)
-          && !bit_regs_.contains(sym) && is_packed_2d_array(sym->getType(), n, w, sg, lo)
+          && !bit_regs_.contains(sym) && !is_tracked(*sym) && is_packed_2d_array(sym->getType(), n, w, sg, lo)
           && sym->getType().getCanonicalType().as<slang::ast::PackedArrayType>().range.isDescending()) {
         packed_mem_regs_.insert(sym);
       }
@@ -2849,6 +2839,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
     // element at all, so the split's composite has nowhere to live there.
     packed_mem_regs_.erase(sym);
   }
+  prepare_drive_state();
   // Hoist every state reg's declare to module start: drivers emit in
   // dataflow order, so a comb reader sorted before the owning edge process
   // must already see the declare (reg q-reads are order-free only once
@@ -3769,6 +3760,7 @@ void Slang_context::declare_value_symbol(const slang::ast::ValueSymbol& sym, boo
   }
   declared_.insert(&sym);
   emit_synth_marker(synth_attributes(body_->getCompilation().getAttributes(sym), 4), lname_of(sym));
+  declare_local_drive(sym);
 
   const auto& type = sym.getType();
   if (type.getCanonicalType().isUnpackedArray()) {
@@ -3889,7 +3881,7 @@ bool Slang_context::classify_scalar_struct_var(const slang::ast::ValueSymbol& sy
   // a clocked struct keeps the existing flat-reg-bus path; only a comb/wire/mut
   // scalar packed struct becomes a per-field bundle.
   if (input_syms_.contains(&sym) || output_syms_.contains(&sym) || reg_syms_.contains(&sym) || sym.kind == SymbolKind::Parameter
-      || sym.kind == SymbolKind::EnumValue) {
+      || sym.kind == SymbolKind::EnumValue || is_tracked(sym) || is_shared_net(sym)) {
     // Preserved struct parameters are packed constants, not mutable field
     // storage. Splitting them creates undriven leaves for e.g. Cfg.AxiDataWidth.
     return false;
@@ -4070,6 +4062,9 @@ bool Slang_context::bundle_port_qualifies(const slang::ast::PortSymbol& port, st
   // is never instantiated, so the instance-connection call site (which passes
   // no owner) is unaffected and def/instance stay consistent.
   if (options_.flat_top_io && !owner_def.empty() && top_defs_.count(std::string(owner_def)) != 0) {
+    return false;
+  }
+  if (release_flat_ports_.contains(absl::StrCat(owner_def, "\x1f", port.name))) {
     return false;
   }
   if (port.direction != slang::ast::ArgumentDirection::In && port.direction != slang::ast::ArgumentDirection::Out) {
@@ -4512,12 +4507,15 @@ struct Dep_collector : public slang::ast::ASTVisitor<Dep_collector, slang::ast::
 
 bool Slang_context::port_direction_supported(const slang::ast::PortSymbol& port) const {
   if (port.direction == slang::ast::ArgumentDirection::InOut) {
-    return options_.inout_as_driven;
+    return options_.inout_as_driven || is_pair_port(port);
   }
   return port.direction != slang::ast::ArgumentDirection::Ref;
 }
 
 bool Slang_context::port_is_output(const slang::ast::PortSymbol& port) {
+  if (is_pair_port(port)) {
+    return true;
+  }
   if (port.direction == slang::ast::ArgumentDirection::InOut && options_.inout_as_driven) {
     return inout_port_driven(port);
   }
@@ -4551,9 +4549,7 @@ bool Slang_context::inout_port_driven(const slang::ast::PortSymbol& port) {
               if (expr == nullptr || conn->port.kind != SymbolKind::Port || !port_is_output(conn->port.as<slang::ast::PortSymbol>())) {
                 continue;
               }
-              if (const auto* assign = expr->as_if<slang::ast::AssignmentExpression>()) {
-                expr = &assign->left();
-              }
+              expr = &slang_release::output_target(*expr);
               dc.note_lhs(*expr);
             }
             break;
@@ -4663,9 +4659,7 @@ static void collect_state_outputs(const slang::ast::InstanceSymbol& inst, absl::
       continue;
     }
     const auto* target = expr;
-    if (const auto* assign = target->as_if<slang::ast::AssignmentExpression>()) {
-      target = &assign->left();
-    }
+    target = &slang_release::output_target(*target);
     if (const auto* sym = lhs_base_symbol(*target)) {
       ext_nets.insert(sym);
     }
@@ -4802,22 +4796,18 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         case SymbolKind::PrimitiveInstance: {
           const auto& primitive = member.as<slang::ast::PrimitiveInstanceSymbol>();
           const auto name = primitive.primitiveType.name;
-          const bool buffer = name == "buf" || name == "not";
-          if (primitive.primitiveType.primitiveKind == slang::ast::PrimitiveSymbol::UserDefined
-              || (!buffer && name != "and" && name != "nand" && name != "or" && name != "nor" && name != "xor" && name != "xnor")) {
+          const auto outputs = slang_release::gate_outputs(primitive);
+          if (!outputs) {
             emit_unsupported(member.location, "unsupported-primitive", std::string("primitive '") + std::string(name) + "' is not supported by --reader slang");
             break;
           }
           Driver d{.member = &member, .prefix = genblk_prefix_};
           const auto ports = primitive.getPortConnections();
-          const size_t outputs = buffer ? ports.size() - 1 : 1;
           for (size_t i = 0; i < ports.size(); ++i) {
             Dep_collector dc;
-            if (i < outputs) {
+            if (i < *outputs) {
               const auto* target = ports[i];
-              if (const auto* assignment = target->as_if<slang::ast::AssignmentExpression>()) {
-                target = &assignment->left();
-              }
+              target = &slang_release::output_target(*target);
               dc.note_lhs(*target);
             } else {
               ports[i]->visit(dc);
@@ -4849,9 +4839,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
             Dep_collector dc;
             if (port_is_output(conn->port.as<slang::ast::PortSymbol>())) {
               const auto* target = expr;
-              if (const auto* assign = target->as_if<slang::ast::AssignmentExpression>()) {
-                target = &assign->left();
-              }
+              target = &slang_release::output_target(*target);
               dc.note_lhs(*target);
             } else {
               expr->visit(dc);
@@ -5049,6 +5037,13 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     }
   }
 
+  // Nets with several writers and the companions of the nets that can release are wires, resolved at the end of the
+  // module: no driver writes them in order.
+  declare_release_nets(scope);
+  for (auto& d : drivers) {
+    absl::erase_if(d.writes, [this](const auto* sym) { return is_shared_net(*sym); });
+  }
+
   // ── pass 2: dependency edges. A read of a wire depends on every driver
   // writing it; reads of regs (q pins), inputs, and locals are order-free.
   // Co-writers of one wire (partial writers) keep source order instead of an
@@ -5091,7 +5086,6 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   struct Packed_range {
     int64_t lo = 0;
     int64_t width = 0;
-    slang::SourceRange sr{};  // the driver that claims [lo, lo+width), for the overlap diagnostic
   };
   struct Packed_drivers {
     std::vector<Packed_range> ranges;
@@ -5121,7 +5115,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       packed_ineligible.insert(dc.writes.begin(), dc.writes.end());
       return;
     }
-    if (reg_syms_.contains(sym) || input_syms_.contains(sym) || !is_plain_scalar_net(*sym) || bundle_port_of(*sym) != nullptr
+    if (reg_syms_.contains(sym) || input_syms_.contains(sym) || !is_plain_scalar_net(*sym) || bundle_port_of(*sym) != nullptr || is_shared_net(*sym)
         || sym->getType().getBitWidth() <= 1) {
       packed_ineligible.insert(sym);
       return;
@@ -5134,7 +5128,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     }
     auto& info = packed_drivers[sym];
     info.partial |= lv.width != width;
-    info.ranges.push_back({lv.const_off, lv.width, expr.sourceRange});
+    info.ranges.push_back({lv.const_off, lv.width});
   };
   for (const auto& d : drivers) {
     if (d.member->kind == SymbolKind::ContinuousAssign) {
@@ -5165,28 +5159,13 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     }
     const auto ti = tinfo(sym->getType());
     std::vector<unsigned> counts(ti.bits, 0);
-    std::optional<slang::SourceRange> clash;  // the FIRST driver to land on a claimed bit
     for (const auto& r : info.ranges) {
       for (int64_t bit = r.lo; bit < r.lo + r.width; ++bit) {
-        if (++counts[bit] > 1 && !clash) {
-          clash = r.sr;
-        }
+        ++counts[bit];
       }
     }
-    if (clash) {
-      // Overlapping concurrent drivers cannot take this representation: one
-      // wire per bit is single-assignment by construction. They are NOT
-      // refused, though — an ARRAYED instantiation broadcasting one output
-      // onto one net bit (`leaf_grid lg[32:0](.y(testo[0]))`, grid_hier_test;
-      // `w_3_to_5` in fixme_hier_test) is an established lec-tier shape that
-      // the legacy source-ordered lowering already handles, and turning it
-      // into a hard error demotes two `lec` ladder entries. Warn, and keep the
-      // existing path exactly as a procedural or dynamic writer does.
-      emit_warning(
-          *clash, "overlapping-packed-drivers", "unsupported",
-          std::string("concurrent packed drivers overlap bits of '") + std::string(sym->name) + "' — keeping the source-ordered (last-write-wins) lowering",
-          "give every packed bit exactly one driver to get a single-assignment net per bit");
-      continue;
+    if (std::any_of(counts.begin(), counts.end(), [](unsigned n) { return n > 1; })) {
+      continue;  // release_info refused these writers
     }
     auto& bits = packed_wire_bits_[sym];
     const auto name = lname_of(*sym);
@@ -5693,9 +5672,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
             continue;
           }
           const auto* t = expr;
-          if (const auto* a = t->as_if<slang::ast::AssignmentExpression>()) {
-            t = &a->left();
-          }
+          t = &slang_release::output_target(*t);
           while (t->kind == ExpressionKind::Conversion) {
             t = &t->as<slang::ast::ConversionExpression>().operand();
           }
@@ -5713,16 +5690,13 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         // one gate keeps writers_of at a single driver).
         const auto& primitive = d.member->as<slang::ast::PrimitiveInstanceSymbol>();
         const auto ports = primitive.getPortConnections();
-        const auto pname = primitive.primitiveType.name;
-        const size_t outputs = (pname == "buf" || pname == "not") ? ports.size() - 1 : 1;
+        const size_t outputs = slang_release::gate_outputs(primitive).value_or(0);
         for (size_t i = 0; i < outputs && i < ports.size(); ++i) {
           const auto* t = ports[i];
           if (t == nullptr) {
             continue;
           }
-          if (const auto* a = t->as_if<slang::ast::AssignmentExpression>()) {
-            t = &a->left();
-          }
+          t = &slang_release::output_target(*t);
           while (t->kind == ExpressionKind::Conversion) {
             t = &t->as<slang::ast::ConversionExpression>().operand();
           }
@@ -5768,7 +5742,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     // names — the order decides `lname_of`'s `_sN` numbering.
     for (const auto* wsym : emit_ordered(wire_syms_)) {
       const auto* vs = wsym->as_if<slang::ast::ValueSymbol>();
-      if (vs == nullptr || packed_wire_bits_.contains(vs)) {
+      if (vs == nullptr || packed_wire_bits_.contains(vs) || release_wires_.contains(vs)) {
         continue;
       }
       // The split is a PLAIN-SCALAR device (a `mut` accumulator with a scalar
@@ -6061,7 +6035,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         continue;
       }
       const auto* vs = sym->as_if<slang::ast::ValueSymbol>();
-      if (vs == nullptr || wire_split_tmp_.contains(sym)) {
+      if (vs == nullptr || wire_split_tmp_.contains(sym) || release_wires_.contains(sym)) {
         continue;
       }
       // Scalars only: an aggregate output rides the bundle/shadow machinery. An escaped name (`\p.e3`, a tuple leaf
@@ -6273,6 +6247,9 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         sym_lname_[w] = it->second;
       }
     }
+    if (d.member->kind == SymbolKind::ProceduralBlock) {
+      redirect_drive_writes(d.writes, restore);
+    }
     split_redirects_ = &restore;
     switch (d.member->kind) {
       case SymbolKind::Net: {
@@ -6281,6 +6258,10 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         set_pending_loc(ns.getInitializer()->sourceRange);
         if (!declared_.contains(&ns) && !input_syms_.contains(&ns)) {
           declare_value_symbol(ns, false);
+        }
+        if (write_released_init(ns)) {
+          clear_pending_loc();
+          break;
         }
         // A scalar-struct-var net declares per-field leaves and ALL its reads
         // (whole or by-field) go through those leaves, but the whole-net initializer
@@ -6323,8 +6304,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         const auto& primitive = d.member->as<slang::ast::PrimitiveInstanceSymbol>();
         const auto name = primitive.primitiveType.name;
         const auto ports = primitive.getPortConnections();
-        const bool buffer = name == "buf" || name == "not";
-        const size_t outputs = buffer ? ports.size() - 1 : 1;
+        const size_t outputs = slang_release::gate_outputs(primitive).value_or(0);
         proc_kind_ = Proc_kind::none;
         proc_assign_style_.clear();
         proc_blocking_written_.clear();
@@ -6333,6 +6313,10 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         if (primitive.getDelay() != nullptr) {
           emit_warning(slang::SourceRange(primitive.location, primitive.location), "delay-ignored", "unsupported",
                        "primitive delay is ignored (synthesis semantics)");
+        }
+        if (lower_release_gate(primitive)) {
+          clear_pending_loc();
+          break;
         }
         auto value = to_int_value(lower_rvalue(*ports[outputs]));
         for (size_t port_index = outputs + 1; port_index < ports.size(); ++port_index) {
@@ -6352,11 +6336,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         // been sliced into their individual connections by slang.
         value = fit_wrap(value, 1, false);
         for (size_t port_index = 0; port_index < outputs; ++port_index) {
-          const auto* target = ports[port_index];
-          if (const auto* assignment = target->as_if<slang::ast::AssignmentExpression>()) {
-            target = &assignment->left();
-          }
-          assign_to(*target, value);
+          write_gate(primitive, *ports[port_index], value);
         }
         clear_pending_loc();
         break;
@@ -6383,6 +6363,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   for (size_t i : cyclic) {
     emit_driver(i);
   }
+
+  resolve_release_nets();
 
   // Assemble each vector once. All early whole/dynamic reads bind to this
   // wire; constant bit/slice reads bind directly to the scalar wires above.
@@ -6466,7 +6448,9 @@ void Slang_context::lower_continuous_assign(const slang::ast::ContinuousAssignSy
   }
   set_pending_loc(as.sourceRange);
   const auto& assign = as.as<slang::ast::AssignmentExpression>();
-  if (precomputed_rhs != nullptr) {
+  if (write_released_assign(ca, assign, precomputed_rhs)) {
+    // done
+  } else if (precomputed_rhs != nullptr) {
     current_assign_nonblocking_ = false;
     assign_to(assign.left(), *precomputed_rhs);
   } else {
@@ -7567,6 +7551,9 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
     }
     if (lhs.kind == ExpressionKind::NamedValue) {
       out.stores.emplace_back(sym, const_text(value));
+      if (is_tracked(*sym)) {
+        out.stores.emplace_back(&drive_symbol(*sym), const_text(drive_digits(value)));
+      }
       return true;
     }
     // Resolve packed slices exactly as ordinary writes, including the
@@ -7584,7 +7571,15 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
     }
     auto* p = partial_of(sym);
     p->bits = reg_bits;
-    return p->add(lv.const_off, lv.width, value);
+    if (!p->add(lv.const_off, lv.width, value)) {
+      return false;
+    }
+    if (is_tracked(*sym)) {
+      auto* drive = partial_of(&drive_symbol(*sym));
+      drive->bits = reg_bits;
+      return drive->add(lv.const_off, lv.width, drive_digits(value));
+    }
+    return true;
   };
   std::function<bool(const slang::ast::Statement&)> harvest = [&](const slang::ast::Statement& s) -> bool {
     switch (s.kind) {
@@ -7720,6 +7715,12 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
 void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std::string_view initial, std::string_view reset_ref, bool edge_pos,
                                          bool initial_is_ref, bool async, int64_t bit) {
   declare_reg(sym);  // ensure declared (hoisting normally did)
+  if (!initial_is_ref && reset_ref != "false" && is_tracked(sym) && !reg_init_vals_.contains(&sym) && initial.starts_with("0ub")
+      && initial.find_first_not_of('?', 3) == std::string_view::npos) {
+    // Reset to z: only the companion has a value to restore.
+    emit_reg_reset_attrs(sym, initial, "false", /*edge_pos=*/true, /*initial_is_ref=*/false, /*async=*/false, bit);
+    return;
+  }
   // A declaration initializer and an explicit reset value both ride the ONE
   // `initial` pin -- power-on value IS the reset value, the same contract
   // upass.tolg already enforces for a reg ARRAY (`= <const>` next to
@@ -7757,7 +7758,8 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
     // Both an initializer and a reset, with the same value: representable (one `initial` pin), but the
     // design says two things about power-on -- a value that holds before any reset and a reset that sets it.
     // Hardware only honors the reset, so flag it once per register.
-    if (init_reset_warned_.insert(&sym).second) {
+    const bool companion = std::any_of(drive_sym_.begin(), drive_sym_.end(), [&](const auto& d) { return d.second == &sym; });
+    if (!companion && init_reset_warned_.insert(&sym).second) {
       emit_warning(slang::SourceRange(sym.location, sym.location), "reg-init-and-reset", "unsupported",
                    std::string("register '") + std::string(sym.name) + "' has both a declaration initializer (" + it->second
                        + ") and a reset to the same value; LiveHD keeps one power-on value (the reset value)",
@@ -8130,6 +8132,7 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
   if (wc.nonblocking.empty()) {
     return false;
   }
+  mirror_drive_writes(wc.nonblocking);
   for (const auto* sym : wc.nonblocking) {
     const auto& ty = sym->getType().getCanonicalType();
     if (!latch_syms_.contains(sym) || latch_writer_count_[sym] != 1 || !ty.isIntegral() || ty.isStruct() || ty.isUnion() || struct_var_info_.contains(sym)
@@ -8331,7 +8334,9 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
 
   // Every symbol this process writes, either style. Built once: the bit-clock
   // screen, the memory clock markers and the per-reg clock attrs all need it.
+  mirror_drive_writes(wc.blocking);
   wc.nonblocking.insert(wc.blocking.begin(), wc.blocking.end());
+  mirror_drive_writes(wc.nonblocking);
 
   if (selected_clock) {
     for (const auto* sym : wc.nonblocking) {
@@ -8609,7 +8614,7 @@ static std::string slang_array_element_name(const slang::ast::Symbol& sym) {
 
 // A definition that came from the synth.liberty RAM declarations slang_driver.cpp
 // injects (buffer named by a line directive, hence getFileName not the raw name).
-static bool is_liberty_interface_definition(const slang::SourceManager* sm, const slang::ast::DefinitionSymbol& def) {
+bool is_liberty_interface_definition(const slang::SourceManager* sm, const slang::ast::DefinitionSymbol& def) {
   return sm != nullptr && def.location.valid() && sm->getFileName(def.location) == "<liberty-memory-interfaces>";
 }
 
@@ -9039,12 +9044,16 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
     const slang::ast::PortSymbol* port;
     const slang::ast::Expression* expr;
     bool bundle = false;  // child port is a tuple bundle (M7)
+    int pair_owner = 0;   // of an inout (compile.slang.inout_pair)
   };
   std::vector<std::pair<std::string, std::string>> in_args;  // (port, value)
   std::vector<Out_conn> outs;
   std::vector<std::pair<const slang::ast::ValueSymbol*, std::string>> interface_outs;
   size_t n_outputs_total = 0;
   bool any_bundle_out = false;
+  static const slang_release::Info no_release;  // a Liberty cell drives its outputs
+  const auto& child_release = liberty_memory ? no_release : release_info(*lowering_body(inst));
+  n_outputs_total += child_release.out_drive.size() + child_release.pairs.size();
 
   // Route bits between two leaf tilings of the SAME packed layout WITHOUT a
   // whole-struct reassembly. The two sides can differ in GRAIN — a bundle
@@ -9262,10 +9271,37 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
     }
     if (!port_direction_supported(port)) {
       emit_unsupported(inst.location, "unsupported-inout-port",
-                       std::string("instance '") + std::string(inst.name) + "' connects inout port '" + std::string(port.name) + "'",
-                       "inout can be lowered as the direction the module uses with --set compile.slang.inout_as_driven=true");
+                       std::string("instance '") + std::string(inst.name) + "' connects inout port '" + std::string(port.name) + "'", kInoutHint);
       end_input_phase();
       return;
+    }
+    if (const auto pair = child_release.pairs.find(port.name); pair != child_release.pairs.end()) {
+      ++n_outputs_total;
+      const auto pi = tinfo(port.getType());
+      auto value = unknown_text(pi.bits);
+      auto driven = slang_release::Drive::zero(pi.bits);
+      if (expr != nullptr) {
+        const auto* target = expr;
+        target = &slang_release::output_target(*target);
+        if (tinfo(*target->type).bits != pi.bits) {
+          emit_unsupported(target->sourceRange, "unsupported-inout-port",
+                           absl::StrCat("the inout port '", port.name, "' has ", pi.bits, " bits, and its connection ", tinfo(*target->type).bits));
+          end_input_phase();
+          return;
+        }
+        set_pending_loc(target->sourceRange);
+        if (reads_input_pin(child_release, port, *target)) {
+          value = to_pattern(to_int_value(lower_rvalue(*target)), pi.bits, tinfo(*target->type).is_signed);
+          driven = lower_drive(*target);
+        } else {
+          outs.push_back({&port, target, false, ++pair_count_});
+          read_others(*target, pair_count_, value, driven);
+        }
+        clear_pending_loc();
+      }
+      in_args.emplace_back(ref_name_of_raw(pair->second.in), pi.is_signed ? fit_wrap(value, pi.bits, true) : value);
+      in_args.emplace_back(ref_name_of_raw(pair->second.in_drive), drive_bits(driven));
+      continue;
     }
     // M7: the SAME type-only rule the child def used — parents and children
     // stay consistent because neither consults body uses.
@@ -9289,7 +9325,23 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
           // Keep that as ONE literal named argument, matching the backticked
           // formal emitted above; an unquoted dotted ref is parsed by upass as
           // a bundle path and fails with fcall-unknown-arg on cgen's own output.
-          in_args.emplace_back(ref_name_of_raw(port.name), absl::StrCat("0ub", qmarks));
+          const std::string* pull_digits = nullptr;
+          if (const auto pull = child_release.in_pull.find(port.name); pull != child_release.in_pull.end()) {
+            pull_digits = &pull->second;
+            for (size_t i = 0; i < qmarks.size(); ++i) {
+              const auto digit = pull->second[i];
+              qmarks[i] = digit == 'z' ? qmarks[i] : digit == 'x' ? '?' : digit;
+            }
+          }
+          const bool fits = !ti.is_signed || qmarks.find_first_not_of('?') == std::string::npos;
+          in_args.emplace_back(ref_name_of_raw(port.name), absl::StrCat(fits ? "0ub" : "0sb", qmarks));
+          if (const auto it = child_release.in_drive.find(port.name); it != child_release.in_drive.end()) {
+            auto mask = std::string(qmarks.size(), '0');
+            for (size_t i = 0; i < mask.size(); ++i) {
+              mask[i] = qmarks[i] != '?' || (pull_digits != nullptr && (*pull_digits)[i] == 'x') ? '1' : '0';
+            }
+            in_args.emplace_back(ref_name_of_raw(it->second), absl::StrCat("0ub", mask));
+          }
         }
       }
       continue;
@@ -9297,9 +9349,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
 
     if (is_out) {
       // slang wraps output connections as `<expr> = EmptyArgument`.
-      if (const auto* assign = expr->as_if<slang::ast::AssignmentExpression>()) {
-        expr = &assign->left();
-      }
+      expr = &slang_release::output_target(*expr);
       outs.push_back({&port, expr, bundle});
     } else if (bundle) {
       set_pending_loc(expr->sourceRange);
@@ -9307,12 +9357,25 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
       clear_pending_loc();
     } else {
       set_pending_loc(expr->sourceRange);
+      const Eval_once once(*this);
       auto v = to_int_value(lower_rvalue(*expr));
       auto pi = tinfo(port.getType());
       auto ei = tinfo(*expr->type);
       v = materialize_conversion(v, ei.bits, ei.is_signed, pi.bits, pi.is_signed, value_width(*expr));
-      clear_pending_loc();
+      const auto pull = child_release.in_pull.find(port.name);
+      const auto test = child_release.in_drive.find(port.name);
+      if (pull != child_release.in_pull.end() || test != child_release.in_drive.end()) {
+        auto driven = drive_resize(lower_drive(*expr), ei.is_signed, pi.bits);
+        if (pull != child_release.in_pull.end()) {
+          write_child_pull(*expr, pull->second);
+          std::tie(v, driven) = pulled_value(v, pi, driven, pull->second);
+        }
+        if (test != child_release.in_drive.end()) {
+          in_args.emplace_back(ref_name_of_raw(test->second), drive_bits(driven));
+        }
+      }
       in_args.emplace_back(ref_name_of_raw(port.name), v);
+      clear_pending_loc();
     }
   }
   end_input_phase();
@@ -9400,7 +9463,15 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
     auto ti = tinfo(signal->getType());
     builder_.create_assign_stmts(lname_of(*signal), fit_wrap(value, ti.bits, ti.is_signed));
   }
+  // The connection of an output port is an assignment, which widens the value by the sign of the port.
+  const auto output_value = [&](const std::string& v, const Tinfo& pi, const Tinfo& ei) {
+    if (pi.is_signed && !ei.is_signed && ei.bits > pi.bits) {
+      return trunc_to(v, ei.bits);
+    }
+    return materialize_conversion(v, pi.bits, pi.is_signed, ei.bits, ei.is_signed);
+  };
   for (const auto& oc : outs) {
+    std::string v;
     if (oc.bundle) {
       // M7: read each leaf via ONE tuple_get with the DOTTED name (the form
       // tolg matches via its quoted-string path). When the actual is itself a
@@ -9426,7 +9497,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
           pe = &pe->as<slang::ast::ConversionExpression>().operand();
         }
         bool routed = false;
-        if (pe->kind == ExpressionKind::NamedValue && tinfo(*pe->type).bits == tinfo(oc.port->getType()).bits) {
+        if (pe->kind == ExpressionKind::NamedValue && tinfo(*pe->type).bits == tinfo(oc.port->getType()).bits && !is_release_target(*pe)) {
           const auto& asym = pe->as<slang::ast::NamedValueExpression>().symbol;
           bool noted = false;
           auto note_once = [&]() {
@@ -9438,9 +9509,9 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
           if (const auto* bsi = bundle_port_of(asym)) {
             const auto afields = bsi->fields;  // copy: builder calls can rehash the map
             auto base = bundle_port_body_base(asym);
-            routed = map_leaves(afields, pfields, read_out_leaf, [&](const Struct_info::Field& tf, const std::string& v) {
+            routed = map_leaves(afields, pfields, read_out_leaf, [&](const Struct_info::Field& tf, const std::string& leaf) {
               note_once();
-              emit_leaf_store(absl::StrCat(base, ".", tf.name), v);
+              emit_leaf_store(absl::StrCat(base, ".", tf.name), leaf);
             });
           } else if (is_scalar_struct_var(asym)) {
             if (!declared_.contains(&asym)) {
@@ -9450,12 +9521,12 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
               const bool a_is_tuple = it->second.is_tuple;
               const auto afields = it->second.fields;  // copy: builder calls can rehash the map
               auto aname = lname_of(asym);
-              routed = map_leaves(afields, pfields, read_out_leaf, [&](const Struct_info::Field& tf, const std::string& v) {
+              routed = map_leaves(afields, pfields, read_out_leaf, [&](const Struct_info::Field& tf, const std::string& leaf) {
                 note_once();
                 if (a_is_tuple) {
-                  emit_struct_field_set(aname, tf.name, v);
+                  emit_struct_field_set(aname, tf.name, leaf);
                 } else {
-                  emit_leaf_store(absl::StrCat(aname, ".", tf.name), v);
+                  emit_leaf_store(absl::StrCat(aname, ".", tf.name), leaf);
                 }
               });
             }
@@ -9478,13 +9549,8 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
         }
         acc = acc.empty() ? placed : builder_.create_bit_or_stmts({acc, placed});
       }
-      auto pi = tinfo(oc.port->getType());
-      auto ei = tinfo(*oc.expr->type);
-      assign_to(*oc.expr, materialize_conversion(acc.empty() ? std::string{"0"} : acc, pi.bits, pi.is_signed, ei.bits, ei.is_signed));
-      continue;
-    }
-    std::string v;
-    if (single_out) {
+      v = acc.empty() ? std::string{"0"} : acc;
+    } else if (single_out) {
       v = result;
     } else {
       auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
@@ -9502,7 +9568,34 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
     // dead (reads resolve through the leaves; the .prp text round-trip used
     // to lose the flat↔leaf relation, and a nested-struct var dropped the
     // binding entirely). Guard: prp-v2prp2v/prp-simfail-instance_out_struct_ident.
-    assign_to(*oc.expr, materialize_conversion(v, pi.bits, pi.is_signed, ei.bits, ei.is_signed));
+    v = output_value(v, pi, ei);
+    const auto drive = child_release.out_drive.find(oc.port->name);
+    const auto open = child_release.undriven_out.find(oc.port->name);
+    if (oc.pair_owner != 0) {
+      auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
+      auto t = builder_.create_lnast_tmp();
+      ln.add_child(tg, Lnast_node::create_ref(t));
+      ln.add_child(tg, Lnast_node::create_ref(result));
+      ln.add_child(tg, Lnast_node::create_const(child_release.pairs.at(std::string(oc.port->name)).drive));
+      pair_owner_ = oc.pair_owner;
+      write_structural(*oc.expr, to_pattern(v, ei.bits, ei.is_signed), mask_drive(pi.bits, t), {}, oc.expr->sourceRange);
+      pair_owner_ = 0;
+      continue;
+    }
+    if (drive == child_release.out_drive.end() && !is_release_target(*oc.expr)) {
+      assign_to(*oc.expr, v);
+      continue;
+    }
+    auto driven = open != child_release.undriven_out.end() && open->second ? slang_release::Drive::zero(pi.bits) : slang_release::Drive::ones(pi.bits);
+    if (drive != child_release.out_drive.end()) {
+      auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
+      auto t = builder_.create_lnast_tmp();
+      ln.add_child(tg, Lnast_node::create_ref(t));
+      ln.add_child(tg, Lnast_node::create_ref(result));
+      ln.add_child(tg, Lnast_node::create_const(drive->second));
+      driven = mask_drive(pi.bits, t);
+    }
+    write_structural(*oc.expr, to_pattern(v, ei.bits, ei.is_signed), drive_resize(driven, pi.is_signed, ei.bits), {}, oc.expr->sourceRange);
   }
   clear_pending_loc();
 }

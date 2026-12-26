@@ -17,6 +17,7 @@
 #include "inline_sub.hpp"
 #include "io_decls.hpp"
 #include "node_util.hpp"
+#include "release_pair.hpp"
 #include "shared_text.hpp"
 #include "synth_policy.hpp"
 
@@ -695,6 +696,7 @@ std::shared_ptr<hhds::Graph> Flattener::run(std::string_view flat_name) {
     }
     d.unsign ? gu::set_unsign(ip) : gu::set_sign(ip);
   }
+  gu::carry_io_drive(*top_, *flat_);
 
   // Carry the coloring_info blob (region_opts / seeded-region channel) so
   // pass.abc's per-color overrides keep working against the flat src.

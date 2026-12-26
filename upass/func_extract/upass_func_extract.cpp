@@ -189,7 +189,7 @@ struct Lambda_extractor {
         dst->set_template(true);
         return;
       }
-      auto type_n = def_n.is_invalid() ? def_n : dst->get_sibling_next(def_n);
+      auto type_n = dst->get_port_type(entry);
       if (type_n.is_invalid()) {
         dst->set_template(true);
         return;

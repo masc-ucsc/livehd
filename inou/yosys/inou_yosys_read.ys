@@ -55,7 +55,13 @@ lhd_ff_merge
 flatten
 chformal -remove
 
-proc -ifx
+proc -ifx -noopt
+
+# The importer keeps one writer per net and has no high impedance: refuse what it would drop. This runs before proc's own
+# opt_expr, which replaces the output of a cell by the constant that a second writer drives.
+lhd_net_writers
+opt_expr -keepdc
+
 {{#memory_collect}}
 # Preserve $mem/$mem_v2 cells for yosys2lg/pass.isabelle memory semantics.
 # Running setundef before memory_collect can make recent Yosys assert in

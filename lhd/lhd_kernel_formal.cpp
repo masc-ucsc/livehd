@@ -34,6 +34,7 @@
 #include "formal_cache.hpp"
 #include "formal_salt.hpp"
 #include "graph_library_singleton.hpp"
+#include "hash_util.hpp"
 #include "hhds/graph.hpp"
 #include "inline_sub.hpp"
 #include "job_manager.hpp"
@@ -54,6 +55,9 @@
 #include "phase_sched.hpp"
 #include "proof_prep.hpp"
 #include "prp2lnast.hpp"
+#include "query.hpp"
+#include "release_align.hpp"
+#include "release_pair.hpp"
 #include "semdiff.hpp"
 #include "solve_stats.hpp"
 #include "split_selfref.hpp"  // //graph — repair a self-ref exposed by flattening a comb instance
@@ -881,10 +885,24 @@ static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* imp
     }
     return false;
   };
-  const auto ref_in = names(ref, true);
-  const auto impl_in = names(impl, true);
-  const auto ref_out = names(ref, false);
-  const auto impl_out = names(impl, false);
+  auto ref_in = names(ref, true);
+  auto impl_in = names(impl, true);
+  auto ref_out = names(ref, false);
+  auto impl_out = names(impl, false);
+  // The drive masks of released ports pair through their value ports, and a side without one always drives (an output)
+  // or does not test the port (an input): the engine compares them (pass/lec/release_align.hpp).
+  const auto masks = livehd::lec::align_release_pairs(*ref, *impl);
+  for (const auto& [edits, in, out] : {
+           std::tuple{ &masks.ref,  &ref_in,  &ref_out},
+           std::tuple{&masks.impl, &impl_in, &impl_out}
+  }) {
+    for (const auto& e : *edits) {
+      (e.input ? in : out)->erase(e.drive);
+    }
+    for (const auto& e : *edits) {
+      (e.input ? in : out)->insert(e.name);
+    }
+  }
   auto is_reset = [](const std::string& n) {
     bool neg = false;
     return str_tools::reset_name_polarity(n, neg);
@@ -1198,15 +1216,15 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
   // assumptions), so a verdict obtained under one setting must never replay
   // under another.
   return std::format(
-      "{:016x}{:016x}:{:016x}{:016x}|e={};gx={};b={};dc={};ph={};rc={};r={};m=[{}];um=[{}];c=[{}];ac={};da={};a={};sv={};"
-      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}];sg=[{}];ir={}",
-      dref.h0, dref.h1, dimpl.h0, dimpl.h1, o.engine, o.gold_x, o.bound, o.decompose, o.phase, o.reset_cycles, o.reset, sorted_join(match_pairs),
+      "{:016x}{:016x}:{:016x}{:016x}|e={};gx={};ix={};b={};dc={};ph={};rc={};r={};m=[{}];um=[{}];c=[{}];ac={};da={};a={};sv={};"
+      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}];sg=[{}];ir={};ru={}",
+      dref.h0, dref.h1, dimpl.h0, dimpl.h1, o.engine, o.gold_x, o.impl_x, o.bound, o.decompose, o.phase, o.reset_cycles, o.reset, sorted_join(match_pairs),
       sorted_join(um_pairs), sorted_join(o.collapse), o.assume_check ? 1 : 0, o.design_assumes ? 1 : 0, o.assumption_key, o.solver,
       sorted_join(o.ignore_memory), sorted_join(o.trust), sorted_join(mem_pairs), o.ignore_assumes ? 1 : 0, o.profile, o.portfolio,
       sorted_join(o.unobserved_outputs),  // a block proven with a port left out must not replay where it is read
       o.valid_qualified ? 1 : 0,
       sorted_join(vo_pairs),  // a payload output compared only under its valid is a weaker claim
-      sorted_join(guard_pairs), o.hold_input_ranges ? 1 : 0);
+      sorted_join(guard_pairs), o.hold_input_ranges ? 1 : 0, o.release_unknown ? 1 : 0);
 }
 
 // Fluid-flop verification constructs proof shells after inlining cell models and wiring valid qualifiers.
@@ -1253,6 +1271,17 @@ static void expose_fluid_stages(Eprp_var& side) {
       }
     }
   }
+}
+
+// The digest does not see which port is the drive mask of which (graph/release_pair.hpp), but the compare depends on it.
+static livehd::semdiff::Canonical_digest with_release_pairs(livehd::semdiff::Canonical_digest digest, const hhds::Graph& graph) {
+  using livehd::hash_util::fnv1a64_u64;
+  for (const auto& pair : livehd::graph_util::release_pairs(graph)) {
+    const auto text = livehd::hash_util::fnv1a64(std::format("{}{}\n{}", pair.input ? 'i' : 'o', pair.value, pair.drive));
+    digest.h0 = fnv1a64_u64(text, digest.h0);
+    digest.h1 = fnv1a64_u64(~text, digest.h1);
+  }
+  return digest;
 }
 
 // A remaining instance could change independently of its shell, so only cache fully flattened proofs.
@@ -2605,8 +2634,10 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
   std::vector<livehd::semdiff::Canonical_digest> ref_digest(order.size()), impl_digest(order.size());
   if (vcache != nullptr) {
     for (size_t i = 0; i < order.size(); ++i) {
-      ref_digest[i] = livehd::semdiff::canonical_digest(ref_by_name[order[i]], ref_dres, ref_dmemo);
-      impl_digest[i] = livehd::semdiff::canonical_digest(impl_by_name[order[i]], impl_dres, impl_dmemo);
+      auto* ref_def = ref_by_name[order[i]];
+      auto* impl_def = impl_by_name[order[i]];
+      ref_digest[i] = with_release_pairs(livehd::semdiff::canonical_digest(ref_def, ref_dres, ref_dmemo), *ref_def);
+      impl_digest[i] = with_release_pairs(livehd::semdiff::canonical_digest(impl_def, impl_dres, impl_dmemo), *impl_def);
     }
   }
 
@@ -2857,6 +2888,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     }
     livehd::lec::Lec_options o = base;
     o.hold_input_ranges = name == top_key;
+    o.release_unknown = name == top_key;
     o.design_assumes = base.design_assumes && assume_cones.contains(name);
     o.unobserved_outputs = unobserved;
     if (name != top_key) {
@@ -4678,6 +4710,30 @@ size_t lecfail_match_bracket(std::string_view text, size_t open) {
   return std::string_view::npos;
 }
 
+// `:U4@[]:[drive=q_oe]` without the port attributes: they name other ports of the module, which the witness renames.
+// An array type starts the text with the same two characters.
+std::string_view lecfail_type_only(std::string_view type) {
+  int depth = 0;
+  for (size_t i = 1; i < type.size(); ++i) {
+    const char c = type[i];
+    if (c == ':' && depth == 0 && i + 1 < type.size() && type[i + 1] == '[') {
+      return type.substr(0, i);
+    }
+    if (c == '`') {
+      const size_t q = type.find('`', i + 1);
+      if (q == std::string_view::npos) {
+        break;
+      }
+      i = q;
+    } else if (c == '(' || c == '[') {
+      ++depth;
+    } else if (c == ')' || c == ']') {
+      --depth;
+    }
+  }
+  return type;
+}
+
 // Split a comma-separated IO list ("en, din:u8") into {name, ":type" suffix}.
 // The split is DEPTH-AWARE: a STRUCT port's type carries commas of its own
 // (`io:(valid:u1, bits:(x:u4))`), and so does a cycle/attribute bracket
@@ -4716,7 +4772,7 @@ void lecfail_parse_io(std::string_view list, std::vector<std::pair<std::string, 
     if (colon == std::string_view::npos) {
       out.emplace_back(std::string(item), std::string{});
     } else {
-      out.emplace_back(std::string(item.substr(0, colon)), std::string(item.substr(colon)));
+      out.emplace_back(std::string(item.substr(0, colon)), std::string(lecfail_type_only(item.substr(colon))));
     }
   };
   int depth = 0;
@@ -5129,8 +5185,9 @@ std::string lecfail_type_params(const std::string& text, const absl::flat_hash_m
 
 // Re-emit one --impl/--ref side as Pyrope (LNAST -> .prp) by shelling to a fresh
 // `lhd compile ... --emit-dir pyrope:` (clean process isolation; reuses the
-// tested front-end + prp_writer flow). Returns false when the side has no LNAST
-// path (lg:/yosys-verilog) or the compile fails.
+// tested front-end + prp_writer flow) with the caller's compile.* settings, which
+// can decide the port list. Returns false when the side has no LNAST path
+// (lg:/yosys-verilog) or the compile fails.
 bool lecfail_emit_side(const std::string& lhd_bin, const Options& opts, const std::string& kind, const std::string& path, const std::string& outdir,
                        const std::string& scratch, const std::string& log) {
   ensure_dir(outdir);
@@ -5141,9 +5198,29 @@ bool lecfail_emit_side(const std::string& lhd_bin, const Options& opts, const st
   if (kind == "verilog") {
     cmd += " --reader " + shell_quote(opts.reader);
   }
+  for (const auto& [key, value] : opts.sets) {
+    if (key.starts_with("compile.")) {
+      cmd += " --set " + shell_quote(key + "=" + value);
+    }
+  }
   cmd += " >> " + shell_quote(log) + " 2>&1";
   int st = std::system(cmd.c_str());
   return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
+// No testbench because a side did not compile to Pyrope. A side without an LNAST path never does; any other failure is
+// worth a note, the caller asked for a testbench and its source is known to compile.
+void lecfail_emit_failed(std::string_view pass, const Options& opts, const std::string& kind, const std::string& log) {
+  const bool has_lnast = kind != "lg" && (kind != "verilog" || opts.reader == "slang");
+  livehd::diag::Builder(has_lnast ? livehd::diag::Severity::note : livehd::diag::Severity::info, pass, "simfail-skip", "io")
+      .msg("formal.simfail testbench not generated: {}; see {}",
+           has_lnast ? "a design could not be re-emitted as Pyrope" : "lg: and yosys-read designs have no LNAST to re-emit", log)
+      .emit();
+}
+
+// `prefix` on an emitted port name, inside the backticks of an escaped one.
+std::string lecfail_prefixed(std::string_view prefix, std::string_view name) {
+  return name.starts_with('`') ? std::format("`{}{}", prefix, name.substr(1)) : std::format("{}{}", prefix, name);
 }
 
 // True when the .prp at `path` declares `top` as a `pub` lambda — the precondition
@@ -5336,9 +5413,12 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
     const std::string impl_dir = opts.workdir + "/lecfail_impl_prp";
     const std::string ref_dir = opts.workdir + "/lecfail_ref_prp";
     const std::string log = next_log_path(opts, "formal.simfail");
-    if (!lecfail_emit_side(lhd_bin, opts, opts.impl_kind, opts.impl_path, impl_dir, opts.workdir + "/lecfail_impl_w", log)
-        || !lecfail_emit_side(lhd_bin, opts, opts.ref_kind, opts.ref_path, ref_dir, opts.workdir + "/lecfail_ref_w", log)) {
-      skip(std::format("a side could not be re-emitted as Pyrope (lg:/yosys-verilog sides have no LNAST); see {}", log));
+    if (!lecfail_emit_side(lhd_bin, opts, opts.impl_kind, opts.impl_path, impl_dir, opts.workdir + "/lecfail_impl_w", log)) {
+      lecfail_emit_failed("pass.lec", opts, opts.impl_kind, log);
+      return;
+    }
+    if (!lecfail_emit_side(lhd_bin, opts, opts.ref_kind, opts.ref_path, ref_dir, opts.workdir + "/lecfail_ref_w", log)) {
+      lecfail_emit_failed("pass.lec", opts, opts.ref_kind, log);
       return;
     }
     impl_mods = lecfail_parse_dir(impl_dir);
@@ -5476,10 +5556,10 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   auto ocycle = [](std::string_view suf) { return suf.find("@[") == std::string_view::npos ? std::string{suf} + "@[]" : std::string{suf}; };
   std::string sig_out;
   for (const auto& [n, suf] : impl_m->outputs) {
-    sig_out += (sig_out.empty() ? "" : ", ") + std::format("impl_{}{}", n, ocycle(suf));
+    sig_out += (sig_out.empty() ? "" : ", ") + lecfail_prefixed("impl_", n) + ocycle(suf);
   }
   for (const auto& [n, suf] : ref_m->outputs) {
-    sig_out += (sig_out.empty() ? "" : ", ") + std::format("ref_{}{}", n, ocycle(suf));
+    sig_out += (sig_out.empty() ? "" : ", ") + lecfail_prefixed("ref_", n) + ocycle(suf);
   }
   // Per-LEAF actuals: a struct port is bound field by field, and a leaf the
   // wrapper does not carry (a field only the OTHER side declares) is skipped.
@@ -5522,13 +5602,13 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   auto side_body = [&](const std::string& top, const Lecfail_mod* m, const std::string& prefix, const std::string& tmp) {
     std::string b;
     if (m->outputs.size() == 1) {
-      b += std::format("  {}{} = {}({})\n", prefix, m->outputs[0].first, top, call_args(m));
+      b += std::format("  {} = {}({})\n", lecfail_prefixed(prefix, m->outputs[0].first), top, call_args(m));
     } else {
       // A stateful multi-output instance is bound to a fresh local (needs `const`,
       // like prp_writer's own emission), then each output read as `inst.port`.
       b += std::format("  const {} = {}({})\n", tmp, top, call_args(m));
       for (const auto& [n, suf] : m->outputs) {
-        b += std::format("  {}{} = {}.{}\n", prefix, n, tmp, n);
+        b += std::format("  {} = {}.{}\n", lecfail_prefixed(prefix, n), tmp, n);
       }
     }
     return b;
@@ -6109,6 +6189,7 @@ void lec_command(Options& opts, Result& res) {
   o.collapse = opts.collapse;
   o.trust = opts.trust;
   o.hold_input_ranges = true;
+  o.release_unknown = true;
   livehd::lec::parse_comparison_options(o, label, formal_integer, formal_boolean);
   // pass.formal has already proved every checked obligation it could. What is
   // active is a proven assume or a contract (explicit nocheck, or all
@@ -6872,8 +6953,8 @@ void lec_command(Options& opts, Result& res) {
         auto it = impl_gid2g.find(gid);
         return it == impl_gid2g.end() ? nullptr : it->second;
       };
-      dref_flat = livehd::semdiff::canonical_digest(ref_g.get(), rdres);
-      dimpl_flat = livehd::semdiff::canonical_digest(impl_g.get(), idres);
+      dref_flat = with_release_pairs(livehd::semdiff::canonical_digest(ref_g.get(), rdres), *ref_g);
+      dimpl_flat = with_release_pairs(livehd::semdiff::canonical_digest(impl_g.get(), idres), *impl_g);
       if (dref_flat.valid && dimpl_flat.valid) {
         flat_cacheable = true;
         flat_ckey = lec_pair_cache_key(dref_flat, dimpl_flat, o);
@@ -7529,7 +7610,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
     const std::string design_dir = opts.workdir + "/formalfail_prp";
     const std::string log = next_log_path(opts, "formal.simfail");
     if (!lecfail_emit_side(lhd_bin, opts, design_kind, design_path, design_dir, opts.workdir + "/formalfail_w", log)) {
-      skip(std::format("the design could not be re-emitted as Pyrope (lg:/yosys-verilog has no LNAST); see {}", log));
+      lecfail_emit_failed("pass.formal", opts, design_kind, log);
       return;
     }
     mods = lecfail_parse_dir(design_dir);

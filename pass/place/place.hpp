@@ -926,6 +926,8 @@ struct Result {
   // this without analyzing provisional cells after macro-only legalization.
   std::optional<Macro_gp_timing> macro_gp_timing;
 };
+// The ports of `top` no placed cell can drive or test: the ones that can release. Empty when there are none.
+[[nodiscard]] std::string released_ports(const hhds::Graph& top);
 // flat_library must outlive the returned graph. Source graphs are read-only.
 Result place(hhds::Graph& source, hhds::GraphLibrary& flat_library, const Options& options);
 void realize_reset_distribution(Result&, const Options&);

@@ -638,6 +638,21 @@ struct declared_port_range_t {
 };
 inline constexpr declared_port_range_t declared_port_range{};
 
+// Release pair of a port, on the pin of the VALUE port (output sink pin, or input driver pin). `drive_port` is the port
+// id of its companion, a port of the same direction and width: bit i of the value is released (high impedance) where
+// bit i of the companion is 0, and is unknown there. `pad_port`, on an output only, is the port id of the input that
+// reads the same bidirectional pin. See graph/release_pair.hpp.
+struct drive_port_t {
+  using value_type = uint32_t;
+  using storage = hhds::flat_storage;
+};
+inline constexpr drive_port_t drive_port{};
+struct pad_port_t {
+  using value_type = uint32_t;
+  using storage = hhds::flat_storage;
+};
+inline constexpr pad_port_t pad_port{};
+
 // PENDING time check: an asserted interval (from an LNAST
 // timecheck the discharge pass could not decide, or a mod output's declared
 // landing cycle) attached to the checked value's pin. The time checker
@@ -726,6 +741,8 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, time_range, any_pin, always)              \
   APPLY(X, pending_time, any_pin, always)            \
   APPLY(X, declared_port_range, driver_pin, always)  \
+  APPLY(X, drive_port, any_pin, always)              \
+  APPLY(X, pad_port, any_pin, always)                \
   APPLY(X, valid_port_inputs, node, always)
 
 // Keep the tag-only view for registration and for callers enumerating tags.

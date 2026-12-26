@@ -109,5 +109,37 @@ TEST(FlatState, TheNameOfACopyTellsItsFactsAndSurvivesOtherEdits) {
   EXPECT_EQ(*moved.rbegin(), *base.rbegin()) << "the leaf is the same";
 }
 
+// `o = r | ~(d & k)` over the register r of an instance: the state bits folded.
+uint64_t folded_beside(const Dlop& k) {
+  hhds::GraphLibrary library;
+  const auto leaf = define(library, "leaf"), top = define(library, "top");
+  auto reg = gu::create_typed_node(*leaf, Ntype_op::Flop, 1);
+  gu::set_ubits(reg.create_driver_pin(0), 1);
+  leaf->get_input_pin("d").connect_sink(gu::setup_sink_by_name(reg, "din"));
+  leaf->get_input_pin("clk").connect_sink(gu::setup_sink_by_name(reg, "clock_pin"));
+  reg.create_driver_pin(0).connect_sink(leaf->get_output_pin("o"));
+
+  const auto cell = [&](Ntype_op op, const hhds::Pin_class& a, const hhds::Pin_class& b) {
+    auto node = gu::create_typed_node(*top, op, 1);
+    a.connect_sink(gu::setup_sink_pid(node, 0));
+    b.connect_sink(gu::setup_sink_pid(node, 0));
+    return node.get_driver_pin(0);
+  };
+  const auto masked = cell(Ntype_op::And, top->get_input_pin("d"), gu::create_const(*top, k));
+  const auto inverted = cell(Ntype_op::Xor, masked, gu::create_const(*top, *Dlop::create_integer(1)));
+  cell(Ntype_op::Or, instance(*top, *leaf, "lane", top->get_input_pin("d")), inverted).connect_sink(top->get_output_pin("o"));
+
+  std::vector<std::shared_ptr<hhds::Graph>> definitions{top, leaf};
+  const auto stats = fold_flat_state(definitions, "top", nullptr);
+  EXPECT_TRUE(stats);
+  return stats ? stats->folded_bits : 0;
+}
+
+// With k = 0 the output is 1 and hides r. A ? may become 1, and then only r = 1 makes the output 1.
+TEST(FlatState, AnUnknownBitHidesNoRegister) {
+  EXPECT_EQ(folded_beside(*Dlop::create_integer(0)), 1U);
+  EXPECT_EQ(folded_beside(*Dlop::from_binary("0?", false)), 0U);
+}
+
 }  // namespace
 }  // namespace livehd::synth

@@ -170,7 +170,9 @@ TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
   src.attr(la::time_range).set(la::time_range_t::value_type{.min = 0, .max = 3});
   src.attr(la::pending_time).set(la::pending_time_t::value_type{.min = 1, .max = 2});
   src.attr(la::declared_port_range).set(la::declared_port_range_t::value_type{.min = 0, .max = 4});
-  static_assert(kPinTagsStamped == 15, "a pin-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  src.attr(la::drive_port).set(7U);
+  src.attr(la::pad_port).set(8U);
+  static_assert(kPinTagsStamped == 17, "a pin-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_pin_attrs(src, dst);
 
@@ -189,6 +191,8 @@ TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
   EXPECT_EQ(dst.attr(la::time_range).get().max, 3);
   EXPECT_EQ(dst.attr(la::pending_time).get().min, 1);
   EXPECT_EQ(dst.attr(la::declared_port_range).get().max, 4);
+  EXPECT_EQ(dst.attr(la::drive_port).get(), 7U);
+  EXPECT_EQ(dst.attr(la::pad_port).get(), 8U);
 }
 
 // HHDS aliases the sink and driver attribute slots at a port ID. Rewiring

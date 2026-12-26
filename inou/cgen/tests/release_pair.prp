@@ -1,0 +1,83 @@
+/*
+:name: release_pair
+:type: parsing
+*/
+
+// Ports that can release (a `drive` mask beside the value), as inou/cgen/tests/release_pair_test.sh reads, prints and simulates them.
+
+// One mask bit for all of `q`; `p` releases only two bits; `w` is wider than 64 bits; `s` is signed; `m` mixes two enables.
+pub mod outs(a:U8, b:U8, oe:Bool, en:Bool, sel:U2, d:U100) -> (
+  q:U8@[]:[drive=q_oe], q_oe:U8@[],
+  p:U8@[]:[drive=p_oe], p_oe:U8@[],
+  w:U100@[]:[drive=w_oe], w_oe:U100@[],
+  s:S5@[]:[drive=s_oe], s_oe:U5@[],
+  m:U8@[]:[drive=m_oe], m_oe:U8@[],
+  q__drive:U8@[], q_cgen1:U8@[]
+) {
+  q = a
+  q_oe = if oe { 0xff } else { 0 }
+  p = a ^ 0x5a
+  p_oe = if oe { 0xff } else { 0x3f }
+  w = d
+  w_oe = if sel == 1 { 0xffff_ffff } elif sel == 2 { 0xfffff_ffff_ffff_ffff_ffff_ffff } else { 0 }
+  s = -3
+  s_oe = if sel == 3 { 0x1f } else { 0 }
+  m = a | b
+  m_oe = (if oe { 0xff } else { 0 }) & (if en { 0xff } else { 0x0f })
+  // Ordinary ports with the names a printed module would like to use.
+  q__drive = a & b
+  q_cgen1 = b
+}
+
+// An input that is tested for Z, and one bidirectional pin.
+pub mod pads(a:U4:[drive=a_oe], a_oe:U4, b:U4, en:Bool, io_in:U4:[drive=io_in_oe], io_in_oe:U4) -> (
+  y:U4@[], k:U4@[],
+  io:U4@[]:[drive=io_oe, pad=io_in], io_oe:U4@[],
+  r:U4@[], v:U4@[]
+) {
+  y = (a & a_oe) | (b & ~a_oe)
+  k = a_oe
+  io = b
+  io_oe = if en { 0xf } else { 0 }
+  r = io_in
+  v = io_in_oe
+}
+
+// The logic takes a released bit of `a` as unknown, so `y` never releases.
+pub mod copies(a:U4:[drive=a_oe], a_oe:U4) -> (y:U4@[], k:U4@[]) {
+  y = a
+  k = a_oe
+}
+
+// Only the module nothing instantiates prints a Z: the child keeps its mask as a port.
+mod driver(a:U4, en:Bool) -> (q:U4@[]:[drive=q_oe], q_oe:U4@[]) {
+  q = a
+  q_oe = if en { 0xf } else { 0 }
+}
+
+pub mod hier(a:U4, en:Bool) -> (y:U4@[], bus:U4@[]:[drive=bus_oe], bus_oe:U4@[]) {
+  const t = driver(a=a, en=en)
+  y = t.q & t.q_oe
+  bus = t.q
+  bus_oe = t.q_oe
+}
+
+// A record port pairs with another one field by field.
+pub mod record(a:U4, en:Bool) -> (p:(x:U4, y:U2)@[]:[drive=c], c:(x:U4, y:U2)@[]) {
+  p.x = a
+  p.y = a#[0..=1]
+  c.x = if en { 0xf } else { 0 }
+  c.y = if en { 0 } else { 3 }
+}
+
+// A generic child: the pair follows the specialization.
+mod wide<N>(a:Unsigned(bits=N), en:Bool) -> (q:Unsigned(bits=N)@[]:[drive=q_oe], q_oe:Unsigned(bits=N)@[]) {
+  q = a
+  q_oe = if en { -1#[0..<N] } else { 0 }
+}
+
+pub mod generic(a:U4, en:Bool) -> (q:U4@[]:[drive=q_oe], q_oe:U4@[]) {
+  const t = wide<N=4>(a=a, en=en)
+  q = t.q
+  q_oe = t.q_oe
+}

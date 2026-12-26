@@ -1,0 +1,13 @@
+/*
+:name: port_drive_twice
+:type: error
+:error: port .r. of .*dut. has .drive=oe.: .q. already names it
+:help: give each port its own companion
+*/
+// Two ports can not share one mask port: a printed module has no port left to rebuild the second pair from.
+
+pub mod dut(a:U4, m:U4) -> (q:U4@[]:[drive=oe], r:U4@[]:[drive=oe], oe:U4@[]) {  // locate_error_here
+  q = a
+  r = a
+  oe = m
+}

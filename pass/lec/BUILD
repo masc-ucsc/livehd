@@ -61,6 +61,8 @@ filegroup(
         "query.cpp",
         "option_labels.hpp",
         "query.hpp",
+        "release_align.cpp",
+        "release_align.hpp",
         "solve_stats.cpp",
         "solve_stats.hpp",
         "term_sim.cpp",
@@ -108,6 +110,7 @@ cc_library(
         "effort.cpp",
         "observe.cpp",
         "query.cpp",
+        "release_align.cpp",
         "solve_stats.cpp",
         "term_sim.cpp",
     ] + select({
@@ -122,6 +125,7 @@ cc_library(
         "observe.hpp",
         "option_labels.hpp",
         "query.hpp",
+        "release_align.hpp",
         "solve_stats.hpp",
         "term_sim.hpp",
         "bv_words.hpp",
@@ -791,6 +795,39 @@ sh_test(
     name = "lec_mem_undef_impl_test",
     size = "small",
     srcs = ["tests/lec_mem_undef_impl_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],
+)
+
+# Unknown bits: a reference `?` accepts any value, a reset value included, and
+# an implementation `?` reads 0 or, with formal.lec.impl_x=free, any value.
+sh_test(
+    name = "lec_impl_x_test",
+    size = "small",
+    srcs = ["tests/lec_impl_x_test.sh"],
+    data = [
+        "//lhd",
+        "//tech/lhdfake2n:base",
+    ],
+    tags = ["no-sandbox"],
+)
+
+# Ports that can release: the drive masks pair by attribute, a side without one
+# always drives, and a released reference bit is a don't-care.
+sh_test(
+    name = "lec_release_pair_test",
+    size = "small",
+    srcs = ["tests/lec_release_pair_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],
+)
+
+# The testbench of a refuted pair: compile settings, escaped port names, and the
+# reason when a side cannot be written.
+sh_test(
+    name = "lec_witness_test",
+    size = "small",
+    srcs = ["tests/lec_witness_test.sh"],
     data = ["//lhd"],
     tags = ["no-sandbox"],
 )

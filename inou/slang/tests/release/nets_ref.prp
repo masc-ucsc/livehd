@@ -1,0 +1,105 @@
+// Handwritten models of nets.sv (see buses_ref.prp).
+
+pub mod wired_and(a:U3, b:U3, ea:U3, eb:U3) -> (y:U3@[0]:[drive=y__drive], y__drive:U3@[0]) {
+  for i in 0..=2 {
+    const da = ea#[i] == 1
+    const db = eb#[i] == 1
+    y#[i] = if (da and a#[i] == 0) or (db and b#[i] == 0) { 0 } elif da or db { 1 } else { 0ub? }  // wrong: y#[i] = if (da and a#[i] == 1) or (db and b#[i] == 1) { 1 } else { 0 }
+    y__drive#[i] = if da or db { 1 } else { 0 }  // wrong: y__drive#[i] = if da and db { 1 } else { 0 }
+  }
+}
+
+pub mod wired_or(a:U3, b:U3, ea:U3, eb:U3) -> (y:U3@[0]:[drive=y__drive], y__drive:U3@[0]) {
+  for i in 0..=2 {
+    const da = ea#[i] == 1
+    const db = eb#[i] == 1
+    y#[i] = if (da and a#[i] == 1) or (db and b#[i] == 1) { 1 } elif da or db { 0 } else { 0ub? }  // wrong: y#[i] = if da and a#[i] == 1 { 1 } else { 0 }
+    y__drive#[i] = if da or db { 1 } else { 0 }  // wrong: y__drive#[i] = 1
+  }
+}
+
+pub mod wired_plain(a:U3, b:U3, c:U3) -> (y:U3@[0], z:U3@[0]) {
+  y = a & b & c  // wrong: y = c
+  z = a | b  // wrong: z = b
+}
+
+pub mod pulled_types(a:U3, b:U3, ea:U3, eb:U3) -> (y:U3@[0], z:U3@[0]) {
+  for i in 0..=2 {
+    const da = ea#[i] == 1
+    const db = eb#[i] == 1
+    if da and db and a#[i] != b#[i] {
+      y#[i] = 0ub?
+      z#[i] = 0ub?
+    } else {
+      y#[i] = if da { a#[i] } elif db { b#[i] } else { 0 }  // wrong: y#[i] = if da { a#[i] } elif db { b#[i] } else { 1 }
+      z#[i] = if da { a#[i] } elif db { b#[i] } else { 1 }  // wrong: z#[i] = if da { a#[i] } elif db { b#[i] } else { 0 }
+    }
+  }
+}
+
+pub mod pull_gates(a:U2, e:Bool) -> (y:U2@[0], z:U2@[0]:[drive=z__drive], z__drive:U2@[0], u:U1@[0], v:U1@[0]) {
+  y = if e { a } else { 1 }  // wrong: y = if e { a } else { 2 }
+  z = if e { a } else { 0ub1? }  // wrong: z = if e { a } else { 0 }
+  z__drive = if e { 3 } else { 2 }  // wrong: z__drive = 3
+  u = 1  // wrong: u = 0
+  v = 0  // wrong: v = 1
+}
+
+pub mod supplies(a:U1) -> (x:U1@[0], y:U1@[0], z:U1@[0]) {
+  x = a  // wrong: x = 0
+  y = a  // wrong: y = 1
+  z = 1  // wrong: z = 0
+}
+
+pub mod open_drain(a:U1, b:U1) -> (y:U1@[0]:[drive=y__drive], y__drive:U1@[0], z:U1@[0]) {
+  y = if a == 0 or b == 0 { 0 } else { 0ub? }  // wrong: y = 1
+  y__drive = if a == 0 or b == 0 { 1 } else { 0 }  // wrong: y__drive = if a == 0 { 1 } else { 0 }
+  z = a & b  // wrong: z = a | b
+}
+
+// The strongest writer of a value decides, and equal strengths conflict.
+pub mod strengths(a:U1, b:U1, c:U1, d:U1) -> (y:U1@[0], z:U1@[0], w:U1@[0]) {
+  y = if a == 0 { 0 } elif b == 1 { 1 } elif c == 1 { d } else { d ^ 1 }  // wrong: y = if a == 0 { 0 } elif b == 1 { 1 } else { d }
+  z = if a == b { a } else { 0ub? }  // wrong: z = b ^ 1
+  w = if a == 1 { 1 } else { b }  // wrong: w = a
+}
+
+pub mod tristate_gates(a:U1, e:Bool, b:U1, f:Bool) -> (
+  y0:U1@[0]:[drive=y0__drive],
+  y0__drive:U1@[0],
+  y1:U1@[0]:[drive=y1__drive],
+  y1__drive:U1@[0],
+  y2:U1@[0]:[drive=y2__drive],
+  y2__drive:U1@[0],
+  y3:U1@[0]:[drive=y3__drive],
+  y3__drive:U1@[0],
+  n:U1@[0]:[drive=n__drive],
+  n__drive:U1@[0]
+) {
+  y0 = if e { a } else { 0ub? }  // wrong: y0 = a ^ 1
+  y1 = if e { 0ub? } else { a }  // wrong: y1 = 0
+  y2 = if e { a ^ 1 } else { 0ub? }  // wrong: y2 = a
+  y3 = if e { 0ub? } else { a ^ 1 }  // wrong: y3 = a
+  y0__drive = if e { 1 } else { 0 }  // wrong: y0__drive = 1
+  y1__drive = if e { 0 } else { 1 }  // wrong: y1__drive = if e { 1 } else { 0 }
+  y2__drive = if e { 1 } else { 0 }
+  y3__drive = if e { 0 } else { 1 }
+  const c = b ^ 1
+  n = if e and not f and a != c { 0ub? } elif e { a } elif not f { c } else { 0ub? }  // wrong: n = if e { a } else { b }
+  n__drive = if e or not f { 1 } else { 0 }  // wrong: n__drive = if e or f { 1 } else { 0 }
+}
+
+pub comb decoded(s:U2, a:U4, b:U4, c:U4, d:U4) -> (y:U4) {
+  y = match s { == 0 { a } == 1 { b } == 2 { c } else { d } }  // wrong: y = match s { == 0 { a } == 1 { b } == 2 { d } else { c } }
+}
+
+pub comb decoded_loop(s:U3, a:U16) -> (y:U2) {
+  y = (a >> (s * 2))#[0..=1]  // wrong: y = (a >> s)#[0..=1]
+}
+
+pub comb decoded_partly(s:U2, a:U4, b:U4, c:U4, e:Bool) -> (y:U4:[drive=y__drive], y__drive:U4, z:U4:[drive=z__drive], z__drive:U4) {
+  y = match s { == 0 { a } == 1 { b } == 2 { c } else { 0ub???? } }  // wrong: y = 0
+  y__drive = if s == 3 { 0 } else { 0xf }  // wrong: y__drive = 0xf
+  z = if s#[0] == 1 { b } elif e { a } else { 0ub???? }  // wrong: z = if s#[0] == 1 { b } else { 0 }
+  z__drive = if s#[0] == 1 or e { 0xf } else { 0 }  // wrong: z__drive = 0xf
+}

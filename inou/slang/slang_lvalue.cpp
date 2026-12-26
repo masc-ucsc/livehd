@@ -207,6 +207,26 @@ void Slang_context::lower_assign(const slang::ast::AssignmentExpression& expr) {
     emit_warning(expr.timingControl->sourceRange, "intra-assign-timing", "unsupported", "intra-assignment timing control is ignored (synthesis semantics)");
   }
 
+  const Eval_once once(*this);
+  const auto& lhs = expr.left();
+  const bool release = is_release_target(lhs);
+  if (!release || lhs.type->isIntegral()) {
+    lower_assign_value(expr, release);
+    return;
+  }
+  // An aggregate: the drive is read before its elements are written, and stored after.
+  auto drive = expr.isCompound() ? slang_release::Drive::ones(tinfo(*lhs.type).bits) : lower_drive(expr.right());
+  if (!drive.full() && !drive.none()) {
+    auto tmp = builder_.create_lnast_tmp();
+    builder_.create_assign_stmts(tmp, drive_bits(drive));
+    drive = mask_drive(drive.bits, std::move(tmp));
+  }
+  lower_assign_value(expr, false);
+  current_assign_nonblocking_ = expr.isNonBlocking();
+  store_drive(lhs, drive);
+}
+
+void Slang_context::lower_assign_value(const slang::ast::AssignmentExpression& expr, bool release) {
   const auto& lhs = expr.left();
 
   // Whole-struct write to a per-field bundle var (`io = '{...}'` / `io = other`):
@@ -260,6 +280,11 @@ void Slang_context::lower_assign(const slang::ast::AssignmentExpression& expr) {
   compound_read_ = saved_compound;
 
   current_assign_nonblocking_ = expr.isNonBlocking();
+  if (release) {
+    const auto drive = expr.isCompound() ? slang_release::Drive::ones(tinfo(*lhs.type).bits) : lower_drive(expr.right());
+    current_assign_nonblocking_ = expr.isNonBlocking();  // the drive may inline a function
+    store_drive(lhs, drive);
+  }
   assign_to(lhs, rhs);
 }
 

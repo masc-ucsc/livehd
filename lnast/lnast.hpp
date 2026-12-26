@@ -258,6 +258,11 @@ struct Lnast_io_entry {
   [[nodiscard]] bool is_clock() const noexcept { return sig == Io_sig::clock; }
   [[nodiscard]] bool is_reset() const noexcept { return sig == Io_sig::reset; }
   [[nodiscard]] bool is_clear() const noexcept { return sig == Io_sig::clear; }
+  // Release pair (`q:U4:[drive=q_oe]`): the port of the same direction and width whose bit i is 0 where bit i of this
+  // port is released (high impedance); the value bit is `?` there. Empty = the port always drives.
+  std::string drive = {};
+  // `p:U1:[drive=p_oe, pad=p_in]`, outputs only: the input port that reads the same bidirectional pin.
+  std::string pad = {};
 };
 struct Lnast_tree_io {
   std::vector<Lnast_io_entry> inputs;
@@ -640,6 +645,14 @@ public:
   // depth_preorder(start): walk subtree in pre-order. Yields Node_class.
   auto depth_preorder(const Lnast_nid& start) const { return start.body().nodes(hhds::Tree_order::preorder); }
   auto depth_preorder() const { return tree_->body().nodes(hhds::Tree_order::preorder); }
+
+  // ── io ports ────────────────────────────────────────────────────────────
+  // A port is `store(ref name, default, [type], [stages], [attr_set(ref name, const key, const value)]...)`.
+  // Its type child, wherever it sits; invalid when the port is untyped.
+  [[nodiscard]] Lnast_nid get_port_type(const Lnast_nid& port) const;
+  // The value of port attribute `key` (the `drive`/`pad` of Lnast_io_entry); empty when absent.
+  [[nodiscard]] std::string_view get_port_attr(const Lnast_nid& port, std::string_view key) const;
+  Lnast_nid add_port_attr(const Lnast_nid& port, std::string_view name, std::string_view key, std::string_view value);
 
   // ── mutation ────────────────────────────────────────────────────────────
   // Structural nodes are inserted with an explicit type. Detached

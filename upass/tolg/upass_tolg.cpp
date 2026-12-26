@@ -27464,6 +27464,24 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
     }
   }
 
+  // The release pair rides the value port's pin by port id (see graph/release_pair.hpp).
+  const auto stamp_release_pairs = [&](const std::vector<Lnast_io_entry>& ports, bool is_input) {
+    for (const auto& e : ports) {
+      if (e.drive.empty()) {
+        continue;
+      }
+      const auto name = graph_port_name(e.name);
+      const auto drive = graph_port_name(e.drive);
+      const auto pin = is_input ? g_shared->get_input_pin(name) : g_shared->get_output_pin(name);
+      pin.attr(livehd::attrs::drive_port).set(is_input ? gio->get_input_port_id(drive) : gio->get_output_port_id(drive));
+      if (!e.pad.empty()) {
+        pin.attr(livehd::attrs::pad_port).set(gio->get_input_port_id(graph_port_name(e.pad)));
+      }
+    }
+  };
+  stamp_release_pairs(lnast->io_meta().inputs, true);
+  stamp_release_pairs(lnast->io_meta().outputs, false);
+
   {
     // A comb lowers its private body (the tree-aegraph'd copy, see
     // Lnast::set_lowering_body) for its own graph; every cross-unit scan

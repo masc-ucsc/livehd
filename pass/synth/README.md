@@ -54,6 +54,22 @@ lost-hold counterexample.
 
 ## Pipeline
 
+**Shared nets** (`unknown_choice.cpp`). A net with several writers is `value ^ (u & ?)`, where u marks the bits that no
+writer drives or that two drive apart. `lhd synth` picks the value of the ? once per net, before satopt and coloring and
+for both mappers, so all readers of the net see the same bits: 0, the data of one writer, a priority mux of up to four
+writers, or the complement of the side that is high where a writer drives a 0. Each candidate other than 0 is proven
+first: every bit is evaluated for all values of the enables and data it reads (at most 16). The price of a candidate is
+the area times the delay of the net alone, mapped by the native mapper with the given Liberty, because which form is
+cheap depends on the cells: with two writers one library favors the mux and another one the And-Or. The saved `lg:` of the
+source keeps the ?, so a later `lhd lec` accepts every choice. Every other ? stays for the mapper. `-d unknown-choice`
+tells the counts.
+
+**Outputs that release.** A top output with a drive mask (port attribute `drive`) has no cell: the netlist keeps
+`mask ? value : 1'bz` and `output-can-release` warns. A mask that is constant 1 through the hierarchy is dropped without a
+warning. `synth.released_outputs=drive` drops every mask and builds an output
+that always drives, for a bus that becomes a multiplexer outside. `synth.place` refuses a port that releases, or an input
+compared with z, until physical tri-state cells are supported (`todo/livehd/2z-bus.html`, subtask F).
+
 1. **Private copy.** `design_prepare` copies the full definition closure and
    opaque callee interfaces into an owned private library, preserves root order,
    and prepares compact loops. Optional `Preparation_budget` admission counts
@@ -129,6 +145,10 @@ lost-hold counterexample.
    read a definition differently have their own copies by then). Here a definition that holds state is refined in place
    (`stateful_in_place`: the mapper's copy is private and every instance is in it), so it keeps its name and registers.
    `LHD_NO_CONST_BITS` skips the two later runs.
+   **Whole-design state proof** (`flat_state.cpp`). A flat analysis copy finds the state bits that only the whole design
+   shows to be constant or unobserved, and the facts go back to per-instance copies of the definitions. The copy is swept
+   with its ? open first. Then every ? reads 0, which proves more constants; what nothing observes then is no fact, because
+   the mapper may read the ? as 1.
    **Color boundaries** (`synth.boundary_bits`, default true; `color_boundary.cpp`). On each graph right before it is cut
    (`Pass_partition`'s `prepare_src` seam, both mappers), nothing constant and nothing unread crosses a color: a cell of
    another color reads the known bits of a value as constants through cells of its own color, and a value of which only

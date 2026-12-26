@@ -7546,7 +7546,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
         }
         auto name_n = lnast->get_first_child(entry);
         auto def_n = name_n.is_invalid() ? name_n : lnast->get_sibling_next(name_n);
-        auto type_n = def_n.is_invalid() ? def_n : lnast->get_sibling_next(def_n);
+        auto type_n = lnast->get_port_type(entry);
         bool open_array = false;
         for (auto lvl = type_n; !lvl.is_invalid() && Lnast_ntype::is_comp_type_array(lnast->get_type(lvl));) {
           const auto elem = lnast->get_first_child(lvl);
@@ -11989,6 +11989,67 @@ Lnast_node Prp2lnast::comptime_default_node(TSNode def, TSNode param) {
                kDefaultNotComptimeHint);
 }
 
+// The `key` and `key=value` items of the `:[...]` a type cast carries. The `synth` keys are directives, read elsewhere.
+void Prp2lnast::visit_type_attributes(TSNode type_cast, const std::function<void(TSNode at, std::string_view key, TSNode value)>& visit) const {
+  uint32_t total = ts_node_child_count(type_cast);
+  for (uint32_t i = 0; i < total; i++) {
+    TSNode c = ts_node_child(type_cast, i);
+    const char* fname = ts_node_field_name_for_child(type_cast, i);
+    std::string_view ct(ts_node_type(c));
+    if (ct != "attribute_sq" && ct != "tuple_sq") {
+      continue;
+    }
+    if (!fname || std::string_view(fname) != "attribute") {
+      continue;
+    }
+    for (TSNode item : ts_node_named_children(c)) {
+      std::string_view it(ts_node_type(item));
+      if (it == "assignment" || it == "attribute_assignment") {
+        TSNode lv = child_by_field(item, "lvalue");
+        TSNode rv = child_by_field(item, "rvalue");
+        if (ts_node_is_null(lv)) {
+          continue;
+        }
+        std::string_view key_txt;
+        std::string_view lvt(ts_node_type(lv));
+        if (lvt == "typed_identifier") {
+          TSNode iid = child_by_field(lv, "identifier");
+          if (!ts_node_is_null(iid)) {
+            key_txt = trim(get_text(iid));
+          }
+        } else {
+          key_txt = trim(get_text(lv));
+        }
+        if (key_txt.empty()) {
+          continue;
+        }
+        if (key_txt == "synth" || key_txt.starts_with("synth.")) {
+          continue;
+        }
+        visit(lv, key_txt, rv);
+      } else if (it == "identifier" || it == "ref_identifier") {
+        auto kt = trim(get_text(item));
+        if (kt.empty()) {
+          continue;
+        }
+        visit(item, kt, TSNode{});
+      }
+    }
+  }
+}
+
+// A field of a record port has no attributes of its own.
+void Prp2lnast::check_field_attributes(TSNode field, TSNode type_cast) const {
+  visit_type_attributes(type_cast, [&](TSNode at, std::string_view key, TSNode) {
+    if (key == "drive" || key == "pad") {
+      report_error(at, "port-attr-field", "syntax", std::format("the port attribute `{}` can not go on the field `{}`", key, trim(get_text(field))),
+                   std::format("write `:[{}=<port>]` after the type of the whole port, and give that port the same fields", key));
+    }
+    report_warning(at, "port-attr-ignored", "attribute", std::format("the attribute `{}` has no effect on the field `{}`", key, trim(get_text(field))),
+                   "set it on a variable of the body");
+  });
+}
+
 void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_ident, TSNode definition_or_null, bool is_ref_mod,
                                 std::vector<Param_attr>* attrs_out, std::string_view lambda_kind, bool is_io_output, bool is_vararg_mod) {
   TSNode id = child_by_field(typed_ident, "identifier");
@@ -12029,6 +12090,18 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
                        : is_ref_mod                           ? Lnast_node::create_const("ref")
                                                               : Lnast_node::create_const("nil");
   lnast->add_child(aidx, arg_val);
+  // `drive`/`pad` attributes: the trailing children of the port.
+  struct Port_attr {
+    std::string_view key;
+    std::string value;
+    TSNode at;
+  };
+  std::vector<Port_attr> port_attrs;
+  const auto emit_port_attrs = [&] {
+    for (const auto& [key, value, at] : port_attrs) {
+      attach_loc(lnast->add_port_attr(aidx, canonical_escaped_ident(get_text(id)), key, value), at);
+    }
+  };
   // Optional type subtree (3rd child).
   TSNode type_cast = child_by_field(typed_ident, "type");
   if (!ts_node_is_null(type_cast)) {
@@ -12068,55 +12141,31 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
     // attribute_sq hangs off the type_cast with field "attribute"; collect
     // (key, value) pairs into the out-vector. The lambda-def driver replays
     // them as `attr_set` (+ a `cassert` for `comptime`) at body entry.
-    if (attrs_out) {
-      uint32_t total = ts_node_child_count(type_cast);
-      for (uint32_t i = 0; i < total; i++) {
-        TSNode c = ts_node_child(type_cast, i);
-        const char* fname = ts_node_field_name_for_child(type_cast, i);
-        std::string_view ct(ts_node_type(c));
-        if (ct != "attribute_sq" && ct != "tuple_sq") {
-          continue;
+    // `drive`/`pad` name another port instead (Lnast_io_entry::drive).
+    const auto add_attr = [&](TSNode at, std::string_view key, TSNode value) {
+      if (key == "drive" || key == "pad") {
+        if (ts_node_is_null(value) || std::string_view(ts_node_type(value)) != "identifier") {
+          report_error(at, "port-attr-name", "syntax", std::format("the port attribute `{}` names another port of the same width", key),
+                       std::format("write `{}={}_{}` and declare that port", key, trim(get_text(id)), key == "drive" ? "oe" : "in"));
         }
-        if (!fname || std::string_view(fname) != "attribute") {
-          continue;
+        if (std::ranges::any_of(port_attrs, [&](const auto& a) { return a.key == key; })) {
+          report_error(at, "port-attr-name", "syntax", std::format("the port attribute `{}` is given twice", key), "keep one of them");
         }
-        for (TSNode item : ts_node_named_children(c)) {
-          std::string_view it(ts_node_type(item));
-          if (it == "assignment" || it == "attribute_assignment") {
-            TSNode lv = child_by_field(item, "lvalue");
-            TSNode rv = child_by_field(item, "rvalue");
-            if (ts_node_is_null(lv)) {
-              continue;
-            }
-            std::string_view key_txt;
-            std::string_view lvt(ts_node_type(lv));
-            if (lvt == "typed_identifier") {
-              TSNode iid = child_by_field(lv, "identifier");
-              if (!ts_node_is_null(iid)) {
-                key_txt = trim(get_text(iid));
-              }
-            } else {
-              key_txt = trim(get_text(lv));
-            }
-            if (key_txt.empty()) {
-              continue;
-            }
-            std::string val_txt = ts_node_is_null(rv) ? std::string{} : std::string(trim(get_text(rv)));
-            if (key_txt == "synth" || key_txt.starts_with("synth.")) {
-              continue;
-            }
-            reject_common_mistakes_attr_name(lv, key_txt, !ts_node_is_null(rv));
-            attrs_out->push_back({std::string(get_text(id)), std::string(key_txt), std::move(val_txt)});
-          } else if (it == "identifier" || it == "ref_identifier") {
-            auto kt = trim(get_text(item));
-            if (kt.empty()) {
-              continue;
-            }
-            reject_common_mistakes_attr_name(item, kt, false);
-            attrs_out->push_back({std::string(get_text(id)), std::string(kt), std::string{}});
-          }
-        }
+        port_attrs.push_back({key, std::string(canonical_escaped_ident(trim(get_text(value)))), at});
+        return;
       }
+      reject_common_mistakes_attr_name(at, key, !ts_node_is_null(value));
+      if (attrs_out) {
+        attrs_out->push_back({std::string(get_text(id)), std::string(key), ts_node_is_null(value) ? std::string{} : std::string(trim(get_text(value)))});
+      } else if (is_io_output) {
+        report_warning(at, "port-attr-ignored", "attribute", std::format("the attribute `{}` has no effect on output `{}`", key, trim(get_text(id))),
+                       "an output takes `drive=<port>` and `pad=<port>`; set any other attribute on a variable of the body");
+      }
+    };
+    if (lambda_kind.empty()) {
+      check_field_attributes(id, type_cast);
+    } else {
+      visit_type_attributes(type_cast, add_attr);
     }
   }
 
@@ -12233,6 +12282,7 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
           auto st = lnast->add_child(aidx, Lnast_ntype::create_stages());
           lnast->add_child(st, Lnast_node::create_ref(mod_cycle_refs_.back().name));
           lnast->add_child(st, Lnast_node::create_ref(mod_cycle_refs_.back().name));
+          emit_port_attrs();
           return;
         }
         if (!lit) {
@@ -12260,6 +12310,7 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
       lnast->add_child(st, Lnast_node::create_const(max_txt));
     }
   }
+  emit_port_attrs();
 }
 
 void Prp2lnast::emit_arg_type(const Lnast_nid& assign_parent, TSNode type_node) {
@@ -12336,6 +12387,9 @@ void Prp2lnast::emit_arg_type(const Lnast_nid& assign_parent, TSNode type_node) 
           if (!ts_node_is_null(ty)) {
             defer_port_bound(tc, aidx);
             emit_arg_type(aidx, ty);
+          }
+          if (!ts_node_is_null(tc)) {
+            check_field_attributes(arg, tc);
           }
         } else if (it == "assignment") {
           // `name:T = default` field. Lvalue can be typed_identifier or a
@@ -12545,6 +12599,10 @@ void Prp2lnast::emit_attribute_list(const Lnast_node& target, TSNode attr_list_n
           continue;
         }
         reject_common_mistakes_attr_name(lv, key_txt, !ts_node_is_null(rv));
+        if (key_txt == "drive" || key_txt == "pad") {
+          report_warning(lv, "port-attr-ignored", "attribute", std::format("the attribute `{}` has no effect on a variable of the body", key_txt),
+                         "it goes on a port of the lambda");
+        }
         check_attribute_value(item, key_txt, rv);
         const auto value_node = ts_node_is_null(rv) ? Lnast_node::create_const("true") : expr_to_node(rv);
         auto idx = builder.add_child(Lnast_ntype::create_attr_set());

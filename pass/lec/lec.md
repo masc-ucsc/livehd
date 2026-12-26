@@ -756,6 +756,78 @@ for latency-0 reads (`next_read` threads a bare Term with no plane slot; droppin
 it for `type==1` only makes the miter stricter). Gated by
 `//lhd/tests:lec_mem_undef_test`.
 
+**Unknown (`?`) bits.** An undriven net and an open input are `?` constants by
+the time LEC reads the graph, so one rule per side covers every source:
+
+- *Reference* (`formal.lec.gold_x=ignore`): a `?` bit reads as 0 with its bit set
+  in `Val::x_mask`, and the miter leaves the bits that depend on it out of the
+  compare. A flop's reset or power-on value and the contents of a ROM, a
+  combinational array or an initialized memory keep their `?` bits the same way.
+  A register whose reset value is `?` in every bit has no reset in LiveHD (owner
+  ruling): it takes its next value while the reset is asserted, and an
+  implementation that resets it refutes.
+- *Implementation*: a `?` bit and a division by zero read 0 and carry no plane (it
+  would let the implementation mask its own bugs). With
+  `formal.lec.impl_x=free` every use reads a fresh symbol instead
+  (`Encoder::set_undef_const_free`, listed in `Encoded::free_undef`), new in
+  every encode and therefore in every step, so the reference has to accept every
+  value the implementation can take. The known bits of a partly unknown constant
+  stay known. BMC, the sampled check and both inductions use the same encoding.
+  The sampler draws the free values like inputs but never counts them as input
+  vectors. A counterexample lists them apart from the inputs, because `lhd sim`
+  cannot drive them.
+
+A constant `?` flop enable or latch gate reads as on. With `impl_x=free` it is
+unknown like any other bit: the flop updates or holds, and the latch output is
+any value. The reference then also tracks what it otherwise leaves out for its
+cost (`ref_undef_exact` in `encode.cpp`): an unknown write into a combinational
+array, an unknown reset, and these two controls. Without that a design would
+refute against itself.
+
+The plane is per bit, as in constant folding (`encode.cpp`: `mux_x_plane`,
+`shift_x_plane`, `predicate_unknown`):
+
+| operation | unknown result bits |
+|---|---|
+| bit select, concat, extension, NOT, XOR | where an operand bit is unknown |
+| AND, OR | same, unless a known 0 (AND) or 1 (OR) decides the bit |
+| shift, variable bit select | the plane moves by the amount; every bit when the amount has an unknown bit |
+| mux | those of the selected arm; with an unknown selector, the bits that are unknown in, or differ between, the arms it may select |
+| add, subtract, multiply | from the lowest unknown bit up |
+| `==`, `<`, `>`, OR-reduction | the one-bit result, unless known bits decide it (`==`: a known bit differs; OR-reduction: a known 1) |
+| memory read | every bit when the address has an unknown bit |
+| register, latch, or registered read or memory write whose enable or clock gate is unknown | the bits that are unknown or differ between the new and the held value |
+| anything else | every bit |
+
+The terms are built only where an operand has a plane that is not the constant 0.
+A memory read gets one when `may_be_unknown` finds an unknown bit in the cone of
+its address.
+
+**Ports that can release.** Such a port is a value port and its drive mask, a
+second port (`graph/release_pair.hpp`). `release_align.hpp` pairs the masks:
+
+- The masks of two matched value ports are the same port whatever they are called:
+  `attrs::drive_port` decides, and the reference's name is the one reported.
+- The masks are compared like any other output. The value is a don't-care in the
+  bits the reference releases (`Lec_options::release_unknown`), because `?` is what
+  the port reads there. The bits of an input that nobody drives are unknown to the
+  reference too.
+- Without a mask an output always drives: its mask is all ones. A mask that is
+  always ones is therefore equivalent to none, and a design that can release a port
+  refutes against one that never does, with the mask in the counterexample.
+- Without a mask an input is not tested. The mask on the other side is an input
+  that only one side reads.
+
+The don't-care holds for the ports of the design the user names. A parent reads the
+value of its child as it is, so a definition proven alone compares the value in
+every bit. A module read from Verilog marks those bits `?` in its own logic.
+Regression: `//pass/lec:lec_release_pair_test`.
+
+`impl_x=free` does not cover a disabled or out-of-range implementation memory
+read, a register or memory with no stated power-on value (it shares the
+reference's symbol), `formal verify`, or `formal.solver=lgyosys`. Regression:
+`//pass/lec:lec_impl_x_test`.
+
 ## `lhd lec` CLI & options
 
 `lhd lec` lives in `lhd_kernel_formal.cpp::lec_command` and discharges via
@@ -820,6 +892,8 @@ pointer to the new name.
 | `formal.lec.hier_refute` | what a REFUTED block means: `fail` (the block's counterexample is the run verdict; its parents are skipped — only a proven child collapses, so a parent over a refuted child would grind out a whole-design flat miter) \| `escalate` (flatten it and prove the parents anyway, so a top PROVEN over a differing block still passes) | `escalate` |
 | `formal.lec.semdiff` | structural def-diff skip: `structural` (drop a structurally-identical def with no solver; `true`/`on` alias) \| `none`. NB cross-front-end pairs never match | `structural` |
 | `formal.lec.state_pairing` | tier-2 uncertain state correspondence: pair name-unmatched flops via semdiff's full-match signature pass, injected as uncertain (drop-and-retry on REFUTE, no bounded-Proven, an ind proof self-certifies + persists pair hints) | `true` |
+| `formal.lec.gold_x` | a `?` bit of the reference: `ignore` (any implementation value matches it) \| `zero` (reads 0, on both sides) | `ignore` |
+| `formal.lec.impl_x` | a `?` bit or a division by zero of the implementation: `zero` (reads 0) \| `free` (any value, one per use: the reference must accept them all; needs `gold_x=ignore`) | `zero` |
 | `formal.lec.decompose` | split the miter into per-cut queries: `auto` (sweep, fall back to the monolithic solve on a non-discharging cut) \| `true` (sweep only, report the hard residue, no monolithic solve) \| `false` (monolithic only) | `auto` |
 | `formal.lec.cones` | register-cone (compare-point) decomposition: bit-blast each per-cut obligation into an AIG and discharge it with abc, subtracting every cone abc proves from the cvc5 obligation. `auto` \| `true` (also report each cone's outcome) \| `false` | `auto` |
 | `formal.lec.conelimit` | per-cone abc SAT conflict budget (`0` = abc's own default) | `10000` |

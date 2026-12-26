@@ -1,0 +1,12 @@
+/*
+:name: port_attr_body
+:type: warning
+:warning: the attribute .drive. has no effect on a variable of the body
+:help: it goes on a port of the lambda
+*/
+// `drive` and `pad` describe a port. On a variable they release nothing.
+
+pub mod port_attr_body(a:U4, m:U4) -> (q:U4@[]) {
+  mut x:U4:[drive=m] = a  // locate_warning_here
+  q = x
+}

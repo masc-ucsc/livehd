@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -945,6 +946,10 @@ Term fit_x_mask_to(cvc5::TermManager& tm, const Val& v, int width) {
   return tm.mkTerm(op, {v.x_mask});
 }
 
+Term free_x_bits(cvc5::TermManager& tm, const Val& v, const Term& fresh) {
+  return tm.mkTerm(Kind::BITVECTOR_OR, {v.term, tm.mkTerm(Kind::BITVECTOR_AND, {fresh, v.x_mask})});
+}
+
 namespace {
 
 // Exact X plane for a constant-mask Get_mask (bit EXTRACT), or a null Term when
@@ -978,6 +983,174 @@ Term exact_get_mask_x_plane(cvc5::TermManager& tm, const hhds::Occurrence_node& 
   }
   Term slice = bv_extract(tm, axw, re - 1, rb);
   return fit_x_mask_to(tm, Val{slice, re - rb, /*is_signed=*/false, slice}, width);
+}
+
+// A plane that marks no bit whatever the inputs are: none, or the constant 0.
+bool never_unknown(const Term& x) { return x.isNull() || (x.isBitVectorValue() && !x.getBitVectorValue(2).contains('1')); }
+
+Term any_bit(cvc5::TermManager& tm, const Term& bits, int width) { return tm.mkTerm(Kind::DISTINCT, {bits, bv_const(tm, std::max(1, width), 0)}); }
+
+// The bits of `v` that are one whatever its unknown bits are.
+Term known_ones(cvc5::TermManager& tm, const Val& v) { return tm.mkTerm(Kind::BITVECTOR_AND, {v.term, tm.mkTerm(Kind::BITVECTOR_NOT, {v.x_mask})}); }
+
+// A condition (any bit set) that the unknown bits of `v` decide. A known one already makes it true.
+Term unknown_level(cvc5::TermManager& tm, const Val& v) {
+  return tm.mkTerm(Kind::AND, {any_bit(tm, v.x_mask, v.width), tm.mkTerm(Kind::NOT, {any_bit(tm, known_ones(tm, v), v.width)})});
+}
+
+// When a clocked cell commits. `on` reads the reference's unknown bits as their value; the cell commits for sure when
+// `surely`, and only `possibly` otherwise (both null: `on` is exact). A null `on` commits every step.
+struct Commit_level {
+  Term on;
+  Term surely;
+  Term possibly;
+
+  void require(cvc5::TermManager& tm, const Commit_level& other) {
+    if (other.on.isNull()) {
+      return;
+    }
+    if (on.isNull()) {
+      *this = other;
+      return;
+    }
+    if (!surely.isNull() || !other.surely.isNull()) {
+      surely = tm.mkTerm(Kind::AND, {surely.isNull() ? on : surely, other.surely.isNull() ? other.on : other.surely});
+      possibly = tm.mkTerm(Kind::AND, {possibly.isNull() ? on : possibly, other.possibly.isNull() ? other.on : other.possibly});
+    }
+    on = tm.mkTerm(Kind::AND, {on, other.on});
+  }
+
+  // Whether the cell commits is unknown. Null = never.
+  [[nodiscard]] Term unknown(cvc5::TermManager& tm) const {
+    return surely.isNull() ? Term{} : tm.mkTerm(Kind::AND, {possibly, tm.mkTerm(Kind::NOT, {surely})});
+  }
+};
+
+// The level of a clock-gate enable: any bit set.
+Commit_level gate_level(cvc5::TermManager& tm, const Val& v) {
+  Commit_level level{.on = any_bit(tm, v.term, v.width)};
+  if (!never_unknown(v.x_mask)) {
+    level.surely = any_bit(tm, known_ones(tm, v), v.width);
+    level.possibly = any_bit(tm, tm.mkTerm(Kind::BITVECTOR_OR, {v.term, v.x_mask}), v.width);
+  }
+  return level;
+}
+
+// A plane of `width` bits for `v`, null when it marks no bit.
+Term plane_of(cvc5::TermManager& tm, const Val& v, int width) { return never_unknown(v.x_mask) ? Term{} : fit_x_mask_to(tm, v, width); }
+
+Term or_planes(cvc5::TermManager& tm, const Term& a, const Term& b) { return a.isNull() ? b : b.isNull() ? a : tm.mkTerm(Kind::BITVECTOR_OR, {a, b}); }
+
+Term select_plane(cvc5::TermManager& tm, const Term& on, const Term& a, const Term& b, int width) {
+  if (a == b) {
+    return a;
+  }
+  const Term zero = bv_const(tm, width, 0);
+  return tm.mkTerm(Kind::ITE, {on, a.isNull() ? zero : a, b.isNull() ? zero : b});
+}
+
+// The unknown bits of a value that is `a` or `b`: a bit both know and agree on is known.
+Term either_plane(cvc5::TermManager& tm, const Term& a, const Term& a_x, const Term& b, const Term& b_x) {
+  const Term open = or_planes(tm, a_x, b_x);
+  return a == b ? open : or_planes(tm, open, tm.mkTerm(Kind::BITVECTOR_XOR, {a, b}));
+}
+
+// X plane of a mux: the plane of the selected arm. With an unknown selector several arms are possible, and a bit is
+// known when all of them have it known and equal. `value` is the encoded result, which is one of the possible arms.
+Term mux_x_plane(cvc5::TermManager& tm, const Val& sel, const std::vector<Val>& arms, const Term& value, int width) {
+  const int last = static_cast<int>(arms.size()) - 1;
+  Term plane = plane_of(tm, arms.back(), width);
+  for (int k = last - 1; k >= 0; --k) {
+    plane = select_plane(tm, mux_arm_cond(tm, sel.term, sel.width, k), plane_of(tm, arms[static_cast<size_t>(k)], width), plane, width);
+  }
+  if (never_unknown(sel.x_mask) || last == 0) {
+    return plane;
+  }
+  if (last == 1) {
+    // A known one in a wider selector already picks the last arm.
+    const Term unknown = sel.width == 1 ? any_bit(tm, sel.x_mask, 1) : unknown_level(tm, sel);
+    const Term merged = either_plane(tm, fit_to(tm, arms[0], width), plane_of(tm, arms[0], width), fit_to(tm, arms[1], width), plane_of(tm, arms[1], width));
+    return select_plane(tm, unknown, merged, plane, width);
+  }
+  const Term zero = bv_const(tm, width, 0);
+  const Term known = tm.mkTerm(Kind::BITVECTOR_NOT, {sel.x_mask});
+  const Term highest = tm.mkTerm(Kind::BITVECTOR_OR, {sel.term, sel.x_mask});
+  Term merged;
+  for (int k = 0; k <= last; ++k) {
+    if (sel.width < 31 && (k >> sel.width) != 0) {
+      break;  // the selector cannot hold it
+    }
+    const Term index = bv_const(tm, sel.width, static_cast<uint64_t>(k));
+    // Every index past the end selects the last arm too.
+    const Term possible
+        = k == last
+              ? tm.mkTerm(Kind::BITVECTOR_UGE, {highest, index})
+              : tm.mkTerm(Kind::NOT, {any_bit(tm, tm.mkTerm(Kind::BITVECTOR_AND, {tm.mkTerm(Kind::BITVECTOR_XOR, {sel.term, index}), known}), sel.width)});
+    const auto& arm = arms[static_cast<size_t>(k)];
+    merged = or_planes(tm, merged, tm.mkTerm(Kind::ITE, {possible, either_plane(tm, fit_to(tm, arm, width), plane_of(tm, arm, width), value, {}), zero}));
+  }
+  return select_plane(tm, any_bit(tm, sel.x_mask, sel.width), merged, plane, width);
+}
+
+// X plane of a shift: the plane moves with the bits. Only an unknown amount makes the whole result unknown.
+Term shift_x_plane(cvc5::TermManager& tm, const Val& data, const std::vector<Val>& amounts, int width, bool left) {
+  Term plane;
+  Term unknown;
+  if (!never_unknown(data.x_mask)) {
+    const Val bits{data.x_mask, data.width, data.is_signed};
+    for (const auto& amount : amounts) {
+      const Term moved = encode_shift(tm, bits, amount, width, left);
+      plane = plane.isNull() ? moved : tm.mkTerm(Kind::BITVECTOR_OR, {plane, moved});
+    }
+    if (plane.isNull()) {
+      plane = fit_to(tm, bits, width);
+    }
+  }
+  for (const auto& amount : amounts) {
+    if (!never_unknown(amount.x_mask)) {
+      const Term any = any_bit(tm, amount.x_mask, amount.width);
+      unknown = unknown.isNull() ? any : tm.mkTerm(Kind::OR, {unknown, any});
+    }
+  }
+  if (plane.isNull()) {
+    plane = bv_const(tm, width, 0);
+  }
+  return unknown.isNull() ? plane : tm.mkTerm(Kind::ITE, {unknown, tm.mkTerm(Kind::BITVECTOR_NOT, {bv_const(tm, width, 0)}), plane});
+}
+
+// When the one-bit result of a comparison or an or-reduction is unknown: some operand bit is, and the known bits do not
+// decide it. Null when it never is.
+Term predicate_unknown(cvc5::TermManager& tm, Ntype_op op, const std::vector<Val>& operands) {
+  Term unknown;
+  Term decided;
+  const auto either = [&](Term& acc, const Term& t) { acc = acc.isNull() ? t : tm.mkTerm(Kind::OR, {acc, t}); };
+  for (const auto& v : operands) {
+    if (never_unknown(v.x_mask)) {
+      if (op == Ntype_op::Ror) {
+        either(decided, any_bit(tm, v.term, v.width));
+      }
+      continue;
+    }
+    either(unknown, any_bit(tm, v.x_mask, v.width));
+    if (op == Ntype_op::Ror) {
+      either(decided, any_bit(tm, known_ones(tm, v), v.width));
+    }
+  }
+  if (unknown.isNull()) {
+    return unknown;
+  }
+  if (op == Ntype_op::EQ) {
+    // Two operands that differ in a bit both know are not equal.
+    for (size_t k = 1; k < operands.size(); ++k) {
+      const auto& a = operands.front();
+      const auto& b = operands[k];
+      const int w = comparison_width(a, b);
+      const Term open = or_planes(tm, plane_of(tm, a, w), plane_of(tm, b, w));
+      const Term differ = tm.mkTerm(Kind::BITVECTOR_XOR, {fit_to(tm, a, w), fit_to(tm, b, w)});
+      either(decided, any_bit(tm, open.isNull() ? differ : tm.mkTerm(Kind::BITVECTOR_AND, {differ, tm.mkTerm(Kind::BITVECTOR_NOT, {open})}), w));
+    }
+  }
+  return decided.isNull() ? unknown : tm.mkTerm(Kind::AND, {unknown, tm.mkTerm(Kind::NOT, {decided})});
 }
 
 // Exact X plane for a constant-position Sext. The kept window carries `a`'s own
@@ -1562,6 +1735,24 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     return exhausted();
   }
 
+  // A value nothing constrains, one per use (set_undef_const_free). The number
+  // keeps the names of one encode apart; it restarts, so every encode of the
+  // same design spells the same names.
+  const bool undef_free = undef_read_free_ && undef_const_free_ && !x_dontcare_;
+  // The reference such an implementation is held against keeps the planes that
+  // are otherwise left out for their cost: an unknown write into a
+  // combinational array, an unknown reset, and a constant '?' enable or latch
+  // gate (both read as on elsewhere). Without them it would refute against its
+  // own copy.
+  const bool ref_undef_exact = undef_const_free_ && x_dontcare_;
+  if (sub_depth_ == 0) {
+    undef_free_count_ = 0;
+  }
+  auto fresh_undef = [&](int width) -> Term {
+    out.free_undef.push_back(tm_.mkConst(bv(width), std::format("{}impl_x{}", prefix, undef_free_count_++)));
+    return out.free_undef.back();
+  };
+
   // bit-vector literal of `width` bits from a constant pin's Dlop.
   auto const_val = [&](const auto& dpin) -> Val {
     Dlop c = gu::const_of(dpin);
@@ -1577,6 +1768,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // Under x_dontcare (formal.lec.gold_x=ignore, REF side) the '?' positions ALSO
       // source the undef bit-plane, so the miter can exclude ref-unknown bits
       // from the compare instead of comparing an arbitrary concretization.
+      // Under undef_free (formal.lec.impl_x=free, IMPL side) each '?' bit
+      // takes a fresh value, and gets no plane: a plane would let the
+      // implementation mask its own bugs.
       auto bin = c.to_binary();
       std::string ubin;
       ubin.reserve(bin.size());
@@ -1596,10 +1790,18 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       }
       width = static_cast<int>(bin.size());
       t = tm_.mkBitVector(static_cast<uint32_t>(width), bin, 2);
-      if (x_dontcare_ && any_unknown) {
+      if ((x_dontcare_ || undef_free) && any_unknown) {
         Val v{t, width, sgn};
         v.x_mask = tm_.mkBitVector(static_cast<uint32_t>(width), ubin, 2);
-        return v;
+        if (x_dontcare_) {
+          return v;
+        }
+        // An unknown sign is spelled as one digit but stands for the whole
+        // stored width: free each of those bits, not copies of one.
+        const int full = std::max(width, c.get_signed_bits());
+        v.x_mask = fit_x_mask_to(tm_, v, full);
+        v.term = fit(v, full);
+        return Val{free_x_bits(tm_, v, fresh_undef(full)), full, sgn};
       }
     }
     return Val{t, width, sgn};
@@ -1757,6 +1959,46 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     out.inputs[d.name] = v;  // resolved by name in driver_val (graph-input pins)
   }
 
+  // ---- Release pairs (graph/release_pair.hpp) of the design's own ports: where the mask bit is 0 the port releases, and
+  // the reference does not know the value bit. An implementation's bits stay what they are.
+  const bool release_dontcare = x_dontcare_ && release_unknown_ && sub_depth_ == 0;
+  auto port_of = [](const auto& decls) {
+    absl::flat_hash_map<uint32_t, std::string_view> names;
+    for (const auto& d : decls) {
+      names.emplace(static_cast<uint32_t>(d.port_id), d.name);
+    }
+    return names;
+  };
+  auto released_bits = [&](const Val& drive, int width) -> Term {
+    const Term on = fit(drive, width);
+    if (never_unknown(drive.x_mask) && on.isBitVectorValue() && !on.getBitVectorValue(2).contains('0')) {
+      return {};  // it always drives
+    }
+    const Term off = tm_.mkTerm(Kind::BITVECTOR_NOT, {on});
+    return never_unknown(drive.x_mask) ? off : tm_.mkTerm(Kind::BITVECTOR_OR, {off, fit_x_mask_to(tm_, drive, width)});
+  };
+  auto add_x = [&](Val& v, const Term& x) {
+    if (!x.isNull()) {
+      v.x_mask = v.x_mask.isNull() ? x : tm_.mkTerm(Kind::BITVECTOR_OR, {v.x_mask, x});
+    }
+  };
+  if (release_dontcare) {
+    absl::flat_hash_map<uint32_t, std::string_view> names;
+    for (const auto& d : gio->get_input_pin_decls()) {
+      const auto pin = g->get_input_pin(d.name);
+      if (pin.is_invalid() || !pin.attr(livehd::attrs::drive_port).has()) {
+        continue;
+      }
+      if (names.empty()) {
+        names = port_of(gio->get_input_pin_decls());
+      }
+      if (const auto it = names.find(pin.attr(livehd::attrs::drive_port).get()); it != names.end()) {
+        Val& v = out.inputs.at(d.name);
+        add_x(v, released_bits(out.inputs.at(std::string(it->second)), v.width));
+      }
+    }
+  }
+
   // ---- M2 flop cut-points (register-correspondence SEC). Each Flop's Q (driver
   // pin 0) is a CURRENT-STATE symbol, shared across the two designs by its
   // preserved name (so a 1:1 latch map falls out of name equality). Seeded here,
@@ -1865,8 +2107,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   };
   // Combinational AND of a guard's canonicalized enable cones, for the P == 1
   // path (no sub-period resolution: one step IS the reference edge).
-  auto guard_term = [&](const std::string& gkey, bool& gok) -> Term {
-    Term acc;
+  auto guard_term = [&](const std::string& gkey, bool& gok) -> Commit_level {
+    Commit_level acc;
     auto it = phase_plan_->guard_cones.find(gkey);
     if (it == phase_plan_->guard_cones.end()) {
       gok = false;
@@ -1877,12 +2119,11 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       Val gv = driver_val(cone, ok2);
       if (!ok2 || gv.term.isNull()) {
         gok = false;
-        return Term{};
+        return {};
       }
-      Term hot = tm_.mkTerm(Kind::DISTINCT, {gv.term, bv_const(tm_, gv.width, 0)});
-      acc = acc.isNull() ? hot : tm_.mkTerm(Kind::AND, {acc, hot});
+      acc.require(tm_, gate_level(tm_, gv));
     }
-    if (acc.isNull()) {
+    if (acc.on.isNull()) {
       gok = false;
     }
     return acc;
@@ -2043,6 +2284,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     bool is_comb = false;
     hhds::Occurrence_pin ra_pin;  // async read_all driver pin (size*bits)
     cvc5::Term ra_fresh;          // deferred read_all symbol (tied in phase 2)
+    cvc5::Term ra_xmask;          // ... and its undef plane (null = fully known)
     // enable of the Clock_cell gating each CLOCK SINK, keyed like
     // Memory_clocks::lanes (port block; 0 when `clocks.single`). Absent = a
     // plain clock; an invalid pin = an identity cell (commits every step).
@@ -2313,6 +2555,16 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         mc.x_cur = it->second;
       }
     }
+    // A ROM or a combinational array starts every encode at its `initial`
+    // contents, '?' bits included.
+    if (x_dontcare_ && (mc.is_rom || (mc.is_comb && !mc.is_whole))) {
+      if (!mc.init.is_invalid() && mc.init.is_const() && gu::const_of(mc.init).has_unknowns()) {
+        const auto known = mem_x_fresh(tm_, mc.sig, false, std::string(prefix) + mc.key + ":xei");
+        mc.x_cur
+            = mem_x_restart(tm_, known, mc.sig, tm_.mkTrue(), bv_const(tm_, mc.sig.bits, 0), fit_x_mask_to(tm_, const_val(mc.init), mc.sig.size * mc.sig.bits));
+      }
+      mc.x_track = !mc.x_cur.is_null() || (mc.is_comb && ref_undef_exact);
+    }
     // Cell write-port count: the `undef`/`fwd` matrices are laid out with THIS
     // stride (bit r*n_wr_cells + w). Phase 2's `n_wr` is the same count
     // (applied_upto gets one entry per non-read port plus a sentinel), so the
@@ -2427,7 +2679,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // The memory's knowledge plane: an entry left unknown by an earlier
       // write (x_cur), or a write this cycle that the read forwards. With
       // neither, every word the read can see is known and no plane is minted.
-      bool fwd_write = false;
+      bool fwd_write = mc.x_track && mc.is_comb && n_wr_cells > 0;
       if (mc.x_track && mc.fwd) {
         for (size_t w = 0; w < n_wr_cells && !fwd_write; ++w) {
           fwd_write = mc.fwd->bit_test(static_cast<int>(static_cast<size_t>(n_rd_pos) * n_wr_cells + w));
@@ -2468,7 +2720,10 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       int rw = mc.sig.size * mc.sig.bits;
       if (mc.is_comb) {
         mc.ra_fresh = tm_.mkConst(bv(rw), std::string(prefix) + mc.key + ":ra");
-        pin2val[mc.ra_pin.get_occurrence_index()] = Val{mc.ra_fresh, rw, sgn};
+        if (mc.x_track) {
+          mc.ra_xmask = tm_.mkConst(bv(rw), std::string(prefix) + mc.key + ":rax");
+        }
+        pin2val[mc.ra_pin.get_occurrence_index()] = Val{mc.ra_fresh, rw, sgn, mc.ra_xmask};
       } else {
         // `x`: read the knowledge state's entries instead of the array's.
         auto whole = [&](const Term& arr, const Mem_x_state* x = nullptr) {
@@ -2499,6 +2754,82 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       }
     }
     mem_cuts.push_back(std::move(mc));
+  }
+
+  // An unknown address reads any entry. The other reads keep no plane, so only an address with an unknown bit in its cone
+  // gets one. A read that gets one can make the address of another read unknown.
+  absl::flat_hash_map<hhds::Occurrence_index, bool> cone_unknown;
+  auto may_be_unknown = [&](const hhds::Occurrence_pin& root) -> bool {
+    struct Frame {
+      hhds::Occurrence_index key;
+      std::vector<hhds::Occurrence_pin> drivers;
+    };
+    std::vector<Frame> path;
+    // True when `pin` is unknown by itself; otherwise its cone is left on the path.
+    auto enter = [&](const hhds::Occurrence_pin& pin) -> bool {
+      if (pin.is_const()) {
+        return gu::const_of(pin).has_unknowns();
+      }
+      if (gu::is_graph_input_pin(pin)) {
+        const auto it = out.inputs.find(pin.get_pin_name());
+        return it != out.inputs.end() && !never_unknown(it->second.x_mask);
+      }
+      if (const auto it = pin2val.find(pin.get_occurrence_index()); it != pin2val.end()) {
+        return !never_unknown(it->second.x_mask);
+      }
+      const auto node = pin.get_master_node();
+      const auto op = gu::type_op_of(node);
+      if (op == Ntype_op::Sub || op == Ntype_op::Memory) {
+        return false;
+      }
+      const auto [seen, fresh] = cone_unknown.try_emplace(node.get_occurrence_index(), false);
+      if (!fresh) {
+        return seen->second;
+      }
+      Frame frame{.key = node.get_occurrence_index()};
+      bool unknown = op == Ntype_op::Latch;
+      for (const auto& sink : node.inp_sorted_pins()) {
+        for (const auto& driver : sink.get_driver_pins()) {
+          unknown |= (op == Ntype_op::Div || op == Ntype_op::Rem) && Ntype::sink_bank(op, sink.get_port_id()) == 1
+                     && (!driver.is_const() || gu::const_of(driver).is_known_false());
+          frame.drivers.push_back(driver);
+        }
+      }
+      path.push_back(std::move(frame));
+      return unknown;
+    };
+    bool unknown = enter(root);
+    while (!unknown && !path.empty()) {
+      if (path.back().drivers.empty()) {
+        path.pop_back();
+        continue;
+      }
+      const auto next = path.back().drivers.back();
+      path.back().drivers.pop_back();
+      unknown = enter(next);
+    }
+    if (unknown) {
+      for (const auto& frame : path) {
+        cone_unknown[frame.key] = true;
+      }
+    }
+    return unknown;
+  };
+  for (bool again = x_dontcare_; again;) {
+    again = false;
+    cone_unknown.clear();
+    for (auto& mc : mem_cuts) {
+      for (size_t k = 0; !mc.ignored && k < mc.rd_xmask.size(); ++k) {
+        const auto dout = mc.node.get_driver_pin(static_cast<hhds::Port_id>(static_cast<size_t>(mc.sig.n_wr) + k));
+        if (!mc.rd_xmask[k].isNull() || dout.is_invalid() || mc.rd_addr[k].is_invalid() || !may_be_unknown(mc.rd_addr[k])) {
+          continue;
+        }
+        mc.rd_xmask[k] = tm_.mkConst(bv(mc.sig.bits), std::string(prefix) + mc.rd_key[k] + ":xm");
+        const bool registered = mc.mtype == 1 && shared_reads != nullptr;
+        pin2val[dout.get_occurrence_index()].x_mask = registered ? mc.rd_xcur[k] : mc.rd_xmask[k];
+        again |= !registered;
+      }
+    }
   }
 
   // ---- Combinational nodes. occurrences().nodes(hhds::Node_order::forward) virtual-flattens the design: it
@@ -2697,14 +3028,29 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           if (pe.guard_key.empty() || pe.live_guard) {
             return fail_unsupported("gated-off latch forwarding has no sampled clock guard");
           }
-          const Val held = seed_state(pe.guard_key, 1, false);
-          const Term enabled = tm_.mkTerm(Kind::DISTINCT, {held.term, bv_const(tm_, 1, 0)});
+          const auto gate = gate_level(tm_, seed_state(pe.guard_key, 1, false));
+          const Term& enabled = gate.on;
+          const Term gate_unknown = gate.unknown(tm_);
           const Val& stored = deferred_preview_state.at(qp.get_occurrence_index());
+          const Term differ = gate_unknown.isNull() ? Term{} : tm_.mkTerm(Kind::BITVECTOR_XOR, {stored.term, qv.term});
           qv.term = tm_.mkTerm(Kind::ITE, {enabled, stored.term, qv.term});
-          if (!stored.x_mask.isNull() || !qv.x_mask.isNull()) {
+          if (!stored.x_mask.isNull() || !qv.x_mask.isNull() || !gate_unknown.isNull()) {
             const Term stored_x = stored.x_mask.isNull() ? bv_const(tm_, qw, 0) : stored.x_mask;
             const Term live_x = qv.x_mask.isNull() ? bv_const(tm_, qw, 0) : qv.x_mask;
             qv.x_mask = tm_.mkTerm(Kind::ITE, {enabled, stored_x, live_x});
+            if (!gate_unknown.isNull()) {
+              const Term merged = tm_.mkTerm(Kind::BITVECTOR_OR, {tm_.mkTerm(Kind::BITVECTOR_OR, {stored_x, live_x}), differ});
+              qv.x_mask = tm_.mkTerm(Kind::ITE, {gate_unknown, merged, qv.x_mask});
+            }
+          }
+        } else if (undef_free || ref_undef_exact) {
+          // An unknown gate passes `din` or keeps an older value: an unknown one.
+          if (auto gate = hier_sink_driver(node, "enable"); !gate.is_invalid() && gate.is_const() && gu::const_of(gate).has_unknowns()) {
+            if (undef_free) {
+              qv.term = fresh_undef(qw);
+            } else {
+              qv.x_mask = tm_.mkTerm(Kind::BITVECTOR_NOT, {bv_const(tm_, qw, 0)});
+            }
           }
         }
         pin2val[qp.get_occurrence_index()] = qv;
@@ -2820,6 +3166,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             const std::string msg = "Sub def '" + std::string(def->get_name()) + "' encode failed: " + sub_out.error;
             return sub_out.unsupported ? fail_unsupported(msg) : fail(msg);
           }
+          out.free_undef.insert(out.free_undef.end(), sub_out.free_undef.begin(), sub_out.free_undef.end());
           for (const auto& e : node.out_edges()) {
             auto dp = e.driver;
             auto nit = out_name.find(dp.get_port_id());
@@ -3059,7 +3406,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
               if (auto it2 = bb_in_by_port.find(port); it2 != bb_in_by_port.end()) {
                 pv = it2->second;
               } else {
-                pv = Val{bv_const(tm_, piece_w, 0), piece_w, false};  // unconnected port -> 0
+                pv = Val{undef_free ? fresh_undef(piece_w) : bv_const(tm_, piece_w, 0), piece_w, false};  // unconnected port
               }
               Term piece = fit(pv, piece_w);
               in_concat = in_concat.isNull() ? piece : tm_.mkTerm(Kind::BITVECTOR_CONCAT, {in_concat, piece});
@@ -3134,7 +3481,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             if (auto it = bb_in_by_port.find(pname); it != bb_in_by_port.end()) {
               pv = it->second;
             } else {
-              pv = Val{bv_const(tm_, piece_w, 0), piece_w, false};  // unconnected port -> 0
+              pv = Val{undef_free ? fresh_undef(piece_w) : bv_const(tm_, piece_w, 0), piece_w, false};  // unconnected port
             }
             Term piece = fit(pv, piece_w);
             in_concat = in_concat.isNull() ? piece : tm_.mkTerm(Kind::BITVECTOR_CONCAT, {in_concat, piece});
@@ -3343,10 +3690,11 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
 
       Term result;
       // Div/Rem by zero is X (user ruling 2026-10-09; Icarus: all-x): the
-      // value is 0, the same concretization a `?` constant gets on both sides,
-      // and under gold_x=ignore the result is ref-side don't-care while the
-      // divisor is 0. cvc5's own x/0 (all ones) and x%0 (x) made the ref
-      // disagree with a Verilog side whose constant `x % 0` folded to X.
+      // value is that of an all-`?` constant (const_val: 0, or a fresh one on
+      // the implementation side), and under gold_x=ignore the result is
+      // ref-side don't-care while the divisor is 0. cvc5's own x/0 (all ones)
+      // and x%0 (x) made the ref disagree with a Verilog side whose constant
+      // `x % 0` folded to X.
       Term div_by_zero;
 
       switch (op) {
@@ -3428,7 +3776,10 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           if (pid(0).size() != 1 || pid(1).size() != 1) {
             return fail(op == Ntype_op::Div ? "Div expects single a/b drivers" : "Rem expects single a/b drivers");
           }
-          auto div = encode_div(tm_, pid(0)[0], pid(1)[0], W, op == Ntype_op::Rem);
+          // A divisor that is a non-zero constant needs no undefined value.
+          const auto& divisor = pid(1)[0].term;
+          const bool never_zero = divisor.isBitVectorValue() && divisor.getBitVectorValue(2).contains('1');
+          auto div = encode_div(tm_, pid(0)[0], pid(1)[0], W, op == Ntype_op::Rem, undef_free && !never_zero ? fresh_undef(W) : Term{});
           result = div.value;
           div_by_zero = div.by_zero;
           break;
@@ -3780,7 +4131,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         // whole-value smear for every other op with an unknown operand.
         bool any_undef = false;
         for (const auto& v : all) {
-          if (!v.x_mask.isNull()) {
+          if (!never_unknown(v.x_mask)) {
             any_undef = true;
             break;
           }
@@ -3790,22 +4141,29 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           auto ones_w = tm_.mkTerm(Kind::BITVECTOR_NOT, {zero_w});
           if (op == Ntype_op::Hotmux) {
             const auto inputs = gu::hotmux_inputs(node);
-            auto mask = [&](hhds::Port_id p) {
-              auto m = fit_x_mask_to(tm_, pid(p)[0], W);
-              return m.isNull() ? zero_w : m;
-            };
-            Term u = inputs.fallback.is_invalid() ? zero_w : mask(static_cast<hhds::Port_id>(2 * inputs.arms.size()));
-            Term unknown_control = tm_.mkBoolean(false);
+            const auto last = static_cast<hhds::Port_id>(2 * inputs.arms.size());
+            const bool fallback = !inputs.fallback.is_invalid();
+            Term u = fallback ? plane_of(tm_, pid(last)[0], W) : Term{};
+            Term rest = fallback ? fit(pid(last)[0], W) : zero_w;  // the value the lower arms give, for an unknown control
+            const bool open = std::ranges::any_of(std::views::iota(size_t{0}, inputs.arms.size()),
+                                                  [&](size_t k) { return !never_unknown(pid(static_cast<hhds::Port_id>(2 * k))[0].x_mask); });
             for (size_t k = inputs.arms.size(); k-- > 0;) {
               const auto& control = pid(static_cast<hhds::Port_id>(2 * k))[0];
-              auto zero = tm_.mkBitVector(static_cast<uint32_t>(control.width), 0);
-              auto active = tm_.mkTerm(Kind::DISTINCT, {control.term, zero});
-              u = tm_.mkTerm(Kind::ITE, {active, mask(static_cast<hhds::Port_id>(2 * k + 1)), u});
-              if (!control.x_mask.isNull()) {
-                unknown_control = tm_.mkTerm(Kind::OR, {unknown_control, tm_.mkTerm(Kind::DISTINCT, {control.x_mask, zero})});
+              const auto& value = pid(static_cast<hhds::Port_id>(2 * k + 1))[0];
+              const auto active = any_bit(tm_, control.term, control.width);
+              const auto arm = fit(value, W);
+              const auto arm_x = plane_of(tm_, value, W);
+              Term selected = select_plane(tm_, active, arm_x, u, W);
+              if (!never_unknown(control.x_mask)) {
+                // This arm or the ones below.
+                selected = select_plane(tm_, unknown_level(tm_, control), either_plane(tm_, arm, arm_x, rest, u), selected, W);
+              }
+              u = selected;
+              if (open) {
+                rest = tm_.mkTerm(Kind::ITE, {active, arm, rest});
               }
             }
-            out_val.x_mask = tm_.mkTerm(Kind::ITE, {unknown_control, ones_w, u});
+            out_val.x_mask = u;
           } else if (op == Ntype_op::Mux) {
             const Val& sel = pid(0)[0];
             std::vector<Val> arms;
@@ -3819,32 +4177,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             if (arms.empty()) {
               out_val.x_mask = ones_w;
             } else {
-              auto arm_xm = [&](const Val& a) -> Term {
-                Val aw = a;
-                aw.width = a.width;
-                Term u = fit_x_mask_to(tm_, aw, W);
-                return u.isNull() ? zero_w : u;
-              };
-              Term u = arm_xm(arms.back());
-              for (int k = static_cast<int>(arms.size()) - 2; k >= 0; --k) {
-                Term cond = mux_arm_cond(tm_, sel.term, sel.width, k);
-                u = tm_.mkTerm(Kind::ITE, {cond, arm_xm(arms[k]), u});
-              }
-              // A non-null selector plane is not necessarily asserted: it can
-              // be a data-dependent ITE which is zero on this path. Smearing
-              // the output merely because the term exists turns a conditional
-              // X into an unconditional don't-care and can vacuously prove a
-              // bad circuit. Conservatively smear only while a selector bit is
-              // dynamically unknown; otherwise keep the selected arm's plane.
-              if (!sel.x_mask.isNull()) {
-                // sel.x_mask is already at sel's own width (fit_x_mask_to would
-                // be the identity here), so compare it against a zero of that
-                // same width -- clamped like the conservative arm below.
-                auto zero_sel = tm_.mkBitVector(static_cast<uint32_t>(sel.width < 1 ? 1 : sel.width), 0);
-                Term sel_unknown = tm_.mkTerm(Kind::DISTINCT, {sel.x_mask, zero_sel});
-                u = tm_.mkTerm(Kind::ITE, {sel_unknown, ones_w, u});
-              }
-              out_val.x_mask = u;
+              out_val.x_mask = mux_x_plane(tm_, sel, arms, result, W);
             }
           } else if (op == Ntype_op::Set_mask && gu::bit_range(node).has_value() && !pid(Ntype::get_sink_pid(op, "value")).empty() && !pid(0).empty()) {
             // Insert the value's X plane into precisely the same windows as its
@@ -3923,32 +4256,43 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             // controlling values (0 & X == 0, 1 | X == 1); the previous
             // whole-word smear discarded those known results and let real LEC
             // mismatches hide behind an unrelated X lane.
-            Term any_x = zero_w;
-            Term controlled = zero_w;
+            Term any_x;
+            Term controlled;
             for (const auto& v : all) {
-              Term vx = fit_x_mask_to(tm_, v, W);
-              if (vx.isNull()) {
-                vx = zero_w;
-              }
-              any_x = tm_.mkTerm(Kind::BITVECTOR_OR, {any_x, vx});
+              const Term vx = plane_of(tm_, v, W);
+              any_x = or_planes(tm_, any_x, vx);
               if (op != Ntype_op::Xor) {
-                Term known = tm_.mkTerm(Kind::BITVECTOR_NOT, {vx});
-                Term value = fit(v, W);
-                Term ctrl = op == Ntype_op::And ? tm_.mkTerm(Kind::BITVECTOR_AND, {tm_.mkTerm(Kind::BITVECTOR_NOT, {value}), known})
-                                                : tm_.mkTerm(Kind::BITVECTOR_AND, {value, known});
-                controlled = tm_.mkTerm(Kind::BITVECTOR_OR, {controlled, ctrl});
+                const Term value = fit(v, W);
+                Term ctrl = op == Ntype_op::And ? tm_.mkTerm(Kind::BITVECTOR_NOT, {value}) : value;
+                if (!vx.isNull()) {
+                  ctrl = tm_.mkTerm(Kind::BITVECTOR_AND, {ctrl, tm_.mkTerm(Kind::BITVECTOR_NOT, {vx})});
+                }
+                controlled = or_planes(tm_, controlled, ctrl);
               }
             }
             out_val.x_mask = op == Ntype_op::Xor ? any_x : tm_.mkTerm(Kind::BITVECTOR_AND, {any_x, tm_.mkTerm(Kind::BITVECTOR_NOT, {controlled})});
+          } else if ((op == Ntype_op::SHL || op == Ntype_op::SRA) && !pid(0).empty()) {
+            out_val.x_mask = shift_x_plane(tm_, pid(0)[0], pid(1), W, op == Ntype_op::SHL);
+          } else if (op == Ntype_op::Sum || op == Ntype_op::Mult) {
+            // An unknown bit reaches its own position and the ones above it.
+            Term any_x;
+            for (const auto& v : all) {
+              any_x = or_planes(tm_, any_x, plane_of(tm_, v, W));
+            }
+            out_val.x_mask = tm_.mkTerm(Kind::BITVECTOR_OR, {any_x, tm_.mkTerm(Kind::BITVECTOR_NEG, {any_x})});
+          } else if (op == Ntype_op::EQ || op == Ntype_op::LT || op == Ntype_op::GT || op == Ntype_op::Ror) {
+            // The bits above a one-bit result are known zeros.
+            if (const Term unknown = predicate_unknown(tm_, op, all); !unknown.isNull()) {
+              out_val.x_mask = fit(Val{pred_to_bv(unknown), 1, false}, W);
+            }
           } else {
             // any operand dynamically unknown anywhere -> whole result unknown
             Term any;
             for (const auto& v : all) {
-              if (v.x_mask.isNull()) {
+              if (never_unknown(v.x_mask)) {
                 continue;
               }
-              auto zero_v = tm_.mkBitVector(static_cast<uint32_t>(v.width < 1 ? 1 : v.width), 0);
-              Term nz = tm_.mkTerm(Kind::DISTINCT, {v.x_mask, zero_v});
+              const Term nz = any_bit(tm_, v.x_mask, v.width);
               any = any.isNull() ? nz : tm_.mkTerm(Kind::OR, {any, nz});
             }
             out_val.x_mask = tm_.mkTerm(Kind::ITE, {any, ones_w, zero_w});
@@ -4551,7 +4895,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     Term en_hot;
     Term en_unknown;
     if (auto en_d = absorb_gate ? hhds::Occurrence_pin{} : hier_sink_driver(node, "enable"); !en_d.is_invalid()) {
-      if (en_d.is_const()) {
+      if (en_d.is_const() && !((undef_free || ref_undef_exact) && gu::const_of(en_d).has_unknowns())) {
         enable_const_false = gu::const_of(en_d).is_known_false();
       } else {
         Val ev = driver_val(en_d, ok);
@@ -4561,11 +4905,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         en_hot = tm_.mkTerm(Kind::DISTINCT, {ev.term, bv_const(tm_, ev.width, 0)});
         has_enable = true;
         if (x_dontcare_ && !ev.x_mask.isNull()) {
-          // Uncertain only when some bit is unknown AND no known bit is one: a
-          // known-one bit already makes the enable true in hardware.
-          const Term known_ones = tm_.mkTerm(Kind::BITVECTOR_AND, {ev.term, tm_.mkTerm(Kind::BITVECTOR_NOT, {ev.x_mask})});
-          en_unknown = tm_.mkTerm(Kind::AND, {tm_.mkTerm(Kind::DISTINCT, {ev.x_mask, bv_const(tm_, ev.width, 0)}),
-                                              tm_.mkTerm(Kind::EQUAL, {known_ones, bv_const(tm_, ev.width, 0)})});
+          en_unknown = unknown_level(tm_, ev);
         }
       }
     }
@@ -4587,7 +4927,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     }
     bool has_reset = false;
     Term rst_hot;
+    Term rst_unknown;
     Term initv;
+    Term initv_xm;  // undef plane of the reset value, fitted to w (null = fully known)
     // The reset is a LEVEL and `negreset` applies to a constant one too, as in cgen and the
     // simulator: a specialized active-low reset tied high (reset_pin=1, negreset=1) never fires,
     // and one tied low (reset_pin=0, negreset=1) is always asserted.
@@ -4603,11 +4945,15 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       }
       Term rbit = tm_.mkTerm(Kind::DISTINCT, {rv.term, bv_const(tm_, rv.width, 0)});
       rst_hot = negreset ? tm_.mkTerm(Kind::NOT, {rbit}) : rbit;
+      if (ref_undef_exact && !rv.x_mask.isNull()) {
+        rst_unknown = unknown_level(tm_, rv);
+      }
       initv = bv_const(tm_, w, 0);
       if (auto init_d = hier_sink_driver(node, "initial"); !init_d.is_invalid()) {
         Val iv = driver_val(init_d, ok);
         if (ok) {
           initv = fit(iv, w);
+          initv_xm = fit_x_mask_to(tm_, iv, w);
         }
       }
       has_reset = true;
@@ -4635,7 +4981,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     // Commit condition for the two shapes where "one step = one commit" is
     // already false (see the SCOPE note above). Null => commit every step, i.e.
     // exactly the previous behavior.
-    Term commits;
+    Commit_level commit;
+    const Term& commits = commit.on;
     // Set by a branch that fully MODELLED the clock even though it produced no
     // commit term (a Clock_cell with no enable is an identity buffer: it commits
     // every step, which is exactly a null `commits`). Without this the
@@ -4655,30 +5002,27 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // is my clock gated.
       clock_modelled = true;
       if (!commit_now) {
-        commits = tm_.mkBoolean(false);
+        commit = {.on = tm_.mkBoolean(false)};
       } else if (pe != nullptr && !pe->guard_key.empty()) {
         if (pe->live_guard) {
           auto git = phase_plan_->guard_cones.find(pe->guard_key);
           if (git == phase_plan_->guard_cones.end()) {
             return fail_unsupported("latch '" + gu::debug_name(node) + "' has no encodable live enable cone");
           }
-          Term acc;
           for (const auto& cone : git->second) {
             bool ok2 = true;
             Val gv = driver_val(cone, ok2);
             if (!ok2 || gv.term.isNull()) {
               return fail_unsupported("latch '" + gu::debug_name(node) + "' has no encodable live enable cone");
             }
-            Term hot = tm_.mkTerm(Kind::DISTINCT, {gv.term, bv_const(tm_, gv.width, 0)});
-            acc = acc.isNull() ? hot : tm_.mkTerm(Kind::AND, {acc, hot});
+            commit.require(tm_, gate_level(tm_, gv));
           }
-          commits = acc;
         } else if (single_step() || microstep_ == static_cast<int>(pe->guard_sample)) {
           // A consumer in the sampling microstep needs the value being sampled
           // now, not the previous period's guard state. P == 1 likewise reads
           // the live enable at its reference edge. The canonical chain keeps
           // every enable of a nested gate.
-          commits = guard_term(pe->guard_key, ok);
+          commit = guard_term(pe->guard_key, ok);
           if (!ok) {
             return fail_unsupported("flop '" + gu::debug_name(node) + "' is clocked by a gate whose enable cone has no encodable driver");
           }
@@ -4688,16 +5032,15 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           // consumer reads that sample, never the live cone. Pinning the sample to
           // the consumer's own microstep reads an inverted cell's guard half a
           // period early -- a wrong verdict, not an UNKNOWN.
-          const Val gv = seed_state(pe->guard_key, 1, false);
-          commits = tm_.mkTerm(Kind::DISTINCT, {gv.term, bv_const(tm_, 1, 0)});
+          commit = gate_level(tm_, seed_state(pe->guard_key, 1, false));
         }
       }
       if (commit_now && pe != nullptr && !pe->window_guard_key.empty()) {
-        const Term live = guard_term(pe->window_guard_key, ok);
-        if (!ok || live.isNull()) {
+        const auto live = guard_term(pe->window_guard_key, ok);
+        if (!ok || live.on.isNull()) {
           return fail_unsupported("latch '" + gu::debug_name(node) + "' has no encodable data window qualifier");
         }
-        commits = commits.isNull() ? live : tm_.mkTerm(Kind::AND, {commits, live});
+        commit.require(tm_, live);
       }
     } else if (auto clk_d = hier_sink_driver(node, "clock_pin"); !clk_d.is_invalid()) {
       // Dispatch on the clock's SHAPE, with pure width adjustment peeled off
@@ -4761,19 +5104,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           if (!ok2 || gv.term.isNull()) {
             return fail_unsupported("flop '" + gu::debug_name(node) + "' is clocked by a Clock_cell whose enable cone has no encodable driver");
           }
-          // NOTE on X: `DISTINCT(v, 0)` reads an X plane as a concrete value,
-          // so an enable cone carrying don't-care bits is modelled as a
-          // definite commit. That is a real (pre-existing) imprecision, but it
-          // is NOT fixed here: the sibling And-ICG fold below builds its guards
-          // exactly the same way, and X policy for the whole encoder already
-          // lives in `formal.lec.gold_x`. Refusing on a non-null x_mask was
-          // MEASURED on minion: it fires on 7 defs that otherwise encode and
-          // compare, so it trades a broad loss of coverage for a narrow gain in
-          // precision, inconsistently with the path beside it. Settle it as one
-          // X-policy decision across both folds, not as a Clock_cell special
-          // case.
-          const auto hot = tm_.mkTerm(Kind::DISTINCT, {gv.term, bv_const(tm_, gv.width, 0)});
-          commits = commits.isNull() ? hot : tm_.mkTerm(Kind::AND, {commits, hot});
+          commit.require(tm_, gate_level(tm_, gv));
         }
         // MULTI-CLOCK: "en held at this step" is relative to the REFERENCE
         // clock, which is only the whole story when one step IS one reference
@@ -4786,8 +5117,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           if (!rok || rv.term.isNull()) {
             return fail_unsupported("flop '" + gu::debug_name(node) + "' is clocked by a Clock_cell whose reference clock has no encodable driver");
           }
-          const Term rise = clock_edge(ref_in.name(), rv, true, false);
-          commits = commits.isNull() ? rise : tm_.mkTerm(Kind::AND, {rise, commits});
+          commit.require(tm_, {.on = clock_edge(ref_in.name(), rv, true, false)});
         }
       } else if (cop == Ntype_op::And && clk_in.is_invalid()) {
         // ICG: `<clock-input> & <enables>` -> commit iff every non-clock
@@ -4833,7 +5163,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         }
         bool saw_clock = n_clockish != 1;         // !=1 -> never fold below
         Clk_root<hhds::Occurrence_pin> gate_ref;  // the gate's reference clock input (bit)
-        std::vector<Term> guards;
+        Commit_level guards;
         bool gok = n_clockish == 1;
         for (const auto& sink : cn.inp_sorted_pins()) {
           for (const auto& driver : sink.get_driver_pins()) {
@@ -4851,14 +5181,14 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
               gok = false;
               break;
             }
-            guards.push_back(tm_.mkTerm(Kind::DISTINCT, {gv.term, bv_const(tm_, gv.width, 0)}));
+            guards.require(tm_, gate_level(tm_, gv));
           }
           if (!gok) {
             break;  // both of the old `break`s left the WHOLE walk, and both have gok==false
           }
         }
-        if (gok && saw_clock && !guards.empty()) {
-          commits = guards.size() == 1 ? guards[0] : tm_.mkTerm(Kind::AND, guards);
+        if (gok && saw_clock && !guards.on.isNull()) {
+          commit = guards;
           // SECOND-DOMAIN GATE. "commit iff the enables hold" is relative to the
           // REFERENCE clock, which is only the whole story when the gate hangs
           // off the design's one clock. If the gate's reference is a DIFFERENT
@@ -4882,7 +5212,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
               if (!rok || rv.term.isNull()) {
                 return fail_unsupported("flop '" + gu::debug_name(node) + "' is gated by a clock whose reference has no encodable driver");
               }
-              commits = tm_.mkTerm(Kind::AND, {clock_edge(rnm, rv, true, false), commits});
+              commit.require(tm_, {.on = clock_edge(rnm, rv, true, false)});
             }
           }
         }
@@ -4898,7 +5228,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           if (auto pc = hier_sink_driver(node, "posclk"); pc.is_const()) {
             posedge = !gu::const_of(pc).is_known_false();
           }
-          commits = clock_edge(clk_in.name(), cv, posedge, true);
+          commit = {.on = clock_edge(clk_in.name(), cv, posedge, true)};
         }
       }
       // ---- FAIL CLOSED on a clock this encoder does not model ---------------
@@ -4925,6 +5255,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       }
     }
 
+    const Term commit_unknown = x_dontcare_ ? commit.unknown(tm_) : Term{};
     for (int k = 0; k < depth; ++k) {
       const Term& self = stage_cur(k);
       Term source = (k == 0) ? (has_din ? din : self) : stage_cur(k - 1);
@@ -4939,15 +5270,18 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // This applies both to scheduled microsteps and to explicit multi-clock
       // edges. With no commit predicate, a step is already one active edge.
       const bool sync_inside = has_reset && !async_reset && !commits.isNull();
+      Term released = nval;  // the value the reset overrides
       if (sync_inside) {
         nval = tm_.mkTerm(Kind::ITE, {rst_hot, initv, nval});
       }
       // No commit this step => HOLD. Placed INSIDE the async reset ITE below so
       // an async reset still overrides, matching the shape this encoder had.
+      const Term committed = nval;
       if (!commits.isNull()) {
         nval = tm_.mkTerm(Kind::ITE, {commits, nval, self});
       }
       if (has_reset && !sync_inside) {
+        released = nval;
         nval = tm_.mkTerm(Kind::ITE, {rst_hot, initv, nval});
       }
       std::string key = (k + 1 < depth) ? (nm + "\x02p" + std::to_string(k)) : nm;
@@ -4955,11 +5289,13 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       if (x_dontcare_) {
         // Mirror the next-state mux over the undef planes so a ?-fed flop's
         // next-state compare can be masked (the write path may carry X; the
-        // hold path inherits the Q's plane; a reset override is known).
+        // hold path inherits the Q's plane; a reset override has the plane of
+        // the reset value).
         Term self_u = (k + 1 < depth) ? fit_x_mask_to(tm_, internals[static_cast<size_t>(k)], w) : fit_x_mask_to(tm_, qv, w);
         Term src_u = (k == 0) ? (has_din ? din_xm : self_u) : fit_x_mask_to(tm_, internals[static_cast<size_t>(k - 1)], w);
-        if (!self_u.isNull() || !src_u.isNull() || !en_unknown.isNull()) {
+        if (!self_u.isNull() || !src_u.isNull() || !en_unknown.isNull() || !initv_xm.isNull() || !rst_unknown.isNull() || !commit_unknown.isNull()) {
           auto zw = tm_.mkBitVector(static_cast<uint32_t>(w), 0);
+          Term ru = initv_xm.isNull() ? zw : initv_xm;
           Term su = self_u.isNull() ? zw : self_u;
           Term du = src_u.isNull() ? zw : src_u;
           Term nu = du;
@@ -4976,14 +5312,31 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
               nu = tm_.mkTerm(Kind::ITE, {en_unknown, merged, nu});
             }
           }
+          // Likewise an unknown reset: either its value or the one it overrides.
+          auto reset_plane = [&](const Term& u) {
+            const Term plane = tm_.mkTerm(Kind::ITE, {rst_hot, ru, u});
+            if (rst_unknown.isNull()) {
+              return plane;
+            }
+            const auto merged = tm_.mkTerm(Kind::BITVECTOR_OR, {tm_.mkTerm(Kind::BITVECTOR_OR, {ru, u}), tm_.mkTerm(Kind::BITVECTOR_XOR, {initv, released})});
+            return tm_.mkTerm(Kind::ITE, {rst_unknown, merged, plane});
+          };
           if (sync_inside) {
-            nu = tm_.mkTerm(Kind::ITE, {rst_hot, zw, nu});
+            nu = reset_plane(nu);
           }
           if (!commits.isNull()) {
-            nu = tm_.mkTerm(Kind::ITE, {commits, nu, su});
+            const Term held = tm_.mkTerm(Kind::ITE, {commits, nu, su});
+            if (commit_unknown.isNull()) {
+              nu = held;
+            } else {
+              // As for an unknown enable: the new value or the held one.
+              const Term merged
+                  = tm_.mkTerm(Kind::BITVECTOR_OR, {tm_.mkTerm(Kind::BITVECTOR_OR, {nu, su}), tm_.mkTerm(Kind::BITVECTOR_XOR, {committed, self})});
+              nu = tm_.mkTerm(Kind::ITE, {commit_unknown, merged, held});
+            }
           }
           if (has_reset && !sync_inside) {
-            nu = tm_.mkTerm(Kind::ITE, {rst_hot, zw, nu});
+            nu = reset_plane(nu);
           }
           nv.x_mask = nu;
         }
@@ -5045,8 +5398,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       const Val cur = seed_state(gkey, 1, false);
       const int sample_ms = sit->second;
       Term nxt = cur.term;
+      Term nxt_x = cur.x_mask;
       if (sample_ms == microstep_) {
-        Term acc;
+        Commit_level acc;
         bool gok = true;
         for (const auto& cone : cones) {
           bool ok2 = true;
@@ -5055,15 +5409,15 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             gok = false;
             break;
           }
-          Term hot = tm_.mkTerm(Kind::DISTINCT, {gv.term, bv_const(tm_, gv.width, 0)});
-          acc = acc.isNull() ? hot : tm_.mkTerm(Kind::AND, {acc, hot});
+          acc.require(tm_, gate_level(tm_, gv));
         }
-        if (!gok || acc.isNull()) {
+        if (!gok || acc.on.isNull()) {
           return fail_unsupported("clock gate guard '" + gkey + "' has no encodable enable cone");
         }
-        nxt = tm_.mkTerm(Kind::ITE, {acc, bv_const(tm_, 1, 1), bv_const(tm_, 1, 0)});
+        nxt = pred_to_bv(acc.on);
+        nxt_x = acc.surely.isNull() ? Term{} : pred_to_bv(acc.unknown(tm_));
       }
-      out.outputs[std::string("\x01nxt:") + gkey] = Val{nxt, 1, false};
+      out.outputs[std::string("\x01nxt:") + gkey] = Val{nxt, 1, false, nxt_x};
     }
   }
 
@@ -5113,7 +5467,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     };
     auto same_gate = [](const hhds::Occurrence_pin& a, const hhds::Occurrence_pin& b) { return a.is_invalid() ? b.is_invalid() : (!b.is_invalid() && a == b); };
     auto sink_of = [&](size_t pid) -> size_t { return mc.clocks.single ? 0 : pid; };
-    std::map<size_t, Term> sink_gate;  // only sinks with a non-identity Clock_cell
+    std::map<size_t, Commit_level> sink_gate;  // only sinks with a non-identity Clock_cell
     for (const auto& [k, en] : mc.commit_en) {
       if (en.is_invalid()) {
         continue;
@@ -5122,14 +5476,11 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       if (!ok || cv.term.isNull()) {
         return fail_unsupported("memory '" + gu::debug_name(mc.node) + "' is clocked by a Clock_cell whose enable cone has no encodable driver");
       }
-      // See the flop path's note on X: the enable's don't-care plane is
-      // deliberately NOT refused here, for consistency with the And-ICG fold
-      // and with `formal.lec.gold_x`.
-      sink_gate[k] = tm_.mkTerm(Kind::DISTINCT, {cv.term, bv_const(tm_, cv.width, 0)});
+      sink_gate[k] = gate_level(tm_, cv);
     }
-    auto gate_of_sink = [&](size_t k) -> Term {
+    auto gate_of_sink = [&](size_t k) -> Commit_level {
       auto it = sink_gate.find(k);
-      return it == sink_gate.end() ? Term{} : it->second;
+      return it == sink_gate.end() ? Commit_level{} : it->second;
     };
     bool gates_uniform = true;
     {
@@ -5141,7 +5492,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         gates_uniform = gates_uniform && same_gate(ref_pin, en);
       }
     }
-    Term mem_commit = gate_of_sink(0);
+    Commit_level mem_commit = gate_of_sink(0);
     // A port whose sink gate DIFFERS from sink 0's under the phase schedule:
     // the schedule's guard belongs to sink 0, so such a port takes only the
     // microstep gate (`phase_off`), never sink 0's guard.
@@ -5204,7 +5555,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       const int my_ms = mpe != nullptr ? static_cast<int>(mpe->phase) : static_cast<int>(Phase::Rise);
       if (!single_step() && my_ms != microstep_) {
         phase_off = true;
-        mem_commit = tm_.mkBoolean(false);
+        mem_commit = {.on = tm_.mkBoolean(false)};
       } else if (mpe != nullptr && !mpe->guard_key.empty()) {
         if (single_step()) {
           mem_commit = guard_term(mpe->guard_key, ok);
@@ -5212,8 +5563,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             return fail_unsupported("memory '" + gu::debug_name(mc.node) + "' is clocked by a gate whose enable cone has no encodable driver");
           }
         } else {
-          const Val gv = seed_state(mpe->guard_key, 1, false);
-          mem_commit = tm_.mkTerm(Kind::DISTINCT, {gv.term, bv_const(tm_, 1, 0)});
+          mem_commit = gate_level(tm_, seed_state(mpe->guard_key, 1, false));
         }
       }
     }
@@ -5398,28 +5748,26 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     // The gate of cell port `pid`: its own clock sink's Clock_cell enable. Under
     // the phase schedule a port sharing sink 0's gate takes the schedule's
     // commit (`mem_commit`), an ungated port only the microstep gate.
-    auto gate_of_port = [&](size_t pid) -> Term {
+    auto gate_of_port = [&](size_t pid) -> Commit_level {
       const size_t k = sink_of(pid);
       if (phase_on) {
         if (same_gate(sink_en_pin(k), sink_en_pin(0))) {
           return mem_commit;
         }
-        return phase_off ? tm_.mkBoolean(false) : Term{};
+        return phase_off ? Commit_level{.on = tm_.mkBoolean(false)} : Commit_level{};
       }
       return gate_of_sink(k);
     };
-    auto with_edge = [&](const Term& gate, const Term& edge) -> Term {
-      if (edge.isNull()) {
-        return gate;
-      }
-      return gate.isNull() ? edge : tm_.mkTerm(Kind::AND, {gate, edge});
+    auto with_edge = [&](Commit_level gate, const Term& edge) -> Commit_level {
+      gate.require(tm_, {.on = edge});
+      return gate;
     };
     if (mc.is_whole && !gates_uniform) {
       return fail_unsupported("memory '" + gu::debug_name(mc.node)
                               + "' has a whole-array update but its port clocks are gated by DIFFERENT Clock_cells; "
                                 "the encoder cannot tell which gate commits the whole array");
     }
-    const Term whole_commit = with_edge(mem_commit, mem_edge);
+    const Term whole_commit = with_edge(mem_commit, mem_edge).on;
 
     // Whole-array bulk `update` is the BASE next-state (lowest priority); per-port
     // writes below STORE on top of it (per-port wins). update_enable gates the
@@ -5522,7 +5870,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       if (p.rd) {
         continue;
       }
-      const Term port_commit = with_edge(gate_of_port(pid), port_edge[pid]);
+      const auto port_level = with_edge(gate_of_port(pid), port_edge[pid]);
+      const Term& port_commit = port_level.on;
+      const Term port_unknown = mc.x_track ? port_level.unknown(tm_) : Term{};
       applied_upto.emplace_back(a_after.size() - 1);
       if (p.din.is_invalid()) {
         wr_am.emplace_back(Term{}, Term{});
@@ -5583,10 +5933,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           Term en_hot = tm_.mkTerm(Kind::DISTINCT, {ev.term, bv_const(tm_, ev.width, 0)});
           if (!enable_x.isNull()) {
             // As for a flop enable: a known-one bit makes the write certain.
-            auto known_ones = tm_.mkTerm(Kind::BITVECTOR_AND, {ev.term, tm_.mkTerm(Kind::BITVECTOR_NOT, {enable_x})});
-            auto xu = tm_.mkTerm(Kind::AND, {tm_.mkTerm(Kind::DISTINCT, {enable_x, bv_const(tm_, ev.width, 0)}),
-                                             tm_.mkTerm(Kind::EQUAL, {known_ones, bv_const(tm_, ev.width, 0)})});
-            enable_x = tm_.mkTerm(Kind::ITE, {xu, tm_.mkTerm(Kind::BITVECTOR_NOT, {bv_const(tm_, mc.sig.bits, 0)}), bv_const(tm_, mc.sig.bits, 0)});
+            enable_x = tm_.mkTerm(Kind::ITE,
+                                  {unknown_level(tm_, ev), tm_.mkTerm(Kind::BITVECTOR_NOT, {bv_const(tm_, mc.sig.bits, 0)}), bv_const(tm_, mc.sig.bits, 0)});
           }
           wmask = tm_.mkTerm(Kind::ITE, {en_hot, tm_.mkTerm(Kind::BITVECTOR_NOT, {bv_const(tm_, mc.sig.bits, 0)}), bv_const(tm_, mc.sig.bits, 0)});
         }
@@ -5597,7 +5945,15 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // theory). Gating only the array term would leave the two routes
       // disagreeing about whether this step wrote at all.
       if (!port_commit.isNull()) {
-        wmask = tm_.mkTerm(Kind::ITE, {port_commit, wmask, bv_const(tm_, mc.sig.bits, 0)});
+        const Term none = bv_const(tm_, mc.sig.bits, 0);
+        if (!enable_x.isNull() || !port_unknown.isNull()) {
+          const Term lanes_x = enable_x.isNull() ? none : tm_.mkTerm(Kind::ITE, {port_commit, enable_x, none});
+          // The clock may tick or not: every enabled lane may be written.
+          enable_x = port_unknown.isNull()
+                         ? lanes_x
+                         : tm_.mkTerm(Kind::ITE, {port_unknown, enable_x.isNull() ? wmask : tm_.mkTerm(Kind::BITVECTOR_OR, {wmask, enable_x}), lanes_x});
+        }
+        wmask = tm_.mkTerm(Kind::ITE, {port_commit, wmask, none});
       }
       // Record AFTER the commit gate so the X-plane inherits the enable, the
       // per-bit wensize mask and the gated clock for free.
@@ -5629,9 +5985,6 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         auto next_x = tm_.mkTerm(Kind::BITVECTOR_OR, {tm_.mkTerm(Kind::BITVECTOR_AND, {tm_.mkTerm(Kind::BITVECTOR_NOT, {wmask}), old_x}),
                                                       tm_.mkTerm(Kind::BITVECTOR_AND, {wmask, data_x})});
         if (!enable_x.isNull()) {
-          if (!port_commit.isNull()) {
-            enable_x = tm_.mkTerm(Kind::ITE, {port_commit, enable_x, zero});
-          }
           const auto old = tm_.mkTerm(Kind::SELECT, {a_next, addr});
           auto either = tm_.mkTerm(Kind::BITVECTOR_OR, {tm_.mkTerm(Kind::BITVECTOR_OR, {old_x, data_x}), tm_.mkTerm(Kind::BITVECTOR_XOR, {old, din})});
           next_x = tm_.mkTerm(Kind::BITVECTOR_OR, {next_x, tm_.mkTerm(Kind::BITVECTOR_AND, {enable_x, either})});
@@ -5857,7 +6210,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           if (!ok) {
             return fail("memory read enable not encodable");
           }
-          Term disabled = tm_.mkTerm(Kind::EQUAL, {ev.term, bv_const(tm_, ev.width, 0)});
+          // Off, or not known to be on.
+          Term disabled = tm_.mkTerm(Kind::EQUAL, {never_unknown(ev.x_mask) ? ev.term : known_ones(tm_, ev), bv_const(tm_, ev.width, 0)});
           Term base_x = tm_.mkTerm(Kind::ITE, {disabled, tm_.mkTerm(Kind::BITVECTOR_NOT, {claimed}), zero});
           plane = tm_.mkTerm(Kind::BITVECTOR_OR, {plane, base_x});
         }
@@ -5889,7 +6243,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         // step the gate suppressed must HOLD it. This is the third commit point
         // and the easiest to miss: writes look correctly gated while the read
         // port quietly re-registers every step.
-        const Term rd_commit = k < mc.rd_pid.size() ? with_edge(gate_of_port(mc.rd_pid[k]), port_edge[mc.rd_pid[k]]) : with_edge(mem_commit, Term{});
+        const auto rd_level = k < mc.rd_pid.size() ? with_edge(gate_of_port(mc.rd_pid[k]), port_edge[mc.rd_pid[k]]) : mem_commit;
+        const Term& rd_commit = rd_level.on;
         Val nv{rd_commit.isNull() ? real : tm_.mkTerm(Kind::ITE, {rd_commit, real, mc.rd_fresh[k]}), mc.sig.bits, false};
         // ordering="none": the dout REGISTER captures this cycle's X plane along
         // with the value, so a gate-suppressed step must hold BOTH — otherwise
@@ -5898,7 +6253,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         // from the dout pin.
         Term read_x = k < mc.rd_xmask.size() ? mc.rd_xmask[k] : Term{};
         Term held_x = k < mc.rd_xcur.size() ? mc.rd_xcur[k] : Term{};
-        if (!read_x.isNull() || !held_x.isNull()) {
+        const Term rd_unknown = x_dontcare_ ? rd_level.unknown(tm_) : Term{};
+        if (!read_x.isNull() || !held_x.isNull() || !rd_unknown.isNull()) {
           if (read_x.isNull()) {
             read_x = bv_const(tm_, mc.sig.bits, 0);
           }
@@ -5906,6 +6262,11 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             held_x = bv_const(tm_, mc.sig.bits, 0);
           }
           nv.x_mask = rd_commit.isNull() ? read_x : tm_.mkTerm(Kind::ITE, {rd_commit, read_x, held_x});
+          if (!rd_unknown.isNull()) {
+            const Term either
+                = tm_.mkTerm(Kind::BITVECTOR_OR, {tm_.mkTerm(Kind::BITVECTOR_OR, {read_x, held_x}), tm_.mkTerm(Kind::BITVECTOR_XOR, {real, mc.rd_fresh[k]})});
+            nv.x_mask = tm_.mkTerm(Kind::ITE, {rd_unknown, either, nv.x_mask});
+          }
         }
         out.next_read[mc.rd_key[k]] = nv;
       } else {
@@ -5922,6 +6283,14 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         bus = tm_.mkTerm(Kind::BITVECTOR_CONCAT, {ei, bus});
       }
       out.equalities.emplace_back(mc.ra_fresh, bus);
+      if (!mc.ra_xmask.isNull()) {
+        Term plane;
+        for (int i = 0; i < mc.sig.size; ++i) {
+          Term ei = x_next.is_null() ? bv_const(tm_, mc.sig.bits, 0) : mem_x_read(tm_, x_next, bv_const(tm_, mc.sig.addr_w, static_cast<uint64_t>(i)));
+          plane = plane.isNull() ? ei : tm_.mkTerm(Kind::BITVECTOR_CONCAT, {ei, plane});
+        }
+        out.equalities.emplace_back(mc.ra_xmask, plane);
+      }
     }
 
     // A combinational whole-array has no persistent state -> no next_mem (its
@@ -5949,6 +6318,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   // the boundary pin — the occurrence view's owned policy covers this walk too).
   // PLURAL and then front(): same list the retired inp_edges() built, same order.
   auto output_view = g->occurrences(opaque);
+  absl::flat_hash_map<uint32_t, std::string_view> output_names;  // by port id, for the first release pair
   for (const auto& d : gio->get_output_pin_decls()) {
     auto spin = g->get_output_pin(d.name);
     if (spin.is_invalid()) {
@@ -5996,6 +6366,23 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     }
     Val ov{fit(v, ow), ow, !gio->is_unsign(d.name)};
     ov.x_mask = fit_x_mask_to(tm_, v, ow);
+    if (release_dontcare && spin.attr(livehd::attrs::drive_port).has()) {
+      if (output_names.empty()) {
+        output_names = port_of(gio->get_output_pin_decls());
+      }
+      if (const auto it = output_names.find(spin.attr(livehd::attrs::drive_port).get()); it != output_names.end()) {
+        // The mask itself, also when no instance reads its port (unobserved_outputs).
+        const auto mask_drivers = output_view.lift(g->get_output_pin(it->second)).get_driver_pins();
+        Val drive{bv_const(tm_, ow, 0), ow, false};  // undriven: unknown
+        if (!mask_drivers.empty()) {
+          drive = driver_val(mask_drivers.front(), ok);
+          if (!ok) {
+            return fail("output '" + std::string(it->second) + "' driver not encodable (missing " + missing_driver_text() + ")");
+          }
+        }
+        add_x(ov, released_bits(drive, ow));
+      }
+    }
     out.outputs[d.name] = ov;
   }
 

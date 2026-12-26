@@ -7,7 +7,7 @@ load("//tools:copt_default.bzl", "COPTS")
 
 cc_library(
     name = "inou_cgen",
-    srcs = ["cgen_verilog.cpp", "cgen_verilog_structural.cpp", "inou_cgen.cpp"],
+    srcs = ["cgen_verilog.cpp", "cgen_verilog_pads.cpp", "cgen_verilog_structural.cpp", "inou_cgen.cpp"],
     hdrs = ["cgen_verilog.hpp", "inou_cgen.hpp"],
     copts = COPTS,
     includes = ["."],
@@ -39,9 +39,20 @@ sh_test(
     ],
 )
 
+sh_test(
+    name = "cgen_release_pair",
+    size = "small",
+    srcs = ["tests/release_pair_test.sh"],
+    data = [
+        "tests/release_pair.prp",
+        "tests/release_pair_ref.v",
+        "//lhd",
+    ],
+)
+
 filegroup(
     name = "memory_generator_srcs",
-    srcs = ["cgen_verilog.cpp", "cgen_verilog.hpp", "cgen_verilog_structural.cpp", "inou_cgen.cpp"],
+    srcs = ["cgen_verilog.cpp", "cgen_verilog.hpp", "cgen_verilog_pads.cpp", "cgen_verilog_structural.cpp", "inou_cgen.cpp"],
     visibility = ["//visibility:public"],
 )
 

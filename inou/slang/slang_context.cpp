@@ -606,12 +606,12 @@ std::string Slang_context::const_text(const slang::SVInt& svint) {
         c = '?';
       }
     }
-    if (svint.isSigned() && svint.isNegative()) {
-      // A negative pattern with unknowns cannot ride a plain 0sb literal
-      // (pyrope literals are magnitude-form); print sign-extended unsigned.
+    if (!svint.isSigned()) {
       return absl::StrCat("0ub", body);
     }
-    return absl::StrCat(svint.isSigned() ? "0sb" : "0ub", body);
+    // The first digit of a 0sb literal is the sign, and toString drops the leading zeros.
+    const auto top = svint[static_cast<int32_t>(svint.getBitWidth()) - 1];
+    return absl::StrCat(!top.isUnknown() && top.value == 0 && body.front() != '0' ? "0sb0" : "0sb", body);
   }
 
   if (svint.isNegative() || svint.getMinRepresentedBits() < 8) {  // small numbers in decimal (easier to read)

@@ -1,0 +1,11 @@
+/*
+:name: port_drive_value
+:type: error
+:error: the port attribute .drive. names another port of the same width
+:help: write .drive=q_oe. and declare that port
+*/
+// The value of the attribute is the name of a port, never an expression or a constant.
+
+pub mod dut(a:U4) -> (q:U4@[]:[drive=15]) {  // locate_error_here
+  q = a
+}

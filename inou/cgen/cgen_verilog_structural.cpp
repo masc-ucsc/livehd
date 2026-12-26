@@ -207,7 +207,7 @@ void Cgen_verilog::create_structural_wiring(std::shared_ptr<File_output> fout, h
     if (driver.is_invalid()) {
       continue;
     }
-    const auto name = get_scaped_name(decl.name);
+    const auto& name = pin2var.at(sink.get_class_index());  // the port, or its variable (declare_pads)
     const int width = gu::bits_of(sink, *io, decl.name);
     const auto expression = structural_range(driver, width);
     if (name != expression) {

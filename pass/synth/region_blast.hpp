@@ -26,6 +26,10 @@
 
 namespace livehd::synth {
 
+// The operand of `EQ(x, 0)` for a ONE-bit x: the logical inverse the e-graph engine writes for a complemented bit
+// (Get_mask(Not(x), 0, 1) becomes EQ(x, 0)). Invalid for every other node.
+[[nodiscard]] hhds::Pin_class inverted_bit_operand(const hhds::Node_class& m);
+
 // --- sequential: each region Flop -> N 1-bit ABC latches (seq=true only) ---
 // The latch output (Q) seeds bitnet so the combinational cells read it as a
 // source; the latch input (D) is wired to the folded next-state cone AFTER the
