@@ -9197,8 +9197,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         std::vector<Cone_stats> step_stats;
         std::vector<Cone_verdict> step_verdicts(step_diffs.size(), Cone_verdict::Unknown);
         if (lec_cones_try(opts.cones)) {
-          const int64_t abc_ms = budget_on ? std::max<int64_t>(1, budget_left_ms() / 4) : 15000;
-          step_verdicts = abc_prove_unsat_batch(step_terms, opts.conelimit, abc_ms, &step_stats);
+          step_verdicts = abc_prove_unsat_batch(step_terms, opts.conelimit, budget_on ? std::max<int64_t>(1, budget_left_ms()) : 0, &step_stats);
         }
         for (size_t di = 0; di < step_diffs.size(); ++di) {
           const auto& d = step_diffs[di];
@@ -11010,8 +11009,18 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // Pair the ports: identity first, else match by cone digest.
     std::vector<size_t> pair_of(rp.size());
     bool permuted = false;
-    auto port_digest = [](const Encoded::Mem_wr_port& p) {
-      const std::string a = cone_digest(p.addr), m = cone_digest(p.wmask), d = cone_digest(p.din);
+    std::optional<Cone_digests> digest;  // on first use, for all ports
+    auto port_digest = [&](const Encoded::Mem_wr_port& p) {
+      if (!digest) {
+        std::vector<cvc5::Term> roots;
+        for (const auto* ports : {&rp, &ip}) {
+          for (const auto& port : *ports) {
+            roots.insert(roots.end(), {port.addr, port.wmask, port.din});
+          }
+        }
+        digest.emplace(roots);
+      }
+      const std::string a = (*digest)(p.addr), m = (*digest)(p.wmask), d = (*digest)(p.din);
       return a.empty() || m.empty() || d.empty() ? std::string{} : a + "|" + m + "|" + d;
     };
     bool identity_ok = true;
@@ -11199,21 +11208,22 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   const bool allowance_spent = opts._work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= opts._work_end;
   if (lec_cones_try(opts.cones) && !ind_diffs.empty() && opts._split_values.empty() && !allowance_spent) {
     const auto t0 = livehd::work_clock::now();
-    // ABC has no wall-clock bound of its own (its Prove_Params limits cap SAT
-    // conflicts, but the rewriting/fraiging that dominates a datapath cone is
-    // unbounded), so the pass runs in a forked child under a deadline carved out
-    // of formal.work_budget. A cone the deadline cuts off simply stays with cvc5.
+    // The cvc5 slices of this pass run under a deadline carved out of formal.work_budget. A cone the deadline cuts off simply stays
+    // with the parent solver.
     const int64_t cone_deadline_ms = opts.work_budget > 0 ? std::max<int64_t>(1000, static_cast<int64_t>(opts.work_budget) * 250) : 60000;
-    // ...and it is an ABSOLUTE budget for the WHOLE pass, not a per-call one.
-    // abc_prove_unsat_batch restarts its own clock on every call, so handing
-    // each of the three rounds (r1, the merge-assisted sub retry, the
-    // merge-assisted cut retry) the full `cone_deadline_ms` would let the
-    // pre-pass spend 75% of formal.work_budget before cvc5 is asked anything --
-    // enough to turn a PROVEN run into an inconclusive (and, with
-    // nonzero-exit) one.
+    // ...and it is an ABSOLUTE budget for the WHOLE pass, not a per-call one: each round getting the full `cone_deadline_ms` would
+    // let the pre-pass spend most of formal.work_budget before the parent solver is asked anything.
     auto cone_budget_left = [&]() -> int64_t {
       const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
       return std::max<int64_t>(1, cone_deadline_ms - spent);
+    };
+    // An ABC batch settles cones one by one and has nothing to show for one it does not start, so it may use all that is left of
+    // this query's allowance. It must not use more: one definition would spend what the others were given.
+    auto batch_budget_left = [&]() -> int64_t {
+      if (opts._work_end == livehd::work_clock::time_point{}) {
+        return 0;
+      }
+      return std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::milliseconds>(opts._work_end - livehd::work_clock::now()).count());
     };
     // Cache lookup first: a cone obligation is self-contained, so its structural
     // digest is a complete key — the same digest is literally the same formula,
@@ -11221,13 +11231,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // INCREMENTAL: edit one pipeline stage and only the cones whose logic
     // actually moved come back with a new digest; the rest hit the cache.
     // Digests are computed here (cheap, one DAG walk) so a hit costs no fork.
+    std::vector<cvc5::Term> cut_terms;
+    std::ranges::transform(ind_diffs, std::back_inserter(cut_terms), [](const auto& cut) { return cut.second; });
+    Cone_digests digest_of(cut_terms, Cone_digests::Numbers::shared);
     std::vector<std::string> digests(ind_diffs.size());
     std::vector<Cone_verdict> verdicts(ind_diffs.size(), Cone_verdict::Unknown);
     std::vector<Cone_stats> per_cut(ind_diffs.size());
     std::vector<bool> cached(ind_diffs.size(), false);
     int cache_hits = 0;
     for (size_t i = 0; i < ind_diffs.size(); ++i) {
-      digests[i] = cone_digest(ind_diffs[i].second);
+      digests[i] = digest_of(ind_diffs[i].second);
       if (!digests[i].empty() && opts._cone_cache && opts._cone_cache->contains(digests[i])) {
         verdicts[i] = Cone_verdict::Proven;
         cached[i] = true;
@@ -11377,9 +11390,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           std::vector<size_t> ref;
           std::vector<size_t> impl;
         };
+        std::vector<cvc5::Term> addresses;
+        for (const auto* ports : {&rrd, &ird}) {
+          std::ranges::transform(*ports, std::back_inserter(addresses), &Encoded::Mem_rd_port::addr);
+        }
+        Cone_digests address_digest(addresses);
         absl::flat_hash_map<std::string, Digest_group> by_addr_digest;
         auto add_digest_port = [&](const Encoded::Mem_rd_port& p, size_t ix, bool is_ref) {
-          const std::string digest = cone_digest(p.addr);
+          const std::string digest = address_digest(p.addr);
           if (digest.empty()) {
             return;
           }
@@ -11442,7 +11460,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // them before either memory or ordinary output cones.  They are small and
     // independent; a hard output must not starve them.
     std::vector<Cone_stats> addr_stats;
-    std::vector<Cone_verdict> addr_v = abc_prove_unsat_batch(merge_obl, opts.conelimit, cone_budget_left(), &addr_stats);
+    std::vector<Cone_verdict> addr_v = abc_prove_unsat_batch(merge_obl, opts.conelimit, batch_budget_left(), &addr_stats);
 
     // Exact-address reads of the shared current array need no proof premise:
     // both encoders read the same matched-state symbol with the same address
@@ -11721,7 +11739,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       std::vector<Cone_stats> sub_stats;
       const Cone_merge_map* initial_merge = initial_shared_merge.empty() ? nullptr : &initial_shared_merge;
-      const auto pending_v = abc_prove_unsat_batch(sub_terms, opts.conelimit, cone_budget_left(), &sub_stats, initial_merge);
+      const auto pending_v = abc_prove_unsat_batch(sub_terms, opts.conelimit, batch_budget_left(), &sub_stats, initial_merge);
       for (size_t k = 0; k < sub_pending.size(); ++k) {
         sub_v[sub_pending[k]] = pending_v[k];
       }
@@ -11832,43 +11850,66 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     std::vector<cvc5::Term> terms;
     absl::flat_hash_map<size_t, std::vector<size_t>> direct_jobs_of;  // parent -> indices into terms
     std::vector<bool> direct_merge_touched(ind_diffs.size(), false);
-    for (size_t i = 0; i < ind_diffs.size(); ++i) {
-      if (!cached[i] && subs_of.find(i) == subs_of.end()) {
-        try_ix.push_back(i);
-        cvc5::Term direct = ind_diffs[i].second;
-        if (!initial_shared_merge.empty()) {
-          const auto rewritten = rewrite_exact_reads(direct);
-          direct_merge_touched[i] = rewritten != direct;
-          direct = rewritten;
-        }
-        const bool arithmetic_whole = has_multiply(direct);
-        const bool wide_external = !arithmetic_whole && !ind_diffs[i].first.starts_with("nxt:") && direct.getKind() == cvc5::Kind::DISTINCT
-                                   && direct.getNumChildren() == 2 && direct[0].getSort().isBitVector() && direct[0].getSort() == direct[1].getSort()
-                                   && direct[0].getSort().getBitVectorSize() >= 16;
-        if (wide_external) {
-          const uint32_t width = direct[0].getSort().getBitVectorSize();
-          for (uint32_t lo = 0; lo < width; lo += 8) {
-            const uint32_t hi = std::min<uint32_t>(width - 1, lo + 7);
-            const auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {hi, lo});
-            const auto lhs = solver.simplify(rewrite_exact_reads(tm.mkTerm(op, {direct[0]})));
-            const auto rhs = solver.simplify(rewrite_exact_reads(tm.mkTerm(op, {direct[1]})));
-            direct_jobs_of[i].push_back(terms.size());
-            cvc5::Term job = tm.mkTerm(cvc5::Kind::DISTINCT, {lhs, rhs});
-            if (!coherence_all.isNull()) {
-              job = tm.mkTerm(cvc5::Kind::AND, {job, coherence_all});
-              direct_merge_touched[i] = true;
+    {
+      Cone_scan scan;
+      // A job is a whole cut or eight bits of a wide output. `parts` are its two sides, or the cut alone, to be simplified first.
+      struct Direct_job {
+        size_t parent;
+        size_t part;
+        bool sliced;
+      };
+      std::vector<Direct_job> jobs;
+      std::vector<cvc5::Term> parts;
+      std::vector<bool> keep;  // a product stays as written
+      for (size_t i = 0; i < ind_diffs.size(); ++i) {
+        if (!cached[i] && subs_of.find(i) == subs_of.end()) {
+          try_ix.push_back(i);
+          cvc5::Term direct = ind_diffs[i].second;
+          if (!initial_shared_merge.empty()) {
+            const auto rewritten = rewrite_exact_reads(direct);
+            direct_merge_touched[i] = rewritten != direct;
+            direct = rewritten;
+          }
+          const bool arithmetic_whole = scan(direct).multiplier;
+          const bool wide_external = !arithmetic_whole && !ind_diffs[i].first.starts_with("nxt:") && direct.getKind() == cvc5::Kind::DISTINCT
+                                     && direct.getNumChildren() == 2 && direct[0].getSort().isBitVector() && direct[0].getSort() == direct[1].getSort()
+                                     && direct[0].getSort().getBitVectorSize() >= 16;
+          if (wide_external) {
+            const uint32_t width = direct[0].getSort().getBitVectorSize();
+            for (uint32_t lo = 0; lo < width; lo += 8) {
+              const uint32_t hi = std::min<uint32_t>(width - 1, lo + 7);
+              const auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {hi, lo});
+              jobs.push_back({i, parts.size(), true});
+              parts.push_back(rewrite_exact_reads(tm.mkTerm(op, {direct[0]})));
+              parts.push_back(rewrite_exact_reads(tm.mkTerm(op, {direct[1]})));
             }
-            terms.push_back(job);
+          } else {
+            jobs.push_back({i, parts.size(), false});
+            parts.push_back(direct);
           }
-        } else {
-          direct_jobs_of[i].push_back(terms.size());
-          cvc5::Term job = arithmetic_whole ? direct : solver.simplify(direct);
-          if (!coherence_all.isNull()) {
-            job = tm.mkTerm(cvc5::Kind::AND, {job, coherence_all});
-            direct_merge_touched[i] = true;
-          }
-          terms.push_back(job);
+          keep.resize(parts.size(), arithmetic_whole);
         }
+      }
+      std::vector<cvc5::Term> to_simplify;
+      for (size_t part = 0; part < parts.size(); ++part) {
+        if (!keep[part]) {
+          to_simplify.push_back(parts[part]);
+        }
+      }
+      const auto simplified = solver.simplify_all(to_simplify);
+      for (size_t part = 0, next = 0; part < parts.size(); ++part) {
+        if (!keep[part]) {
+          parts[part] = simplified[next++];
+        }
+      }
+      for (const auto& [parent, part, sliced] : jobs) {
+        cvc5::Term job = sliced ? tm.mkTerm(cvc5::Kind::DISTINCT, {parts[part], parts[part + 1]}) : parts[part];
+        if (!coherence_all.isNull()) {
+          job = tm.mkTerm(cvc5::Kind::AND, {job, coherence_all});
+          direct_merge_touched[parent] = true;
+        }
+        direct_jobs_of[parent].push_back(terms.size());
+        terms.push_back(job);
       }
     }
     const size_t n_direct = try_ix.size();
@@ -11936,7 +11977,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
     size_t congruence_proven = 0;
     if (!congruence_terms.empty()) {
-      const auto lemmas = abc_prove_unsat_batch(congruence_terms, opts.conelimit, cone_budget_left());
+      const auto lemmas = abc_prove_unsat_batch(congruence_terms, opts.conelimit, batch_budget_left());
       for (size_t job = 0; job < terms.size(); ++job) {
         if (!congruence_jobs[job].empty() && std::ranges::all_of(congruence_jobs[job], [&](size_t ix) { return lemmas[ix] == Cone_verdict::Proven; })) {
           terms[job] = tm.mkFalse();
@@ -11953,7 +11994,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // split again (loop_roll_carry: 15 ms against 2-3 s per definition). The
     // speculative cvc5 slices below then only see what ABC left open (symbolic
     // arrays, cones past ABC's limits).
-    std::vector<Cone_verdict> r1 = abc_prove_unsat_batch(terms, opts.conelimit, cone_budget_left(), &stats, direct_merge);
+    std::vector<Cone_verdict> r1 = abc_prove_unsat_batch(terms, opts.conelimit, batch_budget_left(), &stats, direct_merge);
     for (size_t job = 0; job < terms.size(); ++job) {
       if (r1[job] == Cone_verdict::Proven) {
         terms[job] = tm.mkFalse();
@@ -12185,7 +12226,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         auto definitions = re.equalities;
         definitions.insert(definitions.end(), ie.equalities.begin(), ie.equalities.end());
         e_terms = expand_cone_definitions(tm, definitions, e_terms);
-        const auto ev = abc_prove_unsat_batch(e_terms, opts.conelimit, cone_budget_left(), nullptr, direct_merge);
+        const auto ev = abc_prove_unsat_batch(e_terms, opts.conelimit, batch_budget_left(), nullptr, direct_merge);
         // ABC gives up on some of these read-modify-write entries that cvc5
         // settles in milliseconds as plain bit-vector formulas (no array left
         // but reads of the shared current array). Ask it per entry, briefly;
@@ -12294,7 +12335,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       if (!s_terms.empty()) {
         std::vector<Cone_stats> s_stats;
-        const std::vector<Cone_verdict> rs = abc_prove_unsat_batch(s_terms, opts.conelimit, cone_budget_left(), &s_stats, &merge);
+        const std::vector<Cone_verdict> rs = abc_prove_unsat_batch(s_terms, opts.conelimit, batch_budget_left(), &s_stats, &merge);
         bool moved = false;
         for (size_t k = 0; k < s_ix.size(); ++k) {
           if (rs[k] == Cone_verdict::Proven) {
@@ -12327,7 +12368,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       if (!m_terms.empty()) {
         std::vector<Cone_stats> m_stats;
-        const std::vector<Cone_verdict> r2 = abc_prove_unsat_batch(m_terms, opts.conelimit, cone_budget_left(), &m_stats, &merge);
+        const std::vector<Cone_verdict> r2 = abc_prove_unsat_batch(m_terms, opts.conelimit, batch_budget_left(), &m_stats, &merge);
         for (size_t k = 0; k < m_ix.size(); ++k) {
           if (r2[k] == Cone_verdict::Proven) {
             verdicts[m_ix[k]] = Cone_verdict::Proven;

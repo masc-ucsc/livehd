@@ -23,12 +23,16 @@
 #include <cstdlib>
 #include <format>
 #include <functional>
+#include <iterator>
+#include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <set>
 #include <span>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -206,7 +210,43 @@ std::vector<std::pair<cvc5::Term, bool>> operands_of(const cvc5::Term& sum, size
   return result;
 }
 
-// A sum of three operands or more, which synthesis builds as a compressor tree.
+// A factor or an operand below its extensions.
+struct Operand {
+  cvc5::Term term;
+  bool positive = false;  // extended with zeros, not with its sign
+
+  [[nodiscard]] bool constant() const { return term.getKind() == cvc5::Kind::CONST_BITVECTOR; }
+  [[nodiscard]] size_t bits() const { return term.getSort().getBitVectorSize(); }
+  // The rows a constant adds, or subtracts: its ones or those of its negation.
+  [[nodiscard]] size_t rows() const {
+    const std::string v = (positive ? "0" : "") + term.getBitVectorValue(2);  // MSB first
+    const auto last = v.rfind('1');
+    if (last == std::string::npos) {
+      return 0;
+    }
+    const auto above = static_cast<size_t>(std::count(v.begin(), v.begin() + static_cast<ptrdiff_t>(last), '1'));
+    return 1 + std::min(above, last - above);
+  }
+};
+
+Operand operand_of(cvc5::Term t) {
+  for (bool positive = false;;) {
+    const auto kind = t.getKind();
+    const bool zeros = kind == cvc5::Kind::BITVECTOR_CONCAT && t.getNumChildren() == 2 && t[0].getKind() == cvc5::Kind::CONST_BITVECTOR
+                       && t[0].getBitVectorValue(2).find('1') == std::string::npos;
+    if (zeros || kind == cvc5::Kind::BITVECTOR_ZERO_EXTEND) {
+      t = t[zeros ? 1 : 0];
+      positive = true;
+    } else if (kind == cvc5::Kind::BITVECTOR_SIGN_EXTEND && !positive) {
+      t = t[0];
+    } else {
+      return {t, positive};
+    }
+  }
+}
+
+// A sum of three operands or more, which synthesis builds as a compressor tree. One of few bits, like the index of a register in a group,
+// is a small table instead.
 bool is_long_sum(const cvc5::Term& t) {
   const bool low = t.getKind() == cvc5::Kind::BITVECTOR_EXTRACT;
   const auto& sum = low ? t[0] : t;
@@ -214,7 +254,16 @@ bool is_long_sum(const cvc5::Term& t) {
     return false;
   }
   const size_t width = low ? extracted(t).second + 1 : sum.getSort().getBitVectorSize();
-  return sum.getNumChildren() > 2 || is_sum(low_part(sum[0], width)) || is_sum(low_part(sum[1], width));
+  if (sum.getNumChildren() == 2 && !is_sum(low_part(sum[0], width)) && !is_sum(low_part(sum[1], width))) {
+    return false;
+  }
+  constexpr size_t kTableBits = 12;
+  size_t bits = 0;
+  for (const auto& [operand, minus] : operands_of(sum, width, true)) {
+    const auto below = operand_of(operand);
+    bits += below.constant() ? 0 : std::min(width, below.bits());
+  }
+  return bits > kTableBits;
 }
 
 template <class Pred>
@@ -242,8 +291,19 @@ bool any_term(const cvc5::Term& root, Pred&& pred) {
 // same way it does in the cvc5 term graph.
 class Blaster {
 public:
-  Blaster(Abc_Ntk_t* ntk, const Cone_merge_map* merge, Arithmetic_engine engine = Arithmetic_engine::correspondence, bool joined = false)
-      : ntk_(ntk), man_(static_cast<Abc_Aig_t*>(ntk->pManFunc)), one_(Abc_AigConst1(ntk)), engine_(engine), joined_(joined), merge_(merge) {}
+  // `scan`: of a caller that goes on with cones over the same logic.
+  Blaster(Abc_Ntk_t* ntk, const Cone_merge_map* merge, Arithmetic_engine engine = Arithmetic_engine::correspondence, bool joined = false,
+          Cone_scan* scan = nullptr)
+      : ntk_(ntk)
+      , man_(static_cast<Abc_Aig_t*>(ntk->pManFunc))
+      , one_(Abc_AigConst1(ntk))
+      , engine_(engine)
+      , joined_(joined)
+      , merge_(merge)
+      , scan_(scan != nullptr ? *scan : own_scan_) {}
+
+  // Fail as soon as the network has more nodes than this.
+  void limit(int nodes) { node_cap_ = nodes; }
 
   // For the `matched` heap, before the first run(): blast what depends on no product or long sum, the mapped side, and note its
   // signals.
@@ -311,7 +371,7 @@ public:
   // Returns the AIG bit for `root` (Boolean), or nullptr if the term left the
   // blastable fragment (then why() names the offending kind).
   Bit run(const cvc5::Term& root) {
-    native_arithmetic_ = has_multiply(root);
+    native_arithmetic_ = scan_(root).multiplier;
     walk(root);
     if (bad_) {
       return nullptr;
@@ -793,9 +853,10 @@ private:
     };
     struct Step {
       uint64_t cost;  // what the gates lack, then the depth
-      size_t a, b, c;
+      size_t a, b, c;  // numbers of items
     };
     constexpr size_t kNone = ~size_t{0};
+    constexpr unsigned kLacksShift = 48;
     const size_t width = heap.size();
     // The constant part of the heap is one number.
     std::vector<bool> ones(width);
@@ -829,59 +890,79 @@ private:
         columns[i + 1].push_back({carry, level + 1, signature(carry)});
       }
     };
-    std::vector<Step> steps;
+    const auto lacks_nothing = [](const Step& step) { return step.cost >> kLacksShift == 0; };
+    std::vector<Step> steps, known;
     for (size_t i = 0; i < width; ++i) {
       // Two bits of the last column may stay for the final adder. If the gates go on with their carry they have a half adder
       // there: the carry is an item of this column (`open`), and the first match that takes it settles the question.
-      std::optional<Item> open;
+      std::vector<Item> items;  // of this column, by number, also those already taken
+      items.swap(columns[i]);
+      std::vector<size_t> left(items.size());  // the numbers of the others: the new ones first, an open carry last
+      std::iota(left.begin(), left.end(), size_t{0});
+      size_t open = kNone;
       if (i > 0 && columns[i - 1].size() == 2 && has_sum(columns[i - 1][0].s, columns[i - 1][1].s, none)) {
         const auto& x = columns[i - 1][0];
         const auto& y = columns[i - 1][1];
-        Item carry{and2(x.bit, y.bit), std::max(x.level, y.level) + 1, {}};
-        carry.s = signature(carry.bit);
-        open = carry;
+        const Bit carry = and2(x.bit, y.bit);
+        open = items.size();
+        left.push_back(open);
+        items.push_back({carry, std::max(x.level, y.level) + 1, signature(carry)});
       }
-      for (;;) {
-        auto column = columns[i];
-        const size_t closed = column.size(), n = closed + (open ? 1 : 0);
-        if (n < (open ? 2U : 3U)) {
+      known.clear();
+      for (size_t fresh = left.size();;) {
+        const size_t n = left.size(), closed = n - (open != kNone ? 1 : 0);
+        if (n < (open != kNone ? 2U : 3U)) {
           break;
         }
-        if (open) {
-          column.push_back(*open);
+        std::vector<size_t> place(items.size());
+        for (size_t k = 0; k < n; ++k) {
+          place[left[k]] = k;
         }
-        steps.clear();
-        Step best{~uint64_t{0}, 0, 0, 0};
-        const auto offer = [&](unsigned lacks, size_t a, size_t b, size_t c) {
-          const uint64_t la = column[a].level, lb = column[b].level, lc = c != kNone ? column[c].level : 0;
-          const Step step{(uint64_t{lacks} << 48U) + (std::max({la, lb, lc}) << 24U) + la + lb + lc, a, b, c};
-          if (lacks == 0) {
-            steps.push_back(step);
-          } else if (step.cost < best.cost && std::max(b, c != kNone ? c : b) < closed) {
-            best = step;
-          }
+        const auto step_of = [&](unsigned lacks, size_t a, size_t b, size_t c) {
+          const uint64_t la = items[a].level, lb = items[b].level, lc = c != kNone ? items[c].level : 0;
+          return Step{(uint64_t{lacks} << kLacksShift) + (std::max({la, lb, lc}) << 24U) + la + lb + lc, a, b, c};
         };
-        for (size_t a = 0; a < n; ++a) {
-          for (size_t b = a + 1; b < n; ++b) {
-            for (size_t c = b + 1; c < n; ++c) {
-              const bool sum = has_sum(column[a].s, column[b].s, column[c].s), carry = has_carry(column[a].s, column[b].s, column[c].s);
-              offer(sum && carry ? 0 : sum ? 1 : carry ? 3 : 4, a, b, c);
+        // The steps without a new item are known, or lack everything.
+        for (size_t first = 0; first < fresh; ++first) {
+          const auto& x = items[left[first]];
+          for (size_t second = first + 1; second < n; ++second) {
+            const auto& y = items[left[second]];
+            for (size_t third = second + 1; third < n; ++third) {
+              const auto& z = items[left[third]];
+              const bool sum = has_sum(x.s, y.s, z.s), carry = has_carry(x.s, y.s, z.s);
+              if (sum || carry) {
+                known.push_back(step_of(sum && carry ? 0 : sum ? 1 : 3, left[first], left[second], left[third]));
+              }
             }
             // The gates of a full adder can contain the half adder of two of its inputs, so that comes second.
-            if (column[a].bit != one() && column[b].bit != one() && has_sum(column[a].s, column[b].s, none) && has_carry(column[a].s, column[b].s, none)) {
-              offer(n == 2 ? 0 : 2, a, b, kNone);
+            if (x.bit != one() && y.bit != one() && has_sum(x.s, y.s, none) && has_carry(x.s, y.s, none)) {
+              known.push_back(step_of(2, left[first], left[second], kNone));
             }
           }
         }
+        const auto before = [&](const Step& x, const Step& y) {
+          const auto key = [&](const Step& step) { return std::tuple(step.cost, place[step.a], place[step.b], step.c != kNone ? place[step.c] : n); };
+          return key(x) < key(y);
+        };
+        steps.clear();
+        std::ranges::copy_if(known, std::back_inserter(steps), [&](const Step& step) { return n == 2 || lacks_nothing(step); });
         if (steps.empty()) {
           if (closed < 3) {
             break;
           }
-          steps.push_back(best);
+          std::ranges::copy_if(known, std::back_inserter(steps),
+                               [&](const Step& step) { return step.a != open && step.b != open && (open == kNone || step.c != open); });
+          if (const auto best = std::ranges::min_element(steps, before); best != steps.end()) {
+            steps.assign(1, Step{*best});
+          } else {  // the lowest three
+            std::vector<size_t> low(left.begin(), left.begin() + static_cast<ptrdiff_t>(closed));
+            std::ranges::partial_sort(low, low.begin() + 3, {}, [&](size_t k) { return std::pair(items[k].level, place[k]); });
+            std::sort(low.begin(), low.begin() + 3, [&](size_t x, size_t y) { return place[x] < place[y]; });
+            steps.push_back(step_of(4, low[0], low[1], low[2]));
+          }
         }
-        std::stable_sort(steps.begin(), steps.end(), [](const Step& x, const Step& y) { return x.cost < y.cost; });
-        std::vector<bool> used(n);
-        columns[i].clear();
+        std::ranges::sort(steps, before);
+        std::vector<bool> used(items.size());
         for (const auto& [cost, a, b, c] : steps) {
           if (used[a] || used[b] || (c != kNone && used[c])) {
             continue;
@@ -890,18 +971,26 @@ private:
           if (c != kNone) {
             used[c] = true;
           }
-          add(i, column[a], column[b], c != kNone ? &column[c] : nullptr);
+          add(i, items[a], items[b], c != kNone ? &items[c] : nullptr);
         }
-        for (size_t k = 0; k < closed; ++k) {
-          if (!used[k]) {
-            columns[i].push_back(column[k]);
-          }
-        }
-        if (open && used[closed]) {
+        std::erase_if(known, [&](const Step& step) { return used[step.a] || used[step.b] || (step.c != kNone && used[step.c]); });
+        std::vector<size_t> next(columns[i].size());
+        std::iota(next.begin(), next.end(), items.size());
+        fresh = next.size();
+        items.insert(items.end(), columns[i].begin(), columns[i].end());
+        columns[i].clear();
+        std::ranges::copy_if(left, std::back_inserter(next), [&](size_t k) { return !used[k]; });
+        left = std::move(next);
+        if (open != kNone && used[open]) {
           const auto pair = columns[i - 1];
           const auto [sum, carry] = full_add(pair[0].bit, pair[1].bit, zero());
-          columns[i - 1].assign(1, {sum, open->level + 1, signature(sum)});
-          open.reset();
+          columns[i - 1].assign(1, {sum, items[open].level + 1, signature(sum)});
+          open = kNone;
+        }
+      }
+      for (const size_t k : left) {
+        if (k != open) {
+          columns[i].push_back(items[k]);
         }
       }
     }
@@ -1128,6 +1217,8 @@ private:
         for (size_t i = 0; i < entry.first.getNumChildren(); ++i) {
           st.emplace_back(entry.first[i], false);
         }
+      } else if (Abc_NtkNodeNum(ntk_) > node_cap_) {
+        fail("size");
       } else {
         st.pop_back();
         emit(entry.first);
@@ -1460,9 +1551,12 @@ private:
   Arithmetic_engine engine_ = Arithmetic_engine::correspondence;
   bool joined_ = false;  // see operands_of
   int npi_ = 0;
+  int node_cap_ = std::numeric_limits<int>::max();
   std::string why_;
 
   const Cone_merge_map* merge_ = nullptr;
+  Cone_scan own_scan_;
+  Cone_scan& scan_;
   std::unordered_map<cvc5::Term, std::vector<Bit>> bv_;
   std::unordered_map<cvc5::Term, Bit> bl_;
   std::unordered_map<cvc5::Term, std::vector<Bit>> sym_pi_;  // representative -> its PIs
@@ -1561,6 +1655,7 @@ Heap_result sweep_heaps(std::span<const cvc5::Term> diffs, int conflicts, const 
   Abc_Ntk_t* ntk = Abc_NtkAlloc(ABC_NTK_STRASH, ABC_FUNC_AIG, 1);
   ntk->pName = Extra_UtilStrsav(const_cast<char*>("lec_heap"));
   Blaster b(ntk, merge, engine.tree, engine.joined);
+  b.limit(kAbcHeapNodeCap);
   if (engine.tree == Arithmetic_engine::matched) {
     b.index_gates(diffs);
   }
@@ -1586,6 +1681,7 @@ Heap_result sweep_heaps(std::span<const cvc5::Term> diffs, int conflicts, const 
     Gia_ManAppendCo(pairs, literal(c));
   }
   result.stats.pis = b.pis();
+  result.stats.ands = Abc_NtkNodeNum(ntk);
   Abc_NtkDelete(ntk);
   if (ends.empty()) {
     Gia_ManStop(pairs);
@@ -1636,13 +1732,59 @@ Heap_result sweep_heaps(std::span<const cvc5::Term> diffs, int conflicts, const 
 
 }  // namespace
 
-bool has_multiply(const cvc5::Term& root) {
-  return any_term(root, [](const cvc5::Term& t) { return t.getKind() == cvc5::Kind::BITVECTOR_MULT; });
+namespace {
+// Whether `t` is a multiplier. A product with two rows or fewer is one adder at most, and one of a constant and few bits is a small table.
+// An index scaled by the size of an element is such a product, and it must not send every cone behind it to the engines for multipliers.
+bool is_multiplier(const cvc5::Term& t) {
+  constexpr size_t kAdderRows = 2;
+  constexpr size_t kTableBits = 8;
+  if (t.getKind() != cvc5::Kind::BITVECTOR_MULT) {
+    return false;
+  }
+  if (t.getNumChildren() != 2) {
+    return true;
+  }
+  const auto a = operand_of(t[0]), b = operand_of(t[1]);
+  if (a.constant() || b.constant()) {
+    const auto& [number, other] = a.constant() ? std::tie(a, b) : std::tie(b, a);
+    return !other.constant() && number.rows() > kAdderRows && other.bits() > kTableBits;
+  }
+  return std::min(a.bits(), b.bits()) > kAdderRows;
+}
+}  // namespace
+
+Cone_arithmetic Cone_scan::operator()(const cvc5::Term& root) {
+  std::vector<std::pair<cvc5::Term, bool>> pending{
+      {root, false}
+  };
+  while (!pending.empty()) {
+    const auto [t, expanded] = pending.back();
+    if (seen_.contains(t)) {
+      pending.pop_back();
+      continue;
+    }
+    if (!expanded) {
+      pending.back().second = true;
+      for (const auto& child : t) {
+        pending.emplace_back(child, false);
+      }
+      continue;
+    }
+    pending.pop_back();
+    Cone_arithmetic found{is_multiplier(t), is_long_sum(t)};
+    for (const auto& child : t) {
+      const auto& c = seen_.at(child);
+      found.multiplier |= c.multiplier;
+      found.long_sum |= c.long_sum;
+    }
+    seen_.emplace(t, found);
+  }
+  return seen_.at(root);
 }
 
 namespace {
 Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_stats* st, const Cone_merge_map* merge,
-                       Arithmetic_engine engine = Arithmetic_engine::correspondence) {
+                       Arithmetic_engine engine = Arithmetic_engine::correspondence, Cone_scan* scan = nullptr) {
   // Deterministic in every mode: 0 ("ABC's own default", unlimited) is the
   // default formal.lec.conelimit instead -- ABC without a conflict count was
   // bounded only by the retired wall stall.
@@ -1657,7 +1799,7 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   Abc_Ntk_t* ntk = Abc_NtkAlloc(ABC_NTK_STRASH, ABC_FUNC_AIG, 1);
   ntk->pName = Extra_UtilStrsav(const_cast<char*>("lec_cone"));
 
-  Blaster b(ntk, merge, engine);
+  Blaster b(ntk, merge, engine, false, scan);
   Bit po_bit = b.run(diff);
   if (b.bad() || po_bit == nullptr) {
     if (st != nullptr) {
@@ -1784,6 +1926,9 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   params.nTotalInspectLimit = kAbcInspectLimit;
   const int rv = Abc_NtkIvyProve(&ntk, &params);  // NOTE: replaces ntk
   Abc_NtkDelete(ntk);
+  if (rv != 0 && rv != 1 && st != nullptr) {
+    st->conflicts = backtrack_limit;
+  }
   if (rv == 1) {
     return Cone_verdict::Proven;
   }
@@ -1863,16 +2008,18 @@ Arithmetic_result prove_product(const cvc5::Term& diff, int64_t backtrack_limit,
 }
 
 // Cones with sums of three operands or more. The bits of a sum are often cones of their own, so they go together. Calls
-// `proven(cone, stats)` for those a heap settles.
-template <class Proven>
-void prove_sums(const std::vector<cvc5::Term>& diffs, const Cone_merge_map* merge, Proven&& proven) {
+// `proven(cone, stats)` for those a heap settles and `work(stats)` for what else the heaps cost, until `stop()`.
+template <class Proven, class Work, class Stop>
+void prove_sums(const std::vector<cvc5::Term>& diffs, const Cone_merge_map* merge, Proven&& proven, Work&& work, Stop&& stop) {
   constexpr std::array engines{
       Heap_engine{Arithmetic_engine::written, false},
       Heap_engine{Arithmetic_engine::matched,  true},
       Heap_engine{ Arithmetic_engine::stages,  true}
   };
   constexpr size_t kMaxGroup = 256;
-  for (size_t first = 0; first < diffs.size();) {
+  constexpr int kMaxMisses = 4;  // cones too big for a heap come in numbers, one for every bit of a register file
+  int misses = 0;
+  for (size_t first = 0; first < diffs.size() && !stop();) {
     const std::span group{diffs.data() + first, std::min(kMaxGroup, diffs.size() - first)};
     const auto race = race_heaps(group, merge, engines);
     if (!race.forked) {
@@ -1883,16 +2030,39 @@ void prove_sums(const std::vector<cvc5::Term>& diffs, const Cone_merge_map* merg
       const size_t n = race.winner < 0 || race.winner == i ? race.results[i].proven.size() : 0;
       taken = n > 0 && (taken == 0 || n < taken) ? n : taken;
     }
+    if (livehd::debug::env<"LHD_LEC_CONE_LOG">() != nullptr) {
+      cvc5::Term sum;
+      any_term(group[0], [&](const cvc5::Term& t) {
+        sum = is_long_sum(t) ? t : sum;
+        return !sum.isNull();
+      });
+      std::fprintf(stderr, "[LEC_CONE] long sums: cones %zu.. of %zu, %zu taken, winner %d, %d %d %d gates: %.300s\n", first, diffs.size(), taken, race.winner,
+                   race.results[0].stats.ands, race.results[1].stats.ands, race.results[2].stats.ands, sum.isNull() ? "-" : sum.toString().c_str());
+    }
+    Cone_stats rest;
+    if (race.winner < 0) {
+      for (const auto& r : race.results) {
+        rest.ands += r.stats.pis + r.stats.ands;
+      }
+    }
     for (size_t cone = 0; cone < taken; ++cone) {
       for (int i = 0; i < static_cast<int>(engines.size()); ++i) {
         const auto& r = race.results[i];
         if ((race.winner < 0 || race.winner == i) && cone < r.proven.size() && r.proven[cone]) {
           auto stats = r.stats;
           stats.ands /= static_cast<int>(r.proven.size());
+          rest.ands -= stats.pis + stats.ands;
           proven(first + cone, stats);
           break;
         }
       }
+    }
+    if (rest.ands > 0) {
+      work(rest);
+    }
+    misses = taken == 0 ? misses + 1 : 0;
+    if (misses == kMaxMisses) {
+      return;
     }
     first += std::max<size_t>(1, taken);
   }
@@ -1955,11 +2125,15 @@ Cone_verdict abc_prove_unsat(const cvc5::Term& diff, int64_t backtrack_limit, Co
 
 // One streamed result: which cone, what verdict, and its size (diagnostics).
 namespace {
-constexpr size_t kRecord = 13;  // u32 index | u8 verdict | u32 pis | u32 ands
+constexpr size_t kRecord = 17;                                    // u32 index | u8 verdict | u32 pis | u32 ands | u32 conflicts
+constexpr size_t kNoCone = std::numeric_limits<uint32_t>::max();  // the index of a record that only charges work
 
 // Counted work charged per AIG node (inputs + ANDs) of each cone ABC handled:
 // the deterministic stand-in for ABC's time in the caller's work allowance.
 constexpr int64_t kAbcUnitsPerNode = 3;  // ~10 us of ABC per AIG node at 250 units per ~ms
+// A cone that ran into its limits costs far more: 200 ms at 700 nodes, 10 s at 200000 (netlists of lhdtrack, blocks of XiangShan).
+constexpr int64_t kAbcUnitsPerOpenNode = 12;
+constexpr int64_t kAbcUnitsPerConflict = 6;
 
 void put_u32(unsigned char* p, uint32_t v) {
   p[0] = static_cast<unsigned char>(v & 0xffU);
@@ -1972,17 +2146,14 @@ uint32_t get_u32(const unsigned char* p) {
   return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U) | (static_cast<uint32_t>(p[2]) << 16U) | (static_cast<uint32_t>(p[3]) << 24U);
 }
 
-// One batch: every cone in a forked ABC child, in order, to completion.
-std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, std::vector<Cone_stats>* st, const Cone_merge_map* merge);
+int64_t cone_units(const Cone_stats& cone) {
+  const auto nodes = static_cast<int64_t>(cone.pis) + cone.ands;
+  return cone.conflicts > 0 ? kAbcUnitsPerOpenNode * nodes + kAbcUnitsPerConflict * cone.conflicts : kAbcUnitsPerNode * nodes;
+}
 }  // namespace
 
-std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, int64_t /*work_ticks: see the header*/,
-                                                std::vector<Cone_stats>* st, const Cone_merge_map* merge) {
-  return batch_pass(diffs, backtrack_limit, st, merge);
-}
-
-namespace {
-std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, std::vector<Cone_stats>* st, const Cone_merge_map* merge) {
+std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, int64_t work_ticks, std::vector<Cone_stats>* st,
+                                                const Cone_merge_map* merge) {
   // Unknown = "not proven" = the cut stays in the cvc5 obligation, so every
   // early return below degrades soundly.
   std::vector<Cone_verdict> out(diffs.size(), Cone_verdict::Unknown);
@@ -2000,12 +2171,16 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
   // 1/20 of the deadline, then SIGKILL) and the batch wall deadline made the
   // set of cones ABC proved depend on the host's load; a cone that hangs in
   // un-counted ABC work is caught by the process watchdog (formal.watchdog_s).
+  // The batch as a whole ends by the same count the caller is charged: no cone
+  // starts once those before it used up `work_ticks`.
   std::vector<bool> arithmetic(diffs.size(), false);
   std::vector<cvc5::Term> sums;
   std::vector<size_t> sum_at;
+  Cone_scan scan;
   for (size_t i = 0; i < diffs.size(); ++i) {
-    arithmetic[i] = has_multiply(diffs[i]);
-    if (!arithmetic[i] && any_term(diffs[i], is_long_sum)) {
+    const auto found = scan(diffs[i]);
+    arithmetic[i] = found.multiplier;
+    if (!found.multiplier && found.long_sum) {
       sums.push_back(diffs[i]);
       sum_at.push_back(i);
     }
@@ -2034,23 +2209,39 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
       close(devnull);
     }
     ensure_abc_started();
+    int64_t spent = 0;
+    const int64_t allowed = livehd::work_clock::units_of_ms(work_ticks);
+    const auto stop = [&] { return work_ticks > 0 && spent >= allowed; };
     const auto report = [&](size_t i, Cone_verdict v, const Cone_stats& one) {
+      spent += cone_units(one);
       unsigned char rec[kRecord];
       put_u32(rec, static_cast<uint32_t>(i));
       rec[4] = static_cast<unsigned char>(v);
       put_u32(rec + 5, static_cast<uint32_t>(one.pis));
       put_u32(rec + 9, static_cast<uint32_t>(one.ands));
+      put_u32(rec + 13, static_cast<uint32_t>(std::min<int64_t>(one.conflicts, std::numeric_limits<uint32_t>::max())));
       return write(fds[1], rec, kRecord) == static_cast<ssize_t>(kRecord);
     };
     std::vector<bool> settled(diffs.size(), false);
-    prove_sums(sums, merge, [&](size_t k, const Cone_stats& one) { settled[sum_at[k]] = report(sum_at[k], Cone_verdict::Proven, one); });
-    for (size_t i = 0; i < diffs.size(); ++i) {
+    prove_sums(
+        sums, merge, [&](size_t k, const Cone_stats& one) { settled[sum_at[k]] = report(sum_at[k], Cone_verdict::Proven, one); },
+        [&](const Cone_stats& cost) { report(kNoCone, Cone_verdict::Unknown, cost); }, stop);
+    for (size_t i = 0; i < diffs.size() && !stop(); ++i) {
       if (settled[i]) {
         continue;
       }
+      if (arithmetic[i] && livehd::debug::env<"LHD_LEC_CONE_LOG">() != nullptr) {
+        any_term(diffs[i], [&](const cvc5::Term& t) {
+          if (is_multiplier(t)) {
+            std::fprintf(stderr, "[LEC_CONE] cone %zu/%zu has a multiplier: %.300s\n", i, diffs.size(), t.toString().c_str());
+            return true;
+          }
+          return false;
+        });
+      }
       Cone_stats one;
-      const Cone_verdict v
-          = arithmetic[i] ? prove_arithmetic_portfolio(diffs[i], backtrack_limit, &one, merge) : prove_one(diffs[i], backtrack_limit, &one, merge);
+      const Cone_verdict v = arithmetic[i] ? prove_arithmetic_portfolio(diffs[i], backtrack_limit, &one, merge)
+                                           : prove_one(diffs[i], backtrack_limit, &one, merge, Arithmetic_engine::correspondence, &scan);
       if (!report(i, v, one)) {
         break;  // parent stopped listening
       }
@@ -2081,15 +2272,17 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
     if (idx < out.size() && rec[4] <= static_cast<unsigned char>(Cone_verdict::Unknown)) {
       out[idx] = v;
     }
-    const auto pis = static_cast<int>(get_u32(rec + 5));
-    const auto ands = static_cast<int>(get_u32(rec + 9));
+    Cone_stats one;
+    one.pis = static_cast<int>(get_u32(rec + 5));
+    one.ands = static_cast<int>(get_u32(rec + 9));
+    one.conflicts = get_u32(rec + 13);
     if (st != nullptr && idx < st->size()) {
-      (*st)[idx].pis = pis;
-      (*st)[idx].ands = ands;
+      (*st)[idx].pis = one.pis;
+      (*st)[idx].ands = one.ands;
     }
     // Counted work for the caller's shared allowance (livehd::work_clock): a
     // deterministic stand-in for ABC's time on this cone.
-    livehd::work_clock::charge(kAbcUnitsPerNode * (static_cast<int64_t>(pis) + ands));
+    livehd::work_clock::charge(cone_units(one));
   }
   close(fds[0]);
   int status = 0;
@@ -2104,7 +2297,6 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
   }
   return out;
 }
-}  // namespace
 
 namespace {
 // Constant bits, LSB first; empty if `t` is not a bit-vector constant.

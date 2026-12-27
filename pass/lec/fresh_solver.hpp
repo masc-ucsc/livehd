@@ -131,16 +131,36 @@ public:
     if (!solver_) {
       rebuild();
     }
-    if (blasted_ && !term.getSort().isArray()) {
-      if (auto r = blaster_->rewrite(term); !r.isNull()) {
-        return solver_->simplify(r);
+    return solver_->simplify(blasted(term));
+  }
+  // simplify() of every term in one call. cvc5 keeps nothing between two calls, so one call each walks again all that the terms share.
+  std::vector<cvc5::Term> simplify_all(const std::vector<cvc5::Term>& terms) {
+    if (!solver_) {
+      rebuild();
+    }
+    std::vector<cvc5::Term> result;
+    std::ranges::transform(terms, std::back_inserter(result), [this](const cvc5::Term& term) { return blasted(term); });
+    if (result.size() > 1) {
+      const auto together = solver_->simplify(tm_.mkTerm(cvc5::Kind::SEXPR, result));
+      if (together.getKind() == cvc5::Kind::SEXPR && together.getNumChildren() == result.size()) {
+        return {together.begin(), together.end()};
       }
     }
-    return solver_->simplify(term);
+    std::ranges::transform(result, result.begin(), [this](const cvc5::Term& term) { return solver_->simplify(term); });
+    return result;
   }
   const std::vector<cvc5::Term>& assertions() const { return assertions_; }
 
 private:
+  // The term as the last check read it: over the entries of the arrays that were rewritten.
+  cvc5::Term blasted(const cvc5::Term& term) {
+    if (blasted_ && !term.getSort().isArray()) {
+      if (auto r = blaster_->rewrite(term); !r.isNull()) {
+        return r;
+      }
+    }
+    return term;
+  }
   cvc5::Result check(const cvc5::Term* assumption) {
     rebuild(assumption, true);
     checked_ = true;

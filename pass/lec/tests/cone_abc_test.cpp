@@ -17,14 +17,18 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <random>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "cvc5/cvc5.h"
 #include "gtest/gtest.h"
+#include "work_clock.hpp"
 
 using namespace cvc5;
 using livehd::lec::abc_prove_unsat;
@@ -481,6 +485,59 @@ TEST(ConeDigest, DistinguishesDistinctSymbolsSharingAName) {
   EXPECT_EQ(livehd::lec::cone_digest(distinct(tm, fa, fb)), livehd::lec::cone_digest(distinct(tm, fa, fb)));
 }
 
+// Shared numbers: symbols of one name stay apart in all cones, also where each cone reads only one of them, and another process
+// that builds the same cones gets the same strings. A cone keeps its string when a later one changes.
+TEST(ConeDigest, SharedNumbersKeepSymbolsApart) {
+  const auto digests = [](int last) {
+    TermManager tm;
+    Sort bv8 = tm.mkBitVectorSort(8);
+    const Term ref = tm.mkConst(bv8, "m:rd0"), impl = tm.mkConst(bv8, "m:rd0"), z = tm.mkConst(bv8, "z");
+    const std::vector<Term> cones{distinct(tm, ref, impl), distinct(tm, ref, ref),  distinct(tm, ref, z),
+                                  distinct(tm, impl, z),   distinct(tm, impl, ref), distinct(tm, z, tm.mkBitVector(8, last))};
+    livehd::lec::Cone_digests digest(cones, livehd::lec::Cone_digests::Numbers::shared);
+    std::vector<std::string> result;
+    std::ranges::transform(cones, std::back_inserter(result), [&](const Term& cone) { return digest(cone); });
+    return result;
+  };
+  const auto one = digests(1), same = digests(1), other = digests(2);
+  EXPECT_EQ(std::set<std::string>(one.begin(), one.end()).size(), one.size());
+  EXPECT_FALSE(std::ranges::contains(one, ""));
+  EXPECT_EQ(one, same);
+  EXPECT_NE(one.back(), other.back());
+  EXPECT_TRUE(std::equal(one.begin(), one.end() - 1, other.begin()));
+}
+
+// Many cones over shared logic, some of it reading symbols that share a name: digested together or one by one, the strings are the
+// same. The number of such a symbol depends on the cone, so its readers cannot keep one hash.
+TEST(ConeDigest, TogetherAsOneByOne) {
+  TermManager tm;
+  std::minstd_rand random(7);
+  Sort bv8 = tm.mkBitVectorSort(8);
+  std::vector<Term> terms;
+  for (int i = 0; i < 12; ++i) {
+    terms.push_back(tm.mkConst(bv8, i < 6 ? "s_" + std::to_string(i) : "m:rd" + std::to_string(i % 3)));
+  }
+  for (int i = 0; i < 200; ++i) {
+    const auto pick = [&] { return terms[random() % terms.size()]; };
+    terms.push_back(tm.mkTerm(std::array{Kind::BITVECTOR_ADD, Kind::BITVECTOR_XOR, Kind::BITVECTOR_SUB}[random() % 3], {pick(), pick()}));
+  }
+  std::vector<Term> cones;
+  for (size_t i = 0; i + 1 < terms.size(); ++i) {
+    cones.push_back(distinct(tm, terms[i], terms[terms.size() - 1 - i]));
+  }
+  cones.push_back(distinct(tm, terms.back(), tm.mkConst(bv8)));  // no name, no digest
+  livehd::lec::Cone_digests together(cones);
+  std::set<std::string> all;
+  for (const auto& cone : cones) {
+    const auto digest = together(cone);
+    EXPECT_EQ(digest, livehd::lec::cone_digest(cone));
+    all.insert(digest);
+  }
+  EXPECT_EQ(all.size(), cones.size());
+  EXPECT_TRUE(all.contains(""));
+  EXPECT_THROW(together(tm.mkConst(bv8, "elsewhere")), std::logic_error);
+}
+
 // A cone ABC cannot finish (wide multiplier commutativity) must not starve the
 // cones queued behind it: the batch abandons it to cvc5 after its stall budget,
 // a fresh child resumes at the next cone, and the index bookkeeping lands every
@@ -512,6 +569,84 @@ TEST(ConeAbc, BatchSettlesEveryConeWithinItsCounts) {
   EXPECT_EQ(verdicts[3], Cone_verdict::Refuted) << "a vs a+1 behind a hard cone";
   EXPECT_EQ(verdicts[4], Cone_verdict::Proven) << "~~a == a after two hard cones";
   EXPECT_EQ(verdicts, again) << "the same batch must settle the same cones every time";
+}
+
+// No cone starts once those before it used up the allowance, and the caller is charged the same count.
+TEST(ConeAbc, BatchStopsAtItsAllowance) {
+  TermManager tm;
+  const Sort bv32 = tm.mkBitVectorSort(32);
+  std::vector<Term> cones;
+  for (int i = 0; i < 20; ++i) {
+    const Term a = tm.mkConst(bv32, "a" + std::to_string(i)), b = tm.mkConst(bv32, "b" + std::to_string(i));
+    const Term gates = tm.mkTerm(Kind::BITVECTOR_SUB, {a, tm.mkTerm(Kind::BITVECTOR_NEG, {b})});
+    cones.push_back(distinct(tm, tm.mkTerm(Kind::BITVECTOR_ADD, {a, b}), gates));
+  }
+  const auto count = [](const std::vector<Cone_verdict>& verdicts) { return std::ranges::count(verdicts, Cone_verdict::Proven); };
+  const auto all_from = livehd::work_clock::units();
+  EXPECT_EQ(count(abc_prove_unsat_batch(cones, kLimit, 0)), 20);
+  const auto all = livehd::work_clock::units() - all_from;
+
+  const auto half_from = livehd::work_clock::units();
+  const auto half = abc_prove_unsat_batch(cones, kLimit, std::max<int64_t>(1, all / 2 / livehd::work_clock::units_of_ms(1)));
+  const auto spent = livehd::work_clock::units() - half_from;
+  const auto proven = count(half);
+  EXPECT_GT(proven, 0);
+  EXPECT_LT(proven, 20);
+  EXPECT_LE(spent, all / 2 + all / 20 + 1);
+  for (int i = 0; i < 20; ++i) {
+    EXPECT_EQ(half[i], i < proven ? Cone_verdict::Proven : Cone_verdict::Unknown);
+  }
+}
+
+// An element of a packed array is read at its index times its size. That is a small table and no work for the multiplier engines.
+TEST(ConeAbc, AnIndexTimesASizeIsNoMultiplier) {
+  TermManager tm;
+  const auto extend = [&](const Term& t, uint32_t bits) { return tm.mkTerm(tm.mkOp(Kind::BITVECTOR_ZERO_EXTEND, {bits}), {t}); };
+  const auto times = [&](const Term& t, int64_t by) {
+    const auto w = t.getSort().getBitVectorSize();
+    return tm.mkTerm(Kind::BITVECTOR_MULT, {t, tm.mkBitVector(w, static_cast<uint64_t>(by) & ((uint64_t{1} << w) - 1))});
+  };
+  const Term index = tm.mkConst(tm.mkBitVectorSort(3), "index");
+  const Term rob = tm.mkConst(tm.mkBitVectorSort(8), "rob");
+  const Term wide = tm.mkConst(tm.mkBitVectorSort(32), "wide");
+  EXPECT_FALSE(livehd::lec::has_multiply(times(extend(index, 29), 21)));
+  EXPECT_FALSE(livehd::lec::has_multiply(times(extend(rob, 24), 195)));
+  EXPECT_FALSE(livehd::lec::has_multiply(times(tm.mkTerm(Kind::BITVECTOR_CONCAT, {tm.mkBitVector(24, 0), rob}), 195)));
+  const Term size = extend(tm.mkBitVector(10, 0x1c7), 22);  // the encoder extends the constant too
+  EXPECT_FALSE(livehd::lec::has_multiply(tm.mkTerm(Kind::BITVECTOR_MULT, {extend(rob, 24), size})));
+  EXPECT_TRUE(livehd::lec::has_multiply(tm.mkTerm(Kind::BITVECTOR_MULT, {wide, size})));
+  EXPECT_FALSE(livehd::lec::has_multiply(tm.mkTerm(Kind::BITVECTOR_MULT, {wide, extend(tm.mkBitVector(4, 15), 28)})));
+  EXPECT_FALSE(livehd::lec::has_multiply(times(wide, 64)));
+  EXPECT_FALSE(livehd::lec::has_multiply(times(wide, 40)));
+  EXPECT_FALSE(livehd::lec::has_multiply(times(wide, -8)));
+  EXPECT_TRUE(livehd::lec::has_multiply(times(wide, 195)));
+  EXPECT_TRUE(livehd::lec::has_multiply(tm.mkTerm(Kind::BITVECTOR_MULT, {extend(rob, 24), wide})));
+
+  // So is an index that is a sum of small fields. Wide operands make a compressor tree.
+  const auto long_sum = [&](const Term& a, const Term& b, int64_t c) {
+    const auto w = a.getSort().getBitVectorSize();
+    const Term sum = tm.mkTerm(Kind::BITVECTOR_ADD, {tm.mkTerm(Kind::BITVECTOR_ADD, {a, b}), tm.mkBitVector(w, static_cast<uint64_t>(c))});
+    return livehd::lec::Cone_scan{}(tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {w - 2, 0}), {sum})).long_sum;
+  };
+  EXPECT_FALSE(long_sum(extend(index, 5), rob, 24));
+  EXPECT_TRUE(long_sum(extend(rob, 24), wide, 24));
+
+  constexpr uint32_t kSize = 21, kEntries = 8, kBits = kSize * kEntries;
+  const Term packed = tm.mkConst(tm.mkBitVectorSort(kBits), "packed");
+  const Term element
+      = tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {kSize - 1, 0}), {tm.mkTerm(Kind::BITVECTOR_LSHR, {packed, times(extend(index, kBits - 3), kSize)})});
+  const auto mux = [&](uint32_t swapped) {
+    Term out = tm.mkBitVector(kSize, 0);
+    for (uint32_t i = 0; i < kEntries; ++i) {
+      const uint32_t at = i ^ swapped;
+      out = tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::EQUAL, {index, tm.mkBitVector(3, i)}),
+                                  tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {at * kSize + kSize - 1, at * kSize}), {packed}), out});
+    }
+    return out;
+  };
+  const auto verdicts = abc_prove_unsat_batch({distinct(tm, element, mux(0)), distinct(tm, element, mux(1))}, kLimit, 0);
+  EXPECT_EQ(verdicts[0], Cone_verdict::Proven);
+  EXPECT_EQ(verdicts[1], Cone_verdict::Refuted);
 }
 
 TEST(ConeAbc, WideMemoryReadMuxesPreserveDataAndAddress) {

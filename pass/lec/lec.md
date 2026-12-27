@@ -327,19 +327,19 @@ information.
     *stronger* than cvc5's (a memory dout is free here, but tied to
     `SELECT(array, addr)` there), so it is reported only as a localization hint —
     `cone diffs {nxt:q}` names the one register whose cone differs.
-  abc has no wall-clock bound of its own (its `Prove_Params` limits cap SAT
-  conflicts, while the rewriting/fraiging that dominates a datapath cone runs
-  unbounded — an 8-bit multiplier-reassociation miter of ~1k AIG nodes takes ~40s
-  at *any* conflict limit), so the pass runs in a **forked child under a deadline**
-  carved out of `formal.work_budget`, streaming each verdict back as it lands; a cone the
-  deadline cuts off simply stays with cvc5. One cone may also stall the child for at
-  most max(250 ms, 1/20 of the deadline), counted from when ABC is up in the child:
-  it is then killed, that cone stays with cvc5, and a fresh child resumes with the
-  next, so one hard cone (a wide popcount spelled two ways, which cvc5 proves in
-  milliseconds) cannot starve every cone queued behind it.
+  The cones of one definition run in one forked child, in order, each to its own
+  counts (`formal.lec.conelimit` conflicts, Ivy's inspection limit). Every cone is
+  charged to the work clock by its AIG nodes, an undecided one also by the
+  conflict limit it ran into (it costs 10 to 100 times a proven one), and once the batch has used what is
+  left of the definition's allowance no other cone starts: the rest stays with
+  cvc5, and the definitions behind it keep their share.
   **Products and long sums.** SAT sweeping closes `*` against its gates within a
   few conflicts per node when both sides have the same compressor tree, and
-  practically never otherwise. So a cone with a product, or with a sum of three
+  practically never otherwise. (A product with two rows or fewer, or of a constant
+  and 8 bits or fewer, is no such problem: an index times the size of an element,
+  in front of every read of a packed array, goes with the ordinary cones. Nor is
+  a sum whose operands have 12 bits or fewer in all, constants aside.)
+  So a cone with any other product, or sum of three
   operands or more, is first compared with bit heaps built in several ways
   (`Blaster::Heap`): by the rules of the common column and Dadda reductions, the
   sums as written, and `matched`, which takes the full adders whose sum and carry
@@ -348,7 +348,8 @@ information.
   screen runs at 100 conflicts per node, and just the heap with the fewest open
   bits goes on with more. The heaps do not use the generators of `pass/synth`: an
   error there must not hide in both sides. The bits of one sum are often separate
-  cuts, so those cones go through one sweep together. A cube of the case split
+  cuts, so those cones go through one sweep together; after four groups in a row
+  with no cone small enough for a heap, the rest are ordinary cones. A cube of the case split
   that still has a product asks these engines before cvc5. Not covered: a product
   that synthesis restructured across its adders.
 - **The cone cache** (`--workdir`, with the verdict cache): each cone is keyed by

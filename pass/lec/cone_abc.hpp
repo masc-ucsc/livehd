@@ -27,6 +27,7 @@
 
 #include <cstdint>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -45,6 +46,7 @@ struct Cone_stats {
   int ands = 0;     // AIG and-gates built
   int pis = 0;      // boundary inputs (the cone's support)
   std::string why;  // Unsupported: the term kind that stopped the blast
+  int64_t conflicts = 0;  // Unknown: the limit that ended the last SAT call
 };
 
 // Try to prove `diff` (a Boolean term) UNSAT. `backtrack_limit` caps ABC's SAT
@@ -64,9 +66,10 @@ Cone_verdict abc_prove_unsat(const cvc5::Term& diff, int64_t backtrack_limit, Co
 // Ivy's total inspection limit -- never to a wall clock, so the same cones are
 // proven on any machine and load. The returned vector is index-aligned with
 // `diffs`; a cone ABC could not settle comes back Unknown, which callers must
-// treat as "not proven" -- i.e. the obligation stays. The third argument (the
-// caller's remaining work ticks) is accepted for the callers' signature and not
-// used: ABC's work is charged to livehd::work_clock per AIG node instead.
+// treat as "not proven" -- i.e. the obligation stays. ABC's work is charged to
+// livehd::work_clock per AIG node, and `work_ticks` (0 = no limit) is counted
+// the same way: once the cones before it used that much, no other one starts
+// and the rest comes back Unknown.
 //
 // Falls back to reporting everything Unknown if the fork fails: losing the
 // optimization is always preferable to losing the bound.
@@ -78,7 +81,7 @@ Cone_verdict abc_prove_unsat(const cvc5::Term& diff, int64_t backtrack_limit, Co
 // it is NOT free. Every entry must already have been discharged by its own proof
 // (see mergeable_dout_pairs); an undischarged merge would be a false PROVEN.
 using Cone_merge_map = std::unordered_map<cvc5::Term, cvc5::Term>;
-std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, int64_t deadline_ms,
+std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, int64_t work_ticks,
                                                 std::vector<Cone_stats>* st = nullptr, const Cone_merge_map* merge = nullptr);
 
 // Canonical structural digest of a cone obligation (32 hex chars / 128 bits).
@@ -103,10 +106,58 @@ std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& d
 // "cache under the empty key".
 std::string cone_digest(const cvc5::Term& t);
 
+// The digests of many cones. Logic they share is hashed once for all of them. Every cone must be part of `roots`.
+//
+// Symbols that share a name, such as a read of the same memory in both designs, are told apart by a number. `per_cone` counts them
+// anew in each cone: the strings of cone_digest(), equal for two cones that read one such symbol each. That walks everything that
+// reads such a symbol once per cone. `shared` counts them once over all `roots`, so a whole design costs one walk.
+class Cone_digests {
+public:
+  enum class Numbers : uint8_t { per_cone, shared };
+  explicit Cone_digests(std::span<const cvc5::Term> roots, Numbers numbers = Numbers::per_cone);
+  std::string operator()(const cvc5::Term& t);
+
+private:
+  struct Lanes {  // two independent ones
+    uint64_t a = 0;
+    uint64_t b = 0;
+  };
+  struct Entry {
+    Lanes hash;          // `local`: of the term itself without its children
+    bool stable = true;  // false: no digest for anything that reads it
+    bool local = false;  // reads a symbol whose name others have too, so the hash depends on the cone
+  };
+  struct Symbol {
+    std::string name;
+    uint32_t number = 0;  // among those with its name, in the order of `roots`
+  };
+  Entry entry_of(const cvc5::Term& t) const;
+
+  Numbers numbers_;
+  std::unordered_map<cvc5::Term, Symbol> symbols_;   // named ones
+  std::unordered_map<std::string, uint32_t> names_;  // symbols that have the name
+  std::unordered_map<cvc5::Term, Entry> seen_;
+};
+
 std::string_view cone_verdict_name(Cone_verdict v);
 
-// Whether the term multiplies: cvc5 rarely settles such a cone, and slicing it only repeats the product.
-bool has_multiply(const cvc5::Term& root);
+// What a term reads. A multiplier: cvc5 rarely settles such a cone, and slicing it only repeats the product. (A product that is one
+// adder at most, an index scaled by a power of two, or a table of a few bits, is none.) A long sum: three operands or more.
+struct Cone_arithmetic {
+  bool multiplier = false;
+  bool long_sum = false;
+};
+
+// Cones share most of their logic: every term is looked at once for all the cones asked about.
+class Cone_scan {
+public:
+  Cone_arithmetic operator()(const cvc5::Term& root);
+
+private:
+  std::unordered_map<cvc5::Term, Cone_arithmetic> seen_;
+};
+
+inline bool has_multiply(const cvc5::Term& root) { return Cone_scan{}(root).multiplier; }
 
 // Sequential BMC on ABC (bmc3), a pre-pass for formal verify. One design cycle
 // is given as cvc5 terms: each register's free `cur` symbol and its `next`
