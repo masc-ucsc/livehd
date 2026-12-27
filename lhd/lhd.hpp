@@ -2315,7 +2315,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"fanout.repeaters", "true", Synth_set_option::Kind::boolean,
      "buffers along the wires to the macros and the ports of a design without a placement, where such a wire costs setup time or "
      "breaks a limit of the library. These wires are estimated to be as long as the macro or the design is large, and the delay of "
-     "a wire grows with the square of its length. A placed run plans its repeaters from the positions (place.virtual_buffers.repeaters)"},
+     "a wire grows with the square of its length. Slow nets with many readers get fanout trees with fewer loads per stage too, where "
+     "the wire of a wide stage takes longer than another buffer. A placed run plans its repeaters from the positions "
+     "(place.virtual_buffers.repeaters)"},
     {"fanout.deadline", "false", Synth_set_option::Kind::boolean,
      "time an unplaced virtual buffer tree with its most urgent loads on the driver, as its realization builds it. false times "
      "every load behind all the levels of a balanced tree"},

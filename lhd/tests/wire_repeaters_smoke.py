@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-"""The long wires to a large macro and to the ports get repeaters before there is a placement (synth.fanout.repeaters). The
-clock gets shorter, the logic stays the same, and a design with an edit gets them again."""
+"""The long wires to a large macro and to the ports get repeaters before there is a placement (synth.fanout.repeaters), and nets with
+many readers narrower trees. The clock gets shorter, the logic stays the same, and a design with an edit gets them again."""
 from pathlib import Path
 import json
 import os
@@ -47,10 +47,11 @@ def synth(work, *options):
     return clock["min_period_ps"], len(re.findall(r"\bxr_\w+", (root / f"{work}.v").read_text())), log
 
 
-plain, none, _ = synth("plain", "synth.fanout.repeaters=false")
+plain, none, quiet = synth("plain", "synth.fanout.repeaters=false")
 period, buffers, log = synth("work")
 assert none == 0 and buffers > 200, (none, buffers)
-assert "repeaters: " in log, log[-2000:]
+for step in ("repeaters: ", "narrower trees: "):
+    assert step in log and step not in quiet, (step, log[-2000:])
 assert period < 0.85 * plain, (period, plain)  # an access of the memory takes most of it
 
 lhd("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells")

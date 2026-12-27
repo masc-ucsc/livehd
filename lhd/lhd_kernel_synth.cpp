@@ -7622,6 +7622,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
     };
+    struct Wire_buffers {
+      livehd::tmap::Repeater_stats repeaters;
+      livehd::tmap::Design_fanout_stats trees;
+    };
     struct Refinement {
       bool worker = false;
       bool finished = false;
@@ -7632,28 +7636,47 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       livehd::tmap::Dead_gates dead;
       std::vector<livehd::partition::Region_entry> regions;
       livehd::tmap::Design_fanout_stats trees;
-      livehd::tmap::Repeater_stats repeaters;
+      Wire_buffers wires;
       std::optional<livehd::tmap::Design_size_stats> sized;
       livehd::tmap::Pair_stats pairs;
     };
-    const auto add_repeaters = [&](hhds::GraphLibrary& design, bool worker) {
+    livehd::timing::fast::Design_part settled;  // what has the netlist that the last run ended with
+    // Buffers against the delay of the wires: repeaters in the long ones to macros and ports, then narrower trees where a stage waits
+    // longer for its wire than for another buffer.
+    const auto buffer_wires = [&](hhds::GraphLibrary& design, bool worker) {
       auto in = timing_inputs(design, "repeaters");
       if (worker) {
         in.threads = 1;
       }
+      Wire_buffers added;
       try {
-        return livehd::tmap::add_repeaters(design, top, in, *design_cells("repeaters"));
+        const auto cells = design_cells("repeaters");
+        added.repeaters = livehd::tmap::add_repeaters(design, top, in, *cells);
+        added.trees = livehd::tmap::bound_design_fanout(design, top, in, *cells, design_fanout,
+                                                        {.reset_max = reset_max,
+                                                         .icg_fanout = icg_fanout,
+                                                         .timing = run_sta,
+                                                         .virtual_inputs = !realize_input_trees && !trees_built,
+                                                         .color_edges = true,
+                                                         .settled = &settled,
+                                                         .wire_window = .2F});
       } catch (const std::exception& error) {
         throw Lhd_error{"unsupported", std::string("repeaters: ") + error.what(), ""};
       }
+      return added;
     };
-    const auto publish_repeaters = [&](const livehd::tmap::Repeater_stats& added) {
-      if (added.wires) {
-        res.recipe_steps.emplace_back(std::format("synth.tmap.repeaters.wires={}.buffers={}", added.wires, added.buffers));
+    const auto publish_wires = [&](const Wire_buffers& added) {
+      const auto& [repeaters, trees] = added;
+      if (repeaters.wires) {
+        res.recipe_steps.emplace_back(std::format("synth.tmap.repeaters.wires={}.buffers={}", repeaters.wires, repeaters.buffers));
+      }
+      if (trees.buffers) {
+        res.recipe_steps.emplace_back(std::format("synth.tmap.fanout.wires.nets={}.buffers={}", trees.nets, trees.buffers));
       }
       if (opts.stats) {
-        std::print("synth[stats]: repeaters: {} wire(s) to macros and ports got {} buffer(s), at most {} in one, area {:.2f}\n", added.wires, added.buffers,
-                   added.longest, added.area);
+        std::print("synth[stats]: repeaters: {} wire(s) to macros and ports got {} buffer(s), at most {} in one, area {:.2f}\n", repeaters.wires,
+                   repeaters.buffers, repeaters.longest, repeaters.area);
+        std::print("synth[stats]: narrower trees: {} net(s) got {} buffer(s), area {:.2f}\n", trees.nets, trees.buffers, trees.tree_area);
       }
     };
     const auto refine = [&](const std::string& dir, bool publish, Refinement& result) {
@@ -7709,10 +7732,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (!result.finished) {
           check_cover_memory(result.worker);
           Mapping_phase phase(res, result.worker, "pass.tmap.repeaters");
-          result.repeaters = add_repeaters(livehd::Hhds_graph_library::instance(dir), result.worker);
+          result.wires = buffer_wires(livehd::Hhds_graph_library::instance(dir), result.worker);
         }
         if (publish) {
-          publish_repeaters(result.repeaters);
+          publish_wires(result.wires);
         }
       }
       if (!size_design) {
@@ -8356,7 +8379,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const auto cell_rounds_directory = [](const std::string& journal, unsigned pass) { return std::format("{}/cells{}", journal, pass); };
     // Beside those of the rounds, for a later run that goes on from them.
     const auto mapper_directory = [](const std::string& journal) { return journal + "/mapper"; };
-    livehd::timing::fast::Design_part settled;  // what has the netlist that the last run ended with
     std::optional<livehd::bsyn::Cone_record::Lead::End> goal;  // the slack that a design with such parts has to reach
     bool direct_data = false, generated_direct = false, generated_kept = false;
     std::vector<std::vector<livehd::liberty::Dff_cell>> register_ladders;
@@ -8646,7 +8668,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (!holds && few && !taken.exceeds_area && !settled.empty()) {
           if (repeat_wires) {  // the wires of the last run have theirs
             Phase_timer phase(res, "pass.tmap.repeaters");
-            publish_repeaters(add_repeaters(*design, false));
+            publish_wires(buffer_wires(*design, false));
           }
           goal = end;
           realize(*design, true);

@@ -62,3 +62,37 @@ test pun_top.swapped {
     assert(dut.l == 56)
   }
 }
+
+// Register reads after a write use a compiler-generated companion.
+// Bind the source name even if the usual companion name is taken.
+comb pair(tree:U4, way:U4) -> (bits:U8) {
+  bits = (tree << 4) | way
+}
+
+pub mod pun_reg(clock:Clock, reset:Reset, take:U1, data:U4, way:U4, tree__next:U4) -> (result:U8@[], other:U4@[]) {
+  reg tree:U4:[reset_pin=reset] = 0
+  if take != 0 {
+    tree = data
+  }
+  result = pair(way, tree)
+  other = tree__next
+}
+
+test pun_reg.updated {
+  mut d = pun_reg
+  d.reset = true
+  d.take = 0
+  d.data = 9
+  d.way = 5
+  d.tree__next = 3
+  step
+  d.reset = false
+  d.take = 1
+  step
+  assert(d.result == 0x95 and d.other == 3)
+  d.take = 0
+  d.data = 7
+  d.way = 2
+  step
+  assert(d.result == 0x92)
+}

@@ -693,6 +693,9 @@ private:
         nm = quoted ? absl::StrCat("`", nm, "`") : nm;
       }
       used.insert(nm);
+      if (p == reg_of(p)) {
+        ln_->note_register_source(nm, p);
+      }
       companions_.emplace(p, nm);
       decls_[regs_.at(reg_of(p)).last].push_back(p);
     }

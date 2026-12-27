@@ -11980,6 +11980,9 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
   for (const auto& [demoted, base] : tmpl->get_ssa_demoted()) {
     clone->note_ssa_demoted(demoted, base);
   }
+  for (const auto& [companion, source] : tmpl->register_sources()) {
+    clone->note_register_source(companion, source);
+  }
   clone->set_template(false);
   clone->set_generics({});
 
@@ -18230,7 +18233,13 @@ std::pair<std::string, std::string> uPass_runner::source_var_at_cursor() const {
   if (!Lnast_ntype::is_ref(lm->get_raw_ntype()) || Lnast::is_tmp(raw)) {
     return {};
   }
-  const auto base = upass::ssa_base_name(lm->get_lnast().get(), raw);
+  const auto& tree = lm->get_lnast();
+  const auto base = upass::ssa_base_name(tree.get(), raw);
+  // Bind by the spelling at the call, even when a conditional register
+  // update produced a versioned companion. Never infer from a suffix.
+  if (const auto source = tree->register_source(base); source != base) {
+    return {std::string(source), {}};
+  }
   return {std::string(raw), base == raw ? std::string{} : std::string(base)};
 }
 

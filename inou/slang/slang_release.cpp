@@ -2718,14 +2718,6 @@ const Through_map& Slang_context::release_through(const slang::ast::InstanceBody
 
 // ── drives ──────────────────────────────────────────────────────────────────
 
-// The condition of `?:`, or null when patterns or `&&&` give it more than one.
-static const slang::ast::Expression* only_condition(const slang::ast::ConditionalExpression& c) {
-  if (c.conditions.size() != 1) {
-    return nullptr;
-  }
-  return c.conditions[0].expr;
-}
-
 Drive Slang_context::uniform_drive(int bits, std::string cond, const slang::ast::Expression* enable, bool active_low) {
   if (cond == "true" || cond == "1") {
     return Drive::ones(bits);
@@ -3273,7 +3265,7 @@ Drive Slang_context::lower_drive(const slang::ast::Expression& e) {
       if (a.kind == b.kind && a.v == b.v) {
         return a;
       }
-      const auto cond = uniform_drive(bits, lower_condition(c), only_condition(c));
+      const auto cond = uniform_drive(bits, lower_condition(c), c.conditions.size() == 1 ? c.conditions[0].expr.get() : nullptr);
       if (a.kind != Drive::Kind::mask && b.kind != Drive::Kind::mask) {
         if (a.full() && b.none()) {
           return cond;
@@ -3380,7 +3372,7 @@ void Slang_context::lower_released(const slang::ast::Expression& e, std::string&
     };
     const bool l = released(c.left()), r = released(c.right());
     if (l != r) {
-      auto en = uniform_drive(ti.bits, lower_condition(c), only_condition(c));
+      auto en = uniform_drive(ti.bits, lower_condition(c), c.conditions.size() == 1 ? c.conditions[0].expr.get() : nullptr);
       if (l) {
         en = drive_not(en);
       }

@@ -400,6 +400,10 @@ private:
   // array `w`. It names nodes of the post-upass body, so the compile cache and
   // the ln: manifest persist it with that body.
   absl::flat_hash_map<std::string, std::string> ssa_demoted_;
+  // A bare register argument still spells its source name after program
+  // ordering redirects the read. Keep this separate from SSA aliases:
+  // the register and its companion have distinct storage.
+  absl::flat_hash_map<std::string, std::string> register_sources_;
   // Explicit lgraph/module name (`pub comb f::[lg="name"]`). Empty ⇒ the
   // artifact keeps the mangled `<file>.<entity>` (top_module_name). Stamped by
   // func_extract from the file-level pub entry's `lg`. tolg uses this as the
@@ -790,6 +794,15 @@ public:
   void set_stream_ssa(bool v) noexcept { stream_ssa_ = v; }
   const absl::flat_hash_set<std::string>& stream_ssa_names() const noexcept { return stream_ssa_names_; }
   void set_stream_ssa_names(absl::flat_hash_set<std::string> names) { stream_ssa_names_ = std::move(names); }
+  void note_register_source(std::string companion, std::string source) {
+    register_sources_.insert_or_assign(std::move(companion), std::move(source));
+  }
+  std::string_view register_source(std::string_view name) const {
+    const auto it = register_sources_.find(name);
+    return it == register_sources_.end() ? name : std::string_view{it->second};
+  }
+  const auto& register_sources() const { return register_sources_; }
+
   void note_ssa_demoted(std::string demoted, std::string base) { ssa_demoted_.insert_or_assign(std::move(demoted), std::move(base)); }
   // The base a demoted SSA version was minted for, or "" (see ssa_demoted_).
   std::string_view ssa_demoted_base(std::string_view name) const {

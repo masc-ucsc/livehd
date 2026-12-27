@@ -92,6 +92,8 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 | `sizer.{hpp,cpp}` | gate sizing and pin swap of one mapped region against the region budget (`size_netlist`) |
 | `design_fanout.cpp`, `fanout_audit.cpp` | hierarchical tree repair and post-edit sink recount |
 | `design_repeaters.{hpp,cpp}` | buffers along the wires to macros and ports before there is a placement (`add_repeaters`) |
+| `tree_widths.{hpp,cpp}` | how many loads a stage of a fanout tree is to have when its wire is resistive (`tree_widths`) |
+| `stage_times.{hpp,cpp}` | the delay of a net with other buffers, wires and loads than it has, for the two planners above |
 | `bus_bits.hpp` | cells in the wires of single bits of a bus |
 | `dead_gates.{hpp,cpp}` | removes the gates that no output, register or memory of the mapped design depends on |
 | `synth/ware/paired_cells.cpp`, `design_pairs.cpp` | two-output Liberty inventory and atomic mapped graph replacements |
@@ -353,9 +355,12 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      times change together, judged on all of them. The cell keeps its node and
      its connections; only its type and its `g<n>_<cell>` name change.
    - *When a pass is undone.* A pass that ends with less setup slack than it
-     started with, or with more electrical violations, leaves the netlist as it
-     was. So does one that breaks hold, but not for a few ps: clocks are ideal
-     before the clock tree exists, and every short path then misses hold by a
+     started with leaves the netlist as it was. Once the trees are built, two more
+     things undo a pass. One is an electrical limit: more pins beyond one, or an
+     excess on the pins already beyond one that grows by more than 1%. A stronger
+     cell on a net with too much load adds a little to it, and that alone is no
+     reason. The other is a new hold violation, but not one of a few ps: clocks are
+     ideal before the clock tree exists, and every short path then misses hold by a
      little and waits for padding. A deficit counts as new when it grows by more
      than 5% of the longest path.
    - *On a placement.* `Unplaced_wire::places` gives the sizer the position of
@@ -638,7 +643,8 @@ sizing line after sizing, area the design area after sizing.
   one driver bit share an entry, even when each reads it through an extract.
   A bit that leaves the module and comes back through a port is another input.
   If the region entries alone exceed the cap, a tree at the driver
-  distributes those entries. Primary inputs have one budget per bit across
+  distributes those entries. On slow paths a stage can get fewer loads than the
+  cap allows (`wire_window`, `tree_widths.{hpp,cpp}`). Primary inputs have one budget per bit across
   all occurrences. Wiring nodes can split a bus without buffering cold lanes.
   Primary clocks stay whole until CTS. Early realization checks derived clock nets across
   regions, using buffers only. Reset has a separate limit (`synth.fanout.reset_max`, default 32).

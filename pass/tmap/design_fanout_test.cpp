@@ -200,6 +200,38 @@ TEST(DesignFanout, OneReaderIsolatesInsideAndBroadcastIsolatesAtDriver) {
   }
 }
 
+// The readers behind one input of a module stay together: whoever drives the module cannot tell them apart. With more of them than a
+// stage is to have, their own module gets the buffers, as it does for a cap.
+TEST(DesignFanout, WirePlanningKeepsReadersOfOneInputTogether) {
+  const auto wns = [](hhds::Graph& graph, const Design& d) {
+    timing::fast::Fanout_binding binding;
+    return timing::fast::Synth_timing(graph, d.inputs, &binding).engine().wns();
+  };
+  for (const int readers : {20, 4}) {
+    Design d;
+    d.inputs.sdc_text = "create_clock -name v -period 1\nset_input_delay -clock v 0 [all_inputs]\nset_output_delay -clock v 0 [all_outputs]\n";
+    d.inputs.wire.cap_ff_um = .1;
+    d.inputs.wire.res_ohm_um = 1000;
+    d.inputs.wire.reference_area_um2 = d.inputs.wire.reference_liberty_area = 1;
+    const auto region = d.reader("reader", readers);
+    const auto graph = d.top(region, readers, 40 / readers);
+    const auto bound = [&](uint32_t cap, float window) {
+      return tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, cap, {.color_edges = true, .wire_window = window}).buffers;
+    };
+    ASSERT_EQ(bound(48, 0), 1u);  // for the broadcast
+    const auto outside = Design::buffers(*graph), inside = Design::buffers(*region->get_graph());
+    const auto before = wns(*graph, d);
+    EXPECT_GT(bound(48, .2F), 0u) << readers;
+    EXPECT_EQ(Design::buffers(*graph) > outside, readers == 4);
+    EXPECT_EQ(Design::buffers(*region->get_graph()) > inside, readers == 20);
+    EXPECT_GT(wns(*graph, d), before) << readers;
+    // The estimate counts whole inputs like the trees do, so the next pass has nothing to gain.
+    EXPECT_EQ(bound(48, .2F), 0u) << readers;
+    bound(4, .2F);
+    EXPECT_EQ(tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, {.color_edges = true}).over, 0u) << readers;
+  }
+}
+
 TEST(DesignFanout, VirtualBoundaryMatchesRealizedDelayAndAreaBelowCap) {
   for (const auto& [loads, copies] : {std::pair{1, 1}, {3, 1}, {2, 2}}) {
     Design d;
@@ -878,6 +910,131 @@ TEST(DesignFanout, ABusBitPastTheCapIsBufferedPerGroupOfReaders) {
   }
   const auto again = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
   EXPECT_EQ(again.over, 0u);
+}
+
+// Where a bit of `pin` comes from, past buffers and the wiring that packs or splits buses.
+std::pair<hhds::Pin_class, int> source_of(hhds::Pin_class pin, int bit) {
+  for (int steps = 0; steps < 64; ++steps) {
+    const auto node = pin.get_master_node();
+    const auto from = [&](Ntype_op op, std::string_view name) { return node.get_sink_pin(Ntype::get_sink_pid(op, name)).get_driver_pin(); };
+    if (node.get_name().starts_with("xf")) {
+      pin = node.get_sink_pin("A").get_driver_pin();
+      continue;
+    }
+    switch (const auto op = gu::type_op_of(node)) {
+      case Ntype_op::Get_mask:
+        bit += gu::bit_range(node)->first;
+        pin = from(op, "a");
+        continue;
+      case Ntype_op::Set_mask: {
+        const auto [lo, hi] = *gu::bit_range(node);
+        const bool inside = bit >= lo && bit < hi;
+        pin = from(op, inside ? "value" : "a");
+        bit -= inside ? lo : 0;
+        continue;
+      }
+      case Ntype_op::Concat: {
+        const auto lanes = gu::concat_lanes(node);
+        const auto lane = std::ranges::find_if(lanes, [&](const auto& l) { return bit >= l.offset && bit < l.offset + l.width; });
+        if (lane == lanes.end()) {
+          return {{}, bit};
+        }
+        pin = lane->value;
+        bit -= lane->offset;
+        continue;
+      }
+      default: return {pin, bit};
+    }
+  }
+  return {{}, bit};
+}
+
+TEST(DesignFanout, ACopiedConcatCanHaveAnotherBitPastTheCap) {
+  // Twelve readers of a concat read a bit that comes alone and one that comes on a bus. The first copies the concat, which moves readers to
+  // the copies. The second is then set into what each reader reads by now.
+  Design d;
+  constexpr int copies = 12;
+  auto rio = d.library.create_io("reader");
+  rio->add_input("a", 1);
+  rio->set_bits("a", 3);
+  rio->add_output("y", 2);
+  rio->add_output("z", 3);
+  auto rg = rio->create_graph();
+  for (int i = 0; i < 2; ++i) {
+    auto bit = gu::create_get_mask(*rg, rg->get_input_pin("a"), i).create_driver_pin(0);
+    gu::set_ubits(bit, 1);
+    const auto u = d.cell(*rg, "INVx1", std::format("g{}_INVx1", i));
+    bit.connect_sink(u.create_sink_pin("A"));
+    u.create_driver_pin("Y").connect_sink(rg->get_output_pin(i ? "z" : "y"));
+  }
+  const auto source = [&](const char* name, int bits) {
+    auto io = d.library.create_io(name);
+    io->add_input("a", 1);
+    io->add_output("y", 2);
+    io->set_bits("y", bits);
+    auto g = io->create_graph();
+    auto packed = gu::create_typed_node(*g, Ntype_op::Concat);
+    for (int lane = 0; lane < bits; ++lane) {
+      const auto inv = d.cell(*g, "INVx1", std::format("g{}_INVx1", lane));
+      g->get_input_pin("a").connect_sink(inv.create_sink_pin("A"));
+      if (bits == 1) {
+        inv.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+        packed.del_node();
+        break;
+      }
+      inv.create_driver_pin("Y").connect_sink(gu::setup_sink_pid(packed, static_cast<hhds::Port_id>(2 * lane)));
+      gu::create_const(*g, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(packed, static_cast<hhds::Port_id>(2 * lane + 1)));
+      if (lane + 1 == bits) {
+        auto out = packed.create_driver_pin(0);
+        gu::set_ubits(out, bits);
+        out.connect_sink(g->get_output_pin("y"));
+      }
+    }
+    return io;
+  };
+  auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  for (int c = 0; c < copies; ++c) {
+    io->add_output(std::format("y{}", c), static_cast<hhds::Port_id>(2 * c + 2));
+    io->add_output(std::format("z{}", c), static_cast<hhds::Port_id>(2 * c + 3));
+  }
+  auto g = io->create_graph();
+  const auto instance = [&](const std::shared_ptr<hhds::GraphIO>& module, const std::string& name, const hhds::Pin_class& in) {
+    auto node = gu::create_typed_node(*g, Ntype_op::Sub);
+    node.set_subnode(module);
+    node.attr(hhds::attrs::name).set(name);
+    in.connect_sink(node.create_sink_pin("a"));
+    return node;
+  };
+  const auto alone = instance(source("one", 1), "one", g->get_input_pin("a")).create_driver_pin("y");
+  const auto pair = instance(source("two", 2), "two", g->get_input_pin("a")).create_driver_pin("y");
+  auto cat = gu::create_typed_node(*g, Ntype_op::Concat);
+  pair.connect_sink(gu::setup_sink_pid(cat, 0));  // the MSB lane: bits 1 and 2
+  gu::create_const(*g, *Dlop::create_integer(2)).connect_sink(gu::setup_sink_pid(cat, 1));
+  alone.connect_sink(gu::setup_sink_pid(cat, 2));  // the LSB lane: bit 0
+  gu::create_const(*g, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(cat, 3));
+  auto bus = cat.create_driver_pin(0);
+  gu::set_ubits(bus, 3);
+  for (int c = 0; c < copies; ++c) {
+    const auto r = instance(rio, std::format("r{}", c), bus);
+    r.create_driver_pin("y").connect_sink(g->get_output_pin(std::format("y{}", c)));
+    r.create_driver_pin("z").connect_sink(g->get_output_pin(std::format("z{}", c)));
+  }
+
+  const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
+  EXPECT_EQ(stats.nets, 2u);
+  EXPECT_EQ(stats.splits, 2u);
+  EXPECT_EQ(stats.bit_splits, 1u);
+  EXPECT_EQ(stats.over, 0u);
+  EXPECT_LE(Design::widest(*g), 4u);
+  const auto inputs = reader_inputs(*g);
+  ASSERT_EQ(inputs.size(), static_cast<size_t>(copies));
+  for (const auto& pin : inputs) {
+    EXPECT_EQ(source_of(pin, 0), std::pair(alone, 0));
+    EXPECT_EQ(source_of(pin, 1), std::pair(pair, 0));
+    EXPECT_EQ(source_of(pin, 2), std::pair(pair, 1));
+  }
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4).over, 0u);
 }
 
 TEST(DesignFanout, PrimaryInputTreesCanStayVirtual) {

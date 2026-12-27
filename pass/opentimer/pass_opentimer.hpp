@@ -126,9 +126,9 @@ protected:
   bool apply_annotations(const std::shared_ptr<hhds::Graph>& g, std::string_view records, std::string_view summary);
   std::string annotation_identity(const std::shared_ptr<hhds::Graph>& g) const;
 
-  std::string odir;    // output directory power trace
-  float max_delay;     // slowest arrival time (delay) on the circuit
-  float margin_delay;  // time delay to mark any slower cell for criticality
+  std::string power_dir_;  // output directory for power traces
+  float max_delay;         // slowest arrival time (delay) on the circuit
+  float margin_delay;      // time delay to mark any slower cell for criticality
 
   std::vector<std::string> sdc_file_list;
   std::vector<std::string> spef_file_list;

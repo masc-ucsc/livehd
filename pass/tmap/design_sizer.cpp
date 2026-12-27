@@ -186,13 +186,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
     }
   }
-  // The mapper's cell behind every type of the timer.
-  std::vector<uint32_t> gate_of(types.types(), kNone);
-  for (uint32_t gate = 0; gate < cells.size(); ++gate) {
-    if (const auto type = types.find(cells.gate(gate).name); type != kNone) {
-      gate_of[type] = gate;
-    }
-  }
+  const auto gate_of = gates_of(types, cells);
 
   // Register strengths share Liberty pin names, but an existing GraphIO
   // may number them differently. Replacing a subnode preserves port IDs.
@@ -2465,9 +2459,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         stats.lost = "hold";
       }
     }
-    if (after.electrical_excess > before.electrical_excess + 1e-6
-        || after.slew_violations + after.capacitance_violations + after.fanout_violations
-               > before.slew_violations + before.capacitance_violations + before.fanout_violations) {
+    // Allow small changes in the excess on pins already over a limit. A smaller excess cannot offset a new violation.
+    const auto violations = [](const fast::Report& r) { return r.slew_violations + r.capacitance_violations + r.fanout_violations; };
+    if (constexpr double band = .01; violations(after) > violations(before) || after.electrical_excess > (1 + band) * before.electrical_excess + 1e-6) {
       stats.lost = "electrical";
     }
   }

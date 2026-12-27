@@ -41,8 +41,13 @@ multipliers on every run. Keep the generated memories.</li>
 <li><strong>I — Use placed wires.</strong> The first part <a href="#landed-i">landed</a>.
 <ul>
 <li>Map again only where the wires differ a lot from the estimate, and raise X to 15%.</li>
-<li>Judge on routed designs whether the two sizing steps can replace the older resize and repair steps, and whether the
-timing weights of the placer pay. On three cores they gained nothing and made the wires 4% to 15% longer.</li>
+<li>Judge on routed designs whether the two sizing steps can replace the older resize and repair steps.</li>
+<li><strong>Next: pull slow paths together.</strong> When a design misses its clock, the placer gives every failing net almost
+the same weight, so the slowest paths get no shorter wires than the others. Pull the driver and each late reader of a net
+together instead, hardest on the slowest path. Watch the routed demand, because the other wires get longer.</li>
+<li>The search for the smallest core synthesizes the design again at every size. Keep the netlist, and only place it again.</li>
+<li>The timer takes a chain of planned buffers for about a quarter slower than the real one, since each part of the wire waits
+for the load of all of that part. Take half of the wire, as for a real buffer.</li>
 </ul></li>
 <li><strong>K — Let the last rounds finish.</strong>
 <ul>
@@ -70,8 +75,8 @@ third one. Add the operands of both sums at once, and correct the few top bits. 
 clock. As the latch of a clock-gate cell it has nearly the whole period. That changes a state element, so the equivalence
 check has to know it.</li>
 <li>LiveHD does not move registers. In both partitions most of the slowest registers have a short path behind them.</li>
-<li>The sizing before the last rounds is undone as a whole when a slew or load that was over its limit before gets a little
-worse. Repair those nets, and keep the rest.</li>
+<li>A sizing pass is undone as a whole for one new electrical violation, or when the ones it started with get more than 1%
+worse in sum. Repair those nets, and keep the rest.</li>
 <li>The mapper counts on paths that are too short, since it does not know the buffers that come later. Longer times made
 designs faster but also larger. Whether that pays is open.</li>
 </ul></li>
@@ -226,6 +231,17 @@ again (<a href="../../synth/bsyn/README.md"><code>Cover_search::keep_lead</code>
 enough. A mapping that has no slower path costs nothing more.</li>
 <li>Paths to and from ports have an aim of their own only where they are the slower ones, or meet their clock. Elsewhere a
 tighter aim cost area and time and made nothing faster.</li>
+</ul></li>
+<li id="landed-o"><strong>O — Put buffers into slow wires before there is a placement.</strong> <span class="status landed">landed</span>
+<ul>
+<li>The estimated wire to a macro or a port is as long as the macro or the design is large. On a slow path it now gets
+<a href="../../pass/synth/README.md">repeaters</a> (<code>synth.fanout.repeaters</code>). In designs with many macros these
+wires had set the clock.</li>
+<li>A fanout tree gets fewer loads per stage where the wire of a wide stage takes longer than another buffer.</li>
+<li>Shortest period on <code>lhdfake2n</code> at a clock of 1 ps, for blocks of <code>../HighTide</code>: the repeaters take
+<code>cnn</code> from 3,539 to 519 ps, <code>liteeth</code> from 640 to 353 ps and <code>litepci</code> from 765 to 484 ps.
+Narrower trees take another 5% off on average over five blocks, 2% to 8% each, and add 5% to the area of the cells.</li>
+<li>A placed run still gets neither. It plans repeaters from the positions.</li>
 </ul></li>
 </ul>
 
