@@ -1235,7 +1235,7 @@ static absl::flat_hash_map<std::string, std::vector<std::string>> straight_reset
     const std::string& top_key, const std::vector<std::string>& top_resets,
     std::initializer_list<std::pair<const absl::flat_hash_map<std::string, hhds::Graph*>*, const Entity_canonicalizer*>> libs) {
   namespace gu = livehd::graph_util;
-  using Port = std::pair<std::string, std::string>;  // definition, input port
+  using Port = std::pair<std::string, std::string>;    // definition, input port
   absl::flat_hash_map<Port, std::vector<Port>> wired;  // parent input -> the child inputs it feeds as is
   absl::flat_hash_set<Port> other;                     // child inputs some instance feeds from elsewhere
   std::vector<Port> pending;
@@ -2122,7 +2122,10 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
   absl::flat_hash_map<std::string, std::vector<std::string>> released_resets;
   if (order.size() > 1) {
     released_resets = straight_reset_ports(top_key, livehd::lec::held_reset_inputs(ref_top_g, impl_top_g, base),
-                                           {{&ref_by_name, &canon_ref}, {&impl_by_name, &canon_impl}});
+                                           {
+                                               { &ref_by_name,  &canon_ref},
+                                               {&impl_by_name, &canon_impl}
+    });
   }
 
   // An active assumption inside a boxed child would disappear from the

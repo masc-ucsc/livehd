@@ -650,6 +650,19 @@ TEST(ConeAbc, HeapsNeverProveAFault) {
   EXPECT_GT(wrong, 45);
 }
 
+// The bits a mask removes are equal on both sides, so they say nothing about the heap. The rest here is a reassociated product no
+// engine finishes: the answer must come after a bounded effort, and never be a refutation.
+TEST(ConeAbc, MaskedReassociatedProductGivesUpInBoundedTime) {
+  TermManager tm;
+  const auto word = tm.mkBitVectorSort(16);
+  const Term a = tm.mkConst(word, "a"), b = tm.mkConst(word, "b"), c = tm.mkConst(word, "c"), mask = tm.mkBitVector(16, 0xF0F0);
+  const auto product = [&](const Term& x, const Term& y) { return tm.mkTerm(Kind::BITVECTOR_MULT, {x, y}); };
+  const auto masked = [&](const Term& x) { return tm.mkTerm(Kind::BITVECTOR_AND, {x, mask}); };
+  const Term diff = distinct(tm, masked(product(product(a, b), c)), masked(product(a, product(b, c))));
+  const auto results = abc_prove_unsat_batch({diff}, 1000, 1000);
+  EXPECT_NE(results[0], Cone_verdict::Refuted);
+}
+
 TEST(ConeAbc, ArithmeticPortfolioPreservesCounterexamples) {
   TermManager tm;
   const auto input = tm.mkBitVectorSort(4);

@@ -7495,8 +7495,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
                  + (!init_no_reset && unpaired_state_n > 0 ? "; " + std::to_string(unpaired_state_n) + " unmatched state cut(s) synthetically initialized" : "")
                  + (reset_negset.empty() && opts.phase != "free_toreset" ? "; WARNING no primary reset input found" : "")
                  + (phase_run && !sample_effort && free_resets.size() == reset_negset.size() ? "; " + std::string{kNo_held_reset_note} : "") + held_why + ")"
-                 + bundle_note
-                 + free_undef_note(free_undef_n);
+                 + bundle_note + free_undef_note(free_undef_n);
     disclose_reconciled();  // this arm ASSIGNS res.detail, so re-append the note
     // Bound bookkeeping for the auto bounded-Proven policy: N checked cycles and
     // the count of (output,cycle) comparisons actually run (0 => vacuous, no PASS).
@@ -10437,12 +10436,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   }
   // A one-sided memory held at one word keeps it iff every write stores that
   // word in the bits it writes (the chain starts from the held contents).
+  // Without the memory's write records there is nothing to recheck: it stays an
+  // unmatched cut.
   for (const auto& [key, word] : ind_const_mem) {
-    bridged_ref_mem.insert(key);
     auto wit = re.mem_wr.find(key);
     if (wit == re.mem_wr.end()) {
       continue;
     }
+    bridged_ref_mem.insert(key);
     for (const auto& p : wit->second) {
       auto other = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {p.wmask, tm.mkTerm(cvc5::Kind::BITVECTOR_XOR, {p.din, word})});
       auto t = tm.mkTerm(cvc5::Kind::DISTINCT, {other, tm.mkBitVector(word.getSort().getBitVectorSize(), 0)});
