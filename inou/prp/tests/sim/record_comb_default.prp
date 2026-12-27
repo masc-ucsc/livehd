@@ -19,7 +19,11 @@ pub mod record_comb_default(a:U8, b:U8, mask:U8, enable:U1) -> (hit:U1@[0], dyna
   entries[0] = (value=a, enabled=1)
   entries[1] = (value=b, enabled=0)
   hit = find<2>(entries, key=1)
-  dynamic = find<2>(entries, key=1, enable, mask)
+  // Mixed constant flags and runtime values must also specialize.
+  mut rows:[2]Entry = nil
+  rows[0] = (value=b, enabled=0)
+  rows[1] = (value=a, enabled=1)
+  dynamic = find<2>(entries=rows, key=1, enable, mask)
 }
 
 test record_comb_default.check {

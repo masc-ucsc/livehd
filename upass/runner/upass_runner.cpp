@@ -8994,21 +8994,22 @@ bool uPass_runner::try_inline_func_call() {
       return true;
     }
     if (pv.is_ref()) {
-      auto fv = try_fold_ref(pv.get_name());
-      if (fv && !fv->is_invalid() && !fv->has_unknowns()) {
-        return true;
-      }
-      // A bundle actual (e.g. `tree_sum(v = data4, …)`) folds via the shared
-      // ST instead of scalar fold_ref: const when every field is a concrete
-      // comptime value.
-      if (auto bf = try_bundle_fields(pv.get_name()); bf && !bf->empty()) {
-        for (const auto& [k, v] : *bf) {
-          if (v.is_invalid() || v.has_unknowns()) {
+      // try_bundle_fields returns only the foldable subset. A record
+      // array with constant flags and runtime payloads must retain its
+      // specialized lane ABI, even if all the flags are already known.
+      if (auto b = symbol_table_.get_bundle(pv.get_name()); b && !b->is_scalar()) {
+        bool seen = false;
+        for (const auto& [path, entry] : b->non_attr_entries()) {
+          const auto& value = entry.trivial;
+          if (value.is_invalid() || value.is_nil() || value.has_unknowns()) {
             return false;
           }
+          seen = true;
         }
-        return true;
+        return seen;
       }
+      const auto fv = try_fold_ref(pv.get_name());
+      return fv && !fv->is_invalid() && !fv->is_nil() && !fv->has_unknowns();
     }
     return false;
   };
