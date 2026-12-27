@@ -603,6 +603,16 @@ sh_test(
     data = ["//lhd"],
 )
 
+# An `order` hop counts its tokens and follows one of them: deep FIFOs pass,
+# `max` is a claim, and a dropped, repeated or reordered token is refuted.
+sh_test(
+    name = "lhd_formal_token_count_test",
+    size = "large",
+    srcs = ["lhd_formal_token_count_test.sh"],
+    data = ["//lhd"],
+)
+
+
 # Second part: claims that read state, `kill`, clauses of a `pipe`, fluid ports
 # as points, and the home check.
 sh_test(

@@ -136,6 +136,9 @@ ROOTS=(
   LIFTRV64Sail.Audit
   LIFTRVIla.Audit
   LIFTTxn.Audit
+  # what the goals of Pyrope's tokens mean for every run (pass/lean/tools/Pyrope): an `order` hop
+  # that counts (Tracker); the module has its own axiom-gate lines
+  Pyrope.Tracker
 )
 # The proof tools (pass/lean/tools/proof), the simulation drivers (pass/lean/tools/sim) and the
 # tools' tests run interpreted against .olean-dev: their imports are roots.

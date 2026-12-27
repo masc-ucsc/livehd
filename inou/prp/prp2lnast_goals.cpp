@@ -9,7 +9,13 @@
 // needs no new notion, and an instance is checked in its own context.
 //
 //   stage        an occupied bit, and the values the token carries
-//   order, one   a queue of at most `max` entries, oldest first
+//   order, one   two counters, of the tokens that entered the hop and of the
+//                ones that left it, and the values of one arbitrary token: the
+//                k-th to enter, where k is a register that is never written,
+//                so the proof covers every token however many are in flight
+//                (`::[max=N]` claims at most N). A queue of at most `max`
+//                entries, oldest first, when tokens may be killed, a `tag`
+//                hop comes first, or `max` is at most 64
 //   tag          one bit per tag, and the values of one arbitrary tag: a
 //                register that is never written, so the proof covers them all
 //                (every tag has its entry when a claim indexes the token or is
@@ -72,7 +78,9 @@ const Ast* kid(const Ast* n, Kind kind) {
   return nullptr;
 }
 
-constexpr int k_default_max = 8;  // entries of an `order` model; `::[max=N]` changes it
+constexpr int      k_default_max = 8;           // entries of a queue model; `::[max=N]` changes it
+constexpr int      k_queue_max   = 64;          // more entries than a queue model may have
+constexpr uint64_t k_count_max   = 4294967295;  // the tokens two 32-bit counters tell apart
 
 bool g_goals = false;
 std::string g_top;
@@ -603,13 +611,26 @@ private:
     bool signature = false;
     std::string label;  // how the user names it: `mem.tx` for the token of a protocol
     std::string attrs;  // `clock_pin=…` for its registers
-    int max = k_default_max;
+    uint64_t max = k_default_max;
+    bool max_given = false;  // `::[max=N]`: a claim about the design
     std::vector<Value> values;
     bool indexed = false;  // some claim reads `t[tag]`
     bool aged = false;     // tokens are numbered: they may be killed, or finish out of order and leave in order
     bool assumed = false;  // some claim about it is used as a fact
+    bool counted = false;  // its `order` and `one` hops count tokens and follow one of them, not a queue
 
-    [[nodiscard]] int depth(size_t point) const { return t.points[point].pair == "one" ? 1 : max; }
+    [[nodiscard]] int depth(size_t point) const { return t.points[point].pair == "one" ? 1 : static_cast<int>(std::min<uint64_t>(max, k_queue_max)); }
+    [[nodiscard]] bool counts(size_t point) const { return counted && point > 0 && t.points[point].pair != "stage" && t.points[point].pair != "tag"; }
+    // A hop that counts comes at or before `point`: what the point holds is
+    // known for the followed token only.
+    [[nodiscard]] bool follows(size_t point) const {
+      for (size_t q = 1; q <= point && q < t.points.size(); ++q) {
+        if (counts(q)) {
+          return true;
+        }
+      }
+      return false;
+    }
   };
   struct Claim {
     const Ast* node = nullptr;  // where diagnostics point
@@ -888,7 +909,17 @@ private:
                        && std::all_of(type.begin() + 1, type.end(), [](char c) { return c >= '0' && c <= '9'; });
     return !t.indexed && !follows_one(t, point) && (sized || type.starts_with("Unsigned(") || type.starts_with("Signed("));
   }
+  // The value `v` of the token at `point`. Past a hop that counts, it is the
+  // followed token's only when that point is `_sure`: a claim that reads it is
+  // judged for that token, and an arbitrary one stands for all of them.
   std::string value_at(Tok& t, size_t v, size_t point) {
+    auto out = value_in(t, v, point);
+    if (point > t.values[v].home && t.follows(point)) {
+      guards_.insert(std::format("!{}_sure", pre(t, point)));
+    }
+    return out;
+  }
+  std::string value_in(Tok& t, size_t v, size_t point) {
     auto& val = t.values[v];
     for (size_t q = val.home + 1; q <= point; ++q) {
       val.at.insert(q);
@@ -904,14 +935,16 @@ private:
     if (pair == "tag") {
       if (follows_one(t, point)) {
         guards_.insert(std::format("{0}_tag != {0}_any", pre(t, point)));
-        return std::format("(if {}_set#[{}_tag] != 0 {{ {} }} else {{ {} }})", pre(t, point), pre(t, point), here, value_at(t, v, point - 1));
+        return std::format("(if {}_set#[{}_tag] != 0 {{ {} }} else {{ {} }})", pre(t, point), pre(t, point), here, value_in(t, v, point - 1));
       }
       if (packs(t, v, point)) {
-        return std::format("(if {0}_set#[{0}_tag] != 0 {{ {0}_r{1} }} else {{ {2} }})", pre(t, point), v, value_at(t, v, point - 1));
+        return std::format("(if {0}_set#[{0}_tag] != 0 {{ {0}_r{1} }} else {{ {2} }})", pre(t, point), v, value_in(t, v, point - 1));
       }
-      return std::format("(if {0}_set#[{0}_tag] != 0 {{ {1}[{0}_tag] }} else {{ {2} }})", pre(t, point), here, value_at(t, v, point - 1));
+      return std::format("(if {0}_set#[{0}_tag] != 0 {{ {1}[{0}_tag] }} else {{ {2} }})", pre(t, point), here, value_in(t, v, point - 1));
     }
-    return std::format("(if {}_len != 0 {{ {}_0 }} else {{ {} }})", pre(t, point), here, value_at(t, v, point - 1));
+    // A token in the hop is the oldest one when the hop counts: its values are
+    // the followed token's, recorded as it entered.
+    return std::format("(if {}_len != 0 {{ {}{} }} else {{ {} }})", pre(t, point), here, t.counts(point) ? "" : "_0", value_in(t, v, point - 1));
   }
   // The value of the `data` of the point before `point`: what an entry holds.
   std::optional<size_t> data_value(Tok& t, size_t point) {
@@ -1236,10 +1269,12 @@ void Contract_goals::add_token(const Ast* decl, const Ast* scope, bool signature
       if (lv != nullptr && word(lv) == "max") {
         const auto v = raw(kid(a, Field::f_rvalue));
         const bool digits = !v.empty() && std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; });
-        t.max = digits && v.size() <= 4 ? std::stoi(v) : 0;
-        if (t.max < 1 || t.max > 64) {
-          p_.report_error(TSNode{const_cast<Ast*>(a), p_.prp_buf.get()}, "token-max", "type", "`max` of a token is a number from 1 to 64",
-                          "it bounds the tokens a proof keeps between two points");
+        t.max = digits && v.size() <= 10 ? std::stoull(v) : 0;
+        t.max_given = true;
+        if (t.max < 1 || t.max >= k_count_max) {
+          p_.report_error(TSNode{const_cast<Ast*>(a), p_.prp_buf.get()}, "token-max", "type",
+                          std::format("`max` of a token is a number from 1 to {}", k_count_max - 1),
+                          "it claims the most tokens the design holds between two points");
         }
       } else {
         t.attrs += (t.attrs.empty() ? "" : ", ") + raw(a);
@@ -1514,9 +1549,13 @@ std::optional<std::string> Contract_goals::model(const std::string& user_path, s
   if (!v) {
     throw Open{std::format("the points of `{}` name no `data`", path)};
   }
-  (void)value_at(*t, *v, *point);
+  (void)value_in(*t, *v, *point);
   if (tag) {
     return std::format("{}_v{}[{}]", name, *v, index);
+  }
+  if (t->counts(*point)) {  // only the followed token's entry is known: the claim is judged for it
+    guards_.insert(std::format("!({0}_ok and {0}_fk < {0}_len and {0}_fk == ({1}))", name, index));
+    return std::format("{}_v{}", name, *v);
   }
   if (!index.empty() && std::all_of(index.begin(), index.end(), [](char c) { return c >= '0' && c <= '9'; })) {
     return std::format("{}_v{}_{}", name, *v, index);
@@ -1571,6 +1610,24 @@ std::string Contract_goals::render(const Ast* n, Read& r) {
       if (const auto m = child_token(path->substr(0, path->size() - 4), "len", r.scope)) {
         return *m;
       }
+    }
+    // A statement of a `formal` block that reads the entry of a followed token
+    // is about that token alone.
+    const Ast* args = kid(n, Field::f_argument);
+    if (r.tok == nullptr && (path == std::optional<std::string>{"assert"} || path == std::optional<std::string>{"assume"}) && args != nullptr
+        && !args->kids.empty()) {
+      const auto outer = std::exchange(guards_, {});
+      for (const Ast* k : args->kids) {
+        auto text = render(k, r);
+        if (k == args->kids.front()) {
+          for (const auto& g : guards_) {
+            text = std::format("{} or ({})", g, text);
+          }
+        }
+        parts.emplace_back(k, text);
+      }
+      guards_ = outer;
+      return splice();
     }
     for (const Ast* k : n->kids) {
       if (k != f && k->kind != Kind::generic_type_list) {
@@ -2164,7 +2221,12 @@ void Contract_goals::lower_claim(const Claim& c) {
         return;
       }
       Read r{.self = c.self, .scope = scope};
-      check(scope, verb, render(c.cond, r), c.name, c.node);
+      guards_.clear();
+      auto cond = render(c.cond, r);
+      for (const auto& g : guards_) {  // it reads the entry of a followed token
+        cond = std::format("{} or ({})", g, cond);
+      }
+      check(scope, verb, cond, c.name, c.node);
       return;
     }
     Tok* t = token_named(c.token);
@@ -2661,6 +2723,9 @@ void Contract_goals::lower_token(Tok& t) {
       if (q.fields.contains("beats") && (q.fields.contains("drop") || t.t.kill != nullptr)) {
         throw Open{"a point with `beats` and `drop` or `kill` is not supported yet"};
       }
+      if (&q != &pts.front() && q.pair == "order" && !t.counted && t.max > k_queue_max) {
+        throw Open{std::format("its tokens are kept one by one, and `max` is more than {}", k_queue_max)};
+      }
     }
     std::vector<std::string> killed(pts.size(), "false");
     if (t.aged) {
@@ -2706,8 +2771,36 @@ void Contract_goals::lower_token(Tok& t) {
       const int depth = t.depth(i);
       if (pts[i].pair == "stage") {
         ghost_reg(t, n + "_occ", "Bool", "false", at, false);
+        if (t.follows(i)) {
+          ghost_reg(t, n + "_s", "Bool", "false", at, false);  // it holds the followed token
+        }
+      } else if (t.counts(i)) {
+        ghost_reg(t, n + "_acc", "U32", "0", at, false);  // tokens that entered the hop
+        ghost_reg(t, n + "_del", "U32", "0", at, false);  // tokens that left it
+        ghost_reg(t, n + "_k", "U32", "nil", at, false);  // never written: the followed token is the k-th to enter
+        if (t.follows(i - 1)) {
+          ghost_reg(t, n + "_ok", "Bool", "false", at, false);  // its values were known when it entered
+        }
       } else if (pts[i].pair != "tag") {
         ghost_reg(t, n + "_len", std::format("Unsigned(bits={})", std::bit_width(static_cast<unsigned>(depth))), "0", at, false);
+      }
+    }
+    // Where the followed token is. The tokens in a hop that counts are the
+    // ones numbered from `_del` to `_acc`, oldest first; the followed one is
+    // `_fk` places behind the oldest. A point is `_sure` when the values read
+    // there are the followed token's.
+    for (size_t i = 1; i < pts.size(); ++i) {
+      const auto n = pre(t, i);
+      if (t.counts(i)) {
+        add(t.scope, std::format("const {0}_len:U32 = ({0}_acc - {0}_del)#[0..<32]", n), at);
+        add(t.scope, std::format("const {0}_fk:U32 = ({0}_k - {0}_del)#[0..<32]", n), at);
+        if (!t.follows(i - 1)) {
+          add(t.scope, std::format("const {}_ok = true", n), at);
+        }
+        const auto before = t.follows(i - 1) ? pre(t, i - 1) + "_sure" : std::string{"true"};
+        add(t.scope, std::format("const {0}_sure = if {0}_len != 0 {{ {0}_ok and {0}_fk == 0 }} else {{ {1} }}", n, before), at);
+      } else if (t.follows(i)) {
+        add(t.scope, std::format("const {0}_sure = {0}_s", n), at);
       }
     }
     // The events of each point, in this cycle.
@@ -2748,6 +2841,8 @@ void Contract_goals::lower_token(Tok& t) {
           add(t.scope, std::format("wrap const {0}_r{1}:{2} = {0}_v{1}#[{0}_tag*{0}_w{1}..+{0}_w{1}]", n, v, type), at);
         } else if (tag) {
           ghost_reg(t, name, std::format("[1 << {}_nb]{}", n, type), "nil", at, true);
+        } else if (t.counts(i)) {
+          ghost_reg(t, name, type, "nil", at, val.type.empty());  // the followed token's
         } else {
           for (int e = 0; e < t.depth(i); ++e) {
             ghost_reg(t, std::format("{}_{}", name, e), type, "nil", at, val.type.empty());
@@ -2851,7 +2946,10 @@ void Contract_goals::lower_token(Tok& t) {
       if (sorted(t, i)) {
         out_of_order(t, i, label("program_order" + suffix), at);
       }
-      check(t.scope, "assert", std::format("!({1} and !{0}_gone and {0}_len == {2})", n, enters[i], depth),
+      // A hop that counts holds as many tokens as the design does: `max` is a
+      // claim then, or the most the counters tell apart.
+      const auto most = !t.counts(i) || pair == "one" ? static_cast<uint64_t>(depth) : t.max_given ? t.max : k_count_max;
+      check(t.scope, "assert", std::format("!({1} and !{0}_gone and {0}_len == {2})", n, enters[i], most),
             label((pair == "one" ? "one" : "capacity") + suffix), at);
     }
   }
@@ -2989,6 +3087,34 @@ void Contract_goals::build() {
       t.indexed = t.indexed || indexes(ss.str());
     }
   }
+  // An `order` hop counts its tokens, and follows one arbitrary token, unless
+  // tokens may be killed or come out of a `tag` hop, or `max` is at most 64:
+  // then each one in flight is kept, and a claim, a `formal` block or a caller
+  // reads every entry.
+  for (auto& t : toks_) {
+    const auto& pts = t.t.points;
+    const auto is = [&](std::string_view pair) {
+      return std::any_of(pts.begin() + (pts.empty() ? 0 : 1), pts.end(), [&](const Point& q) { return q.pair == pair; });
+    };
+    t.counted = is("order") && !is("tag") && !t.aged && !(t.max_given && t.max <= k_queue_max);
+    // What moves a token past a hop that counts cannot depend on what it
+    // carried: only the followed token's values are known there.
+    for (size_t i = 0; t.counted && i < pts.size(); ++i) {
+      for (const auto& [key, value] : pts[i].fields) {
+        const size_t point = key == "when" && i > 0 ? i - 1 : i;
+        if (key == "data" || key == "port" || !t.follows(point)) {
+          continue;
+        }
+        guards_.clear();
+        try {
+          Read r{.tok = &t, .point = point, .scope = t.scope};
+          (void)render(value, r);
+        } catch (const Open&) {  // lower_token reports it
+        }
+        t.counted = t.counted && guards_.empty();
+      }
+    }
+  }
   // One arbitrary tag is enough to prove a claim, not to use one: what is
   // assumed holds for every tag.
   for (const auto& c : claims_) {
@@ -3084,9 +3210,27 @@ void Contract_goals::build() {
       if (pts[i].pair == "stage") {
         std::vector<std::string> in{n + "_occ = true"};
         for (const auto v : vals) {
-          in.push_back(std::format("{}_v{} = {}", n, v, value_at(t, v, i - 1)));
+          in.push_back(std::format("{}_v{} = {}", n, v, value_in(t, v, i - 1)));
+        }
+        if (t.follows(i)) {
+          in.push_back(std::format("{}_s = {}_sure", n, pre(t, i - 1)));
         }
         add(t.scope, std::format("if {}_enter {} elif {}_gone {{ {}_occ = false }}", n, body_of(in), n, n), t.t.decl);
+      } else if (t.counts(i)) {
+        // The k-th token to enter is followed: what it carries is kept until it
+        // leaves. The counters wrap; `capacity` keeps them apart.
+        std::vector<std::string> in;
+        for (const auto v : vals) {
+          in.push_back(std::format("{}_v{} = {}", n, v, value_in(t, v, i - 1)));
+        }
+        if (t.follows(i - 1)) {
+          in.push_back(std::format("{}_ok = {}_sure", n, pre(t, i - 1)));
+        }
+        if (!in.empty()) {
+          add(t.scope, std::format("if {0}_enter and {0}_acc == {0}_k {1}", n, body_of(in)), t.t.decl);
+        }
+        add(t.scope, std::format("if {0}_enter {{ wrap {0}_acc += 1 }}", n), t.t.decl);
+        add(t.scope, std::format("if {0}_gone {{ wrap {0}_del += 1 }}", n), t.t.decl);
       } else if (pts[i].pair == "tag") {
         std::vector<std::string> in{std::format("{0}_set#[{0}_tin] = 1", n)};
         std::vector<std::string> follow;
@@ -3340,7 +3484,7 @@ std::vector<std::pair<std::string, std::string>> Contract_goals::token_ports() {
         continue;
       }
       if (q.pair != "tag") {
-        give("len", "U16", n + "_len");
+        give("len", t.counts(i) ? "U32" : "U16", n + "_len");
         continue;
       }
       give("len", "U16", n + "_set#+[..]");
