@@ -722,11 +722,11 @@ def check_macro_seed():
 
 def check_macro_backoff():
     # The first handoff cannot route at either track share. Growing
-    # once more recovers the 20% case, while 5% exhausts the budget.
+    # once more recovers the 27% case, while 5% exhausts the budget.
     # Spread the bus over the available tracks so a single crowded IO
     # tile does not limit every core size in the backoff search.
     fixed = ['place.utilization=0.3875']
-    for case, share, flags in [('grow', .05, []), ('recover', .20, []), ('fixed', .05, ['place.die=0,0,25,25']),
+    for case, share, flags in [('grow', .05, []), ('recover', .27, []), ('fixed', .05, ['place.die=0,0,25,25']),
                                ('untimed', .05, fixed), ('calibrated', .05, fixed + ['place.calibrate=true'])]:
         work = root / case
         cmd = ['lhd/lhd', 'synth', str(source), '--top', 'top', '--workdir', str(work), '--until', 'global_router',

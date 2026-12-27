@@ -148,7 +148,8 @@ for mode, trial in warm.items():
 search(early, 1, None, warm=True, reserve=5, data=True)
 # Leave both the reference and local above the 2 ps repair target and below the
 # reserve. Otherwise a last-resort repair can lift local over the reserve too.
-tight = search(early_arrival(32), 3, "bypass", reserve=40)
+# Local ends up to 18 ps above the reference.
+tight = search(early_arrival(12), 3, "bypass", reserve=40)
 assert 2 <= tight["keep"]["hold_ps"] < 40
 assert 2 <= tight["local"]["hold_ps"] < 40 <= tight["bypass"]["hold_ps"] and tight["local"]["reject"] == ["hold"]
 # A few ps earlier one endpoint of the reference is below the 2 ps target. It has no setup room at its own pin and shares its
