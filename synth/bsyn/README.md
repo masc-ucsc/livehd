@@ -717,9 +717,8 @@ Paths that touch a primary data port get an aim of their own where they are slow
 clock. It appears with a `[ports]` suffix in the search log and the saved periods. Where they are faster they do not set
 the clock, and share the aim of the register paths: a tighter one would only cost area.
 Groups within reach keep their requested period. Fixed delay exceptions and hold checks keep their SDC values.
-In-place fanout sizing works on native memory bodies. Its provisional periods can
-exclude SRAM access delay. The mapped alternatives, cell rounds and final setup
-report use the generated SRAM models. Use the final `group=` lines for the measured limits.
+Every step that times the netlist, from the first sizing to the final setup report, uses the generated SRAM models.
+Use the final `group=` lines for the measured limits.
 Rounds that map the critical regions keep
 the requests of the other regions (`Cone_plan::rest`). The aim is rounded to about 2%, so a small edit finds the cached
 regions of an incremental run. `--stats` prints every move, `works_towards_ps` in `qor.bsyn` names the clocks behind its slacks,

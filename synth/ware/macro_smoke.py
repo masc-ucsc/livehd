@@ -91,7 +91,10 @@ for kinds in ("all", "memory,add"):
 units, sram, packed = read(place / "macro/out.def")
 _, held, released = read(place / "out.def")
 assert sram == held
-assert packed.keys() == released.keys() == read(control / "out.def")[2].keys()
+# Grouping adds and loses no cell. The buffers behind the inputs are left out: the sizing on each placement keeps or
+# removes them by the wires of that placement.
+kept = [{key for key in cells if "._g_input_" not in key[0]} for cells in (packed, released, read(control / "out.def")[2])]
+assert kept[0] == kept[1] == kept[2]
 assert sum("._mem[" in name for name, master in packed) == 64
 masters = read_lef([tech / "cells.lef", place.parent / "sram.lef"])
 (_, master), (x, y) = sram

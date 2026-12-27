@@ -332,9 +332,11 @@ compared with z, until physical tri-state cells are supported (`todo/livehd/2z-b
    (2048, the smallest macro) or one no macro can realize -- forwarding between ports, power-on contents, a
    whole-array update/reset/read, a loader image, an unknown size -- and keeps every other native, so the
    over-3-port arrays `auto` bit-blasts (register files, rename tables) are macros too; `synth.memory=flops`
-   and `macro` still win. After mapping, each kept memory is enclosed in its `memory_module` (the pins
+   and `macro` still win. After each mapping, each kept memory is enclosed in its `memory_module` (the pins
    `clk`, `rd_addr_k`, `rd_enable_k`, `rd_dout_k`, `wr_addr_k`, `wr_enable_k` (one bit per `wensize` lane),
-   `wr_din_k`), that module loses its body, and `<workdir>/synth/sram.lib` and `sram.lef` describe it: a
+   `wr_din_k`). The module keeps its body until the end, and every step that times the netlist binds the Liberty view
+   of the macro in its place (`memory_views`). Then the module loses its body, and `<workdir>/synth/sram.lib` and
+   `sram.lef` describe it: a
    clocked read for a synchronous read port, a combinational address-to-data arc for an asynchronous one
    (the register the source puts after it stays a flop), setup/hold against `clk` for everything else. The
    files join the timers' extra libraries and the placement LEFs, so the macro is placed fixed like an

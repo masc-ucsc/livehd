@@ -314,6 +314,75 @@ Shape shape_of_module(const hhds::Graph& g) {
   return shape_of(*mem);
 }
 
+struct Model {
+  std::string kept;  // why the module has no macro
+  Shape shape;
+  std::vector<Pin> pins;
+  // read ports are numbered in port order: rd_dout_<k> is the k-th read, sync or not
+  std::map<std::string, bool> sync_out;
+  Sram_layout plan;
+  Geometry size{};
+};
+
+// The macro of a memory module. Nothing for one that was lowered to registers.
+std::optional<Model> model_of(hhds::Graph& graph, const Sram_tech& tech) {
+  Model model;
+  model.shape = shape_of_module(graph);
+  const auto& shape = model.shape;
+  if (shape.refuse == "no memory in the module") {
+    return std::nullopt;
+  }
+  const auto io = graph.get_io();
+  if (!shape.refuse.empty()) {
+    model.kept = shape.refuse;
+  } else if (shape.bits * shape.size < tech.min_bits) {
+    model.kept = "below synth.memory.max_bits";
+  } else if (io == nullptr) {
+    model.kept = "no interface";
+  }
+  if (!model.kept.empty()) {
+    return model;
+  }
+  for (const auto& d : io->get_input_pin_decls()) {
+    model.pins.push_back({d.name, d.port_id, std::max<uint32_t>(d.bits, 1), d.unsign, true});
+  }
+  for (const auto& d : io->get_output_pin_decls()) {
+    model.pins.push_back({d.name, d.port_id, std::max<uint32_t>(d.bits, 1), d.unsign, false});
+  }
+  bool ok = true;
+  size_t in_bits = 0, out_bits = 0, clocks = 0;
+  for (const auto& p : model.pins) {
+    if (p.input) {
+      if (p.name.starts_with("clk")) {
+        clocks += p.bits;
+      } else {
+        in_bits += p.bits;
+      }
+      continue;
+    }
+    const auto [role, port] = role_of(p.name);
+    if (role != "rd_dout" || port < 0 || static_cast<size_t>(port) >= shape.read_sync.size()) {
+      ok = false;
+      break;
+    }
+    model.sync_out[p.name] = shape.read_sync[static_cast<size_t>(port)];
+    out_bits += p.bits;
+  }
+  if (!ok || clocks != 1) {
+    model.kept = "unexpected interface";
+    return model;
+  }
+  const auto stored = static_cast<double>(shape.bits) * shape.size;
+  const auto area = stored * tech.um2_per_bit * (1.0 + tech.port_growth * std::max(0, static_cast<int>(shape.read_sync.size()) + shape.writes - 2));
+  try {
+    model.plan = plan_sram(tech, area, in_bits, out_bits + clocks);
+  } catch (const std::invalid_argument& ex) {
+    throw std::invalid_argument(std::format("SRAM {}: {}", graph.get_name(), ex.what()));
+  }
+  model.size = {static_cast<double>(model.plan.width) / tech.dbu, static_cast<double>(model.plan.height) / tech.dbu};
+  return model;
+}
+
 }  // namespace
 
 std::string sram_macro_refusal(const hhds::Node_class& mem) { return shape_of(mem).refuse; }
@@ -359,12 +428,10 @@ void scale_to_technology(Sram_tech& tech, double not_area, double fo4_ps, double
   }
 }
 
-Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& input, const Sram_tech& tech) {
-  Sram_result result;
-  std::set<std::string> done;
-  // a memory still a node of its region (not yet in a module of its own) gets its module first
-  std::vector<std::shared_ptr<hhds::Graph>> graphs = input;
-  for (const auto& graph : input) {
+std::vector<std::pair<std::string, std::string>> enclose_memories(std::vector<std::shared_ptr<hhds::Graph>>& graphs, uint64_t min_bits) {
+  std::vector<std::pair<std::string, std::string>> kept;
+  for (size_t at = 0, given = graphs.size(); at < given; ++at) {
+    const auto graph = graphs[at];
     if (!graph || graph->get_input_node().attr(attrs::memory_module).has()) {
       continue;
     }
@@ -376,14 +443,22 @@ Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& inpu
     }
     for (const auto& mem : memories) {
       const auto shape = shape_of(mem);
-      if (!shape.refuse.empty() || shape.bits * shape.size < tech.min_bits) {
-        result.kept.emplace_back(std::string(graph->get_name()) + "/" + std::string(gu::default_instance_name(mem)),
-                                 shape.refuse.empty() ? "below synth.memory.max_bits" : shape.refuse);
+      if (!shape.refuse.empty() || shape.bits * shape.size < min_bits) {
+        kept.emplace_back(std::string(graph->get_name()) + "/" + std::string(gu::default_instance_name(mem)),
+                          shape.refuse.empty() ? "below synth.memory.max_bits" : shape.refuse);
         continue;
       }
       graphs.push_back(enclose_native_memory(*graph, mem));
     }
   }
+  return kept;
+}
+
+Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& input, const Sram_tech& tech) {
+  Sram_result result;
+  std::set<std::string> done;
+  auto graphs = input;
+  result.kept = enclose_memories(graphs, tech.min_bits);
   for (const auto& graph : graphs) {
     if (!graph || !graph->get_input_node().attr(attrs::memory_module).has()) {
       continue;
@@ -392,68 +467,19 @@ Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& inpu
     if (!done.insert(name).second) {
       continue;
     }
-    const auto shape = shape_of_module(*graph);
-    if (shape.refuse == "no memory in the module") {
-      continue;  // a lowered (flops) memory module
-    }
-    if (!shape.refuse.empty()) {
-      result.kept.emplace_back(name, shape.refuse);
+    const auto model = model_of(*graph, tech);
+    if (!model) {
       continue;
     }
-    if (shape.bits * shape.size < tech.min_bits) {
-      result.kept.emplace_back(name, "below synth.memory.max_bits");
+    if (!model->kept.empty()) {
+      result.kept.emplace_back(name, model->kept);
       continue;
     }
-    auto io = graph->get_io();
-    if (io == nullptr) {
-      result.kept.emplace_back(name, "no interface");
-      continue;
-    }
-    std::vector<Pin> pins;
-    for (const auto& d : io->get_input_pin_decls()) {
-      pins.push_back({d.name, d.port_id, std::max<uint32_t>(d.bits, 1), d.unsign, true});
-    }
-    for (const auto& d : io->get_output_pin_decls()) {
-      pins.push_back({d.name, d.port_id, std::max<uint32_t>(d.bits, 1), d.unsign, false});
-    }
-    // read ports are numbered in port order: rd_dout_<k> is the k-th read, sync or not
-    std::map<std::string, bool> sync_out;
-    bool ok = true;
-    size_t in_bits = 0, out_bits = 0, clocks = 0;
-    for (const auto& p : pins) {
-      if (p.input) {
-        if (p.name.starts_with("clk")) {
-          clocks += p.bits;
-        } else {
-          in_bits += p.bits;
-        }
-        continue;
-      }
-      const auto [role, port] = role_of(p.name);
-      if (role != "rd_dout" || port < 0 || static_cast<size_t>(port) >= shape.read_sync.size()) {
-        ok = false;
-        break;
-      }
-      sync_out[p.name] = shape.read_sync[static_cast<size_t>(port)];
-      out_bits += p.bits;
-    }
-    if (!ok || clocks != 1) {
-      result.kept.emplace_back(name, "unexpected interface");
-      continue;
-    }
+    const auto& [kept, shape, pins, sync_out, plan, size] = *model;
     const int rd = static_cast<int>(shape.read_sync.size());
-    const auto stored = static_cast<double>(shape.bits) * shape.size;
-    const auto area = stored * tech.um2_per_bit * (1.0 + tech.port_growth * std::max(0, rd + shape.writes - 2));
-    Sram_layout plan;
-    try {
-      plan = plan_sram(tech, area, in_bits, out_bits + clocks);
-    } catch (const std::invalid_argument& ex) {
-      throw std::invalid_argument(std::format("SRAM {}: {}", name, ex.what()));
-    }
-    const Geometry g{static_cast<double>(plan.width) / tech.dbu, static_cast<double>(plan.height) / tech.dbu};
-    result.liberties.emplace_back(name, liberty_of(name, pins, shape, g, tech, sync_out));
+    result.liberties.emplace_back(name, liberty_of(name, pins, shape, size, tech, sync_out));
     result.lef += lef_of(name, pins, plan, tech);
-    auto& macro = result.macros.emplace_back(Sram_macro{name, shape.bits, shape.size, rd, shape.writes, g.w, g.h, {}});
+    auto& macro = result.macros.emplace_back(Sram_macro{name, shape.bits, shape.size, rd, shape.writes, size.w, size.h, {}});
     // Capture port timing before deleting the body. Async reads remain live with the clock stopped.
     if (shape.gateable_clock) {
       for (int w = 0; w < shape.writes; ++w) {
@@ -467,6 +493,7 @@ Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& inpu
     }
 
     // the module becomes the macro: no body, the same pins; a synchronous read is a registered boundary
+    const auto io = graph->get_io();
     auto* lib = io->get_library();
     lib->delete_graph(io->get_gid());
     for (const auto& p : pins) {
@@ -480,6 +507,22 @@ Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& inpu
     }
   }
   return result;
+}
+
+std::vector<std::pair<std::string, std::string>> memory_views(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, const Sram_tech& tech) {
+  std::vector<std::pair<std::string, std::string>> views;
+  std::set<std::string> done;
+  for (const auto& graph : graphs) {
+    if (!graph || !graph->get_input_node().attr(attrs::memory_module).has() || !done.emplace(graph->get_name()).second) {
+      continue;
+    }
+    if (const auto model = model_of(*graph, tech); model && model->kept.empty()) {
+      std::string name{graph->get_name()};
+      auto view = liberty_of(name, model->pins, model->shape, model->size, tech, model->sync_out);
+      views.emplace_back(std::move(name), std::move(view));
+    }
+  }
+  return views;
 }
 
 }  // namespace livehd::synth

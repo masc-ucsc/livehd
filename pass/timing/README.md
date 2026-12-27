@@ -48,7 +48,7 @@ combinational-loop cuts. Timing downstream of a cut is approximate. Only a pin o
 it, so a register that reads a loop keeps its setup check. Where the paths enter the loop through another input of a
 cell, the cut is at the output of that cell: it takes the feedback alone and leaves those paths timed.
 
-Characterized asynchronous memory reads follow their Liberty address-to-output arcs. Clocked macro writes retain their sampled setup/hold checks. Uncharacterized native memory inputs carry zero assumed capacitance. A characterized pin supplies its library value.
+Characterized asynchronous memory reads follow their Liberty address-to-output arcs. Clocked macro writes retain their sampled setup/hold checks. Uncharacterized native memory inputs carry zero assumed capacitance. A characterized pin supplies its library value. A memory module that still has its body binds as the Liberty cell of the same name when the libraries have one (`has_memory_view`): synthesis times its netlists with the macros that replace the bodies at the end.
 
 The pins of a native memory are no ports of the design. `[all_inputs]`, `[all_outputs]` and `[get_ports ..]` select ports of the
 top only, so an input or output delay on all of them leaves the memories alone. The word that a memory reads starts at its

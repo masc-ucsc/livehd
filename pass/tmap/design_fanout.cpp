@@ -1125,9 +1125,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       return std::optional<uint32_t>{at->second};
     };
-    const auto has_body = [](const hhds::Node_class &node) {
+    const auto has_body = [&](const hhds::Node_class& node) {
       const auto child = node.get_subnode_graph();
-      if (!child || !node.get_subnode_io()) {
+      if (!child || !node.get_subnode_io() || fast::has_memory_view(*child, types)) {
         return false;
       }
       if (child->body().nodes().begin() != child->body().nodes().end()) {

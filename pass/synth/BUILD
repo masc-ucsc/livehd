@@ -182,6 +182,19 @@ cc_test(
 )
 
 cc_test(
+    name = "sram_macro_test",
+    size = "small",
+    srcs = ["sram_macro_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":synth",
+        "//graph",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
     name = "physical_record_test",
     size = "small",
     srcs = ["physical_record_test.cpp"],

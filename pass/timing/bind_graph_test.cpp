@@ -539,3 +539,88 @@ library(bus) {
   EXPECT_FALSE(partial.mapping_complete());
   EXPECT_TRUE(std::ranges::any_of(partial.unsupported, [](const auto& detail) { return detail.contains("missing Liberty pin") && detail.contains("D[2]"); }));
 }
+
+// The netlist keeps the body of a memory until a macro replaces it. With the view of that macro the paths through the memory have
+// its times: the binding takes the cell and does not look inside.
+TEST(BindGraph, AMemoryModuleBindsAsTheMacroThatReplacesIt) {
+  constexpr std::string_view macro = R"lib(
+  cell(words) {
+    area : 100;
+    memory() { type : ram; address_width : 1; word_width : 1; }
+    pin(clk) { direction : input; clock : true; capacitance : 1; }
+    pin(addr) { direction : input; capacitance : 1;
+      timing() { related_pin : clk; timing_type : setup_rising;
+        rise_constraint(scalar) { values("50"); } fall_constraint(scalar) { values("50"); } } }
+    pin(q) { direction : output;
+      timing() { related_pin : addr; timing_sense : non_unate;
+        cell_rise(scalar) { values("300"); } cell_fall(scalar) { values("300"); }
+        rise_transition(scalar) { values("10"); } fall_transition(scalar) { values("10"); } } }
+  }
+}
+)lib";
+  auto text = fast::test::library_text(1.0);
+  text.replace(text.rfind('}'), 1, macro);
+  const lt::Library with_macro = lt::parse(text);
+  const lt::Library* libraries[] = {&with_macro};
+  const std::string names[] = {"typ"};
+  const auto viewed = fast::Cell_types::build(libraries, names);
+  const Library_fixture plain;
+
+  hhds::GraphLibrary library;
+  const auto words = library.create_io("words");
+  words->add_input("clk", 1);
+  words->add_input("addr", 2);
+  words->add_output("q", 3);
+  const auto body = words->create_graph();
+  auto memory = gu::create_typed_node(*body, Ntype_op::Memory);
+  memory.attr(hhds::attrs::name).set("data");
+  body->get_input_pin("addr").connect_sink(memory.create_sink_pin(0));
+  body->get_input_pin("clk").connect_sink(memory.create_sink_pin(2));
+  const auto word = memory.create_driver_pin(0);
+  gu::set_ubits(word, 1);
+  word.connect_sink(body->get_output_pin("q"));
+
+  const auto top = library.create_io("top");
+  top->add_input("clk", 1);
+  top->add_input("a", 2);
+  top->add_output("y", 3);
+  const auto graph = top->create_graph();
+  auto bank = gu::create_typed_node(*graph, Ntype_op::Sub);
+  bank.set_subnode(words);
+  bank.attr(hhds::attrs::name).set("bank");
+  graph->get_input_pin("clk").connect_sink(bank.create_sink_pin("clk"));
+  graph->get_input_pin("a").connect_sink(bank.create_sink_pin("addr"));
+  bank.create_driver_pin("q").connect_sink(graph->get_output_pin("y"));
+
+  const auto macros = [&](const fast::Cell_types& types) {
+    const auto bound = fast::bind_hier(*graph, types);
+    const auto type = types.find("words");
+    size_t count = 0;
+    for (uint32_t c = 0; type != fast::no_index && c < bound.netlist->cells(); ++c) {
+      count += bound.netlist->type_of(c) == type;
+    }
+    return count;
+  };
+  // A module that is not a memory keeps its body, whatever its name.
+  EXPECT_FALSE(fast::has_memory_view(*body, viewed));
+  EXPECT_EQ(macros(viewed), 0u);
+  body->get_input_node().attr(livehd::attrs::memory_module).set(1);
+  EXPECT_FALSE(fast::has_memory_view(*body, plain.types));
+  EXPECT_EQ(macros(plain.types), 0u);
+  EXPECT_TRUE(fast::has_memory_view(*body, viewed));
+  EXPECT_EQ(macros(viewed), 1u);
+  EXPECT_TRUE(words->get_graph()) << "the binding must not change the netlist";
+
+  const auto bound = fast::bind_hier(*graph, viewed);
+  EXPECT_TRUE(bound.mapping_complete());
+  fast::Constraints constraints;
+  constraints.clocks.push_back({"clk", "clk", 1000, 0, 0});
+  constraints.inputs.push_back({"a", "clk", 100, 0});
+  fast::Engine engine(*bound.netlist, constraints);
+  engine.evaluate();
+  for (const auto& port : bound.netlist->ports()) {
+    if (port.name == "y") {
+      EXPECT_NEAR(engine.arrival(bound.netlist->pin(port.cell, 0u), 0, 0), 400, 1e-3);  // 100 at the port, 300 through the memory
+    }
+  }
+}

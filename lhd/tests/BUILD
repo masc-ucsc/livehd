@@ -4351,6 +4351,17 @@ py_test(
     data = ["//lhd", "//tech/lhdfake2n:base"],
 )
 
+py_test(
+    name = "sram_path_timing_smoke",
+    size = "small",
+    srcs = ["sram_path_timing_smoke.py"],
+    legacy_create_init = 0,
+    data = [
+        "//lhd",
+        "//tech/lhdfake2n:base",
+    ],
+)
+
 sh_test(
     name = "lhd_synth_sram_smoke",
     size = "small",

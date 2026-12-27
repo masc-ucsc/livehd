@@ -7137,7 +7137,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
 
   // ---- 3. ABC tech-map --------------------------------------------------------
   const std::string qor_path = root + "/qor.json";
+  std::mutex sram_model_lock;  // concurrent covers ask for it
+  std::optional<livehd::synth::Sram_tech> sram_model;
   const auto sram_tech = [&](bool publish) {
+    const std::lock_guard guard(sram_model_lock);
+    if (sram_model && !publish) {
+      return *sram_model;
+    }
     livehd::synth::Sram_tech tech;
     // Area, timing, pin loads and voltage scale with the mapped Liberty's smallest NOT
     // (liberty::tech_proxy); an explicit number overrides one quantity.
@@ -7259,14 +7265,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       std::fprintf(stderr, "lhd synth: synth.memory=sram: model from %s (%.4g um2, FO4 %.3g ps): %.3g um2/bit, access %.3g ns\n", proxy->not_cell.c_str(),
                    proxy->not_area, proxy->not_fo4_ps, tech.um2_per_bit, tech.clk_to_q_ns);
     }
+    sram_model = tech;
     return tech;
   };
-  const auto generate_srams = [&](const auto& graphs, bool publish) {
+  const auto with_sram_model = [&](bool publish, const auto& make) {
     try {
-      return livehd::synth::macro_memories(graphs, sram_tech(publish));
+      return make(sram_tech(publish));
     } catch (const std::invalid_argument& error) {
       throw Lhd_error{"config", error.what(), "check synth.lef routing layers, manufacturing grid and terminal spacing"};
     }
+  };
+  const auto generate_srams = [&](const auto& graphs, bool publish) {
+    return with_sram_model(publish, [&](const auto& tech) { return livehd::synth::macro_memories(graphs, tech); });
   };
   var.synthesis_feedback = io_store;
   std::map<std::string, std::string> io_mapper_options;
@@ -7552,6 +7562,28 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       add_virtual_inputs(in);
       return in;
     };
+    const auto graphs_of = [](hhds::GraphLibrary& lib) {
+      std::vector<std::shared_ptr<hhds::Graph>> graphs;
+      for (const auto gid : lib.all_gids()) {
+        if (auto graph = lib.get_graph(gid)) {
+          graphs.push_back(std::move(graph));
+        }
+      }
+      return graphs;
+    };
+    const auto memory_mode = effective_memory_mode(opts);
+    const bool generated_memories = memory_mode == "sram" || memory_mode == "sram_fit";
+    // The inputs to time a netlist of `lib`. Its memories keep their bodies to the end: the views of the macros that replace
+    // them go along, or the paths through a memory are missing.
+    const auto timing_inputs = [&](hhds::GraphLibrary& lib, std::string_view what) {
+      auto in = design_inputs(what);
+      if (generated_memories) {
+        for (const auto& [name, text] : with_sram_model(false, [&](const auto& tech) { return livehd::synth::memory_views(graphs_of(lib), tech); })) {
+          in.include_macro(name, text);
+        }
+      }
+      return in;
+    };
     const auto design_cells = [&](std::string_view what) {
       std::string why;
       auto cells = livehd::tmap::shared_match_library(liberty, why);
@@ -7605,7 +7637,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (repair_fanout && !result.finished) {
         check_cover_memory(result.worker);
         Mapping_phase phase(res, result.worker, "pass.tmap.fanout");
-        auto in = design_inputs("design fanout");
+        auto in = timing_inputs(livehd::Hhds_graph_library::instance(dir), "design fanout");
         if (result.worker) {
           in.threads = 1;  // concurrent covers share the job budget
         }
@@ -7655,7 +7687,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (!result.sized) {
         check_cover_memory(result.worker);
         Mapping_phase phase(res, result.worker, "pass.tmap.size");
-        auto in = design_inputs("design sizing");
+        auto in = timing_inputs(livehd::Hhds_graph_library::instance(dir), "design sizing");
         if (result.worker) {
           in.threads = 1;
         }
@@ -7748,6 +7780,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     std::shared_ptr<hhds::GraphLibrary> mapped_netlists;
     const auto tidy_mapping = [&](const std::string& dir, Refinement& result) {
       if (!std::exchange(result.tidy, true)) {
+        if (generated_memories) {
+          auto graphs = graphs_of(livehd::Hhds_graph_library::instance(dir));
+          static_cast<void>(livehd::synth::enclose_memories(graphs, memory_max_bits(opts)));
+        }
         result.regions = apply_region_nesting(dir);  // a nested color becomes a submodule of its parent color
         result.dead = drop_dead_gates(livehd::Hhds_graph_library::instance(dir));
         if (bsyn && user_workdir && opts.incremental) {
@@ -7785,7 +7821,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (pack_pairs && !result.finished) {
         auto& sized = result.sized;
         Phase_timer phase(res, "pass.tmap.pairs");
-        const auto in = design_inputs("design pairs");
+        const auto in = timing_inputs(livehd::Hhds_graph_library::instance(dir), "design pairs");
         const auto cells = design_cells("design pairs");
         livehd::tmap::Pair_options packing{.timing = run_sta, .buffers = !placer_trees && !virtual_data, .max_fanout = design_fanout};
         if (run_place) {
@@ -7842,14 +7878,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     };
     // SRAM modeling consumes the memory bodies of `lib`: apply it after anything that reads them (the fanout audit).
     const auto add_memory_macros = [&](hhds::GraphLibrary& lib, auto& in) {
-      if (const auto mode = effective_memory_mode(opts); mode == "sram" || mode == "sram_fit") {
-        std::vector<std::shared_ptr<hhds::Graph>> graphs;
-        for (const auto gid : lib.all_gids()) {
-          if (auto graph = lib.get_graph(gid)) {
-            graphs.push_back(std::move(graph));
-          }
-        }
-        const auto macros = generate_srams(graphs, false);
+      if (generated_memories) {
+        const auto macros = generate_srams(graphs_of(lib), false);
         for (const auto& [name, text] : macros.liberties) {
           in.include_macro(name, text);
         }
@@ -8241,16 +8271,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // The limits of the search with the journal of this design.
     const auto search_options = [&] {
       auto config = backward_limits();
-      if (const auto mode = effective_memory_mode(opts); mode == "sram" || mode == "sram_fit") {
-        config.prepare_timing = [&](hhds::GraphLibrary& candidate) {
-          std::vector<std::shared_ptr<hhds::Graph>> graphs;
-          for (const auto gid : candidate.all_gids()) {
-            if (auto graph = candidate.get_graph(gid)) {
-              graphs.push_back(std::move(graph));
-            }
-          }
-          static_cast<void>(generate_srams(graphs, false));
-        };
+      if (generated_memories) {
+        config.prepare_timing = [&](hhds::GraphLibrary& candidate) { static_cast<void>(generate_srams(graphs_of(candidate), false)); };
       }
       if (user_workdir && opts.incremental) {
         config.cache_directory = (fs::path(opts.workdir) / mapper->cache_dir / "backsynth").string();
@@ -8342,7 +8364,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       trees_built = again;
       Phase_timer phase(res, "pass.tmap.realize");
       livehd::tmap::Design_size_stats sized;
-      const auto in = design_inputs("fanout trees");
+      const auto in = timing_inputs(design, "fanout trees");
       const auto cells = design_cells("fanout trees");
       const bool resize = size_trees();
       const bool speed = bsyn && backseed == "balanced" && resize && !area_priority && target_policy.window_percent > 0 && target_policy.max_cell_percent > 0;
@@ -8378,7 +8400,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // A hierarchy can force a different branch count or load distribution from the virtual plan.
       // Let the sizer see the actual tree before publishing the netlist.
       if (resize && (built.buffers || again || area_priority || (speed && (built.data_chain || built.estimated_wns_ps >= 0)))) {
-        auto actual = design_inputs("realized fanout");
+        auto actual = timing_inputs(design, "realized fanout");
         actual.critical_targets = target_policy;
         livehd::tmap::Design_size_options sizing;
         sizing.work = timing_budget;
@@ -8508,7 +8530,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (fanout.virtual_all) {
         return std::string{};
       }
-      const auto in = design_inputs("final fanout");
+      const auto in = timing_inputs(design, "final fanout");
       const auto cells = design_cells("final fanout");
       // The entries it adds sit on real paths by now. With the slacks, the urgent loads stay in front of the buffers.
       fanout.timing = run_sta && trees_built;
@@ -9985,9 +10007,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (report && !user_workdir) {
         throw Lhd_error{"usage", "synth.fanout.audit needs a named workdir", "use --workdir DIR"};
       }
-      const auto in = design_inputs("fanout check");
-      const auto cells = design_cells("fanout check");
       auto& library = livehd::Hhds_graph_library::instance(net_dir);
+      const auto in = timing_inputs(library, "fanout check");
+      const auto cells = design_cells("fanout check");
       auto policy = fanout_policy();
       auto final_step = carried ? std::string{} : finalize(library, policy);
       if (generated) {
