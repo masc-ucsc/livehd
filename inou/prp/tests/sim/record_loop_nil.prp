@@ -1,0 +1,32 @@
+/*
+:name: record_loop_nil
+:type: simulation
+*/
+
+// The generic loop is deferred until N is bound. Both declarations
+// must replace the nil seed with the runtime fields before the read.
+type Response = (ready:U1, data:U1)
+
+pub mod record_loop_nil<N=4>(active:U1, values:U4) -> (ready:U1@[0], first:U1@[0]) {
+  mut named:[N]Response = nil
+  mut rows:[N](ready:U1, data:U1) = nil
+  for i in 0..<N {
+    const r = values#[i]
+    named[i] = (ready=r, data=active)
+    rows[i]  = (ready=active, data=r)
+  }
+  const done = named[0].ready
+  ready = done & named[N - 1].data
+  first = rows[0].ready & rows[N - 1].data
+}
+
+test record_loop_nil.check {
+  mut d = record_loop_nil
+  tick 32 {
+    d.values = clock#[0..+4]
+    d.active = clock#[4]
+    step
+    assert(d.ready == (clock#[0] & clock#[4]))
+    assert(d.first == (clock#[3] & clock#[4]))
+  }
+}

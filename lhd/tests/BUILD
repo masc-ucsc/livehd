@@ -1939,6 +1939,16 @@ sh_test(
 )
 
 sh_test(
+    name = "memory_reset_storage",
+    size = "small",
+    srcs = ["memory_reset_storage.py"],
+    data = [
+        "//tech/lhdfake2n:base",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "clock_sampled",
     size = "small",
     srcs = ["clock_sampled.py"],

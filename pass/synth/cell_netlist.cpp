@@ -225,7 +225,11 @@ std::optional<uint32_t> Cell_library::inverting_twin(uint32_t id) const {
   if (t.inputs.size() > 6) {
     return std::nullopt;
   }
-  auto it = twin_.find(std::pair<size_t, uint64_t>{t.inputs.size(), ~t.truth});
+  return cheapest(t.inputs.size(), ~t.truth);
+}
+
+std::optional<uint32_t> Cell_library::cheapest(size_t pins, uint64_t truth) const {
+  const auto it = twin_.find(std::pair<size_t, uint64_t>{pins, truth});
   return it == twin_.end() ? std::nullopt : std::optional<uint32_t>{it->second};
 }
 
