@@ -30,7 +30,7 @@ static_assert(sizeof(dp::CohesionGroup) == 112, "DreamPlace::native::CohesionGro
 static_assert(sizeof(dp::Layout) == 48, "DreamPlace::native::Layout changed: update placed_checkpoint.cpp");
 
 namespace {
-constexpr uint64_t kSessionMagic = 0x4c48'4453'4553'0001ULL;  // "LHDSES" v1
+constexpr uint64_t kSessionMagic = 0x4c48'4453'4553'0002ULL;  // "LHDSES" v2
 constexpr uint64_t kIoFlowMagic = 0x4c48'4449'4f46'0001ULL;   // "LHDIOF" v1
 
 template <class T>
@@ -492,7 +492,6 @@ void state_fields(A& a, S& s) {
   a(s.wirelength_epoch);
   a(s.restart);
   a(s.checkpoint_invoked);
-  a(s.pin_timing_seen);
   a(s.movable_updates_retired);
   a(s.last_checkpoint);
   a(s.movable_holds);
