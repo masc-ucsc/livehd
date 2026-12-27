@@ -14,6 +14,7 @@
 #include <tuple>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "attr_carry.hpp"
 #include "bit_facts.hpp"
 #include "bus_name.hpp"
@@ -139,6 +140,8 @@ struct Connection {
 // array is named `data`; the instance name encodes the source Memory name
 // (inou/cgen/cgen_verilog.cpp, decoded back in pass/lec/query.cpp).
 constexpr std::string_view kEntryPrefix = "__lhdmem_h64617461_e.data[";
+// The same storage as one packed inline register `reg [size*bits-1:0] ..._data`.
+constexpr std::string_view kPackedStorage = "__lhdmem_h64617461_e_data";
 // The lowered storage array inside the memory instance: entry N is the flop
 // `_mem[N]` (core/bus_name.hpp), so the whole-design name is `<memory>._mem[N]`.
 constexpr std::string_view kStorageBus = "_mem";
@@ -177,6 +180,81 @@ std::optional<Lane_name> parse_entry_lane(std::string_view name) {
     return std::nullopt;
   }
   return out;
+}
+
+// The bits [lo, lo + bits) of the packed `{data[size-1], ..., data[0]}` storage.
+struct Storage_lane {
+  int64_t lo = 0;
+  int64_t bits = 0;
+};
+// cgen spells the storage of a memory in two ways: the `cgen_memory_*` wrapper
+// instance's array (`__lhdmem_h64617461_e.data[N]`), or one packed inline
+// register (`__lhdmem_h64617461_e_data`) for a memory that is read, updated or
+// reset as a whole. The importer may land either one as whole words, ranges,
+// or single bits.
+bool names_storage(std::string_view name) {
+  constexpr auto array = kEntryPrefix.substr(0, kEntryPrefix.size() - 1);
+  for (const auto base : {array, kPackedStorage}) {
+    if (name.starts_with(base) && (name.size() == base.size() || name[base.size()] == '[')) {
+      return true;
+    }
+  }
+  return false;
+}
+// The storage bits a flop named `name` holds; nullopt when the name does not
+// spell a position inside the array.
+std::optional<Storage_lane> storage_lane(std::string_view name, int64_t mem_bits, int64_t mem_size) {
+  if (!names_storage(name) || mem_bits <= 0 || mem_size <= 0) {
+    return std::nullopt;
+  }
+  const bool packed = name.starts_with(kPackedStorage);
+  auto rest = name.substr(packed ? kPackedStorage.size() : kEntryPrefix.size() - 1);
+  // The leading `[<hi>]` or `[<hi>:<lo>]` of `rest`, removed from it.
+  const auto take = [&rest]() -> std::optional<std::pair<int64_t, int64_t>> {
+    const auto close = rest.find(']');
+    if (!rest.starts_with('[') || close == std::string_view::npos) {
+      return std::nullopt;
+    }
+    const auto text = rest.substr(1, close - 1);
+    rest.remove_prefix(close + 1);
+    const auto colon = text.find(':');
+    const auto hi = text.substr(0, colon);
+    const auto lo = colon == std::string_view::npos ? hi : text.substr(colon + 1);
+    constexpr size_t max_digits = 18;  // fits an int64_t
+    if (!all_digits(hi) || !all_digits(lo) || hi.size() > max_digits || lo.size() > max_digits) {
+      return std::nullopt;
+    }
+    return std::pair{std::stoll(std::string(hi)), std::stoll(std::string(lo))};
+  };
+  int64_t base = 0;
+  int64_t limit = mem_bits * mem_size;
+  if (!packed) {
+    const auto word = take();
+    if (!word || word->first != word->second || word->first >= mem_size) {
+      return std::nullopt;
+    }
+    base = word->first * mem_bits;
+    limit = mem_bits;
+  }
+  Storage_lane out{base, limit};
+  if (!rest.empty()) {
+    const auto range = take();
+    if (!range || range->first < range->second || range->first >= limit) {
+      return std::nullopt;
+    }
+    out = {base + range->second, range->first - range->second + 1};
+  }
+  return rest.empty() ? std::optional(out) : std::nullopt;
+}
+// The standard name of a storage lane (core/bus_name.hpp): a whole entry or one
+// bit of it. Any other range has no name in the standard.
+std::string storage_name(const Storage_lane& lane, int64_t mem_bits) {
+  const auto index = lane.lo / mem_bits;
+  const auto offset = lane.lo % mem_bits;
+  if (lane.bits == mem_bits && offset == 0) {
+    return livehd::bus_name::entry(kStorageBus, index);
+  }
+  return lane.bits == 1 ? livehd::bus_name::entry_bit(kStorageBus, index, offset) : std::string{};
 }
 
 // yosys `memory_map` writes a byte-enabled entry with one $dffe per write lane
@@ -759,6 +837,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     // Fold any remaining partial-range flops into whole entries. The
     // importer may already have split a write lane into scalar flops.
     merge_entry_lanes(*result->get_graph(), mem_bits);
+    std::vector<std::pair<hhds::Node_class, Storage_lane>> storage;
     for (const auto node : result->get_graph()->body().nodes()) {
       // The parent instance carries the source memory name. An entry's local
       // name is entry N of the storage bus `_mem` (core/bus_name.hpp):
@@ -767,42 +846,16 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // proves the transition relation; the names only propose its state
       // pairing (pass/lec find_mem_entry_bank).
       if (gu::type_op_of(node) == Ntype_op::Flop) {
-        const auto old_name = gu::node_name_of(node);
-        std::string local_name;
-        if (old_name.starts_with(kEntryPrefix) && old_name.ends_with("]")) {
-          constexpr auto storage = kEntryPrefix.substr(0, kEntryPrefix.size() - 1);
-          if (const auto last = livehd::bus_name::parse_bus_piece(old_name)) {
-            if (last->base == storage) {
-              local_name = livehd::bus_name::entry(kStorageBus, last->index);
-            } else if (last->index < mem_bits && gu::bits_of(node.get_driver_pin(0)) == 1) {
-              // data[N][b] is already a physical bit. Keep its exact
-              // address and bit index without changing its write enable.
-              if (const auto entry = livehd::bus_name::parse_bus_piece(last->base); entry && entry->base == storage && entry->index < mem_size) {
-                local_name = livehd::bus_name::entry_bit(kStorageBus, entry->index, last->index);
-              }
-            }
+        const std::string old_name(gu::node_name_of(node));
+        if (const auto lane = storage_lane(old_name, mem_bits, mem_size)) {
+          storage.emplace_back(node, *lane);
+          if (const auto local_name = storage_name(*lane, mem_bits); !local_name.empty()) {
+            node.attr(hhds::attrs::name).set(local_name);
+            gu::set_pin_name(node.create_driver_pin(0), local_name);
           }
-        } else {
-          // read_all uses cgen's packed inline array. Yosys splits its Q bus
-          // into entry-width slices; retain that exact offset instead of
-          // naming every slice after the same packed bus.
-          constexpr std::string_view packed = "__lhdmem_h64617461_e_data[";
-          if (old_name.starts_with(packed) && old_name.ends_with("]") && mem_bits > 0) {
-            auto range = old_name.substr(packed.size(), old_name.size() - packed.size() - 1);
-            auto colon = range.find(':');
-            auto digits = [](std::string_view v) { return !v.empty() && std::ranges::all_of(v, [](char c) { return c >= '0' && c <= '9'; }); };
-            if (colon != std::string_view::npos && digits(range.substr(0, colon)) && digits(range.substr(colon + 1))) {
-              const auto hi = std::stoll(std::string(range.substr(0, colon)));
-              const auto lo = std::stoll(std::string(range.substr(colon + 1)));
-              if (hi - lo + 1 == mem_bits && lo % mem_bits == 0) {
-                local_name = livehd::bus_name::entry(kStorageBus, lo / mem_bits);
-              }
-            }
-          }
-        }
-        if (!local_name.empty()) {
-          node.attr(hhds::attrs::name).set(local_name);
-          gu::set_pin_name(node.create_driver_pin(0), local_name);
+        } else if (!reset_input_name.empty() && names_storage(old_name)) {
+          // The reset below could not reach this register.
+          diag::err("pass.abc", "memory-lowering", "internal").msg("memory RTL lowering of '{}' has no array position for register '{}'", name, old_name).fatal();
         }
       }
       if (gu::type_op_of(node) == Ntype_op::Memory) {
@@ -825,15 +878,9 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       }();
       const auto initial_pid = Ntype::get_sink_pid(Ntype_op::Flop, "initial");
       hhds::Pin_class quiet;  // Not(rst), shared by every entry flop
-      for (const auto node : lowered->body().nodes()) {
-        if (gu::type_op_of(node) != Ntype_op::Flop) {
-          continue;
-        }
-        const auto entry = livehd::bus_name::parse_bus_piece(gu::node_name_of(node));
-        if (!entry || entry->base != kStorageBus) {
-          continue;
-        }
-        const int64_t index = entry->index;
+      // enable -> {en & !rst, en | rst}, shared by the bits of one entry
+      absl::flat_hash_map<hhds::Class_index, std::pair<hhds::Pin_class, hhds::Pin_class>> gated;
+      for (const auto& [node, held] : storage) {
         // memory_map seeded the power-on value from INIT on the `initial`
         // sink; the same pin is the reset value on a reset flop, so redrive it
         // with the entry's lane (they agree by construction).
@@ -850,8 +897,8 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
           }
         }
         Dlop lane = *Dlop::create_integer(0);
-        if (init_const && mem_bits > 0) {
-          lane = *init_const->get_mask_op_opt(static_cast<int>(index * mem_bits), static_cast<int>((index + 1) * mem_bits));
+        if (init_const) {
+          lane = *init_const->get_mask_op_opt(static_cast<int>(held.lo), static_cast<int>(held.lo + held.bits));
         }
         if (async_reset) {
           gu::create_const(*lowered, lane).connect_sink(gu::setup_sink_by_name(node, "initial"));
@@ -889,23 +936,27 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
         } else {
           // enable = en | rst, D = (en & !rst) ? din : lane: per entry, the shape a clear loop written as the lowest-priority
           // write port lowers to (D = hit ? din : 0). A shared `rst ? lane : din` word instead fans out to every entry.
-          if (quiet.is_invalid()) {
-            auto inv = gu::create_typed_node(*lowered, Ntype_op::Not);
-            gu::setup_sink_pid(inv, 0).connect_driver(rst);
-            quiet = typed(inv.create_driver_pin(0), 1);
-          }
-          auto both = gu::create_typed_node(*lowered, Ntype_op::And);
-          gu::setup_sink_pid(both, 0).connect_driver(en);
-          gu::setup_sink_pid(both, 0).connect_driver(quiet);
-          const auto write = typed(both.create_driver_pin(0), 1);
-          next = mux(write, lane_pin, data);
           // The flop keeps its enable (the mappers absorb an enable flop well), widened to fire on the reset too.
-          auto any = gu::create_typed_node(*lowered, Ntype_op::Or);
-          gu::setup_sink_pid(any, 0).connect_driver(en);
-          gu::setup_sink_pid(any, 0).connect_driver(rst);
+          auto [it, fresh] = gated.try_emplace(en.get_class_index());
+          if (fresh) {
+            if (quiet.is_invalid()) {
+              auto inv = gu::create_typed_node(*lowered, Ntype_op::Not);
+              gu::setup_sink_pid(inv, 0).connect_driver(rst);
+              quiet = typed(inv.create_driver_pin(0), 1);
+            }
+            auto both = gu::create_typed_node(*lowered, Ntype_op::And);
+            gu::setup_sink_pid(both, 0).connect_driver(en);
+            gu::setup_sink_pid(both, 0).connect_driver(quiet);
+            auto any = gu::create_typed_node(*lowered, Ntype_op::Or);
+            gu::setup_sink_pid(any, 0).connect_driver(en);
+            gu::setup_sink_pid(any, 0).connect_driver(rst);
+            it->second = {typed(both.create_driver_pin(0), 1), typed(any.create_driver_pin(0), 1)};
+          }
+          const auto [write, fire] = it->second;
+          next = mux(write, lane_pin, data);
           auto en_sink = gu::setup_sink_by_name(node, "enable");
           en_sink.del_sink();
-          typed(any.create_driver_pin(0), 1).connect_sink(en_sink);
+          fire.connect_sink(en_sink);
         }
         din_sink.del_sink();
         next.connect_sink(din_sink);
