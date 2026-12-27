@@ -156,6 +156,14 @@ private:
       if (runner_st->tget_origin.contains(name) && !runner_st->nil_seeded.contains(name)) {
         const auto& t = o.bundle->get_entry(bundle_path::of_string("0")).trivial;
         if (!t.is_invalid() && t.is_nil()) {
+          // A parameter-bounded loop has no iterations in the abstract
+          // template walk. Its tuple fields can still hold their nil seed.
+          // Check the read after specialization, including inlined calls,
+          // just as constprop::report_nil_operand does.
+          const auto& ln = lm->get_lnast();
+          if (ln && ln->is_template() && !lm->in_inline_frame()) {
+            return declared_kind(o.name);
+          }
           return Kind::nil;
         }
       }
