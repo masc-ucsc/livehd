@@ -3,6 +3,9 @@
 
 #include <map>
 #include <mutex>
+#include <utility>
+
+#include "input_support.hpp"
 namespace livehd::synth {
 namespace {
 auto& providers() {
@@ -52,6 +55,10 @@ std::optional<Cone_mapping> map_cone(std::string_view name, const Lnet& logic, c
     }
     provider = it->second;
   }
-  return provider(logic, boundary, liberty);
+  auto mapping = provider(logic, boundary, liberty);
+  if (mapping) {
+    restore_input_support(logic, mapping->cells, mapping->netlist);
+  }
+  return mapping;
 }
 }  // namespace livehd::synth

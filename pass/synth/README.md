@@ -430,6 +430,20 @@ and may return a `Region_rewrite`: logic over the same boundary for the
 backend's flow (`flow`) or for technology mapping only (`tmap`), plus
 decision evidence stored with the cache row.
 
+### A mapped output keeps the inputs of its logic (`input_support.hpp`)
+
+Regions are mapped one by one, and two of them may read each other at different bits of the same buses. That is no
+combinational loop until a mapper gives an output a path from an input that its function does not depend on. ABC does so
+now and then (choices, don't-care resubstitution through a node of another output), and such a false path can close a loop
+through the other region. The netlist is then still equivalent, but it can not be timed, simulated or proved.
+
+After every `map()` the driver compares the inputs each combinational output has a path from with those of its source
+logic (`Region_blast::lnet`). An output with more of them gets its own copy of the gates that the extra inputs reach,
+with those inputs at a constant and the result simplified. The rule looks at one region only, so a cached body is valid
+in every design. It is rare: 1 output in 834 flows of the lhdtrack corpus (both mappers, asap7 and sky130), for 0.13 um^2.
+`-d input-support` reports each repair. `map_cone` and the boundary remapping of ABC follow the same rule, against the
+logic they replace.
+
 ## Cache salts
 
 `synth_salt` hashes this package and the passes a mapped region depends on

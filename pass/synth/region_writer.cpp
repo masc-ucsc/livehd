@@ -1144,6 +1144,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     const auto& cell = mapped.cells[c];
     auto g = cell.type;
     const auto onet = cell.output;
+    if (cell.fanins.empty() && readers[onet] == 0) {
+      continue;  // the place of a removed cell (input_support.hpp)
+    }
     if (cell.fanins.empty()) {
       // A zero-input tie gate (Mio's `_const0_`/`_const1_`, e.g. &nf mapping
       // region_blast's constant `__livehd_dummy_po`): not a Liberty cell, so

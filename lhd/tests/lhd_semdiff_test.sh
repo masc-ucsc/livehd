@@ -212,7 +212,54 @@ if echo "$out5d" | grep -q 'semdiff: inlined'; then
   echo "$out5d"
   fail "#5d an unknown --top still dissolved hierarchy before failing"
 fi
+# The same totals are in the result JSON, with or without the printed report.
+"$LHD" pass semdiff --stats -q --ref lg:"$W/g5d" --impl lg:"$W/o5d" --workdir "$W/w5d5" --result-json "$W/r5d.json" >/dev/null 2>&1
+python3 - "$W/r5d.json" <<'PY'
+import json, sys
+q = json.load(open(sys.argv[1]))["qor"]
+assert q["kind"] == "semdiff", q
+for side in ("ref", "impl"):
+    assert q["memories"][side] == {"matched": 1, "total": 1}, q
+    assert q["unpaired"][side]["other"] == 0, q
+PY
 echo "PASS: --stats dissolves a cgen memory wrapper and pairs the memory; a saving run or an unknown top refuses the splice"
+
+# ---------------------------------------------------------------------------
+# 5e. One side has two variants of a module where the other has one (the unused
+#     TAG here; a constant one front end folds and the other does not in real
+#     designs). The variant without a partner is dissolved into its caller, so
+#     the instance the other side has at that path must be too: its register is
+#     compared in the caller, not reported as missing.
+# ---------------------------------------------------------------------------
+cat > "$W/v5e.v" <<'EOF'
+module leaf #(parameter TAG=0) (input clk, input d, output reg q); always @(posedge clk) q <= d; endmodule
+module wrap #(parameter TAG=0) (input clk, input d, output q); leaf #(.TAG(TAG)) l(.clk(clk), .d(d), .q(q)); endmodule
+module mida(input clk, input d, output q); wrap #(.TAG(0)) u(.clk(clk), .d(d), .q(q)); endmodule
+module midb(input clk, input d, output q); wrap #(.TAG(`TAG_B)) u(.clk(clk), .d(~d), .q(q)); endmodule
+module v5e(input clk, input [1:0] d, output [1:0] q);
+  mida a(.clk(clk), .d(d[0]), .q(q[0]));
+  midb b(.clk(clk), .d(d[1]), .q(q[1]));
+endmodule
+EOF
+(echo '`define TAG_B 0'; cat "$W/v5e.v") > "$W/one5e.v"
+(echo '`define TAG_B 1'; cat "$W/v5e.v") > "$W/two5e.v"
+# A design whose second register is really gone must still be reported.
+sed 's/leaf #(.TAG(TAG)) l(.clk(clk), .d(d), .q(q));/generate if (TAG) assign q = d; else leaf l(.clk(clk), .d(d), .q(q)); endgenerate/' "$W/two5e.v" > "$W/gone5e.v"
+for s in one two gone; do compile "$W/${s}5e.v" "$W/${s}5e"; done
+stats5e() { # ref impl
+  "$LHD" pass semdiff --stats -q --ref lg:"$W/$1" --impl lg:"$W/$2" --top v5e --workdir "$W/w5e" --result-json "$W/r5e.json" >/dev/null 2>&1 || return 1
+  python3 -c 'import json,sys
+q = json.load(open(sys.argv[1]))["qor"]
+r, u = q["registers"], q["unpaired"]
+print(*(f"{r[s]["matched"]}/{r[s]["total"]}:{u[s]["other"]}" for s in ("ref", "impl")))' "$W/r5e.json"
+}
+for pair in "one5e two5e" "two5e one5e"; do
+  got=$(stats5e $pair)
+  [ "$got" = "2/2:0 2/2:0" ] || fail "#5e $pair: registers $got, expected 2/2:0 2/2:0"
+done
+got=$(stats5e two5e gone5e)
+[ "$got" != "2/2:0 2/2:0" ] && [ "${got##*:}" = 0 ] || fail "#5e the missing register is not reported: $got"
+echo "PASS: a module variant only one side has is compared in its caller on both sides"
 
 # ---------------------------------------------------------------------------
 # 6. usage guards: non-lg sides and same dir are rejected.

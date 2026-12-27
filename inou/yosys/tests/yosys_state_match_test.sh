@@ -527,6 +527,56 @@ for variant in impl bad; do
 done
 echo "PASS: inverted unreset state is not refuted, a wrong datapath refutes"
 
+# Two unreset registers hold nothing but 1 once written, and synthesis makes them
+# that constant, so the zero power-on search finds `q` 0 against 1. Under an X
+# power-on `q` is X in the reference, but the mapped `y` computes X from unreset
+# state its value does not depend on (X pessimism), against a defined reference.
+# An undefined implementation bit is not a mismatch: the bits of `y` that are
+# defined and differ are (variant "bug", next to the same X bit).
+cat >"$W/unreset_fold_ref.v" <<'V'
+module unreset_fold(input clk, rst, en, sel, input [1:0] k, input d, output reg c, output q, output [1:0] y);
+  reg r, s;
+  always @(posedge clk) begin
+    if (rst) c <= 1'b0; else c <= c ^ d;
+    if (en) r <= 1'b1;
+    if (sel) s <= r;
+  end
+  assign q = s;
+  assign y = k;
+endmodule
+V
+for variant in ok bug; do
+  high='k[1]'
+  [ "$variant" = ok ] || high='(k[1] ^ c)'
+  cat >"$W/unreset_fold_$variant.v" <<V
+module unreset_fold(input clk, rst, en, sel, input [1:0] k, input d, output reg c, output q, output [1:0] y);
+  reg u;
+  always @(posedge clk) begin
+    c <= ~rst & (c ^ d);
+    if (en) u <= d;
+  end
+  assign q = 1'b1;
+  assign y = {$high, (u & k[0]) | (~u & k[0])};
+endmodule
+V
+  mkdir -p "$W/unreset_fold_$variant"
+  (cd "$W/unreset_fold_$variant" && LGCHECK_EQUIV_TIMEOUT="$LGCHECK_BUDGET" "$LGCHECK" \
+    --yosys "$YOSYS_ABS" --top unreset_fold \
+    --reference "$W/unreset_fold_ref.v" --implementation "$W/unreset_fold_$variant.v") \
+    >"$W/unreset_fold_$variant.log" 2>&1 &
+  eval "unreset_fold_${variant}_pid=$!"
+done
+for variant in ok bug; do
+  eval "wait \"\${unreset_fold_${variant}_pid}\""
+  rc=$?
+  if [ "$variant" = ok ]; then
+    [ "$rc" -ne 1 ] || { cat "$W/unreset_fold_$variant.log"; fail "an implementation X was refuted against a defined reference"; }
+  else
+    [ "$rc" -eq 1 ] || { cat "$W/unreset_fold_$variant.log"; fail "a defined mismatch next to an X bit was not refuted"; }
+  fi
+done
+echo "PASS: an implementation X is not a mismatch, a defined difference beside it is"
+
 fi
 
 if [ "$part" = all ] || [ "$part" = budget ]; then
