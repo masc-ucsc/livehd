@@ -42,3 +42,23 @@ diff --git a/src/slang_frontend.cc b/src/slang_frontend.cc
 +		}
 +	}
 +	return std::string(sym.name) + "$" + encoded_instance;
+@@ -1829,1 +1845,2 @@
+ 		std::vector<Aload> aloads;
++		VariableBits async_driven; // from non-blocking assignments: a loop variable is no register
+@@ -1853,1 +1870,4 @@
++			for (auto chunk : branch.all_driven().chunks())
++				if (branch.has_nonblocking_assignment(chunk.variable))
++					async_driven.append(VariableBits(chunk));
+ 			// TODO: check for non-constant load values and warn about sim/synth mismatch
+@@ -1880,2 +1900,4 @@
+-			// FIXME: ignores variables not driven from the sync procedure
++			// A bit that only an asynchronous branch writes holds its value at the clock.
+ 			VariableBits driven = sync_branch.all_driven();
++			driven.append(async_driven);
++			driven.sort_and_unify();
+diff --git a/src/slang_frontend.h b/src/slang_frontend.h
+--- src/slang_frontend.h
++++ src/slang_frontend.h
+@@ -391,1 +391,2 @@
+ 	VariableBits all_driven();
++	bool has_nonblocking_assignment(Variable variable) const { return seen_nonblocking_assignment.count(variable); }

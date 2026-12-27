@@ -592,11 +592,13 @@ cat >"$W/strategy_budget_yosys" <<'SHSTRATEGY'
 #!/bin/sh
 case "$*" in
   *"write_json lgcheck_clock_domains.json"*)
+    # both `check`s of a real run report, or no strategy may run
+    echo 'Found and reported 0 problems.' | tee lgcheck_drivers.log
     echo '{"modules":{"gold":{},"gate":{}}}' >lgcheck_clock_domains.json ;;
-  *"write_verilog trace1.v"*) exec sleep 6 ;;
+  *"lgcheck1_pairs.json"*) exec sleep 6 ;;
   *"select -set state_outputs"*)
-    # the pairs a real 1n dumps before proving (nothing paired here)
-    echo '{"modules":{"equiv":{}}}' >lgcheck1n_pairs.json
+    # the pairs a real 1n dumps while proving (nothing paired here)
+    for f in pairs left; do echo '{"modules":{"equiv":{"netnames":{},"cells":{}}}}' >lgcheck1n_$f.json; done
     echo 'Equivalence successfully proven!' ;;
 esac
 exit 0

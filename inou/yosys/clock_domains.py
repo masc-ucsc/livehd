@@ -10,7 +10,8 @@ indistinguishable from their single-clock twins under it, so a clock-blind
 engine PROVES real clock/edge differences.
 
 Input is the Yosys JSON of the flattened `gold` and `gate` modules, reduced to
-their state cells plus the buffer/inverter cells that can carry a clock. Each
+their state cells, the buffer/inverter cells that can carry a clock, and the
+combinational cells before a clock pin or after what drives one. Each
 clocked state element gets a signature: its clock bit traced back through
 buffers and inverters to a top input bit, with the edge polarity folded through
 every inversion (so a negedge RTL register and a posedge netlist flop on an
@@ -24,6 +25,19 @@ global-clock $ff), which is when the clock-blind engines are sound. Otherwise
 prints `multi <description>`: only the clk2fflogic-aware engines may decide.
 The verdict word carries `+async` when either design has a register with an
 asynchronous set/reset/load (`single+async ...`).
+
+Prints `none <reason>` when no engine may decide, not even the clk2fflogic ones:
+a register samples the very signal that clocks it (`q <= clk ? a : b`). In
+Verilog it reads the level after the edge, in clk2fflogic the one before it, and
+in the clock-event model a free value. A latch is open or closed at a level, so
+only the latch of a clock gate, whose D counts at the edge, is held to the rule.
+The other events within one instant are not looked at: every engine samples a
+register before the instant, Verilog does it when its clock edge arrives. The two
+differ for a divided or gated clock that starts at a register and meets data or
+an enable launched by the same edge.
+
+Prints `ports <reason>` when the two sides have different ports: they cannot be
+compared. Outputs may have different widths, the value counts.
 """
 
 import argparse
@@ -46,11 +60,22 @@ COARSE_LATCH = {"$dlatch", "$adlatch", "$dlatchsr"}
 FINE_FF_PREFIX = ("$_DFF_", "$_DFFE_", "$_DFFSR_", "$_DFFSRE_", "$_SDFF_",
                   "$_SDFFE_", "$_SDFFCE_", "$_ALDFF_", "$_ALDFFE_")
 FINE_LATCH_PREFIX = ("$_DLATCH_", "$_DLATCHSR_")
-# Registers with an asynchronous set/reset/load. The SAT-based engines refuse
-# these cells (sound), but stage 4's `techmap -map +/adff2dff.v` turns an
-# asynchronous reset into a SYNCHRONOUS one, which would prove an async-reset
-# register equal to its sync-reset twin.
+# Registers with an asynchronous set/reset/load. One step of the clock-blind
+# engines is a clock edge, so what such a control does between two edges is not
+# in their model: an asynchronous reset would be proved equal to a synchronous one.
 COARSE_ASYNC = {"$adff", "$adffe", "$aldff", "$aldffe", "$dffsr", "$dffsre"}
+ASYNC_PINS = {"ARST", "ALOAD", "AD", "SET", "CLR", "R", "S", "L"}
+# Bit i of the output depends on bit i of the inputs alone.
+BITWISE = BUF_CELLS | {"$not", "$and", "$or", "$xor", "$xnor", "$bwmux"}
+
+
+def is_state(ctype: str) -> bool:
+    return (ctype in COARSE_FF | COARSE_LATCH | {"$ff", "$_FF_", "$sr"}
+            or ctype.startswith(FINE_FF_PREFIX + FINE_LATCH_PREFIX + ("$mem", "$_SR_")))
+
+
+def is_latch(ctype: str) -> bool:
+    return ctype in COARSE_LATCH or ctype.startswith(FINE_LATCH_PREFIX)
 
 
 def is_async_ff(ctype: str) -> bool:
@@ -125,6 +150,75 @@ class Module:
             if inverting:
                 polarity ^= 1
 
+    def reads_its_clock(self) -> str | None:
+        """A register whose data or synchronous control depends on an input that clocks it, or on the register that does."""
+        before, after = {}, {}  # bit -> the bits one combinational cell before and after it
+        muxes, flops = {}, set()
+        for cell in self.cells.values():
+            ctype, conn = cell.get("type", ""), cell.get("connections", {})
+            if is_state(ctype) and not is_latch(ctype):
+                flops.update(conn.get("Q", []))
+            if is_state(ctype) or "Y" not in conn:
+                continue
+            inputs = [bits for pin, bits in conn.items() if pin != "Y"]
+            bitwise = ctype in BITWISE and all(len(bits) == len(conn["Y"]) for bits in inputs)
+            if ctype != "$mux" and not bitwise:  # every output bit depends on every input bit, through one node
+                word = -1 - len(before)
+                before[word] = [bit for bits in inputs for bit in bits]
+                for bit in before[word]:
+                    after.setdefault(bit, []).append(word)
+            for i, y in enumerate(conn["Y"]):
+                if ctype == "$mux":
+                    sources = [conn["A"][i], conn["B"][i], *conn["S"]]
+                    muxes[y] = sources[:2]
+                else:
+                    sources = [bits[i] for bits in inputs] if bitwise else [word]
+                before[y] = sources
+                for bit in sources:
+                    after.setdefault(bit, []).append(y)
+
+        def cone(bits, step) -> set:
+            seen, todo = set(), list(bits)
+            while todo:
+                bit = todo.pop()
+                if isinstance(bit, int) and bit not in seen:
+                    seen.add(bit)
+                    todo += step.get(bit, [])
+            return seen
+
+        def loaded(bit):
+            """What a latch loads: proc writes its D as `open ? data : x`."""
+            for _ in muxes:  # ends on a loop of them too
+                if "x" not in muxes.get(bit, ()):
+                    break
+                bit = next((arm for arm in muxes[bit] if arm != "x"), "x")
+            return bit
+
+        follows = {}  # clock bit -> every bit that depends on what clocks it
+        for name, cell in self.cells.items():
+            ctype, conn = cell.get("type", ""), cell.get("connections", {})
+            if ctype.startswith("$mem"):
+                clocks = [bit for pin, bits in conn.items() if pin.endswith("CLK") for bit in bits]
+                data = [bit for pin, bits in conn.items() if not pin.endswith("CLK") and pin != "RD_DATA" for bit in bits]
+            elif is_latch(ctype):
+                clocks = conn.get("EN", []) + conn.get("E", [])
+                if self.root(clocks[0], 1)[0] != "input":
+                    continue
+                data = [loaded(bit) for bit in conn["D"]]
+            elif is_state(ctype):
+                clocks = conn.get("CLK", []) + conn.get("C", [])
+                skip = {"CLK", "C", "Q"} | (ASYNC_PINS if is_async_ff(ctype) else set())
+                data = [bit for pin, bits in conn.items() if pin not in skip for bit in bits]
+            else:
+                continue
+            for clock in clocks:
+                if clock not in follows:
+                    roots = [bit for bit in cone([clock], before) if bit not in before]
+                    follows[clock] = cone([bit for bit in roots if bit in self.inputs or bit in flops or len(roots) == 1], after)
+                if not follows[clock].isdisjoint(data):
+                    return f"{self.name} register {name} reads its own clock"
+        return None
+
     def has_async_ff(self) -> bool:
         return any(is_async_ff(cell.get("type", "")) for cell in self.cells.values())
 
@@ -190,6 +284,13 @@ def main() -> int:
     except (OSError, ValueError, KeyError) as error:
         print(f"clock_domains: {error}", file=sys.stderr)
         return 1
+    ports = [{(name, port["direction"], port["direction"] != "output" and len(port["bits"]))
+              for name, port in modules.get(side, {}).get("ports", {}).items()}
+             for side in (args.gold, args.gate)]
+    if ports[0] != ports[1]:
+        names = sorted({name for name, _, _ in ports[0] ^ ports[1]})
+        print(f"ports these ports differ: {', '.join(names[:4])}{' ...' * (len(names) > 4)}")
+        return 0
     per_side: dict[str, set[tuple]] = {}
     has_async = False
     for side in (args.gold, args.gate):
@@ -197,6 +298,10 @@ def main() -> int:
             print(f"clock_domains: module {side!r} not found", file=sys.stderr)
             return 1
         module = Module(side, modules[side])
+        reason = module.reads_its_clock()
+        if reason:
+            print(f"none {reason}")
+            return 0
         per_side[side] = set(module.signatures())
         has_async = has_async or module.has_async_ff()
     union = per_side[args.gold] | per_side[args.gate]

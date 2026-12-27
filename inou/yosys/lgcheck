@@ -580,20 +580,24 @@ done
 run_equiv_yosys() {
   local heuristic=0
   local bmc=0
-  if [ "$1" = --heuristic ]; then
-    heuristic=1
+  local tool=("$YOSYS")
+  [ -z "$NO_MODEL" ] || return 125
+  while :; do
+    case "$1" in
+    --heuristic) heuristic=1 ;;
+    --bmc) bmc=1 ;; # may use the time reserved for the counterexample search
+    --python) tool=(python3 -B) ;;
+    *) break ;;
+    esac
     shift
-  elif [ "$1" = --bmc ]; then
-    bmc=1
-    shift
-  fi
+  done
   # A focused bounded-oracle check can bypass correspondence heuristics. This
   # still returns inconclusive when BMC finds no counterexample, never proven.
   if [ "${LGCHECK_BMC_ONLY:-0}" = 1 ] && [ "$bmc" -eq 0 ]; then
     return 125
   fi
   if [ "$LGCHECK_EQUIV_TIMEOUT" -eq 0 ]; then
-    "$YOSYS" "$@"
+    "${tool[@]}" "$@"
     return
   fi
   local elapsed=$((SECONDS - equiv_start))
@@ -609,7 +613,7 @@ run_equiv_yosys() {
     remaining=$LGCHECK_HEURISTIC_TIMEOUT
   fi
   if [ "$TIMEOUT_BIN" != "" ]; then
-    "$TIMEOUT_BIN" --signal=TERM --kill-after=30s "$remaining" "$YOSYS" "$@"
+    "$TIMEOUT_BIN" --signal=TERM --kill-after=30s "$remaining" "${tool[@]}" "$@"
     return
   fi
   # Portable watchdog: TERM the solver when the shared budget runs out, KILL it
@@ -621,7 +625,7 @@ run_equiv_yosys() {
   # on every check that took milliseconds of real work).
   local fired="$PWD/lgcheck_watchdog.$$"
   rm -f "$fired"
-  "$YOSYS" "$@" &
+  "${tool[@]}" "$@" &
   local ypid=$!
   (
     left=$remaining
@@ -677,18 +681,40 @@ fi
 # asynchronous-write memory, a constant clock) may only be decided by engines
 # that model the clocks: stage 1e (clock events, proof), and the clk2fflogic
 # ones, stage 1c (proof) and the bounded miter (refutation).
-# A helper failure is treated as "not single-domain": never a verdict.
+#
+# Two kinds of design have no model at all here, so nothing may prove or refute:
+#  - a combinational loop once the latches and the asynchronous controls are
+#    lowered to logic (a flop that clears itself, a phase detector, a ring), or
+#    a net with several drivers. Such a net need not have one 0/1 solution, and
+#    without one every query is vacuously true. `check` looks for them here,
+#    after dropping only what nothing reads: an `opt` may delete the evidence and
+#    keep the effect. It follows single bits (except through a few large
+#    operators), so a loop of words alone does not count. It counts only the
+#    drivers that are cells, so that a second `check` for the drivers has a
+#    buffer in every assignment: two constants on one net are two drivers too.
+#  - a register that reads its own clock as data (see clock_domains.py).
+# A helper or a `check` that gives no answer is treated the same way: never a
+# verdict. The snapshot has x for z: the engines read a z as 0, and Verilog reads
+# it as x.
+NO_MODEL="the clock domains are unknown"
 CLOCK_BLIND_OK=0
-ASYNC_FF=1  # unknown until the helper says otherwise
+x_aware=""
 clock_domains_tool="${SELF_DIR}/clock_domains.py"
 # Save the complete lowered designs before the clock-only guard removes data logic.
 # Each strategy then reads this fresh snapshot instead of repeating proc/flatten.
 prepared_inputs=lgcheck_prepared.rtlil
-rm -f "$prepared_inputs"
+# The names of the register cells are hidden there: equiv_make makes one cell of
+# two registers with the same name, and then nobody sees that they start at
+# different power-on values.
+rm -f "$prepared_inputs" lgcheck_drivers.log
 if [ -f "$clock_domains_tool" ] && ${YOSYS} -p "${yosys_read}; flatten gold gate;
+    rename -hide t:*ff* t:*FF* t:*latch* t:*LATCH*; setundef -undef gold gate;
     write_rtlil ${prepared_inputs};
+    design -push-copy; tee -q -o /dev/null insbuf; tee -q -o lgcheck_drivers.log check; design -pop;
+    design -push-copy; async2sync; opt_clean; check; design -pop; opt_clean;
     select -set lgc_state t:*ff* t:*FF* t:*latch* t:*LATCH* t:\$mem* t:\$_SR_* t:\$sr;
-    select -set lgc_clock t:\$not t:\$_NOT_ t:\$buf t:\$pos t:\$_BUF_;
+    select -set lgc_clock @lgc_state %ci1:+[CLK,C,RD_CLK,WR_CLK] @lgc_state %d %cie*;
+    select -set lgc_clock @lgc_clock w:* %i %coe* @lgc_clock %u t:\$not %u t:\$_NOT_ %u t:\$buf %u t:\$pos %u t:\$_BUF_ %u;
     setattr -set keep 1 @lgc_state; delete c:* @lgc_state %d @lgc_clock %d;
     opt_clean -purge; write_json lgcheck_clock_domains.json" \
     >lgcheck_clock_domains.log 2>&1 \
@@ -698,22 +724,55 @@ if [ -f "$clock_domains_tool" ] && ${YOSYS} -p "${yosys_read}; flatten gold gate
     yosys_read="read_rtlil ${prepared_inputs}"
     echo "INFO: reusing lowered input designs (${prepared_inputs})"
   fi
+  # Two always blocks may write the same loop variable: look again without what no output or register reads. (Not at once, this
+  # selection is slow. One $buf can hold several assignments.)
+  if grep -q "Found and reported [1-9]" lgcheck_drivers.log; then
+    ${YOSYS} -p "read_rtlil ${prepared_inputs}; simplemap t:\$buf; tee -q -o /dev/null insbuf; delete c:* o:* %ci* %d;
+        tee -q -o lgcheck_drivers.log check" >/dev/null 2>&1 || rm -f lgcheck_drivers.log
+  fi
+  if grep -q "Found and reported" lgcheck_clock_domains.log && grep -q "Found and reported" lgcheck_drivers.log; then
+    NO_MODEL=$(cat lgcheck_drivers.log lgcheck_clock_domains.log | grep -m1 -oE "multiple conflicting drivers|Drivers conflicting with a constant")
+    [ -n "$NO_MODEL" ] || NO_MODEL=$(grep -m1 -o "found logic loop" lgcheck_clock_domains.log)
+  fi
+  case "$clock_domains" in
+  "single "* | "single+async "* | "multi "* | "multi+async "*) ;;
+  "none "*) NO_MODEL=${clock_domains#none } ;;
+  "ports "*)
+    # equiv_make would tie the missing bits of an input to 0 on both sides.
+    echo "FAIL: unable to compare ${GATE} vs ${GOLD} with top:${fm_top}: ${clock_domains#ports }"
+    exit 5
+    ;;
+  *) NO_MODEL="clock_domains.py gave no answer" ;;
+  esac
+  # Operators that make an x of defined values, or tell an x from 0 and 1.
+  if grep -s -qE '^ *cell \$(div|mod|shiftx|eqx|nex) ' "$prepared_inputs"; then
+    [ "$(python3 "${SELF_DIR}/x_operators.py" "$prepared_inputs")" = defined ] || x_aware=-undef
+  fi
+  # An instance without a body: its inputs are outputs nobody would compare. An
+  # operator that still compares with an x: an x is no longer a don't-care. A
+  # driver that can let go of its net.
+  [ -n "$NO_MODEL" ] || NO_MODEL=$(grep -s -m1 -oE '^ *cell (\$(eqx|nex|bweqx|tribuf)|\\[^ ]*) ' "$prepared_inputs" | sed 's/^ *//; s/ $//')
   case "$clock_domains" in
   # SAT's clock-blind engines cannot model asynchronous FFs (notably $adffe).
   # Send these designs directly to clk2fflogic instead of spending the proof
   # budget on unsupported correspondence attempts before reaching stage 1c.
   "single "*) CLOCK_BLIND_OK=1 ;;
   esac
-  case "$clock_domains" in
-  single+async* | multi+async*) ;;
-  *) ASYNC_FF=0 ;;
-  esac
 else
   echo "WARN: could not extract the clock domains (see lgcheck_clock_domains.log)"
 fi
-if [ "$CLOCK_BLIND_OK" -eq 0 ]; then
+if [ -n "$NO_MODEL" ]; then
+  echo "INFO: no engine models this design (${NO_MODEL}, see lgcheck_clock_domains.log); neither a proof nor a refutation is possible"
+elif [ "$CLOCK_BLIND_OK" -eq 0 ]; then
   echo "INFO: state has asynchronous control or is not a single primary-input clock edge; clock-blind engines (1/1n/1r/1p/1m/2/4) skipped"
 fi
+# The steps of `memory` without two that change what a memory does. opt_mem picks
+# a value for every x in it (a word without a power-on value, a written x) that
+# makes a bit of all words the same constant. memory_share may round the number of
+# words up: a write behind the last word is then not lost.
+# ${collect_memory} alone keeps the memories as cells.
+collect_memory="opt_mem_priority; opt_mem_feedback; memory_bmux2rom; memory_dff; opt_clean; opt_mem_widen; opt_clean; memory_collect"
+lower_memory="${collect_memory}; memory_map"
 # All source lowering and clock-domain preparation is complete.
 equiv_start=$SECONDS
 echo "INFO: starting equivalence checks (shared budget ${LGCHECK_EQUIV_TIMEOUT}s)"
@@ -729,98 +788,105 @@ run_clock_blind_yosys() {
 # strategies. Reading the original inputs here would repeat proc/flatten
 # inside the proof budget, which can exhaust it before SAT even starts.
 # Preserve each strategy's memory-lowering and -keepdc order.
+# $1: "memory" lowers memories first. $2: a command for the gate before its opt.
 prepared_top_pair() {
   local memory_cmd=""
-  [ "$1" != memory ] || memory_cmd="memory;"
+  [ "$1" != memory ] || memory_cmd="${lower_memory};"
   cat <<EOF
 ${yosys_read}; design -save lgcheck_pair_inputs;
 hierarchy -top gold; ${memory_cmd} opt -keepdc; flatten; prep -top gold; design -stash gold;
 design -load lgcheck_pair_inputs; design -delete lgcheck_pair_inputs;
-hierarchy -top gate; ${memory_cmd} opt -keepdc; flatten; prep -top gate; design -stash gate;
+hierarchy -top gate; ${memory_cmd} ${2:-} opt -keepdc; flatten; prep -top gate; design -stash gate;
 design -copy-from gold -as gold gold;
 design -copy-from gate -as gate gate
 EOF
 }
 
-# The engines of stages 1..1c and 4 (equiv_simple/equiv_induct) have no base
-# case: they prove every $equiv from state ASSUMED to have been equal -- a
-# same-named register (equiv_make), a stage-1r rename, a structural merge
-# (equiv_struct) -- and they unroll back through UNPAIRED state as if an
-# earlier clock edge had set it, so no power-on value is ever applied. A
-# stage's proof therefore counts only once its first cycles from power-on are
-# covered too (power_on.py holds the one per-bit rule: a gold `init` bit that
-# is x -- absent init = all x -- is a don't-care the gate's power-on value
-# refines, as in the bounded miter's -ignore_gold_x; a defined one must match):
-#  - every PAIRED state bit must start compatible, else the stage falls
-#    through and the bounded miter, which starts from power-on, decides;
-#  - when some state with a defined power-on value is on NO pair (a renamed
-#    register the stage never matched, a memory's init), the first
-#    ${base_steps} cycles from power-on must agree on every $equiv the proof
-#    assumed: a bounded `sat` of the stage's own equiv_miter, from the power-on
-#    values. That covers the -seq 4 induction window and equiv_simple's step.
-# `power_on_pairs` dumps the pairs a stage proposes, and only what the check
-# reads: the init-bearing nets, their aliases, the $equiv cells and memories.
-# Each stage keeps the commands that build its equiv module in one variable
-# (`stage_N`), so `power_on_ok N "$stage_N"` can rebuild that module for the
-# base case only when one is needed, instead of every stage keeping a
-# `design -save` copy of the whole design around its proof.
+# The engines of stages 1..1cs and 4 have no base case: equiv_simple and
+# equiv_induct prove that every $equiv (a net of the reference and the one of
+# the implementation that a stage thinks is the same) holds once the earlier
+# ones held. That says nothing about the first cycles, so a stage's proof counts
+# only when power_on.py finds that the power-on values of the pairs settle it,
+# or when all pairs are then proved from power-on: the base case and one
+# induction step of `sat -tempinduct`, over the very pairs the stage proved.
+# A state bit without a power-on value starts at x there: a don't-care in the
+# reference, a value that must not matter in the implementation.
 power_on_tool="${SELF_DIR}/power_on.py"
-base_steps=5
-power_on_pairs() {
-  echo "select equiv/a:init %a equiv/t:\$equiv %u equiv/t:\$mem* %u; write_json -selected lgcheck$1_pairs.json; select -clear"
-}
 power_on_ok() {
-  local stage=$1
-  local build=$2
-  python3 "$power_on_tool" check "lgcheck${stage}_pairs.json"
-  case $? in
-  0) return 0 ;;
-  3) ;; # a state bit on no pair has a power-on value: the base case decides
-  *) return 1 ;;
+  local stage=$1 build=$2 answer
+  # Only the words below are an answer; an exit code alone can be the one of a script that did nothing.
+  answer=$(python3 "$power_on_tool" "lgcheck${stage}_pairs.json" "lgcheck${stage}_left.json" "lgcheck${stage}_base.ys")
+  case "$answer" in
+  settled) return 0 ;;
+  base) ;;
+  *)
+    echo "INFO: stage ${stage}: ${answer:-power_on.py gave no answer}; that proof is not accepted"
+    return 1
+    ;;
   esac
-  # equiv_miter drops every wire attribute, so the power-on values travel
-  # beside it and power_on.py puts them back. The constraints must be
-  # satisfiable (step 1 alone has a model), or an init clash would make the
-  # proof below vacuous.
-  if run_equiv_yosys --heuristic -p "${build%;}; equiv_miter -trigger -undef lgcheck_base equiv;
-          select lgcheck_base equiv/a:init; write_rtlil -selected lgcheck${stage}_base.il" \
-      >"lgcheck${stage}_miter.log" 2>&1 \
-      && python3 "$power_on_tool" inject "lgcheck${stage}_base.il" "lgcheck${stage}_base_init.il" \
-      && run_equiv_yosys --heuristic -p "read_rtlil lgcheck${stage}_base_init.il; hierarchy -top lgcheck_base;
-          memory_map; opt_clean;
-          sat -seq 1 -set-init-undef -enable_undef -set-def-inputs lgcheck_base;
-          sat -seq ${base_steps} -set-init-undef -enable_undef -set-def-inputs -prove trigger 0 lgcheck_base" \
-      >"lgcheck${stage}_base.log" 2>&1 \
-      && grep -q "SAT solving finished - model found" "lgcheck${stage}_base.log" \
-      && grep -q "SAT proof finished - no model found: SUCCESS!" "lgcheck${stage}_base.log"; then
-    return 0
+  # This looks for a counterexample from power-on too, so it may use that time, and all that is left: the rest of the proof is done.
+  run_equiv_yosys --bmc -p "${build}; memory_map; script lgcheck${stage}_base.ys" >"lgcheck${stage}_base.log" 2>&1
+  local rc=$?
+  [ "$rc" -ne 0 ] || ! grep -q "SAT proof finished - no model found: SUCCESS!\|Induction step proven: SUCCESS!" "lgcheck${stage}_base.log" || return 0
+  if [ "$rc" -eq 124 ]; then
+    echo "TIMEOUT: stage ${stage}: no time left to show that the pairs agree from power-on; that proof is not accepted"
+    return 1
   fi
-  echo "INFO: stage ${stage}: state on no pair has a power-on value, and the first ${base_steps} cycles from power-on were not shown to agree (lgcheck${stage}_miter.log, lgcheck${stage}_base.log); that proof is not accepted"
-  return 1
+  echo "INFO: stage ${stage}: not shown to agree from power-on (lgcheck${stage}_base.log); that proof is not accepted"
+  return 2
 }
 
-yosys_prep="proc; bmuxmap; memory -nomap; write_verilog trace0.v ; equiv_make gold gate equiv; write_verilog trace0b.v ; prep -flatten -top equiv; hierarchy -top equiv; hierarchy -check; flatten; proc; bmuxmap; opt_clean;"
-# The same, dumping the pairs equiv_make proposed (stage `$1`) before prep's
-# opt_merge folds a gold and a gate register that agree on power-on: the fold
-# keeps ONE init attribute, so afterwards a gate net would read as never
-# initialized. (It never merges two different inits.)
-yosys_prep_pairs() {
-  echo "${yosys_prep/equiv_make gold gate equiv;/equiv_make gold gate equiv; $(power_on_pairs "$1");}"
+# try_stage NAME RUNNER SIMPLE_OPTIONS INDUCTION BUILD
+# BUILD makes the module `equiv` with the proposed pairs. It is a string because
+# the check from power-on builds the same module again. A pair of nets that a
+# side also uses to compute that net makes a loop through the $equiv cells, and
+# then everything is provable: `check` looks for it. The two dumps for
+# power_on.py: the pairs once those that hold in every state are proved (with a
+# mark on those that something reads), and what one earlier cycle does not prove.
+try_stage() {
+  local stage=$1 runner=$2 simple=$3 induct=$4 build=$5
+  rm -f "lgcheck${stage}_pairs.json" "lgcheck${stage}_left.json"
+  $runner --heuristic -p "${build};
+      design -push-copy; equiv_remove -gold equiv; logger -werror logic.loop; check equiv; design -pop;
+      equiv_simple ${simple} -seq 0;
+      select equiv/c:* %ci1 w:* %i %ci1 t:\$equiv %i; setattr -set lgcheck_read 1;
+      select equiv/a:init equiv/t:\$equiv %ci1 %u equiv/t:\$equiv %ci10 equiv/c:* %i %u equiv/t:\$*ff* %u equiv/t:\$*latch* %u;
+      write_json -selected lgcheck${stage}_pairs.json; select -clear;
+      equiv_simple ${simple}; select equiv/t:\$equiv; write_json -selected lgcheck${stage}_left.json; select -clear;
+      ${induct} equiv_status -assert" \
+    2>"lgcheck${stage}.err" | tee "lgcheck${stage}.log" | grep "Equivalence successfully proven!" || return
+  power_on_ok "$stage" "$build"
+  case $? in
+  0)
+    echo "${stage}.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
+    exit 0
+    ;;
+  2)
+    # `opt` makes one register of two that the reference loads alike. The
+    # implementation can hold both, with two unknown power-on values that are
+    # not the one of the merged register: try again without that.
+    local unmerged=${build//opt -full gold/opt -full -keepdc gold}
+    [ "$unmerged" = "$build" ] || try_stage "$stage" "$runner" "$simple" "$induct" "$unmerged"
+    ;;
+  esac
 }
 
-yosys_equiv="equiv_simple;"
-#yosys_equiv_extra="${yosys_simple}; equiv_simple -seq 4; equiv_induct -seq 4;"
-yosys_equiv_extra="${yosys_simple}; equiv_induct -seq 4;"
+# An optimization may choose a value for an x of the reference, never for one of
+# the implementation: there every x and every net nobody drives is a free input of
+# its own before the first `opt` (it makes one cell of two alike ones), and no
+# undef option or dropped register is allowed. The stages that know x (-undef)
+# need the x of the reference as well: exact_sides.
+free_gate="setundef -undriven -anyseq gate"
+opt_exact="opt -fine -mux_bool -keepdc"
+opt_sides="${free_gate}; opt -full gold; ${opt_exact} gate"
+exact_sides="${free_gate}; ${opt_exact} gold gate"
+# Without `keep`, opt_clean drops the $equiv of a register that nothing reads
+# because an output on the same net has one of its own, and that pair is then
+# never proved.
+pair_sides="${free_gate}; equiv_make gold gate equiv; setattr -set keep 1 equiv/t:\$equiv; hierarchy -top equiv"
+yosys_prep="${pair_sides}; prep -flatten -top equiv; hierarchy -check; flatten; proc; bmuxmap; opt_clean"
 
-rm -f lgcheck{1,1n,1r,1p,1m,1e,1c,4}_pairs.json lgcheck{1,1n,1r,1p,1m,1e,1c,4}_base.il
-stage_1="${yosys_read}; $(yosys_prep_pairs 1)"
-run_clock_blind_yosys --heuristic -p "${stage_1} ${yosys_equiv}; write_verilog trace1.v ; equiv_status -assert" \
-  2>/dev/null | tee lgcheck1.log | grep "Equivalence successfully proven!"
-
-if [ $? -eq 0 ] && power_on_ok 1 "$stage_1"; then
-  echo "1.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
-  exit 0
-fi
+try_stage 1 run_clock_blind_yosys "$x_aware" "" "${yosys_read}; proc; bmuxmap; ${collect_memory}; ${yosys_prep}"
 
 # Generated combinational names encode local node numbers, not correspondence.
 # The same mux_528 can denote different expressions after independent lowering.
@@ -833,20 +899,13 @@ fi
 # state[1], ... -- LiveHD's bus-expansion standard, core/bus_name.hpp, which is
 # also splitnets' default). Ports stay intact. Every proposed state match is still an equiv proof
 # obligation; this gives induction the relation lost during register bitblasting.
-yosys_state_prep="${yosys_read}; memory; opt -full;
+yosys_state_prep="${yosys_read}; ${lower_memory}; ${exact_sides};
     select -set state_outputs t:\$*ff* t:\$*latch* %u %co w:* %i;
     rename -hide w:* @state_outputs %d; select -unset state_outputs;
     splitnets"
 rm -f lgcheck1n.json lgcheck_memory_names.ys
-stage_1n="${yosys_state_prep};
-    equiv_make gold gate equiv; hierarchy -top equiv; $(power_on_pairs 1n)"
-run_clock_blind_yosys --heuristic -p "${stage_1n}; equiv_simple -undef; equiv_induct -undef -seq 4;
-    write_json lgcheck1n.json; equiv_status -assert" \
-  2>lgcheck1n.err | tee lgcheck1n.log | grep "Equivalence successfully proven!"
-if [ $? -eq 0 ] && power_on_ok 1n "$stage_1n"; then
-  echo "1n.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
-  exit 0
-fi
+try_stage 1n run_clock_blind_yosys -undef "equiv_induct -undef -seq 4; write_json lgcheck1n.json;" \
+  "${yosys_state_prep}; ${pair_sides}"
 
 # Mapping can also change the meaning of a retained state name (for example,
 # an inverted register encoding). An unproven internal name match must not
@@ -1010,43 +1069,34 @@ print(" ".join(sorted(names)))
 PYSTATE_RETRY
 )
 if [ -s lgcheck_memory_names.ys ]; then
-  stage_1r="${yosys_state_prep}; script lgcheck_memory_names.ys;
-      equiv_make gold gate equiv; hierarchy -top equiv; $(power_on_pairs 1r)"
-  run_clock_blind_yosys --heuristic -p "${stage_1r}; equiv_simple -undef; equiv_induct -undef -seq 4; equiv_status -assert" \
-    2>lgcheck1r.err | tee lgcheck1r.log | grep "Equivalence successfully proven!"
-  if [ $? -eq 0 ] && power_on_ok 1r "$stage_1r"; then
-    echo "1r.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
-    exit 0
-  fi
+  try_stage 1r run_clock_blind_yosys -undef "equiv_induct -undef -seq 4;" \
+    "${yosys_state_prep}; script lgcheck_memory_names.ys; ${pair_sides}"
 fi
 
 if [ -n "$state_retry_names" ]; then
-  stage_1p="${yosys_state_prep}; rename -hide ${state_retry_names};
-      equiv_make gold gate equiv; hierarchy -top equiv; $(power_on_pairs 1p)"
-  run_clock_blind_yosys --heuristic -p "${stage_1p}; equiv_simple -undef; equiv_induct -undef -seq 4; equiv_status -assert" \
-    2>lgcheck1p.err | tee lgcheck1p.log | grep "Equivalence successfully proven!"
-  if [ $? -eq 0 ] && power_on_ok 1p "$stage_1p"; then
-    echo "1p.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
-    exit 0
-  fi
+  try_stage 1p run_clock_blind_yosys -undef "equiv_induct -undef -seq 4;" \
+    "${yosys_state_prep}; rename -hide ${state_retry_names}; ${pair_sides}"
 fi
 
 # A cgen memory wrapper gives the same state a different hierarchical name.
 # Map memories and propose structural correspondence, then PROVE every added
 # $equiv obligation. Leaving $mem cells opaque makes equiv_simple inconclusive;
 # a monolithic temporal SAT query also misses this useful state correspondence.
-stage_1m="${yosys_read}; memory; opt -full;
-    equiv_make gold gate equiv; hierarchy -top equiv;
-    equiv_struct -icells; $(power_on_pairs 1m)"
-run_clock_blind_yosys --heuristic -p "${stage_1m}; equiv_simple; equiv_induct -seq 4; equiv_status -assert" \
-  2>lgcheck1m.err | tee lgcheck1m.log | grep "Equivalence successfully proven!"
-if [ $? -eq 0 ] && power_on_ok 1m "$stage_1m"; then
-  echo "1m.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
-  exit 0
-fi
+# Two free inputs must stay two nets: equiv_struct would make one $anyseq of all.
+# It does not look at power-on values either. The samples that clk2fflogic adds
+# start at a level of its choice (1 for the clock of a rising edge, else 0), the
+# registers of the design at their own. One must not become the other when both
+# read the same net: a parameter that is there only to tell them apart.
+merge_cells="delete equiv/t:\$anyseq;
+    setparam -set LGCHECK_START 1 equiv/a:init=1'1 %ci1 equiv/c:*sample_control_edge* %i;
+    setparam -set LGCHECK_START 2 equiv/t:\$ff equiv/a:clk2fflogic %i;
+    equiv_struct -icells; setparam -unset LGCHECK_START equiv/t:\$ff"
+try_stage 1m run_clock_blind_yosys -undef "equiv_induct -undef -seq 4;" \
+  "${yosys_read}; ${lower_memory}; ${exact_sides}; ${pair_sides}; ${merge_cells}"
 
 # A mapped netlist with clock gates has no single clock edge, so everything above
-# was skipped, and clk2fflogic below leaves no register name to pair. Give both
+# was skipped, and clk2fflogic below leaves no register name to pair. (With one
+# clock edge this is for registers that only the mapper's spelling pairs.) Give both
 # designs the clock-event model of event_model.py instead: one free `tick` input
 # per clock edge, a clock gate as tick & enable, and one name for the registers
 # that the mapper's spelling says are the same. One solver step then covers every
@@ -1054,58 +1104,29 @@ fi
 # clocks are. The helper refuses any clock it cannot model exactly, a proposed
 # pair is still a proof obligation, and only a proof is read from this model (a
 # difference in it is not a counterexample).
-if [ "$CLOCK_BLIND_OK" -eq 0 ] \
-    && run_equiv_yosys --heuristic -p "${yosys_read}; opt_clean; memory; dffunmap; opt_clean;
+if run_equiv_yosys --heuristic -p "${yosys_read}; opt_clean; ${lower_memory}; dffunmap; opt_clean;
       write_json lgcheck1e_design.json; select t:*dff* t:*dlatch*; write_rtlil -selected lgcheck1e_state.il" \
       >lgcheck1e_model.log 2>&1 \
-    && python3 -B "${SELF_DIR}/event_model.py" lgcheck1e_design.json lgcheck1e_state.il lgcheck1e_model.json; then
-  # The registers' power-on values are on their common names until async2sync
-  # moves them to anonymous wires, so the pairs are dumped first (as in 1c).
-  # Only those names stay: a flop's hold path must reach the $equiv of its
-  # state, and same-named combinational nets need not be equal.
-  stage_1e="read_json lgcheck1e_model.json;
-      equiv_make gold gate equiv; $(power_on_pairs 1e); delete equiv;
-      async2sync; opt -full; dffunmap; rename -hide w:* w:lgck_state* %d; opt_clean;
-      equiv_make gold gate equiv; hierarchy -top equiv"
-  run_equiv_yosys --heuristic -p "${stage_1e}; equiv_simple; equiv_induct -undef -seq 4; equiv_status -assert" \
-    2>lgcheck1e.err | tee lgcheck1e.log | grep "Equivalence successfully proven!"
-  if [ $? -eq 0 ] && power_on_ok 1e "$stage_1e"; then
-    echo "1e.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
-    exit 0
-  fi
+    && run_equiv_yosys --python "${SELF_DIR}/event_model.py" lgcheck1e_design.json lgcheck1e_state.il lgcheck1e_model.json; then
+  # Only the names of the pairs stay: a flop's hold path must reach the $equiv
+  # of its state, and same-named combinational nets need not be equal.
+  try_stage 1e run_equiv_yosys "" "equiv_induct -undef -seq 4;" "read_json lgcheck1e_model.json; opt_clean;
+      setattr -set keep 1 w:lgck_state*; async2sync; ${opt_sides}; dffunmap; rename -hide w:* w:lgck_state* %d; opt_clean; ${pair_sides}"
 fi
 
 # SAT/equiv_simple do not model $dlatch directly. Use Yosys's formal global-
 # clock model, including transparency/hold behavior, and prove the original
 # public comparison points. Structural guesses at a latch's D input are too
 # strong: D is deliberately don't-care while the latch is closed.
-# clk2fflogic re-samples every register into anonymous `$auto$...#sampled`
-# cells, so its pairs are no longer register outputs; the power-on check reads
-# the same-name pairs of the design BEFORE that rewrite (equiv_make leaves
-# gold and gate in place, so that pairing module is simply deleted again). The
-# base case runs on the clk2fflogic model the proof used: its steps are
-# global-clock ticks, and the induction window is counted in the same ticks.
-stage_1c="${yosys_read}; memory; opt -full;
-    equiv_make gold gate equiv; $(power_on_pairs 1c); delete equiv;
-    clk2fflogic; opt -full;
-    equiv_make gold gate equiv; hierarchy -top equiv"
-run_equiv_yosys --heuristic -p "${stage_1c}; equiv_simple; equiv_induct -seq 4; equiv_status -assert" \
-  2>lgcheck1c.err | tee lgcheck1c.log | grep "Equivalence successfully proven!"
-if [ $? -eq 0 ] && power_on_ok 1c "$stage_1c"; then
-  echo "1c.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
-  exit 0
-fi
+# A register in the logic of its own clock is a loop only after clk2fflogic.
+clocks_as_logic="clk2fflogic; opt_clean; logger -werror logic.loop; check gold gate"
+try_stage 1c run_equiv_yosys "$x_aware" "equiv_induct ${x_aware} -seq 4;" \
+  "${yosys_read}; ${lower_memory}; ${opt_sides}; ${clocks_as_logic}; ${opt_sides}; ${pair_sides}"
 
 # Recover structural correspondence after clk2fflogic gives matching state
-# anonymous sampled names. Every proposed pair is proved; check both the
-# original state and the newly paired sampled state for power-on compatibility.
-stage_1cs="${stage_1c}; equiv_struct -icells; $(power_on_pairs 1cs)"
-run_equiv_yosys --heuristic -p "${stage_1cs}; equiv_simple; equiv_induct -seq 4; equiv_status -assert" \
-  2>lgcheck1cs.err | tee lgcheck1cs.log | grep "Equivalence successfully proven!"
-if [ $? -eq 0 ] && power_on_ok 1c "$stage_1cs" && power_on_ok 1cs "$stage_1cs"; then
-  echo "1cs.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
-  exit 0
-fi
+# anonymous sampled names. Every proposed pair is proved.
+try_stage 1cs run_equiv_yosys -undef "equiv_induct -undef -seq 4;" \
+  "${yosys_read}; ${lower_memory}; ${exact_sides}; ${clocks_as_logic}; ${exact_sides}; ${pair_sides}; ${merge_cells}"
 
 #${YOSYS} -p " read_verilog -sv ${GOLD}; hierarchy ${TOP_STR}; opt ; prep; memory; rename -top gold; design -stash gold;
 #read_verilog -sv ${VLG_INC} ${GATE}; hierarchy ${TOP_STR}; opt ; prep; memory; rename -top gate; design -stash gate;
@@ -1161,41 +1182,6 @@ if [ "$reset_name" != "" ]; then
     ;;
   esac
   reset_signal="in_${reset_name}"
-
-  # Reset prologue of the temporal-induction stage: the miter's shared reset
-  # is asserted in the first TEMPINDUCT_RESET_STEPS sat steps and the proof
-  # starts AFTER them (`sat -tempinduct -seq N`: steps 1..N are a prefix whose
-  # property is not checked). From step N+1 on the reset is a FREE input in
-  # the base case, and the induction step never sees any reset constraint
-  # (yosys does not copy -set-at into its induction instance).
-  #
-  # Why a `-seq` prefix and not plain `-set-at` (a FALSE PROOF: f^d PROVED
-  # equal to f+d whenever the reset port was named rst): the tempinduct base
-  # case adds yosys' simple-path constraint (force_unique_state: every state
-  # of the checked window distinct). That is sound only when the inputs of
-  # the window are free, because then the shortest counterexample is loop
-  # free. With `-set-at 1 rst 1 -set-at 2 rst 0` inside the window, the
-  # zero-initialized state at step 1 and the reset state at step 2 are the
-  # SAME state, so every base case of length >=2 was UNSAT (vacuously
-  # "proven") and the induction step then closed by exhausting the small
-  # state space. With the prefix the unique-state window begins after the
-  # reset, where every input is free again. (`-set-at 0` was a no-op: sat
-  # timesteps are 1-based.)
-  #
-  # The prior `-set in_reset 1` applied the constraint to EVERY
-  # temporal-induction timestep (not just cycle 0/1), pinning reset high
-  # forever — so every reset-bearing register stayed at its reset value and
-  # ANY two such circuits proved trivially equivalent (a vacuous pass:
-  # add-vs-sub "matched"). Use per-cycle `-set-at` so reset is high only at
-  # cycles 0 and 1 and the induction step runs with reset free (normal
-  # operation), where a real difference is actually observable.
-  TEMPINDUCT_RESET_STEPS=2
-  RESET_STMT="-seq ${TEMPINDUCT_RESET_STEPS}"
-  for ((t = 1; t <= TEMPINDUCT_RESET_STEPS; t++)); do
-    RESET_STMT+=" -set-at ${t} ${reset_signal} ${reset_assert}"
-  done
-else
-  RESET_STMT=""
 fi
 
 # Clock inputs of the SELECTED gold module (only needed to drive a reset). The
@@ -1238,14 +1224,16 @@ fi
 # Primary hardware inputs are defined bit vectors, as in cvc5 and the BMC
 # check below. Allowing X inputs makes equivalent mux/gate implementations
 # disagree only in undefined propagation and prematurely fails the base case.
-run_clock_blind_yosys -p "$(prepared_top_pair '')
+# The base case starts at power-on: state without a value there is x, and no
+# reset is assumed. (Fixing the reset inside the checked window would leave the
+# solver without a trace of distinct states, that is, prove anything.)
+run_clock_blind_yosys -p "$(prepared_top_pair '' "${free_gate};")
 
               miter -equiv -flatten -make_outputs -ignore_gold_x gold gate miter
               hierarchy -top miter
               memory_map
               opt_clean
-              write_verilog trace2.v
-              sat -tempinduct-def -timeout 90 -prove trigger 0 ${RESET_STMT} -set-init-zero -set-def-inputs -show-ports miter
+              sat -tempinduct -timeout 90 -prove trigger 0 -set-init-undef -enable_undef -set-def-inputs -show-ports miter
               " \
   2>lgcheck2.err | tee lgcheck2.log | grep "proven: SUCC"
 if [ $? -eq 0 ]; then
@@ -1263,27 +1251,10 @@ fi
 #  exit 0
 #fi
 
-# Stage 4 rewrites every $adff with +/adff2dff.v, i.e. as a SYNCHRONOUS reset
-# register: an async-reset design would prove equal to its sync-reset twin.
-# Run it only when neither design has an asynchronous set/reset/load register.
-if [ "$ASYNC_FF" -eq 0 ]; then
-  stage4_runner=run_clock_blind_yosys
-else
-  stage4_runner=false
-fi
-stage_4="${yosys_read};
-    memory -nomap; opt_expr -full; opt -purge; proc; opt -purge;
-    opt_reduce -full; opt_expr -mux_undef; opt_reduce; opt_merge; opt_clean -purge; techmap -map +/adff2dff.v;
-    $(yosys_prep_pairs 4) opt -purge; proc; opt -purge"
-$stage4_runner -p "${stage_4}; ${yosys_equiv_extra}; equiv_status -assert" \
-  2>/dev/null | tee lgcheck4.log | grep "Equivalence successfully proven!"
+try_stage 4 run_clock_blind_yosys "$x_aware" "equiv_induct ${x_aware} -seq 4;" "${yosys_read}; ${collect_memory}; ${opt_sides}; opt -purge -keepdc;
+    ${yosys_prep}; opt -purge -keepdc"
 
-if [ $? -eq 0 ] && power_on_ok 4 "$stage_4"; then
-  echo "4.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
-  exit 0
-fi
-
-if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ]; then
+if [ -z "$NO_MODEL" ] && [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ]; then
   echo "INFO: running bounded miter check (LGCHECK_BMC_STEPS=${LGCHECK_BMC_STEPS})"
 
   # `sat -prove trigger 0` (formulation borrowed from hagent/tool/
@@ -1293,8 +1264,7 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
   # One query per depth 1..N so transient (init-dependent) mismatches at
   # shallow depths are not masked by the deepest step.
   # Reset-bearing gold: hold the miter's shared reset for the first cycles and
-  # only check AFTER the release (mirrors the tempinduct stage's RESET_STMT and
-  # cvc5's after_reset phase). Without it the miter compares un-reset
+  # only check AFTER the release (cvc5's after_reset phase). Without it the miter compares un-reset
   # power-on states — unreachable in real hardware — and a state-encoding
   # difference between two EQUIVALENT designs falsely refutes (XiangShan
   # DcsrModule/Fence: cvc5 proves, the un-reset BMC "found a mismatch").
@@ -1309,7 +1279,7 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
   # (reset at 1-2, release at 3); only an asynchronous reset is then assured.
   bmc_start=1
   BMC_RESET_STMT=""
-  if [ "${RESET_STMT}" != "" ]; then
+  if [ "$reset_name" != "" ]; then
     if [ "${#clock_names[@]}" -gt 0 ]; then
       echo "INFO: bounded check clocks the reset window (2 rising edges) on: ${clock_names[*]}"
       BMC_RESET_STMT="-set-at 1 ${reset_signal} ${reset_assert} -set-at 2 ${reset_signal} ${reset_assert}"
@@ -1342,13 +1312,13 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
   # two designs encode their power-on state identically (true for the
   # Q-polarity register state of RTL and of lhd netlists). A netlist that
   # stores an unreset register inverted breaks that assumption, so a
-  # zero-init counterexample is only accepted after an X power-on
-  # confirmation (below, after the run), which is Verilog semantics. All-X is
+  # counterexample is only accepted after an X power-on confirmation (below,
+  # after the run), which is Verilog semantics. All-X is
   # not the search policy: with plain -set-init-undef, X pessimism refutes
   # (above), and a resetless LFSR stays undefined forever.
   bmc_init="-set-init-zero"
   bmc_defined_outputs=""
-  if [ "${RESET_STMT}" = "" ]; then
+  if [ "$reset_name" = "" ]; then
     # A power-on initializer may refine an unspecified reference state. Giving
     # the reference zeros instead manufactures a mismatch against that valid
     # refinement (spec_memory_initial_poweron_only, after heuristics exhaust
@@ -1371,11 +1341,6 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
     bmc_sat_cmds+="sat -seq ${t} ${BMC_RESET_STMT} -set-at ${t} trigger 1 -prove trigger 0 ${bmc_init} ${bmc_defined} -set-def-inputs -show-ports miter; "
   done
 
-  bmc_save_model=""
-  if [ "$LGCHECK_INDUCT_AFTER_BMC" = 1 ]; then
-    bmc_save_model="write_rtlil lgcheck_bmc.il"
-  fi
-
   # No -q: yosys -q suppresses the SAT report itself, so the log would always
   # be empty and the greps below would vacuously "pass" any pair of designs.
   # Preserve don't-care state until both sides are in the miter.  Plain `opt`
@@ -1391,7 +1356,8 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
   # folded it (LiveHD's state sweep: undefined power-on, constant writes) and a
   # side that kept the flop compare the same machine.  A register that is NOT
   # constant-written is untouched, so a wrong fold still diverges after the
-  # first write.
+  # first write.  All of that may turn an x of the reference into a value, so
+  # this run only searches; the confirmation below has no `opt`.
   run_equiv_yosys --bmc -p "$(prepared_top_pair memory)
                miter -equiv -flatten -make_outputs -ignore_gold_x gold gate miter
                opt_dff -nodffe -nosdff miter
@@ -1401,34 +1367,36 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
                dffunmap; proc; opt_clean
                hierarchy -top miter
                ${bmc_sat_cmds}
-               ${bmc_save_model}
                " \
     2>lgcheck_bmc.err >lgcheck_bmc.log
   bmc_status=$?
 
   bmc_unconfirmed=""
-  if grep -q "model found: FAIL" lgcheck_bmc.log && [ "$bmc_init" = "-set-init-zero" ]; then
+  if grep -q "model found: FAIL" lgcheck_bmc.log; then
     # Zero power-on state is a choice, not Verilog semantics: an unreset
     # register starts X, and a netlist that stores it inverted (QN-mapped
     # flops in an xlsynth/abc netlist) starts at the opposite value under the
-    # shared zero fill. Accept the counterexample only when it survives an
-    # X power-on: every uninitialized state undefined, gold X ignored (the
-    # miter's -ignore_gold_x), and the trigger itself required DEFINED 1 at
-    # the checked step so sat's X pessimism cannot refute either. The miter
-    # compares each output with $eqx, which calls a gate X a DEFINED mismatch
-    # (br_amba_axi_isolate_sub on sky130: reset-less FIFO bits behind mapped
-    # muxes); $eq is a defined 0 only where some bit is defined on both sides
-    # and differs. Such a mismatch holds for EVERY power-on state: a real
-    # refutation.
+    # shared zero fill. `opt` makes such choices too: it takes one arm of a mux
+    # with an x select, and the one value that a register can load for the
+    # register. Accept the counterexample only when it survives an X power-on
+    # in designs without any `opt`: every uninitialized state undefined, gold X
+    # ignored (the miter's -ignore_gold_x), and the trigger itself required
+    # DEFINED 1 at the checked step so sat's X pessimism cannot refute either.
+    # The miter compares each output with $eqx, which calls a gate X a DEFINED
+    # mismatch (br_amba_axi_isolate_sub on sky130: reset-less FIFO bits behind
+    # mapped muxes); $eq is a defined 0 only where some bit is defined on both
+    # sides and differs. Such a mismatch holds for EVERY power-on state: a real
+    # refutation. clk2fflogic finds clock edges with $eqx as well, and then a
+    # clock that goes from x to 1 has no edge; with $eq it has perhaps one.
     bmc_confirm_cmds=""
     for ((t = bmc_start; t < bmc_start + LGCHECK_BMC_STEPS; t++)); do
       bmc_confirm_cmds+="sat -seq ${t} ${BMC_RESET_STMT} -set-at ${t} trigger 1 -set-def-at ${t} trigger -prove trigger 0 -set-init-undef -enable_undef -set-def-inputs -show-ports miter; "
     done
-    run_equiv_yosys --bmc -p "$(prepared_top_pair memory)
+    run_equiv_yosys --bmc -p "${yosys_read}; ${lower_memory}; opt_clean
                  miter -equiv -flatten -make_outputs -make_outcmp -ignore_gold_x gold gate miter
                  chtype -set \$eq miter/o:cmp_* %ci1:+[Y] miter/t:\$eqx %i
-                 opt_dff -nodffe -nosdff miter
                  clk2fflogic
+                 chtype -set \$eq miter/c:*clk2fflogic* miter/t:\$eqx %i
                  opt_clean
                  async2sync
                  dffunmap; proc; opt_clean
@@ -1441,11 +1409,11 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
       cp lgcheck_bmc_x.log lgcheck_bmc.log
     elif [ "$bmc_x_status" -eq 0 ] && ! grep -q "^ERROR" lgcheck_bmc_x.err \
       && [ "$(grep -c 'no model found: SUCCESS' lgcheck_bmc_x.log)" -eq "${LGCHECK_BMC_STEPS}" ]; then
-      bmc_unconfirmed="the zero power-on counterexample (lgcheck_bmc.log) does not survive an X power-on (lgcheck_bmc_x.log); it depends on unreset state."
+      bmc_unconfirmed="the counterexample (lgcheck_bmc.log) does not survive an X power-on (lgcheck_bmc_x.log); it depends on an unknown value."
     else
-      # Neither confirmed nor cleared (budget spent, yosys error): the zero
-      # fill alone is not Verilog semantics, so it is not a refutation either.
-      bmc_unconfirmed="the X power-on confirmation of the zero power-on counterexample (lgcheck_bmc.log) did not complete (yosys status ${bmc_x_status}, see lgcheck_bmc_x.err); not a refutation."
+      # Neither confirmed nor cleared (budget spent, yosys error): the search
+      # alone is not Verilog semantics, so it is not a refutation either.
+      bmc_unconfirmed="the X power-on confirmation of the counterexample (lgcheck_bmc.log) did not complete (yosys status ${bmc_x_status}, see lgcheck_bmc_x.err); not a refutation."
     fi
   fi
   if [ -z "$bmc_unconfirmed" ] && grep -q "model found: FAIL" lgcheck_bmc.log; then
@@ -1472,12 +1440,16 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
   elif [ "$(grep -c 'no model found: SUCCESS' lgcheck_bmc.log)" -eq "${LGCHECK_BMC_STEPS}" ]; then
     echo "BMC: found no counterexample within ${LGCHECK_BMC_STEPS} steps top:${fm_top}; this bounded result is not a proof."
     if [ "$LGCHECK_INDUCT_AFTER_BMC" = 1 ] && [ -z "$bmc_defined_outputs" ]; then
-      # Use the SAME global-clock model, defined inputs, initialization, and
-      # reset window as BMC. No guessed internal correspondence cuts survive
-      # into this whole-miter induction query. A failed induction hypothesis
-      # is not a counterexample; only explicit induction success proves.
+      # The clock-aware model of the bounded check, but from power-on (state
+      # without a value is x, no reset is assumed) and without its folding of
+      # registers that load one constant. No guessed pairs here. A failed
+      # induction hypothesis is not a counterexample; only explicit induction
+      # success proves.
       echo "INFO: trying whole-miter clock-aware induction with the remaining budget"
-      run_equiv_yosys --bmc -p "read_rtlil lgcheck_bmc.il; sat -tempinduct-def -prove trigger 0 ${BMC_RESET_STMT} -set-init-zero -set-def-inputs -show-ports miter" \
+      run_equiv_yosys --bmc -p "$(prepared_top_pair memory "${free_gate};")
+                   miter -equiv -flatten -make_outputs -ignore_gold_x gold gate miter
+                   clk2fflogic; opt_clean; async2sync; dffunmap; proc; opt_clean; hierarchy -top miter
+                   sat -tempinduct -prove trigger 0 -set-init-undef -enable_undef -set-def-inputs -show-ports miter" \
         >lgcheck_induct.log 2>lgcheck_induct.err
       induct_status=$?
       if grep -q "Induction step proven: SUCCESS" lgcheck_induct.log; then
@@ -1507,7 +1479,9 @@ fi
 echo "WARN: Yosys could not prove equivalency and found NO counterexample."
 echo "INCONCLUSIVE: equivalence undetermined ${GATE} vs ${GOLD} with top:${fm_top}"
 
-if [ "$DESCEND_ON_INCONCLUSIVE" -eq 1 ]; then
+# Without a model of the parent nothing was compared there, and logic that only
+# moved over the boundary of a child would look like a difference.
+if [ "$DESCEND_ON_INCONCLUSIVE" -eq 1 ] && [ -z "$NO_MODEL" ]; then
   children_tool="${SELF_DIR}/rtlil_children.py"
   if [ ! -f "$children_tool" ]; then
     echo "lgcheck: RTLIL hierarchy helper not found: $children_tool"

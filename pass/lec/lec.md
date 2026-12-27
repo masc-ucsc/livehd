@@ -943,13 +943,15 @@ blows up (memory / register-file equivalence is SAT-hard for bit-blasting;
 cvc5 uses bit-vector + array reasoning and reachable-state unrolling);
 `formal.solver=lgyosys` for Verilog-in-hand and gate-level netlists. lgcheck
 runs `equiv_make` + `equiv_simple` + `equiv_induct` (induction with no base
-case, so each such proof counts only when the power-on state agrees:
+case, so each such proof counts only when it also holds from power-on:
 `inou/yosys/power_on.py` rejects a paired register that starts at a different
-`init` than its gold counterpart, and when some initialized state is on no
-pair, a bounded `sat` of the stage's own `equiv_miter` from the power-on values
-must cover the induction window; a design with clock gates or several clocks is
-proven on the clock-event model of `inou/yosys/event_model.py`, one free tick
-per clock edge, which also pairs the registers by their mapped names), then a
+`init` than its gold counterpart, and when the power-on values do not settle
+every pair, a `sat -tempinduct` from power-on must prove the pairs of the stage
+itself; a design with clock gates or several clocks is proven on the clock-event
+model of `inou/yosys/event_model.py`, one free tick per clock edge, which also
+pairs the registers by their mapped names; a design no engine models gets no
+verdict: one with a combinational loop, several drivers on one net, a register
+that reads its own clock as data, or an instance without a body), then a
 **bounded miter**
 of `LGCHECK_BMC_STEPS` steps (default 6 when lgcheck runs standalone) whose
 counterexample lands in lgcheck's `lgcheck_bmc.log`; the per-step log is the

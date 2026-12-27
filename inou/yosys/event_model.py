@@ -24,9 +24,9 @@ the pair with:
    mapper's spelling says are the same one. A wrong name match only costs the
    proof: every pair is still an $equiv obligation.
 
-The proof may then use 0/1 values alone: a gate that can be x, or an operator
-that tells an x from a 0 or 1, has no model either (exit 1), so whatever the
-gold is when each x in it is read as one value is a value that x allows.
+The proof may then use 0/1 values alone: a gate that can be x has no model
+either (exit 1), and whatever the gold is when each x in it is read as one
+value is a value that x allows.
 """
 
 from __future__ import annotations
@@ -43,7 +43,6 @@ INVERTER = {"$not", "$_NOT_", "$logic_not"}
 AND = {"$and", "$_AND_", "$logic_and"}
 OR = {"$or", "$_OR_", "$logic_or"}
 MAKES_X = {"$shiftx", "$div", "$mod", "$divfloor", "$modfloor", "$pmux"}
-READS_X = {"$eqx", "$nex", "$bweqx"}
 MAX_CHAINED_GATES = 8
 
 
@@ -58,6 +57,8 @@ def polarity(cell: dict, name: str) -> bool:
 class Side:
     def __init__(self, name: str, module: dict):
         self.name, self.module = name, module
+        if any(net.startswith("lgck_") for net in module["netnames"]):
+            raise Unmodelled(f"the {name} uses a name of this model")
         self.inputs = {bit: (port, i) for port, info in module["ports"].items() if info["direction"] == "input"
                        for i, bit in enumerate(info["bits"])}
         self.driver = {}  # bit -> (cell, bit position) of the cells a clock is traced through
@@ -81,8 +82,9 @@ class Side:
 
     def through(self, bit, kinds):
         """`bit` traced back through buffers and inverters, whether it was inverted, and its driver of `kinds`."""
-        inverted = False
-        while bit in self.driver:
+        inverted, seen = False, set()
+        while bit in self.driver and bit not in seen:
+            seen.add(bit)
             cell, i = self.driver[bit]
             pins = cell["connections"]
             if cell["type"] in BUFFER | INVERTER:
@@ -132,7 +134,7 @@ class Side:
         raise Unmodelled(f"a {self.name} clock is neither an input nor a latched gate of one")
 
     def refuse_x(self) -> None:
-        """Nothing that the outputs or the state read may compare x or, in the gate, be x."""
+        """Nothing that the outputs or the state of the gate read may be x."""
         driver = {bit: cell for cell in self.module["cells"].values() for pin, bits in cell["connections"].items()
                   if cell.get("port_directions", {}).get(pin) == "output" for bit in bits}
         todo = [bit for port in self.module["ports"].values() if port["direction"] != "input" for bit in port["bits"]]
@@ -146,10 +148,8 @@ class Side:
                 continue
             seen.add(bit)
             cell = driver.get(bit)
-            if self.name == "gate" and (cell is None or cell["type"] in MAKES_X):
+            if cell is None or cell["type"] in MAKES_X:
                 raise Unmodelled("the gate can be x")
-            if cell and cell["type"] in READS_X:
-                raise Unmodelled(f"the {self.name} compares x")
             if cell:
                 todo += [b for bits in cell["connections"].values() for b in bits]
 
@@ -346,8 +346,6 @@ class Editor:
         return list(range(self.last - width + 1, self.last + 1))
 
     def port(self, name: str) -> list[int]:
-        if name in self.module["netnames"]:
-            raise Unmodelled(f"the design has a net named {name}")
         self.module["ports"][name] = {"direction": "input", "bits": self.bits()}
         return self.module["ports"][name]["bits"]
 
@@ -412,7 +410,8 @@ def rewrite(modules: dict, connected: dict) -> None:
         for n, bits in enumerate(pairs):
             side.module["netnames"][f"lgck_state{n}"] = {"bits": [pair[lane] for pair in bits], "attributes": {}}
         editor.isolate_outputs()
-        side.refuse_x()
+        if side.name == "gate":
+            side.refuse_x()
     print(f"INFO: clock-event model: {len(ticks)} clock edge(s), {sum(map(len, pairs))} state bits paired by name"
           f" (gold has {sum(len(r.bits) for r in state[0])}, gate {sum(len(r.bits) for r in state[1])})")
 

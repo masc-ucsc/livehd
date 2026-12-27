@@ -42,6 +42,7 @@ sh_library(
         "power_on.py",
         "rtlil_children.py",
         "rtlil_split_port_adapter.py",
+        "x_operators.py",
         "//tech:cgen_memory_rtl",
     ],
     visibility = ["//visibility:public"],
@@ -318,6 +319,27 @@ sh_test(
     name = "yosys_clock_event_test",
     srcs = ["tests/yosys_clock_event_test.sh"],
     data = [":scripts"],
+)
+
+# No lgcheck stage may prove a design whose equations have no 0/1 solution, an
+# implementation that is x where the reference has a value, or a pair that only
+# shares names; the correct relatives of these designs must still prove. Each
+# reader names the nets in its own way, and then another stage has to refuse.
+_SOUNDNESS_MODES = ["split", "slang", "verilog"]
+
+[
+    sh_test(
+        name = "yosys_proof_soundness_" + mode,
+        srcs = ["tests/yosys_proof_soundness_test.sh"],
+        args = [mode],
+        data = [":scripts"],
+    )
+    for mode in _SOUNDNESS_MODES
+]
+
+test_suite(
+    name = "yosys_proof_soundness_test",
+    tests = [":yosys_proof_soundness_" + mode for mode in _SOUNDNESS_MODES],
 )
 
 # Lower large designs once before the proof budget; changed inputs in the same
