@@ -92,6 +92,8 @@ struct Design_fanout_options {
   // more slack than the worst path can reach by its own isolation are left alone.
   float shield_window = 0;
   std::span<const std::vector<liberty::Dff_cell>> register_ladders{};
+  // Nets on paths this close to the slowest one get trees as narrow as their wires ask for (tree_widths). A fraction, 0 for none.
+  float wire_window = 0;
 };
 
 // A color is an occurrence. Two instances of one definition can both read the same bit.
@@ -158,6 +160,9 @@ bool fixed_driver(const timing::fast::Bound_graph& bound, const timing::fast::Fa
 bool needs_tree_isolation(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,
                           const std::vector<uint32_t>& gate_of, uint32_t driver, uint32_t load_net,
                           std::span<const std::vector<liberty::Dff_cell>> register_ladders);
+
+// The mapper's cell behind every cell type of the timer, ~0U where it has none.
+std::vector<uint32_t> gates_of(const timing::fast::Cell_types& types, const Match_library& cells);
 
 // Resolve source control annotations across mapped buffer and inverter chains. Indexed by timing net.
 std::vector<uint8_t> fanout_roles(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,

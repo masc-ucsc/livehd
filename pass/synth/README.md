@@ -668,6 +668,20 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   wire as fast as it gets. Then it takes the smallest repeaters for each wire
   that keep its paths ahead of the slowest one. `synth.place` plans repeaters
   from the positions instead.
+- **Narrower trees** (the same option). The widest stage that the fanout cap
+  allows needs the fewest buffers. But its wire grows with the number of its
+  readers, and so does the way to each of them. With resistive wires a stage
+  of forty readers waits longer for its wire than two smaller stages wait for
+  theirs and for the buffer between them. So after the repeaters the step
+  goes over the nets with four or more readers on the slowest paths, and over
+  those beyond a limit of the library. For each net it estimates the trees
+  with 2 to 40 loads per stage and with every strength of the library's
+  buffer. It takes the tree that gives the most urgent reader the most slack
+  after a price for the area of the buffers, and leaves the net alone if none
+  gains more than its price. The readers behind one input of another module
+  count as one load that takes the room of all of them, because the module
+  that drives them cannot tell them apart. If they are more than a stage is to
+  have, they get buffers in their own module.
 
 - **Nets that cross regions.** Count local pins separately. One remote
   color contributes one input load, even if several cells read that bit.

@@ -1607,6 +1607,36 @@ TEST(DesignSizer, EveryBufferOfAnUrgentInputGoesWhenItsLoadsFitTheCap) {
   }
 }
 
+// After the trees are built, a pin that is far beyond its limit in any case is no reason to give up the sizing for the little that a
+// stronger reader adds to it. For a pin that is closer to its limit the same load is a large part of the excess.
+TEST(DesignSizer, ALittleMoreLoadOnAPinBeyondItsLimit) {
+  for (const double port_ff : {100., 1000.}) {
+    SCOPED_TRACE(port_ff);
+    // No other strength of the driver could carry the load.
+    Design d(100, true, tmap::test::timed_cell("AND2x1", 3, 1, {"A", "B"}, {10, 10}, .01, "A&B"));
+    auto& lib = d.inputs.liberty_text;
+    lib.insert(lib.find('{', lib.find("pin(Y)", lib.find("cell(AND2x1)"))) + 1, " max_capacitance : 3; ");
+    d.inputs.io_load_ff = port_ff;
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_input("b", 2);
+    io->add_output("y", 3);
+    io->add_output("z", 4);
+    const auto graph = io->create_graph();
+    const auto root = d.cell(*graph, "AND2x1", "g0_AND2x1");
+    graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+    graph->get_input_pin("b").connect_sink(root.create_sink_pin("B"));
+    const auto out = root.create_driver_pin("Y");
+    out.connect_sink(graph->get_output_pin("z"));
+    const auto reader = d.cell(*graph, "INVx1", "g1_INVx1");
+    out.connect_sink(reader.create_sink_pin("A"));
+    reader.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 2, .area_sweeps = 0, .max_fanout = 48, .realized = true});
+    EXPECT_EQ(sized.lost, port_ff == 100 ? "electrical" : "");
+    EXPECT_EQ(cell_of(*graph, "g1_"), port_ff == 100 ? "INVx1" : "INVx4");
+  }
+}
+
 TEST(DesignSizer, DirectDriveCompetesWithTheVirtualStageBeforeRealization) {
   for (const std::string_view scenario : {"capacitance", "fanout", "upstream", "expensive"}) {
     SCOPED_TRACE(scenario);

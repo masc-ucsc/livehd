@@ -22,6 +22,7 @@
 #include "pass/synth/cell_netlist.hpp"
 #include "pass/timing/bind_graph.hpp"
 #include "pass/timing/engine.hpp"
+#include "stage_times.hpp"
 
 namespace livehd::tmap {
 namespace {
@@ -38,13 +39,6 @@ constexpr float kNearlyFastest = .02F;
 // The numbers of repeaters to look at, over that of the least delay for their strength. Sizing changes their strength later
 // on, but not their number.
 constexpr float kLeastRepeaters = .75F, kMostRepeaters = 1.25F;
-
-// The rising and the falling edge of a signal in one place: when it comes and how long it takes, ps.
-struct Edges {
-  std::array<float, 2> at{}, slew{};
-  [[nodiscard]] float latest() const { return std::max(at[0], at[1]); }
-  [[nodiscard]] float slowest() const { return std::max(slew[0], slew[1]); }
-};
 
 // What is at the end of a wire: the load of its last buffer and the time constant from there to the pin.
 struct End {
@@ -64,34 +58,15 @@ struct Cut {
 // The buffers of the library on wires of this technology.
 class Repeaters {
 public:
-  struct Strength {
-    uint32_t gate, type, in, out;
-    float cap, area;
-    float max_load, max_slew;
+  struct Repeater : Strength {
     float spacing = 0;  // um between two in a long wire, where it is as fast as this strength makes it
     float drive = 0;    // ps of delay per fF of load in such a wire
   };
 
   Repeaters(const fast::Cell_types& types, const Match_library& cells, const physical::Unplaced_wire& wire)
-      : types_(types), wire_(wire), response_(types.slew_measure(0)), start_(cells.reference_slew_ps()) {
-    if (!cells.buffer()) {
-      return;
-    }
-    for (const auto gate : cells.sizes(*cells.buffer())) {
-      const auto& ports = cells.cells().type(gate);
-      const auto type = types.find(cells.gate(gate).name);
-      const auto in = type == kNone ? kNone : types.find_pin(type, ports.inputs.front()), out = type == kNone ? kNone : types.find_pin(type, ports.output);
-      if (in == kNone || out == kNone || cells.gate(gate).arcs[0].delay.empty()) {
-        continue;
-      }
-      Strength s{gate,
-                 type,
-                 in,
-                 out,
-                 std::max(types.pin_cap(type, in, 0, 0), types.pin_cap(type, in, 0, 1)),
-                 static_cast<float>(ports.area),
-                 types.max_capacitance(type, out, 0),
-                 types.max_transition(type, in, 0)};
+      : wire_(wire), times_(types), start_(cells.reference_slew_ps()) {
+    for (const auto& strength : buffer_strengths(types, cells)) {
+      Repeater s{strength};
       // The delay per um has one minimum. Walk down to it in steps of a tenth.
       const auto pace = [&](float um) { return stage(s, um) / um; };
       float um = std::max(1e-3F, s.cap / static_cast<float>(wire.cap_ff_um)), best = pace(um);
@@ -107,7 +82,7 @@ public:
           {},
           {start_, start_}
       };
-      s.drive = (through(s, e, 1.5F * load).latest() - through(s, e, load).latest()) / (.5F * load);
+      s.drive = (times_.through(s, e, 1.5F * load).latest() - times_.through(s, e, load).latest()) / (.5F * load);
       if (std::isfinite(best) && std::isfinite(s.drive)) {
         shortest_ = std::min(shortest_, um);
         strengths_.push_back(s);
@@ -115,7 +90,7 @@ public:
     }
   }
 
-  [[nodiscard]] const std::vector<Strength>& strengths() const { return strengths_; }
+  [[nodiscard]] const std::vector<Repeater>& strengths() const { return strengths_; }
   // No repeater pays in a wire of less than this, um.
   [[nodiscard]] float shortest() const { return shortest_; }
 
@@ -154,44 +129,15 @@ public:
     const auto metal = um * static_cast<float>(wire_.cap_ff_um);
     return {metal + pin_ff, static_cast<float>(wire_.way_resistance(um, 1) / 1000) * (metal / 2 + pin_ff), max_slew};
   }
-  [[nodiscard]] Edges along(Edges e, float tau_ps) const {
-    for (unsigned t = 0; t < 2; ++t) {
-      const auto [delay, slew] = response_(e.slew[t], tau_ps);
-      e.at[t] += delay;
-      e.slew[t] = slew;
-    }
-    return e;
-  }
-  [[nodiscard]] Edges through(const Strength& s, const Edges& in, float load_ff) const {
-    Edges out{
-        {-kInf, -kInf},
-        {}
-    };
-    for (const auto& arc : types_.arcs_into(s.type, s.out)) {
-      if (arc.kind != fast::Arc_kind::combinational) {
-        continue;
-      }
-      for (unsigned t = 0; t < 2; ++t) {
-        const auto from = arc.sense == fast::Sense::negative ? 1 - t : t;
-        const auto delay = types_.table(arc, 0, 0, t), slew = types_.table(arc, 0, 1, t);
-        if (delay != kNone && slew != kNone) {
-          const fast::Query q{in.slew[from], load_ff};
-          out.at[t] = std::max(out.at[t], in.at[from] + types_.lookup(delay, q));
-          out.slew[t] = std::max(out.slew[t], types_.lookup(slew, q));
-        }
-      }
-    }
-    return out;
-  }
   // From the driver to the end of such a wire. `legal` turns false where a buffer or the end is beyond a limit of the library.
   [[nodiscard]] Edges run(Edges e, const Cut& cut, const End& end, bool& legal) const {
     const auto& s = strengths_[cut.strength];
-    e = along(e, this->end(cut.lead, s.cap).tau_ps);
+    e = times_.along(e, this->end(cut.lead, s.cap).tau_ps);
     const auto next = this->end(cut.part, s.cap);
     legal = legal && e.slowest() <= s.max_slew && std::max(end.load_ff, cut.count > 1 ? next.load_ff : 0) <= s.max_load;
     for (uint32_t i = 1; i < cut.count; ++i) {
       const auto before = e;
-      e = along(through(s, e, next.load_ff), next.tau_ps);
+      e = times_.along(times_.through(s, e, next.load_ff), next.tau_ps);
       legal = legal && e.slowest() <= s.max_slew;
       if (i == 3) {  // the rest are all alike
         for (unsigned t = 0; t < 2; ++t) {
@@ -200,14 +146,14 @@ public:
         break;
       }
     }
-    e = along(through(s, e, end.load_ff), end.tau_ps);
+    e = times_.along(times_.through(s, e, end.load_ff), end.tau_ps);
     legal = legal && e.slowest() <= end.max_slew;
     return e;
   }
 
 private:
   // One of many alike: a buffer and the wire to the next one.
-  [[nodiscard]] float stage(const Strength& s, float um) const {
+  [[nodiscard]] float stage(const Repeater& s, float um) const {
     const auto next = end(um, s.cap);
     Edges e{
         {},
@@ -216,87 +162,16 @@ private:
     float before = 0;
     for (int i = 0; i < 4; ++i) {
       before = e.latest();
-      e = along(through(s, e, next.load_ff), next.tau_ps);
+      e = times_.along(times_.through(s, e, next.load_ff), next.tau_ps);
     }
     return e.latest() - before;
   }
 
-  const fast::Cell_types& types_;
   const physical::Unplaced_wire& wire_;
-  fast::Wire_response response_;
+  Stage_times times_;
   float start_;
-  std::vector<Strength> strengths_;
+  std::vector<Repeater> strengths_;
   float shortest_ = kInf;
-};
-
-// A driver with another load than it has now. The arc that sets each edge now goes on to do so.
-class Driver {
-public:
-  Driver(const fast::Engine& engine, const fast::Netlist& netlist, uint32_t pin)
-      : engine_(engine)
-      , types_(netlist.types())
-      , cell_(netlist.cell_of(pin))
-      , port_(netlist.type_of(cell_) == fast::Cell_types::input_port_type)
-      , load_(engine.net_load_ff(netlist.net_of(pin), 0))
-      , max_load_(port_ ? kInf : types_.max_capacitance(netlist.type_of(cell_), netlist.local_of(pin), 0)) {
-    for (unsigned t = 0; t < 2; ++t) {
-      now_.at[t] = engine.arrival(pin, 0, t);
-      now_.slew[t] = engine.slew(pin, 0, t);
-    }
-    if (port_) {
-      return;
-    }
-    std::array<float, 2> slowest{-kInf, -kInf};
-    for (const auto& arc : types_.arcs_into(netlist.type_of(cell_), netlist.local_of(pin))) {
-      if (arc.kind != fast::Arc_kind::combinational && arc.kind != fast::Arc_kind::launch) {
-        continue;
-      }
-      const auto from = netlist.pin(cell_, arc.from);
-      const auto slew = std::max(engine.slew(from, 0, 0), engine.slew(from, 0, 1));
-      for (unsigned t = 0; t < 2; ++t) {
-        const auto delay = types_.table(arc, 0, 0, t), out = types_.table(arc, 0, 1, t);
-        if (delay == kNone || out == kNone) {
-          continue;
-        }
-        if (const auto value = types_.lookup(delay, {slew, load_}); value > slowest[t]) {
-          slowest[t] = value;
-          arcs_[t] = {delay, out, slew, value};
-        }
-      }
-    }
-  }
-  [[nodiscard]] float max_load() const { return max_load_; }
-  // ps of delay per fF, around this load.
-  [[nodiscard]] float drive(float load_ff) const { return (with(1.5F * load_ff).latest() - with(load_ff).latest()) / (.5F * load_ff); }
-  [[nodiscard]] Edges with(float load_ff) const {
-    auto e = now_;
-    if (port_) {
-      const auto relief = engine_.input_relief_ps(cell_, load_ - load_ff);
-      e.at[0] -= relief;
-      e.at[1] -= relief;
-      return e;
-    }
-    for (unsigned t = 0; t < 2; ++t) {
-      if (const auto& arc = arcs_[t]; arc.delay != kNone) {
-        e.at[t] += types_.lookup(arc.delay, {arc.slew, load_ff}) - arc.now;
-        e.slew[t] = types_.lookup(arc.out, {arc.slew, load_ff});
-      }
-    }
-    return e;
-  }
-
-private:
-  struct Limiting {
-    uint32_t delay = kNone, out = kNone;
-    float slew = 0, now = 0;
-  };
-  const fast::Engine& engine_;
-  const fast::Cell_types& types_;
-  uint32_t cell_;
-  bool port_;
-  float load_, max_load_;
-  Edges now_;
-  std::array<Limiting, 2> arcs_{};
 };
 
 // The pin of a definition with wires of its own, and what each of its bits gets.
@@ -385,34 +260,16 @@ private:
   }
   [[nodiscard]] bool repeater(uint32_t pin) const { return netlist_.wire_span(netlist_.cell_of(pin)).repeater; }
   [[nodiscard]] float latest(uint32_t pin) const { return std::max(engine_.arrival(pin, 0, 0), engine_.arrival(pin, 0, 1)); }
-  [[nodiscard]] float max_slew(uint32_t pin) const { return types_.max_transition(netlist_.type_of(netlist_.cell_of(pin)), netlist_.local_of(pin), 0); }
-  [[nodiscard]] float pin_ff(uint32_t pin) const {
-    const auto cell = netlist_.cell_of(pin), type = netlist_.type_of(cell), local = netlist_.local_of(pin);
-    return type == fast::Cell_types::output_port_type ? engine_.output_load_ff(cell)
-                                                      : std::max(types_.pin_cap(type, local, 0, 0), types_.pin_cap(type, local, 0, 1));
-  }
   [[nodiscard]] float pins_ff(std::span<const uint32_t> pins) const {
     float sum = 0;
     for (const auto pin : pins) {
-      sum += pin_ff(pin);
+      sum += pin_load(engine_, netlist_, pin);
     }
     return sum;
   }
-  [[nodiscard]] bool broken(uint32_t net) const {
-    const auto driver = netlist_.driver_of(net);
-    return engine_.net_load_ff(net, 0) > types_.max_capacitance(netlist_.type_of(netlist_.cell_of(driver)), netlist_.local_of(driver), 0)
-           || std::ranges::any_of(netlist_.sinks_of(net), [&](uint32_t s) { return std::max(engine_.slew(s, 0, 0), engine_.slew(s, 0, 1)) > max_slew(s); });
-  }
-
   // The data nets with a long wire on a path that has less than `most` to spare, or beyond a limit. The most urgent first.
   std::vector<Net> long_nets(float most) {
-    std::vector<uint32_t> gate_of(types_.types(), kNone);
-    for (uint32_t gate = 0; gate < cells_.size(); ++gate) {
-      if (const auto type = types_.find(cells_.gate(gate).name); type != kNone) {
-        gate_of[type] = gate;
-      }
-    }
-    const auto roles = fanout_roles(bound_, binding_, cells_, gate_of);
+    const auto roles = fanout_roles(bound_, binding_, cells_, gates_of(types_, cells_));
     std::vector<std::pair<float, Net>> found;
     for (uint32_t net = 0; net < netlist_.nets(); ++net) {
       const auto driver = netlist_.driver_of(net);
@@ -423,7 +280,7 @@ private:
         continue;
       }
       const auto slack = engine_.slack(driver);
-      const bool limit = broken(net);
+      const bool limit = beyond_limits(engine_, netlist_, net);
       if (!std::isfinite(slack) || (slack >= most && !limit)) {
         continue;
       }
@@ -468,8 +325,8 @@ private:
         around = static_cast<float>(star_.metal(netlist_, driver, near).total() * wire_.cap_ff_um) + pins_ff(near);
       }
     }
-    const Driver from(engine_, netlist_, driver);
-    const auto start = [&](const Cut& c, const Repeaters::Strength& s, bool& legal) {
+    const Net_driver from(engine_, netlist_, driver);
+    const auto start = [&](const Cut& c, const Strength& s, bool& legal) {
       const auto load = around + static_cast<float>(count) * repeaters_.end(c.lead, s.cap).load_ff;
       legal = load <= from.max_load();
       return from.with(load);
@@ -489,7 +346,7 @@ private:
       float now = -kInf, limit = kInf;
       for (const auto sink : near) {
         now = std::max(now, latest(sink));
-        limit = std::min(limit, max_slew(sink));
+        limit = std::min(limit, pin_max_slew(netlist_, sink));
       }
       add(driver, now, near.size() > 1, metal + pins, [&](float tail) {
         const auto own = repeaters_.end(tail, metal + pins);
@@ -500,14 +357,14 @@ private:
       }
     }
     for (const auto sink : away) {
-      const auto load = pin_ff(sink), limit = max_slew(sink);
+      const auto load = pin_load(engine_, netlist_, sink), limit = pin_max_slew(netlist_, sink);
       add(sink, latest(sink), false, load, [&](float tail) { return repeaters_.end(tail, load, limit); });
     }
     return result;
   }
 
   // The ways to cut a wire of `way` um, from the small to the fast. `next_to`, `foot`: see Repeaters::cut.
-  std::vector<Wire::Choice> choices(float way, std::optional<float> next_to, bool foot, float load, const Driver& from, const auto& start,
+  std::vector<Wire::Choice> choices(float way, std::optional<float> next_to, bool foot, float load, const Net_driver& from, const auto& start,
                                     const auto& finish) const {
     std::vector<Wire::Choice> legal, any, best;
     for (uint32_t i = 0; i < repeaters_.strengths().size(); ++i) {

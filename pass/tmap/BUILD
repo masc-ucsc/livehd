@@ -137,17 +137,33 @@ cc_library(
     ],
 )
 
+# A net with other buffers, wires and loads than it has, for the planners of repeaters and trees.
+cc_library(
+    name = "stage_times",
+    srcs = ["stage_times.cpp"],
+    hdrs = ["stage_times.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":mapper",
+        "//pass/timing:fast_timing",
+    ],
+)
+
 # Fanout trees of the nets that cross regions of the mapped hierarchy (synth.fanout.trees=post, synthesis only).
 cc_library(
     name = "design_fanout",
-    srcs = ["design_fanout.cpp", "fanout_audit.cpp"],
-    hdrs = ["design_fanout.hpp"],
+    srcs = ["design_fanout.cpp", "fanout_audit.cpp", "tree_widths.cpp"],
+    hdrs = ["design_fanout.hpp", "tree_widths.hpp"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
         ":bus_bits",
         ":mapper",
+        ":stage_times",
+        "//core",
         "//graph",
         "//pass/synth",
         "//pass/timing:bind_graph",
@@ -171,6 +187,7 @@ cc_library(
         ":bus_bits",
         ":design_fanout",
         ":mapper",
+        ":stage_times",
         "//core",
         "//graph",
         "//pass/synth",
@@ -358,6 +375,28 @@ cc_test(
         "//core",
         "//graph",
         "//pass/synth",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
+    name = "tree_widths_test",
+    size = "small",
+    srcs = [
+        "test_library.hpp",
+        "tree_widths_test.cpp",
+    ],
+    copts = COPTS,
+    deps = [
+        ":design_fanout",
+        ":mapper",
+        ":stage_times",
+        "//core",
+        "//graph",
+        "//pass/synth",
+        "//pass/timing:bind_graph",
+        "//pass/timing:timing_report",
         "@googletest//:gtest_main",
         "@hhds//hhds:graph",
     ],

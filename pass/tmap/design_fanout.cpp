@@ -32,6 +32,7 @@
 #include "pass/timing/bind_graph.hpp"
 #include "pass/timing/virtual_tree.hpp"
 #include "synth_policy.hpp"
+#include "tree_widths.hpp"
 
 namespace livehd::tmap {
 namespace {
@@ -619,6 +620,16 @@ bool needs_tree_isolation(const fast::Bound_graph& bound, const fast::Fanout_bin
          });
 }
 
+std::vector<uint32_t> gates_of(const fast::Cell_types& types, const Match_library& cells) {
+  std::vector<uint32_t> gates(types.types(), kNone);
+  for (uint32_t gate = 0; gate < cells.size(); ++gate) {
+    if (const auto type = types.find(cells.gate(gate).name); type != kNone) {
+      gates[type] = gate;
+    }
+  }
+  return gates;
+}
+
 // A preserved reset may land on either side of a polarity change during read-back.
 // Unify only one-input identity and inverter stages, never the logic that consumes the control.
 std::vector<uint8_t> fanout_roles(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const Match_library& cells,
@@ -733,12 +744,7 @@ static bool ware_input(const fast::Bound_graph& bound, uint32_t net) {
 fast::Report_inputs::Data_limits virtual_data_limits(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const Match_library& cells,
                                                      uint32_t data_max, uint32_t reset_max) {
   const auto& types = bound.netlist->types();
-  std::vector<uint32_t> gates(types.types(), kNone);
-  for (uint32_t g = 0; g < cells.size(); ++g) {
-    if (const auto t = types.find(cells.gate(g).name); t != kNone) {
-      gates[t] = g;
-    }
-  }
+  const auto gates = gates_of(types, cells);
   fast::Report_inputs::Data_limits result;
   const auto& nl = *bound.netlist;
   result.fanout_by_type.resize(types.types());
@@ -993,15 +999,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       auto [at, fresh] = slack_of.try_emplace(key_of(pin), value);
       at->second = std::min(at->second, value);
     };
-    // The mapper's cell behind every type of the binding, and its delay as a
-    // line over its load.
-    const auto &types = netlist.types();
-    std::vector<uint32_t> gate_of(types.types(), kNone);
-    for (uint32_t gate = 0; gate < cells.size(); ++gate) {
-      if (const auto type = types.find(cells.gate(gate).name); type != kNone) {
-        gate_of[type] = gate;
-      }
-    }
+    const auto& types = netlist.types();
+    const auto gate_of = gates_of(types, cells);
     const float buffer_ff = cells.gate(*buffer).cap[0];
     const auto pin_ff = [&](uint32_t sink) {
       const auto gate = gate_of[netlist.type_of(netlist.cell_of(sink))];
@@ -1695,6 +1694,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       return std::min<uint64_t>(kept, at->second.uses.size());
     };
     const auto limits = fanout_limits(bound, data_max);
+    const auto widths
+        = session && options.wire_window > 0 ? tree_widths(*session, binding, cells, inputs.wire, options.wire_window) : std::vector<Tree_width>{};
     float relaxed = std::numeric_limits<float>::infinity();
     float shield_limit = 0;
     bool setup_met = false;
@@ -1845,6 +1846,10 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           max_fanout = static_cast<uint32_t>(sdc);
         }
       }
+      const bool narrow = !widths.empty() && widths[net].loads >= 2 && widths[net].loads < max_fanout;
+      if (narrow) {
+        max_fanout = widths[net].loads;
+      }
       const bool wide = loads > max_fanout;
       const auto edge = options.color_edges && loads >= 2 ? color_fanout(bound, binding, net) : Color_fanout{};
       // Top ports have no producing color. An existing clock distribution stage also
@@ -1944,6 +1949,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       if (plan_cell != kNone) {
         max_fanout = std::clamp(plan.branch, 2U, net_cap);
+      }
+      if (narrow && wide) {
+        plan_cell = widths[net].cell;
       }
       // Only a shielded tree can widen at the root. A single receiving
       // color consumes one slot alongside the driver's local loads. Keep
@@ -2250,15 +2258,23 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   };
 
   // The split wiring: copies that read the same inputs, each driving one group
-  // of the node's uses. The uses are read before any copy is made (a copy of a
-  // node that reads another split node adds uses to it).
-  std::vector<std::vector<hhds::Pin_class>> split_uses;
-  for (auto &[key, split] : splits) {
-    auto &uses = split_uses.emplace_back();
-    for (const auto &edge : split.out.out_edges()) {
+  // of the node's uses. The uses are read before any copy is made: a copy takes
+  // uses from its node, and adds some to another split pin that it reads.
+  const auto uses_of = [](const hhds::Pin_class& pin) {
+    std::vector<hhds::Pin_class> uses;
+    for (const auto& edge : pin.out_edges()) {
       uses.push_back(edge.sink);
     }
+    return uses;
+  };
+  std::vector<std::vector<hhds::Pin_class>> split_uses, bit_uses;
+  for (const auto& [key, split] : splits) {
+    split_uses.push_back(uses_of(split.out));
   }
+  for (const auto& [key, split] : bit_splits) {
+    bit_uses.push_back(uses_of(split.pin));
+  }
+  std::map<Key, std::vector<hhds::Pin_class>> copied;  // by input pin, the same pin of the copies of its node
   size_t which = 0;
   for (auto &[key, split] : splits) {
     const auto &uses = split_uses[which++];
@@ -2284,6 +2300,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         gu::carry_pin_attrs(sink, pin, unnamed);
         driver.connect_sink(pin);
         pins.emplace(sink.get_port_id(), pin);
+        copied[key_of(sink)].push_back(pin);
       }
       auto driver = copy.create_driver_pin(out.get_port_id());
       gu::carry_pin_attrs(out, driver, unnamed);
@@ -2315,13 +2332,22 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   };
   // Buffer each overloaded lane independently. Two bits of the same bus can feed disjoint groups of readers.
   // Rebuild the bus only where a group's driver changes, sharing unchanged prefixes of the Set_mask chain.
+  which = 0;
   for (auto& [key, split] : bit_splits) {
     auto& graph = *split.pin.get_graph();
-    std::vector<hhds::Pin_class> uses;
-    for (const auto& edge : split.pin.out_edges()) {
-      uses.push_back(edge.sink);
+    // The planned uses, each with those of the copies of its node, and what they read by now: the bus or a copy of it.
+    std::vector<hhds::Pin_class> uses, buses;
+    std::vector<size_t> first;
+    for (const auto& use : bit_uses[which++]) {
+      first.push_back(uses.size());
+      uses.push_back(use);
+      if (const auto at = copied.find(key_of(use)); at != copied.end()) {
+        uses.insert(uses.end(), at->second.begin(), at->second.end());
+      }
     }
-    std::vector<hhds::Pin_class> buses(uses.size(), split.pin);
+    first.push_back(uses.size());
+    std::ranges::transform(uses, std::back_inserter(buses), [](const auto& use) { return use.get_driver_pin(); });
+    const auto read = buses;
     for (const auto& [bit, starts] : split.starts) {
       max_fanout = split.caps.at(bit);
       auto take = gu::create_get_mask(graph, split.pin, bit);
@@ -2329,9 +2355,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       gu::set_ubits(value, 1);
       auto parents = distribute(value, starts.size());
       for (size_t group = 0; group < starts.size(); ++group) {
-        const auto last = group + 1 < starts.size() ? starts[group + 1] : uses.size();
+        const auto last = group + 1 < starts.size() ? starts[group + 1] : first.size() - 1;
         hhds::Pin_class from, updated;
-        for (size_t u = starts[group]; u < last; ++u) {
+        for (size_t u = first[starts[group]]; u < first[last]; ++u) {
           if (from.is_invalid() || from != buses[u]) {
             from = buses[u];
             auto set = gu::create_set_mask(graph, from, parents[group], bit);
@@ -2348,7 +2374,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       ++stats.bit_splits;
     }
     for (size_t u = 0; u < uses.size(); ++u) {
-      uses[u].del_sink(split.pin);
+      uses[u].del_sink(read[u]);
       buses[u].connect_sink(uses[u]);
     }
   }

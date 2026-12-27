@@ -50,12 +50,7 @@ static Fanout_audit inspect_fanout(std::ostream* report, const fast::Bound_graph
   Fanout_audit result;
   const auto& nl = *bound.netlist;
   const auto& types = nl.types();
-  std::vector<uint32_t> gates(types.types(), fast::no_index);
-  for (uint32_t gate = 0; gate < cells.size(); ++gate) {
-    if (const auto type = types.find(cells.gate(gate).name); type != fast::no_index) {
-      gates[type] = gate;
-    }
-  }
+  const auto gates = gates_of(types, cells);
   const auto limits = fanout_limits(bound, data_max);
   std::vector<bool> primary_clock;
   const auto roles = fanout_roles(bound, binding, cells, gates, &primary_clock);
