@@ -94,6 +94,7 @@ struct Design_fanout_options {
   std::span<const std::vector<liberty::Dff_cell>> register_ladders{};
   // Nets on paths this close to the slowest one get trees as narrow as their wires ask for (tree_widths). A fraction, 0 for none.
   float wire_window = 0;
+  bool wire_limits_only = false;  // of these nets just the ones with a pin beyond a limit of the library
 };
 
 // A color is an occurrence. Two instances of one definition can both read the same bit.

@@ -1840,11 +1840,15 @@ void check_known_set_passes(const Options& opts) {
         throw Lhd_error{"usage", std::format("--set/--config synth.wire_spread expects none|color, got '{}'", value), ""};
       }
       if ((opt->kind == Synth_set_option::Kind::boolean || (opt->kind == Synth_set_option::Kind::auto_boolean && value != "auto")
-           || (flag == "clock.tree.balance" && value != "verified"))
+           || (flag == "clock.tree.balance" && value != "verified" && value != "auto"))
           && !str_tools::parse_bool(value).has_value()) {
-        throw Lhd_error{
-            "usage",
-            std::format("--set/--config synth.{} expects {}, got '{}'", flag, flag == "clock.tree.balance" ? "true|false|verified" : opt->kind == Synth_set_option::Kind::auto_boolean ? "auto|true|false" : "true|false", value), ""};
+        throw Lhd_error{"usage",
+                        std::format("--set/--config synth.{} expects {}, got '{}'", flag,
+                                    flag == "clock.tree.balance"                        ? "auto|true|false|verified"
+                                    : opt->kind == Synth_set_option::Kind::auto_boolean ? "auto|true|false"
+                                                                                        : "true|false",
+                                    value),
+                        ""};
       }
       continue;
     }

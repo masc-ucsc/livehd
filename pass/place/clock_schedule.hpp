@@ -30,7 +30,7 @@ struct Clock_schedule {
   // 2 setup alone (hold is left to the hold repair).
   uint8_t balance_bounds = 0;
   unsigned port_source_stages = 0;
-  // When timing rejects the balanced tree, pad leaves only as far as their paths' setup and hold windows need.
+  // Unless timing accepts the balanced tree, pad the leaves that share the slack of slow paths with their neighbours.
   bool windows = false;
   // synth.place.pcrs.reset_follow_sinks: reset-pipeline flops take their own leaves (Clock_sink::leaf_class).
   bool split_reset = false;
@@ -39,6 +39,8 @@ struct Clock_schedule {
 struct Clock_trial_layout {
   physical::Floorplan floorplan;
   std::map<Pin_label, Schedule_leaf> sinks;
+  std::map<uint64_t, uint64_t> leaf_above;    // for windows: a leaf behind a clock gate -> the leaf that drives the gate's clock pin
+  std::map<Pin_label, Pin_label> carried_by;  // for windows: a clock pin on its gate, without a buffer -> the gate's clock pin
   // Resolved Tcl commands when the SDC queries internal design objects.
   std::vector<std::string> internal_sdc;
   bool sdc_supported = true;
@@ -173,7 +175,7 @@ struct Clock_schedule_result {
   size_t timed_inverted_captures = 0;
   std::string window_decision;  // arrival windows (Clock_schedule::windows)
   std::optional<Clock_score> window_score;
-  size_t window_leaves = 0, window_requested = 0, window_edges = 0;
+  size_t window_leaves = 0, window_edges = 0, window_rounds = 0;  // padded leaves, the leaf pairs they were solved for, timed trees
   double window_max_ps = 0;
   std::optional<Clock_score> unbalanced_score, balanced_score;
   std::string reset_follow_decision;  // empty: not requested (Reset_follow)

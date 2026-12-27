@@ -89,64 +89,68 @@ def fresh(cmd, expected):
 
 
 files = {"entry.prp": wrapper, "layer.prp": layer, "lib/bank.prp": leaf}
-# The raw payload escapes the child and middle module. Only the actual
-# caller masks it. A leaf-only proof cannot establish this opportunity.
-rows, proposal, diff, command = analyze("deep", files, "--activity", samples)
-(row,) = rows
-assert row["status"] == "accepted" and row["occurrence"] == "top.stage_a.u", row
-assert row["definition"] == "lib/bank.bank" and row["span"]["line"] == 7
-assert row["kind"] == "mixed-guard" and row["hold_unless"] == "advance"
-assert row["open_when"] == "valid_in and !flush" and row["suppressed_word_edges"] == 2
-assert set(row["single"]) == {"off", "keep", "bypass", "free", "arbitrary_data"}
-assert all(proof["full"] for proof in row["single"].values())
-assert (
-    diff.startswith("--- a/lib/bank.prp\n+++ b/lib/bank.prp\n")
-    and diff.count("--- ") == 1
-)
-assert "if advance { payload = if valid_in and !flush { d } else { 0b? } }" in diff
-assert not analyze("again", proposal)[2]
-fresh(command, True)
-for name in ("layer.prp", "lib/bank.prp"):
-    src = root / "deep" / name
-    src.write_text(files[name] + "// edited dependency\n")
-    fresh(command, False)
-    src.write_text(files[name])
-fresh(command, True)
+if sys.argv[1:] != ["readers"]:
+    # The raw payload escapes the child and middle module. Only the actual
+    # caller masks it. A leaf-only proof cannot establish this opportunity.
+    rows, proposal, diff, command = analyze("deep", files, "--activity", samples)
+    (row,) = rows
+    assert row["status"] == "accepted" and row["occurrence"] == "top.stage_a.u", row
+    assert row["definition"] == "lib/bank.bank" and row["span"]["line"] == 7
+    assert row["kind"] == "mixed-guard" and row["hold_unless"] == "advance"
+    assert row["open_when"] == "valid_in and !flush" and row["suppressed_word_edges"] == 2
+    assert set(row["single"]) == {"off", "keep", "bypass", "free", "arbitrary_data"}
+    assert all(proof["full"] for proof in row["single"].values())
+    assert (
+        diff.startswith("--- a/lib/bank.prp\n+++ b/lib/bank.prp\n")
+        and diff.count("--- ") == 1
+    )
+    assert "if advance { payload = if valid_in and !flush { d } else { 0b? } }" in diff
+    assert not analyze("again", proposal)[2]
+    fresh(command, True)
+    for name in ("layer.prp", "lib/bank.prp"):
+        src = root / "deep" / name
+        src.write_text(files[name] + "// edited dependency\n")
+        fresh(command, False)
+        src.write_text(files[name])
+    fresh(command, True)
 
-# An unguarded reader in a different definition invalidates the same edit.
-escape = wrapper.replace("if stage_a.valid { stage_a.q } else { 0 }", "stage_a.q")
-rows, _, diff, _ = analyze("escape", {**files, "entry.prp": escape})
-assert not diff and rows[0]["status"] == "rejected", rows
-assert (
-    rows[0]["single"]["free"]["witness"]
-    and rows[0]["single"]["arbitrary_data"]["witness"]
-)
+    # An unguarded reader in a different definition invalidates the same edit.
+    escape = wrapper.replace("if stage_a.valid { stage_a.q } else { 0 }", "stage_a.q")
+    rows, _, diff, _ = analyze("escape", {**files, "entry.prp": escape})
+    assert not diff and rows[0]["status"] == "rejected", rows
+    assert (
+        rows[0]["single"]["free"]["witness"]
+        and rows[0]["single"]["arbitrary_data"]["witness"]
+    )
 
-# Sharing a parent also shares every descendant. Never rewrite a common
-# definition even when all callers individually mask the value.
-shared = wrapper.replace(
-    "  valid = stage_a.valid",
-    f"  const second = mid{call.replace('d=d,', 'd=d ^ 1,')}\n  valid = stage_a.valid",
-).replace("{ stage_a.q }", "{ stage_a.q ^ second.q }")
-rows, _, diff, _ = analyze(
-    "shared", {**files, "entry.prp": shared}, "--activity", samples
-)
-assert not diff and all(r["status"] == "bound-only" for r in rows), rows
-assert {r["occurrence"]: r["suppressed_word_edges"] for r in rows} == {
-    "top.stage_a.u": 2,
-    "top.second.u": None,
-}, rows
+    # Sharing a parent also shares every descendant. Never rewrite a common
+    # definition even when all callers individually mask the value.
+    shared = wrapper.replace(
+        "  valid = stage_a.valid",
+        f"  const second = mid{call.replace('d=d,', 'd=d ^ 1,')}\n  valid = stage_a.valid",
+    ).replace("{ stage_a.q }", "{ stage_a.q ^ second.q }")
+    rows, _, diff, _ = analyze(
+        "shared", {**files, "entry.prp": shared}, "--activity", samples
+    )
+    assert not diff and all(r["status"] == "bound-only" for r in rows), rows
+    assert {r["occurrence"]: r["suppressed_word_edges"] for r in rows} == {
+        "top.stage_a.u": 2,
+        "top.second.u": None,
+    }, rows
 
-# The same three definitions in a single file have different absolute
-# source spans. Instrumenting a call must not change another module's ports.
-combined = (
-    leaf
-    + layer.split("\n", 1)[1].replace("store(", "bank(")
-    + wrapper.split("\n", 1)[1].replace("mid(", "layer(")
-)
-rows, _, diff, _ = analyze("same_file", {"entry.prp": combined})
-assert rows[0]["status"] == "accepted" and rows[0]["definition"] == "entry.bank", rows
-assert diff.startswith("--- a/entry.prp\n")
+    # The same three definitions in a single file have different absolute
+    # source spans. Instrumenting a call must not change another module's ports.
+    combined = (
+        leaf
+        + layer.split("\n", 1)[1].replace("store(", "bank(")
+        + wrapper.split("\n", 1)[1].replace("mid(", "layer(")
+    )
+    rows, _, diff, _ = analyze("same_file", {"entry.prp": combined})
+    assert rows[0]["status"] == "accepted" and rows[0]["definition"] == "entry.bank", rows
+    assert diff.startswith("--- a/entry.prp\n")
+
+if sys.argv[1:] == ["binding"]:
+    raise SystemExit(0)
 
 # Identical register and file names in two distinct definitions need
 # different induction guards, independent words and a joint proof.

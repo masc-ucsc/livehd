@@ -52,7 +52,7 @@ def dense_fixture(lef, technology):
         box[axis + 2] += offset
         return header + " ".join(map(str, box)) + " ;"
 
-    pattern = r"(^  PIN (\S+)\n    DIRECTION [^\n]+\n    USE SIGNAL ;\n.*?LAYER (\S+) ;\n      RECT )([^;]+) ;"
+    pattern = r"(^  PIN (\S+)\n    DIRECTION [^\n]+\n    USE (?:SIGNAL|CLOCK) ;\n.*?LAYER (\S+) ;\n      RECT )([^;]+) ;"
     dense = re.sub(pattern, pack, lef, flags=re.M | re.S)
     assert ranks == [65, 50] and dense != lef
     return dense
@@ -65,8 +65,10 @@ def check(lef, layers):
     width, height = map(Decimal, re.search(r"SIZE (\S+) BY (\S+)", lef).groups())
     queues = [[], []]
     for pin, body in re.findall(r"^  PIN (\S+)\n(.*?)^  END \1$", lef, re.M | re.S):
-        if "USE SIGNAL" not in body:
+        use = re.search(r"USE (\S+) ;", body)[1]
+        if use not in ("SIGNAL", "CLOCK"):
             continue
+        assert (use == "CLOCK") == (pin == "clk"), (pin, use)  # placement times the memory at its clock pin
         axis = int(pin != "clk" and not pin.startswith("rd_dout_"))
         assert f"LAYER {layers[axis]} ;" in body
         box = coords(re.search(r"RECT ([^;]+) ;", body)[1])

@@ -63,8 +63,10 @@ EOF
 WD="$W/wd"
 mkdir -p "$WD"
 OUT="$W/mine.out"
+# Keep the hard obligation intact on both runs. Splitting it on the clock
+# repeats the same multiplier search for each phase.
 "$LHD" formal verify "$W/miner.prp" --top miner --set formal.work_budget=1 \
-  --set formal.spec_mining_work=2 --set formal.engine=bmc \
+  --set formal.spec_mining_work=2 --set formal.engine=bmc --set formal.split=none \
   --set formal.mine=speculative --workdir "$WD" >"$OUT" 2>&1
 RC=$?
 # Exit policy (owner ruling): a budget-limited run is TIMEOUT-budget — exit 0 with a
@@ -93,7 +95,7 @@ assert ind, d["mined"]
 tight = [m for m in ind if m["pyrope"] == "acc.count <= 5"]
 assert tight, ind
 assert "count" in tight[0]["keys"]
-assert any("hard with count" in json.dumps(o) or True for o in d["obligations"])  # obligations present
+assert any(o["msg"] == "'hard with count'" for o in d["obligations"]), d["obligations"]
 stuck = [o["id"] for o in d["obligations"] if o["verdict"] == "timeout-budget"]
 assert stuck and any(t in stuck for t in tight[0]["targets"]), (stuck, tight[0]["targets"])
 assert all(m["status"] in ("inductive", "speculative") for m in d["mined"])
@@ -106,7 +108,7 @@ PYEOF
 # (rc=10) and that the assumes are proven and used.
 OUT="$W/roundtrip.out"
 "$LHD" formal verify "$W/miner.prp" "$WD/formal_mined.prp" --top miner --set formal.bound=3 \
-  --set formal.work_budget=1 --set formal.engine=bmc >"$OUT" 2>&1
+  --set formal.work_budget=1 --set formal.engine=bmc --set formal.split=none >"$OUT" 2>&1
 RC=$?
 [ "$RC" -eq "$RC_TIMEOUT" ] \
   || fail "the round-trip must stay merely TIMEOUT-budget (rc=$RC_TIMEOUT), not break the run; got rc=$RC: $(cat "$OUT")"

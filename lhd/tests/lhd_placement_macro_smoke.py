@@ -636,7 +636,7 @@ def check_macro_seed():
             'synth.place.macro.arrangement_search.cell_iterations': 10, 'synth.place.macro.arrangement_search.eval_iterations': 10}
     args = [str(design), '--top', 'top'] + [x for k,v in opts.items() for x in ('--set', f'{k}={v}')]
     work = root / 'trained'
-    def synth(where, *extra, success=True):
+    def synth(where, *extra, success=True, args=args):
         ret = subprocess.run(['lhd/lhd', 'synth', *args, '--workdir', str(where), *extra], capture_output=True, timeout=25)
         assert (ret.returncode == 0) == success, (ret.stdout, ret.stderr)
         return where / 'synth/place'
@@ -649,17 +649,19 @@ def check_macro_seed():
         return dict(re.findall(pattern, path.read_text(), re.M))
     def stage(p, name):
         return p / 'macro' / name if (p / 'macro' / name).exists() else p / name
-    # The default macro plan explores: four memories and constrained timing. Every candidate is scored and the
+    # The macro plan explores: four memories and constrained timing. Every candidate is scored and the
     # arrangement handed to the final cells is the selected one.
-    explored = synth(root / 'explored')
+    explored = synth(root / 'explored', '--set', 'synth.place.macro.arrangement_search=true')
     plan = json.loads((explored / 'macro/explore.json').read_text())
     assert [c['name'] for c in plan['candidates']] == ['free', 'color-quadratic', 'hierarchy-spread'], plan
     assert all(math.isfinite(c['wns_ps']) for c in plan['candidates']), plan
     if plan['selected'] != 'free':
         chosen = json.loads((explored / 'macro/macro_seed.json').read_text())[0]['templates'][0]['hints']
         assert {h['subject'][0] for h in chosen} == set(memories(explored / 'out.def'))
-    off = synth(root / 'unexplored', '--set', 'synth.place.macro.arrangement_search=false')
-    assert not (off / 'macro/explore.json').exists()
+    # By default it does not when its own solve kept the wires short. A solve is measured every 20 iterations.
+    kept = synth(root / 'unexplored', args=[x.replace('synth.place.iterations=10', 'synth.place.iterations=40') for x in args])
+    assert 1 <= json.loads((kept / 'macro/qor.json').read_text())['gp_wire_growth'] < 3
+    assert not (kept / 'macro/explore.json').exists()
     # Offline training: each arrangement through the whole flow, exploration off.
     report = train(work)
     selected = json.loads((work / 'macro_seed/selected.json').read_text())[0]
@@ -722,11 +724,11 @@ def check_macro_seed():
 
 def check_macro_backoff():
     # The first handoff cannot route at either track share. Growing
-    # once more recovers the 27% case, while 5% exhausts the budget.
+    # once more recovers the 26% case, while 5% exhausts the budget.
     # Spread the bus over the available tracks so a single crowded IO
     # tile does not limit every core size in the backoff search.
     fixed = ['place.utilization=0.3875']
-    for case, share, flags in [('grow', .05, []), ('recover', .27, []), ('fixed', .05, ['place.die=0,0,25,25']),
+    for case, share, flags in [('grow', .05, []), ('recover', .26, ['place.area_search.start=0.75']), ('fixed', .05, ['place.die=0,0,25,25']),
                                ('untimed', .05, fixed), ('calibrated', .05, fixed + ['place.calibrate=true'])]:
         work = root / case
         cmd = ['lhd/lhd', 'synth', str(source), '--top', 'top', '--workdir', str(work), '--until', 'global_router',
@@ -754,9 +756,39 @@ def check_macro_backoff():
         else:
             if case == 'recover':
                 assert not result['qor']['place']['legroute']['failure']['failed']
-                assert memo.read_text().split()[1] == '0.3875'
+                assert memo.read_text().split()[1] == '0.3750'
             assert re.search(r'replanning generated macros at utilization [0-9.]+ with [1-9]\d* measured colors', p.stderr)
             assert 'macro replan: density reserve' in p.stderr
+
+
+def check_stored_search():
+    """The first core is too small, and the next trial places with what it measured. That placement is stored as well: the same design
+    is restored, and one with other logic keeps the core and the memories."""
+    work = root / 'stored'
+    design = root / 'stored.v'
+    text = source.read_text()
+
+    def synth(name, logic):
+        design.write_text(text.replace('mid ^ {5{we}}', logic))
+        cmd = ['lhd/lhd', 'synth', str(design), '--top', 'top', '--workdir', str(work), '--result-json', str(root / (name + '.json'))]
+        for opt in [f'liberty={library}', 'rcx_rules=', f'lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}', 'flat_sweep=false',
+                    'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo=0.5', 'place.io.spread=true',
+                    'place.iterations=30', 'place.area_restarts=3', 'place.legroute.real_share=0.24',
+                    'place.legroute.plan.tile_rounds=1', 'place.legroute.area_restarts=0']:
+            cmd += ['--set', 'synth.' + opt]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        assert p.returncode == 0, p.stderr[-1200:]
+        placed = (work / 'synth/place/out.def').read_text()
+        memories = re.findall(r'^- (\S+) test_sram\s+\+ \w+ (\( -?\d+ -?\d+ \) \w+)', placed, re.M)
+        assert len(memories) == 4
+        return 'replanning generated macros' in p.stderr, json.loads((root / (name + '.json')).read_text())['recipe'], sorted(memories), placed
+
+    replanned, recipe, memories, placed = synth('stored_first', 'mid ^ {5{we}}')
+    assert replanned and 'physical_cache.lookup' not in recipe
+    again = synth('stored_again', 'mid ^ {5{we}}')
+    assert not again[0] and 'physical_cache.lookup' in again[1] and again[3] == placed
+    edited = synth('stored_edited', 'mid ^ {we, we, we, we, a[0]}')
+    assert not edited[0] and 'pass.place.seed' in edited[1] and edited[2] == memories
 
 
 shards = int(os.environ.get('TEST_TOTAL_SHARDS', 1))
@@ -771,6 +803,7 @@ if shards > 1 and shard == 2:
 if shards == 1 or shard == 3:
     check_macro_seed()
     check_macro_backoff()
+    check_stored_search()
 if shards > 1 and shard != 1:
     raise SystemExit(0)
 
@@ -998,7 +1031,9 @@ run('centroid_baseline',common+['--set','synth.place.macro=none'])
 baseline_frame=json.loads((root/'W/synth/place/gp.json').read_text())
 competition=['macro_edge_snap','macro_dead_space','macro_refine','macro_anchor']
 qor=json.loads((root/'W/synth/place/qor.json').read_text())
-assert not [k for k in competition if k in qor],qor.keys()  # the default values leave every optional feature off
+# The default values leave every optional feature off. The edge snap needs a core full of cells, and this one is nearly empty.
+assert [k for k in competition if k in qor]==['macro_edge_snap'],qor.keys()
+assert qor['macro_edge_snap']['auto_x'] and qor['macro_edge_snap']['x_um']==qor['macro_edge_snap']['y_um']==0,qor['macro_edge_snap']
 # Explicit opt-ins exercise every optional feature.
 run('competition_opt_in',common+['--set','synth.place.macro=none','--set','synth.place.macro.edge_snap=auto','--set','synth.place.macro.dead_space=auto','--set','synth.place.macro.refine.rounds=1','--set','synth.place.macro.anchor=true'])
 qor=json.loads((root/'W/synth/place/qor.json').read_text())

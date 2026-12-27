@@ -131,6 +131,34 @@ TEST(GlobalBuffers, SideLoadsDoNotDeepenTheTrunkAtEveryTile) {
   ASSERT_FALSE(depth.empty());
   EXPECT_EQ(*std::ranges::max_element(depth), 3u);  // four root outputs can reach 4^4 leaves
 }
+TEST(GlobalBuffers, LoadsBeyondAMacroGetTheirStageBeforeTheWayOverIt) {
+  // One row of tiles. No stage can stand on tiles 4 to 12, the reach is five tiles.
+  std::vector<std::pair<int, int>> edges;
+  for (int tile = 1; tile <= 14; ++tile) {
+    edges.emplace_back(tile - 1, tile);
+  }
+  const std::function<bool(int)> site = [](int tile) { return tile < 4 || tile > 12; };
+  const auto cut = [&](const std::vector<int>& pins) { return livehd::gcell::cut_buffer_tree(edges, pins, 8, 50, 15, 10, 10, site, {}, site); };
+  // Three loads at the far end: one stage beside the macro takes all of them, and only its input hangs on the wire over it.
+  const auto group = cut({0, 14, 14, 14});
+  ASSERT_EQ(group.branches.size(), 2u);
+  EXPECT_EQ(group.branches[0].tile, 13);
+  EXPECT_EQ(group.branches[0].loads.size(), 3u);
+  EXPECT_EQ(group.branches[1].tile, 3);
+  EXPECT_EQ(group.branches[1].loads, std::vector<int>{-1});
+  // A single load next to the macro needs no stage beside it.
+  const auto single = cut({0, 13});
+  ASSERT_EQ(single.branches.size(), 1u);
+  EXPECT_EQ(single.branches[0].tile, 3);
+  // The stages of a net on free tiles do not move.
+  const std::vector<int> pins{0, 14, 14, 14};
+  const auto free = livehd::gcell::cut_buffer_tree(edges, pins, 8, 50, 15, 10, 10);
+  const auto told = livehd::gcell::cut_buffer_tree(edges, pins, 8, 50, 15, 10, 10, {}, {}, [](int) { return true; });
+  ASSERT_EQ(free.branches.size(), told.branches.size());
+  for (size_t i = 0; i < free.branches.size(); ++i) {
+    EXPECT_EQ(free.branches[i].tile, told.branches[i].tile);
+  }
+}
 TEST(TimedBuffers, TheCriticalSinkStaysOnAWeakSourceAndTheRestGoesBehindOneBuffer) {
   using namespace livehd::gcell;
   // One tile, no wire: a 10 kohm source, one sink due now and twelve due much later, 1 fF each.

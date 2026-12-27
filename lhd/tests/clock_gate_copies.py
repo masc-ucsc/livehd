@@ -50,9 +50,9 @@ def read(path):
 
 
 def search(bits, copies, hit, late=False, winner="keep", cells=strong):
-    # Keep the multi-copy donors in one synthesis group. The 12-bit case
+    # Keep the multi-copy donors in one synthesis group. The 14-bit case
     # exercises the natural partition and a copied worst-path endpoint.
-    group = '::[synth.color="bank"]' if bits != 12 else ""
+    group = '::[synth.color="bank"]' if bits != 14 else ""
     text = f"""pub mod top{group}(advance:Bool, clk:Clock, d:U{bits}, rst:Reset, valid_in:Bool) -> (q:U{bits}@[]) {{
   reg payload:U{bits}:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance and valid_in {{ payload = d }}
@@ -113,6 +113,29 @@ def check_partition(folder, trial, copies):
     assert len(bits) == len(set(bits)) and set(bits) == set(trial["clock_drivers"])
     return accepted
 
+
+if sys.argv[1:] == ["branches"]:
+    # A copied pin can end the worst path. Charge its D replacements to that
+    # branch, and keep the donor's original controls for the other half. Mapping
+    # the restored muxes with their shared enable lets the parent arm win.
+    folder, trials = search(14, None, False, winner="parent", cells=small)
+    assert "pass.place.seed" not in read(folder / "keep/synth.json")["recipe"]
+    keep = trials["keep"]
+    (copy,) = check_partition(folder / "keep", keep, 1)
+    pin = copy["copy"] + ":E"
+    assert keep["worst_path"][-1] == pin != keep["control"]
+    assert keep["gate_members"][pin] == trials["parent"]["parent_bits"]
+    assert trials["parent"]["restored_checks"] == {pin: [b + ":D" for b in keep["gate_members"][pin]]}
+    assert set(trials["ungated"]["restored_checks"]) == set(keep["gate_members"])
+
+
+    # A second copy adds a jog to a clock wire. Its duplicate contact must not
+    # count as a cut RC loop, so both routes qualify, and the first copy is faster.
+    folder, trials = search(26, 2, False, late=True, winner="parent")
+    assert not trials["parent_copies"]["reject"] and trials["parent_copies"]["loop_nets"] == 0
+    assert trials["parent"]["setup_ps"] > trials["parent_copies"]["setup_ps"]
+    assert (root / "clock_fallback/selected").resolve() == folder / fastest_legal({"trials": list(trials.values())})
+    raise SystemExit(0)
 
 # On the original 28-bit bank all copy sites violate the hold margin.
 # Moving the far leaf back to D creates a 21-bit residual with two legal copies.
@@ -200,24 +223,3 @@ folder, trials = search(28, None, True)
 single = trials["parent"]
 assert not check_partition(folder / "parent", single, 1)[0]["direct_residual"]
 assert single["sha256"]["route/routed.def"] != cold[1]
-
-# A copied pin can end the worst path. Charge its D replacements to that
-# branch, and keep the donor's original controls for the other half. Mapping
-# the restored muxes with their shared enable lets the parent arm win.
-folder, trials = search(12, None, False, winner="parent", cells=small)
-assert "pass.place.seed" not in read(folder / "keep/synth.json")["recipe"]
-keep = trials["keep"]
-(copy,) = check_partition(folder / "keep", keep, 1)
-pin = copy["copy"] + ":E"
-assert keep["worst_path"][-1] == pin != keep["control"]
-assert keep["gate_members"][pin] == trials["parent"]["parent_bits"]
-assert trials["parent"]["restored_checks"] == {pin: [b + ":D" for b in keep["gate_members"][pin]]}
-assert set(trials["ungated"]["restored_checks"]) == set(keep["gate_members"])
-
-
-# A second copy adds a jog to a clock wire. Its duplicate contact must not
-# count as a cut RC loop, so both routes qualify, and the first copy is faster.
-folder, trials = search(26, 2, False, late=True, winner="parent")
-assert not trials["parent_copies"]["reject"] and trials["parent_copies"]["loop_nets"] == 0
-assert trials["parent"]["setup_ps"] > trials["parent_copies"]["setup_ps"]
-assert (root / "clock_fallback/selected").resolve() == folder / fastest_legal({"trials": list(trials.values())})

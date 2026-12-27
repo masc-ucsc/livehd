@@ -36,7 +36,7 @@ struct Centroid_member {
 };
 struct Centroid_clock {
   std::string drive;                    // leaf driver master, kept with the record; PCRS reads drive_steps (a master is not a fixed step)
-  std::optional<double> arrival_ps;     // wanted arrival of the members' clock pins (needs synth.clock.tree.balance=true)
+  std::optional<double> arrival_ps;     // wanted arrival of the members' clock pins (needs synth.clock.tree.balance other than false)
   std::optional<unsigned> drive_steps;  // absolute drive step of the leaf that holds the members' clock pins (leaf_schedule)
   bool operator==(const Centroid_clock&) const = default;
   bool empty() const { return drive.empty() && !drive_steps && !arrival_ps; }

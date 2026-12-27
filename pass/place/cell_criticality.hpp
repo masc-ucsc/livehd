@@ -26,7 +26,8 @@ struct Cell_criticality {
 };
 
 // Native-weight criticality per node: the maximum weight of its unmasked
-// nets, at least 1. GP timing spread uses the same response natively.
+// nets, at least 1, plus the pull between two pins (Design::pin_timing) at
+// both its ends. GP timing spread uses the net weights natively.
 std::vector<double> node_weight_criticality(const DreamPlace::native::Design&);
 // Clamp each movable node box to +-reach/sqrt(criticality) around its position.
 void limit_displacement(DreamPlace::native::Design&, const std::vector<double>& criticality, double reach);

@@ -23,6 +23,26 @@ void relax_axis(DreamPlace::native::Design& d, bool horizontal, bool move_macros
   std::vector<Edge> edges;
   edges.reserve(d.flat_net2pin.size());
   std::vector<double> diagonal(n, 0.), residual(n, 0.);
+  // The strength of a spring makes it pull with `scale` at the present distance.
+  const auto spring = [&](int p, int q, double scale) {
+    const int a = d.pin2node[p], b = d.pin2node[q];
+    if (a == b || (!movable(a) && !movable(b))) {
+      return;
+    }
+    const double delta = at(p) - at(q);
+    const double weight = scale / std::max(d.layout.site_width, std::abs(delta));
+    if (movable(a)) {
+      diagonal[a] += weight;
+      residual[a] -= weight * delta;
+    }
+    if (movable(b)) {
+      diagonal[b] += weight;
+      residual[b] += weight * delta;
+    }
+    if (movable(a) && movable(b)) {
+      edges.push_back({a, b, weight});
+    }
+  };
   for (size_t net = 0; net + 1 < d.flat_net2pin_start.size(); ++net) {
     const int begin = d.flat_net2pin_start[net], end = d.flat_net2pin_start[net + 1];
     const bool masked = !d.net_mask.empty() && !d.net_mask[net];
@@ -43,31 +63,21 @@ void relax_axis(DreamPlace::native::Design& d, bool horizontal, bool move_macros
         high = pin;
       }
     }
-    const auto spring = [&](int p, int q) {
-      const int a = d.pin2node[p], b = d.pin2node[q];
-      if (a == b || (!movable(a) && !movable(b))) {
-        return;
-      }
-      const double delta = at(p) - at(q);
-      const double weight = scale / std::max(d.layout.site_width, std::abs(delta));
-      if (movable(a)) {
-        diagonal[a] += weight;
-        residual[a] -= weight * delta;
-      }
-      if (movable(b)) {
-        diagonal[b] += weight;
-        residual[b] += weight * delta;
-      }
-      if (movable(a) && movable(b)) {
-        edges.push_back({a, b, weight});
-      }
-    };
-    spring(low, high);
+    spring(low, high, scale);
     for (int k = begin; k < end; ++k) {
       const int pin = d.flat_net2pin[k];
       if (pin != low && pin != high) {
-        spring(low, pin);
-        spring(pin, high);
+        spring(low, pin, scale);
+        spring(pin, high, scale);
+      }
+    }
+  }
+  if (d.pin_timing) {
+    const auto& pairs = *d.pin_timing;
+    for (size_t pin = 0; pin < pairs.weight.size(); ++pin) {
+      if (pairs.weight[pin] > 0) {
+        const int reader = static_cast<int>(pin), driver = pairs.driver[pin];
+        spring(reader, driver, pairs.coefficient * pairs.weight[pin] * pairs.pull(std::abs(at(reader) - at(driver))));
       }
     }
   }

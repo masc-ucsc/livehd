@@ -7,6 +7,7 @@
 #include <set>
 #include <stdexcept>
 
+#include "attrs.hpp"
 #include "place.hpp"
 #include "placement_technology.hpp"
 #include "reset_tree.hpp"
@@ -47,13 +48,17 @@ Physical_size physical_size(hhds::Graph& source, const physical::Technology& tec
         }
       }
       if (const auto found = technology.macros.find(master); found != technology.macros.end()) {
+        const auto area = found->second.width * found->second.height;
         if (!found->second.klass.starts_with("CORE")) {
+          result.macro_um2 += found->second.klass.starts_with("BLOCK") ? area : 0;
           continue;
         }
-        const auto area = found->second.width * found->second.height;
         if (is_reset_tree_buffer(node.get_name())) {
           ++result.tree_cells;  // reset/rail tree buffers are structural, not growth
           result.tree_um2 += area;
+        } else if (node.attr(attrs::pcrs_clock_buffer).has()) {
+          ++result.clock_cells;
+          result.clock_um2 += area;
         } else {
           ++result.cells;
           result.area_um2 += area;
@@ -68,8 +73,11 @@ Physical_size physical_size(hhds::Graph& source, const physical::Technology& tec
         result.area_um2 += nested.area_um2;
         result.tree_cells += nested.tree_cells;
         result.tree_um2 += nested.tree_um2;
+        result.clock_cells += nested.clock_cells;
+        result.clock_um2 += nested.clock_um2;
         result.constant_cells += nested.constant_cells;
         result.constant_um2 += nested.constant_um2;
+        result.macro_um2 += nested.macro_um2;
       } else {
         throw std::runtime_error("physical growth inventory has no LEF master: " + master);
       }
@@ -118,8 +126,8 @@ std::string growth_budget_report(hhds::Graph& source, const Options& options) {
   const auto& budget = *options.growth_budget;
   const auto now = physical_size(source, options.technology().lef, nullptr, {}, &budget.constants);
   return std::format(
-      R"({{"basis":"synthesized_standard_cells","fraction":{},"baseline_cells":{},"baseline_area_um2":{},"baseline_constant_cells":{},"baseline_constant_area_um2":{},"cells":{},"area_um2":{},"constant_cells":{},"constant_area_um2":{},"within_budget":{},"rejected_proposals":{}}})",
-      budget.fraction, budget.baseline.cells, budget.baseline.area_um2, budget.baseline.constant_cells, budget.baseline.constant_um2, now.cells, now.area_um2,
-      now.constant_cells, now.constant_um2, budget.allows(now), budget.rejected);
+      R"({{"basis":"synthesized_standard_cells","fraction":{},"baseline_cells":{},"baseline_area_um2":{},"baseline_constant_cells":{},"baseline_constant_area_um2":{},"macro_area_um2":{},"cells":{},"area_um2":{},"constant_cells":{},"constant_area_um2":{},"clock_cells":{},"clock_area_um2":{},"within_budget":{},"rejected_proposals":{}}})",
+      budget.fraction, budget.baseline.cells, budget.baseline.area_um2, budget.baseline.constant_cells, budget.baseline.constant_um2, budget.baseline.macro_um2,
+      now.cells, now.area_um2, now.constant_cells, now.constant_um2, now.clock_cells, now.clock_um2, budget.allows(now), budget.rejected);
 }
 }  // namespace livehd::placement

@@ -1456,6 +1456,7 @@ void set_placement_timing_weights(const Options& opts, livehd::placement::Option
   out.timing_max_weight = weight("max_weight", "2");
   out.timing_min_weight = weight("min_weight", "0.5");
   out.timing_exponent = weight("exponent", "1");
+  out.timing_pull = weight("pull", "4");
   // Refused rather than ignored: an old record would otherwise silently place under different weights.
   if (record != nullptr && record->HasMember("margin")) {
     throw Lhd_error{"config", "placement timing weight 'margin' is no longer supported",
@@ -1463,7 +1464,7 @@ void set_placement_timing_weights(const Options& opts, livehd::placement::Option
                     "synth.timing.max_cell_percent"};
   }
   if (out.timing_max_weight < 1 || out.timing_max_weight > livehd::placement::max_net_weight || out.timing_min_weight <= 0 || out.timing_min_weight > 1
-      || out.timing_exponent <= 0 || out.timing_exponent > 8) {
+      || out.timing_exponent <= 0 || out.timing_exponent > 8 || out.timing_pull < 0 || out.timing_pull > livehd::placement::max_net_weight) {
     throw Lhd_error{"usage", "invalid synth.place timing/density tuning controls", "check lhd describe synth for allowed values"};
   }
 }
@@ -2356,7 +2357,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     }
     out.macro_pdn_origin = std::pair{x, y};
   }
-  const auto edge_snap_text = synth_set(opts, "place.macro.edge_snap", "off");
+  const auto edge_snap_text = synth_set(opts, "place.macro.edge_snap", "auto");
   if (edge_snap_text == "auto") {
     out.macro_edge_snap = std::pair{-1.0, -1.0};
   } else if (edge_snap_text == "off") {
@@ -2580,7 +2581,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.clock_after_gr = truthy(synth_set(opts, "clock.tree.after_gr", "false"));
     out.alternate_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.alternate_trees", "true"));
     out.critical_buffer_sinks = truthy(synth_set(opts, "place.virtual_buffers.critical_sinks", "true"));
-    out.timed_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.timed_trees", "false"));
+    out.timed_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.timed_trees", "true"));
     out.buffer_replans = static_cast<unsigned>(std::clamp<int64_t>(integer("place.virtual_buffers.replan", "4"), 0, 16));
     out.virtual_planned_strengths = truthy(synth_set(opts, "place.virtual_buffers.planned_strengths", "true"));
     // Keep the after-GR stage for clocks and resets even when data nets stay flat.
@@ -2676,10 +2677,12 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.clock_incremental_trials = truthy(synth_set(opts, "clock.tree.incremental_trials", "true"));
     out.clock_rcx = truthy(synth_set(opts, "clock.tree.rcx", "false"));
     {
-      // true: balance, accepted by timing where it can be checked and kept where it cannot; verified: only by timing.
-      const auto balance = synth_set(opts, "clock.tree.balance", "true");
-      out.clock_balance = balance == "verified" || truthy(balance);
-      out.clock_balance_unverified = balance != "verified" && truthy(balance);
+      // true: balance, accepted by timing where it can be checked and kept where it cannot; verified: only by timing; auto: only
+      // where timing cannot check the tree or arrival targets ask for it.
+      const auto balance = synth_set(opts, "clock.tree.balance", "auto");
+      const bool automatic = balance == "auto";
+      out.clock_balance = balance == "verified" || (!automatic && truthy(balance));
+      out.clock_balance_unverified = automatic || (balance != "verified" && truthy(balance));
       const auto bounds = synth_set(opts, "clock.tree.balance_bounds", "all");
       if (bounds == "all") {
         out.clock_balance_bounds = 0;
@@ -2730,6 +2733,7 @@ livehd::placement::Options placement_options(const Options& opts) {
         }
       }
     }
+    out.clock_balance = out.balances_clock();
     out.clock_source_fanout = integer("fanout.clock_max", kDefaultFanoutClockMax);
     out.clock_leaf_fanout = integer("clock.tree.leaf_fanout", "auto");
     out.clock_leaf_radius_um = number("clock.tree.leaf_radius_um", "0");
@@ -2778,7 +2782,9 @@ livehd::placement::Options placement_options(const Options& opts) {
     for (const auto name : absl::StrSplit(synth_set(opts, "clock.tree.cells", ""), ',', absl::SkipWhitespace())) {
       out.clock_tree_cells.emplace(absl::StripAsciiWhitespace(name));
     }
-    out.clock_leaf_drive_steps = static_cast<unsigned>(integer("clock.tree.leaf_drive_steps", "0"));
+    // The searches that make a clock gate drive its leaf choose the drivers themselves.
+    const bool gates_drive_leaves = out.clock_gated_leaves || out.clock_gate_leaf_trials || out.clock_gate_raise_trials;
+    out.clock_leaf_drive_steps = static_cast<unsigned>(integer("clock.tree.leaf_drive_steps", gates_drive_leaves ? "0" : "4"));
     out.clock_source_upsize = synth_set(opts, "clock.tree.source_upsize", "true") != "false";
     out.clock_source_buffer = truthy(synth_set(opts, "clock.tree.source_buffer", "true"));
     out.clock_source_root_um = number("clock.tree.source_root_um", "500");
@@ -2795,7 +2801,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.clock_compact_gate_forks = truthy(synth_set(opts, "clock.tree.compact_gate_forks", "true"));
     out.clock_score_half_cycle = truthy(synth_set(opts, "clock.tree.score_half_cycle", "false"));
     out.clock_time_inverted_capture = truthy(synth_set(opts, "clock.tree.time_inverted_capture", "false"));
-    out.clock_windows = truthy(synth_set(opts, "clock.tree.windows", "false"));
+    out.clock_windows = truthy(synth_set(opts, "clock.tree.windows", "true"));
     if (const auto pad = synth_set(opts, "clock.tree.pad_limit_ps", "off"); pad == "off") {
       out.clock_pad_limit_ps = -1;
     } else if (pad == "auto") {
@@ -2817,7 +2823,7 @@ livehd::placement::Options placement_options(const Options& opts) {
       }
       for (const auto& member : schedule.GetObject()) {
         const std::string pin(member.name.GetString(), member.name.GetStringLength());
-        unsigned steps = out.clock_leaf_drive_steps;
+        unsigned steps = 0;  // a pin that is only delayed: every leaf has a smallest buffer
         if (member.value.IsUint()) {
           steps = member.value.GetUint();
         } else if (member.value.IsObject() && !member.value.ObjectEmpty()) {
@@ -3723,8 +3729,8 @@ static void synth_command_flow(Options& opts, Result& res) {
   };
   const char* variable = seeded ? "density" : "utilization";
   // the search remembers where it landed (workdir/place_search.txt): the next search starts there, bracketed by
-  // a tenth, unless a start is given; an incremental run on the same workdir then confirms the core in two or
-  // three placements instead of six
+  // a tenth, unless a start is given. An incremental run on the same workdir keeps that core while the design still
+  // routes in it: each further point costs a synthesis and a placement, and a core that moves with every edit helps no one
   const auto memo = fs::path(opts.workdir) / "place_search.txt";
   using Calibration = livehd::placement::Calibration;
   std::shared_ptr<Calibration> calibration;
@@ -4015,7 +4021,7 @@ static void synth_command_flow(Options& opts, Result& res) {
     }
     const bool stop = !winner       ? hi <= lo + 1e-6
                       : calibration ? !probe
-                                    : res.macro_handoff || (ok && dense && !restarts && remembered && res.physical_cache_hit) || hi - lo <= tolerance;
+                                    : res.macro_handoff || (ok && !restarts && remembered && opts.incremental) || hi - lo <= tolerance;
     if (stop || restarts + 1 >= limit) {
       if (!winner) {
         fail_physical(opts, {"unsupported", std::format("not routable: no {} between {:.3f} and {:.3f} routes within {} placements", variable, lo, hi, limit),
@@ -4415,6 +4421,7 @@ void steps_write_growth(rapidjson::Writer<rapidjson::StringBuffer>& w, const liv
   w.Bool(g.electrical);
   w.Uint64(g.rejected);
   w.Double(g.tree_master_um2);
+  w.Double(b.macro_um2);
   w.EndArray();
 }
 
@@ -4424,7 +4431,13 @@ void steps_read_growth(const rapidjson::Value& s, livehd::placement::Options& o)
   }
   const auto& a = s["growth_baseline"];
   auto& g = *o.growth_budget;
-  g.baseline = {a[0].GetUint64(), a[1].GetDouble(), a[2].GetUint64(), a[3].GetDouble(), a[4].GetUint64(), a[5].GetDouble()};
+  g.baseline = {.cells = a[0].GetUint64(),
+                .area_um2 = a[1].GetDouble(),
+                .tree_cells = a[2].GetUint64(),
+                .tree_um2 = a[3].GetDouble(),
+                .constant_cells = a[4].GetUint64(),
+                .constant_um2 = a[5].GetDouble(),
+                .macro_um2 = a.Size() > 12 ? a[12].GetDouble() : 0};  // not in the entries of older binaries
   g.fraction = a[6].GetDouble();
   g.sizing_share = a[7].GetDouble();
   g.electrical_fraction = a[8].GetDouble();
@@ -4566,7 +4579,7 @@ size_t steps_write_weights(const fs::path& dir, const std::string& name, const s
     if (const auto it = index.find(label); it != index.end() && !std::isnan(weight)) {
       dense[it->second] = weight;
     } else {
-      extra += std::format("{}\t{:a}\n", label, weight);
+      extra += std::format("{}\t{}\n", label, weight);  // the shortest text that reads back as the same number
       ++leftovers;
     }
   }
@@ -4601,9 +4614,15 @@ std::map<std::string, double> steps_read_weights(const fs::path& dir, const std:
   std::ifstream extra((dir / (name + ".extra.tsv")).string());
   for (std::string line; std::getline(extra, line);) {
     const auto tab = line.rfind('\t');
-    out[line.substr(0, tab)] = std::strtod(line.c_str() + tab + 1, nullptr);
+    const auto number = line.substr(tab + 1);  // older binaries wrote 1.8p-1, without the 0x that strtod needs
+    out[line.substr(0, tab)] = std::strtod((number.find('p') == std::string::npos ? number : "0x" + number).c_str(), nullptr);
   }
   return out;
+}
+
+// The pulls that the first placement starts with; an entry of an older binary has none.
+std::map<std::string, double> steps_read_pulls(const fs::path& dir) {
+  return fs::is_regular_file(dir / "option_pulls.f64") ? steps_read_weights(dir, "option_pulls", nullptr) : std::map<std::string, double>{};
 }
 
 // The files later steps read back from disk, as the step saw them: the placement cache (W/place_cache, the last full
@@ -4791,6 +4810,17 @@ uint64_t file_content_hash(const std::string& path) {
     hashed = true;
   }
   return hashed ? hash : lh::woothash64(block.data(), 0, 1021);
+}
+
+// The value of an option that decides something about a design: a file counts by what is in it, wherever it is.
+std::string option_content(std::string_view value) {
+  std::string buf;
+  for (const auto item : absl::StrSplit(value, ',')) {
+    const std::string path{absl::StripAsciiWhitespace(item)};
+    std::error_code ec;
+    buf += !path.empty() && fs::is_regular_file(path, ec) ? std::format(",file:{:016x}", file_content_hash(path)) : "," + path;
+  }
+  return buf;
 }
 
 // Everything the synthesis options bring in, by content, and the versions of the passes that read it.
@@ -6908,8 +6938,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   std::string selected_cover_cache;
   // An interactive (or replayed) session must run the placement: no whole-flow physical replay, no placement cache.
   // A completed physical replay retains only the last tree, without intermediate guides or coupling nodes.
-  if (!calibration && !planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session && !physical_rcx && !rcx_timing
-      && !gr_checkpoint) {
+  // A later trial of a core search places with what the earlier ones measured. It is stored as well: the next run starts at its size,
+  // and after an edit it keeps the core and the memories.
+  if (!truthy(synth_set(opts, "place.calibrate", "false")) && !planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session
+      && !physical_rcx && !rcx_timing && !gr_checkpoint) {
     auto dependencies = place_options.lefs;
     std::string libraries = sta_liberty + "," + resolve_macro_liberty(opts);
     std::replace(libraries.begin(), libraries.end(), ',', ' ');
@@ -7501,8 +7533,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const bool repair_fanout = !placer_trees && (design_fanout >= 2 || reset_max >= 2 || icg_fanout >= 2);
     // The logic is mapped, searched and sized against the buffers of the output ports, not against the loads behind them.
     const bool output_buffers = truthy(synth_set(opts, "fanout.output_buffers", "true"));
-    // The long wires to macros and ports. A placement plans its own repeaters.
-    const bool repeat_wires = !run_place && run_sta && realize_trees && !virtual_data && truthy(synth_set(opts, "fanout.repeaters", "true"));
+    // Buffers against the delay of the wires. A placement plans its own from the positions. Before it, only the nets beyond a limit of
+    // the library get trees.
+    const bool shorten_wires = run_sta && realize_trees && !virtual_data && truthy(synth_set(opts, "fanout.repeaters", "true"));
+    const bool repeat_wires = shorten_wires && !run_place;
     // The clocks the unplaced BSYN flow works towards while a requested one is out of reach (synth.backsynth.aim).
     livehd::bsyn::Clock_aim aim;
     // An incremental run goes on asking for what the last one did wherever the design measures about the same.
@@ -7641,8 +7675,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       livehd::tmap::Pair_stats pairs;
     };
     livehd::timing::fast::Design_part settled;  // what has the netlist that the last run ended with
-    // Buffers against the delay of the wires: repeaters in the long ones to macros and ports, then narrower trees where a stage waits
-    // longer for its wire than for another buffer.
+    // Repeaters in the long wires to macros and ports, then narrower trees where a stage waits longer for its wire than for another buffer.
     const auto buffer_wires = [&](hhds::GraphLibrary& design, bool worker) {
       auto in = timing_inputs(design, "repeaters");
       if (worker) {
@@ -7651,7 +7684,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       Wire_buffers added;
       try {
         const auto cells = design_cells("repeaters");
-        added.repeaters = livehd::tmap::add_repeaters(design, top, in, *cells);
+        if (repeat_wires) {
+          added.repeaters = livehd::tmap::add_repeaters(design, top, in, *cells);
+        }
         added.trees = livehd::tmap::bound_design_fanout(design, top, in, *cells, design_fanout,
                                                         {.reset_max = reset_max,
                                                          .icg_fanout = icg_fanout,
@@ -7659,7 +7694,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                          .virtual_inputs = !realize_input_trees && !trees_built,
                                                          .color_edges = true,
                                                          .settled = &settled,
-                                                         .wire_window = .2F});
+                                                         .wire_window = .2F,
+                                                         .wire_limits_only = run_place});
       } catch (const std::exception& error) {
         throw Lhd_error{"unsupported", std::string("repeaters: ") + error.what(), ""};
       }
@@ -7674,8 +7710,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         res.recipe_steps.emplace_back(std::format("synth.tmap.fanout.wires.nets={}.buffers={}", trees.nets, trees.buffers));
       }
       if (opts.stats) {
-        std::print("synth[stats]: repeaters: {} wire(s) to macros and ports got {} buffer(s), at most {} in one, area {:.2f}\n", repeaters.wires,
-                   repeaters.buffers, repeaters.longest, repeaters.area);
+        if (repeat_wires) {
+          std::print("synth[stats]: repeaters: {} wire(s) to macros and ports got {} buffer(s), at most {} in one, area {:.2f}\n", repeaters.wires,
+                     repeaters.buffers, repeaters.longest, repeaters.area);
+        }
         std::print("synth[stats]: narrower trees: {} net(s) got {} buffer(s), area {:.2f}\n", trees.nets, trees.buffers, trees.tree_area);
       }
     };
@@ -7728,7 +7766,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               trees.bit_splits, trees.over, virtual_data ? "; data nets are virtual trees here and not counted" : "");
         }
       }
-      if (repeat_wires) {
+      if (shorten_wires) {
         if (!result.finished) {
           check_cover_memory(result.worker);
           Mapping_phase phase(res, result.worker, "pass.tmap.repeaters");
@@ -8666,7 +8704,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         std::string report;
         bool holds = same == modules;
         if (!holds && few && !taken.exceeds_area && !settled.empty()) {
-          if (repeat_wires) {  // the wires of the last run have theirs
+          if (shorten_wires) {  // the wires of the last run have theirs
             Phase_timer phase(res, "pass.tmap.repeaters");
             publish_wires(buffer_wires(*design, false));
           }
@@ -8731,7 +8769,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const std::map<std::string, std::string> ordered(with.begin(), with.end());  // a dictionary iterates in a random order
           for (const auto& [key, value] : ordered) {
             if (key != "out" && key != "qor" && key != "cache_dir" && key != "threads" && key != "stats") {
-              setting += std::format("|{}={}", key, value);
+              setting += std::format("|{}={}", key, option_content(value));
             }
           }
           // How a design is placed and routed does not change its mapping, beyond the density of the wire estimate and who
@@ -8740,14 +8778,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           std::erase_if(sets, [](const auto& kv) {
             constexpr std::string_view kLater[] = {"synth.place", "synth.route", "synth.gr", "synth.dr"};
             const std::string_view key = kv.first;
-            return key.starts_with("lhd.") || std::ranges::any_of(kLater, [&](std::string_view stage) {
+            return key.starts_with("lhd.") || spef_output_key(key) || std::ranges::any_of(kLater, [&](std::string_view stage) {
                      return key.starts_with(stage) && (key.size() == stage.size() || key[stage.size()] == '.');
                    });
           });
           setting += std::format("|trees={}{}{}|density={}", virtual_data, realize_at_end, realize_input_trees, wire_estimate().utilization);
           std::ranges::sort(sets);
           for (const auto& [key, value] : sets) {
-            setting += std::format("|{}={}", key, value);
+            setting += std::format("|{}={}", key, option_content(value));
           }
           return setting + option_identity(std::move(sets));
         };
@@ -10960,7 +10998,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
         q.Accept(writer);
         place_qor = buffer.GetString();
-        res.physical_cache_hit = true;
         res.recipe_steps.emplace_back("physical_cache.lookup");
         res.outputs.push_back(net_dir);
       }
@@ -11135,6 +11172,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               // edits. restart_seed never inherits fixed status, old nets or RC;
               // new cells and all timing/legality are solved for this design.
               place_options.restart_seed = std::make_shared<livehd::physical::Floorplan>(std::move(frame));
+              place_options.keep_floorplan = true;
               previous_clock_report = std::move(clock_hint);
               res.recipe_steps.emplace_back("pass.place.seed");
             }
@@ -11911,6 +11949,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (place_options.net_weights.empty()) {
           throw Lhd_error{"unsupported", "post-synthesis timing has no constrained data nets for placement weighting", "check synth.sdc"};
         }
+        if (place_options.timing_pull > 0) {
+          place_options.reader_pulls = livehd::placement::critical_readers(*seed.parasitics, data_timing, place_options.timing_exponent);
+        }
         res.recipe_steps.emplace_back("fp_plan.net_weights");
       }
       // The placed graph is flat. A restart also needs the mapped hierarchy
@@ -11965,6 +12006,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 livehd::physical::deserialize_parasitics_exact(livehd::file_utils::read_file(rc.string()).value_or("")));
           }
           place_options.net_weights = steps_read_weights(loaded.dir, "option_weights", seed_rc.get());
+          place_options.reader_pulls = steps_read_pulls(loaded.dir);
           place_options.virtual_buffer_trees.reset();
           if (!s["virtual_trees"].IsNull()) {
             place_options.virtual_buffer_trees = std::make_shared<const Steps_virtual_trees>(steps_read_trees(loaded.dir, seed_rc.get()));
@@ -12049,6 +12091,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           w.String(io_flow_issue.c_str());
           w.Key("weight_leftovers");
           w.Uint64(steps_write_weights(edir, "option_weights", place_options.net_weights, seed_rc.get(), files));
+          steps_write_weights(edir, "option_pulls", place_options.reader_pulls, nullptr, files);
           w.Key("virtual_trees");
           if (place_options.virtual_buffer_trees) {
             w.Uint64(steps_write_trees(edir, *place_options.virtual_buffer_trees, seed_rc.get(), files));
@@ -12167,6 +12210,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         w.Uint64(steps_write_weights(edir, "net_weights", state.net_weights, rc, files));
         w.Key("option_weight_leftovers");
         w.Uint64(steps_write_weights(edir, "option_weights", place_options.net_weights, rc, files));
+        steps_write_weights(edir, "option_pulls", place_options.reader_pulls, nullptr, files);
         w.Key("virtual_trees");
         if (place_options.virtual_buffer_trees) {
           w.Uint64(steps_write_trees(edir, *place_options.virtual_buffer_trees, rc, files));  // leftovers
@@ -12197,6 +12241,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         state.net_weights = steps_read_weights(dir, "net_weights", rc);
         place_options.net_weights = steps_read_weights(dir, "option_weights", rc);
+        place_options.reader_pulls = steps_read_pulls(dir);
         steps_read_growth(x, place_options);
         if (x.HasMember("pcrs_stats") && !x["pcrs_stats"].IsNull()) {
           state.pcrs_stats = steps_read_pcrs(x["pcrs_stats"], state.floorplan);
@@ -13145,6 +13190,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               place_options.utilization = restart.utilization;
               place_options.density = std::min(place_options.density, restart.density);
               place_options.placement_area_resume = true;
+              place_options.keep_floorplan = false;
               if (restart.routing) {
                 ++place_options.legroute_area_restarts_used;
               }
@@ -13166,6 +13212,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               retry_library = std::make_unique<hhds::GraphLibrary>();
               generation = retry_library.get();
               place_options.restart_seed = std::make_shared<livehd::physical::Floorplan>(restart.seed);
+              place_options.keep_floorplan = false;
               place_options.cache_dir.clear();
               res.recipe_steps.emplace_back("fp_plan.boundary_resynth.restart");
             } catch (const std::runtime_error& e) {  // the legalizer cannot close it: too dense for the core
@@ -13183,6 +13230,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               place_options.utilization = utilization;
               place_options.density = std::min(place_options.density, utilization + .05);
               place_options.placement_area_resume = true;
+              place_options.keep_floorplan = false;
               place_options.cache_dir.clear();
               res.recipe_steps.emplace_back(std::format("pass.place.area_restart.utilization={:.3f}", utilization));
             }
@@ -13228,6 +13276,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // should replace the completed-stage feedback.
       place_options.after_stage = {};
       place_options.restart_seed.reset();
+      place_options.keep_floorplan = false;
       // Timing, resizing and gate passes start from the accepted placement.
       place_options.quadratic_seed_rounds = 0;
       // Authored macro hints have already been consumed by macro placement.
@@ -13452,8 +13501,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         auto clock_options = place_options;
         if (!final) {
-          clock_options.clock_split_scheduled_leaves = clock_options.clock_balance;
+          clock_options.clock_split_scheduled_leaves = clock_options.clock_balance || clock_options.clock_balance_unverified;
           clock_options.clock_balance = false;
+          clock_options.clock_balance_unverified = false;
+          clock_options.clock_windows = false;
           clock_options.clock_skew_rounds = 0;
           clock_options.clock_hold_area_um2 = 0;
           clock_options.clock_gate_merge_trials = 0;
@@ -13462,9 +13513,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           clock_options.clock_gate_raise_trials = 0;
           clock_options.clock_gate_clone_trials = 0;
         }
-        const bool clock_search = clock_options.clock_balance || clock_options.clock_skew_rounds || clock_options.clock_hold_area_um2 > 0
-                                  || clock_options.clock_gate_merge_trials || clock_options.clock_gate_leaf_trials || clock_options.clock_gate_clone_trials
-                                  || clock_options.clock_gate_raise_trials || clock_options.clock_gated_leaves;
+        const bool clock_search = clock_options.clock_balance || clock_options.clock_balance_unverified || clock_options.clock_windows
+                                  || clock_options.clock_skew_rounds || clock_options.clock_hold_area_um2 > 0 || clock_options.clock_gate_merge_trials
+                                  || clock_options.clock_gate_leaf_trials || clock_options.clock_gate_clone_trials || clock_options.clock_gate_raise_trials
+                                  || clock_options.clock_gated_leaves;
         livehd::placement::Clock_forecast clock_estimate;
         auto tree = livehd::placement::build_clock_handoff(placed, clock_options, libraries, clock_constraints, clock_search ? make_fast_ranker() : nullptr,
                                                            previous_clock_report.string(), final && planning ? &clock_estimate : nullptr);
@@ -13696,6 +13748,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               placed = std::move(again.placed);
               best_timing = *again.timing;
               repair_loop_keep.push_back(std::move(again));
+              // Keep a round that gains less than 1% of the slack that is still missing, but do not pay for another one.
+              const double wns_gain = best_timing.wns.value_or(0) - before_wns, tns_gain = best_timing.tns.value_or(0) - before_tns;
+              if (wns_gain <= -.01 * before_wns && tns_gain <= -.01 * before_tns) {
+                break;
+              }
             }
             repair_loop_report += "]";
             design_repaired.timing = std::move(best_timing);  // the prior of the final legalization
@@ -14261,6 +14318,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           res.outputs.push_back(creq.output_def);
         }
         placed = std::move(finalized.placed);
+        const auto ways = livehd::placement::route_memo();  // the plans below differ in their timing, hardly in their cells
         if (!late_gate_blocked && place_options.clock_after_gr && place_options.plan_global_buffers && placed.buffer_plan && !placed.buffer_plan->buffers.empty()) {
           const auto planned = livehd::placement::global_buffer_plan_size(placed.buffer_plan->buffers, place_options.technology().lef);
           auto guide_options = place_options;
@@ -14280,6 +14338,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             // This is another real-capacity verdict. Keep the accepted guides and the gate's rescue budget
             // for changed nets, and spend the remaining buffer area in post-clock timing order.
             guide_options.legroute_options.retained_guides = placed.buffer_plan;
+            guide_options.legroute_options.memo = ways;
             guide_options.legroute_options.rescue_pops = guide_options.legroute_rescue_pops;
             livehd::placement::Legroute_plan_report checked;
             auto updated = livehd::placement::clock_sited_buffer_plan(placed, guide_options, clock_timing, evaluate, checked);
@@ -14352,6 +14411,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               guide_options.legroute_repair_passes = 0;  // the cells stay where the accepted verdict has them
               guide_options.legroute_options.keep_edge_capacity = true;
               guide_options.legroute_options.retained_guides = frame->buffer_plan;
+              guide_options.legroute_options.memo = ways;
               guide_options.legroute_options.rescue_pops = guide_options.legroute_rescue_pops;
               guide_options.legroute_options.buffer_drive = livehd::placement::global_buffer_drive(guide_options, *frame->graph, &frame->floorplan);
               livehd::placement::Legroute_plan_report checked;
@@ -16913,8 +16973,9 @@ int pcrs_replay(int argc, char** argv) {
       }
     }
     std::unique_ptr<livehd::timing::fast::Physical_ranker> ranker;
-    const bool search = options.clock_balance || options.clock_skew_rounds || options.clock_hold_area_um2 > 0 || options.clock_gate_merge_trials
-                        || options.clock_gate_leaf_trials || options.clock_gate_clone_trials || options.clock_gate_raise_trials || options.clock_gated_leaves;
+    const bool search = options.clock_balance || options.clock_balance_unverified || options.clock_windows || options.clock_skew_rounds
+                        || options.clock_hold_area_um2 > 0 || options.clock_gate_merge_trials || options.clock_gate_leaf_trials
+                        || options.clock_gate_clone_trials || options.clock_gate_raise_trials || options.clock_gated_leaves;
     if (search) {
       livehd::timing::fast::Physical_ranker::Options r;
       for (const auto path : absl::StrSplit(options.liberty, absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {

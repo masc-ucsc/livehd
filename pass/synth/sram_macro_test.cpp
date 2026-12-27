@@ -19,8 +19,8 @@ struct Fixture {
   hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> graph;
 
-  Fixture() {
-    const auto io = library.create_io("top");
+  explicit Fixture(const char* definition = "top") {
+    const auto io = library.create_io(definition);
     hhds::Port_id id = 1;
     for (const auto* name : {"clk", "addr", "write", "read", "data"}) {
       io->add_input(name, id++);
@@ -75,6 +75,28 @@ TEST(SramMacro, AViewIsTheMacroThatReplacesTheModule) {
   const auto made = macro_memories(graphs, tech);
   EXPECT_EQ(made.liberties, views);
   EXPECT_FALSE(f.library.find_io(views.front().first)->get_graph());
+}
+
+// The macro of an edited design is found by name: its views, and its place in the last floorplan.
+TEST(SramMacro, AMemoryKeepsItsNameWhenItsRegionGetsAnother) {
+  const auto name_in = [](const char* region) {
+    Fixture f(region);
+    std::vector<std::shared_ptr<hhds::Graph>> graphs{f.graph};
+    EXPECT_TRUE(enclose_memories(graphs, 0).empty());
+    return std::string{graphs.back()->get_name()};
+  };
+  const auto name = name_in("top");
+  EXPECT_EQ(name_in("top__a_0123456789abcdef"), name);
+  EXPECT_EQ(name_in("top__a_fedcba9876543210"), name);
+  EXPECT_EQ(name_in("top__a_fedcba9876543210_r1"), name);
+  EXPECT_EQ(name_in("top__a_fedcba9876543210_r12"), name);
+  // The memory of another definition is another memory.
+  EXPECT_NE(name_in("top2__a_0123456789abcdef"), name);
+  EXPECT_NE(name_in("top__a_first"), name);
+  EXPECT_NE(name_in("top__a_0123456789abcdef0"), name);
+  EXPECT_NE(name_in("top__a_0123456789abcdef_ram"), name);
+  EXPECT_NE(name_in("top__a_0123456789abcdef_r0"), name);
+  EXPECT_NE(name_in("top__a_0123456789abcdef_r1_copy"), name);
 }
 
 TEST(SramMacro, ASmallMemoryStaysWhereItIs) {

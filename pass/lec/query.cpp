@@ -5141,7 +5141,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (rn <= 1 && in <= 1) {
       return true;
     }
-    static const std::vector<std::pair<std::string, std::string>> no_pairs;
+    const std::vector<std::pair<std::string, std::string>> no_pairs;
     const auto pit = mem_pairs_by_shape.find(sg);
     const auto& pairs = pit == mem_pairs_by_shape.end() ? no_pairs : pit->second;
     // Name-anchored check: when every pair carries the SAME canonical name on
@@ -14217,8 +14217,12 @@ void aggregate_verify_verdict(Verify_result& v) {
 }
 }  // namespace
 
+namespace {
+struct Use_array_theory {};
+}  // namespace
+
 static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
-                                           const std::vector<Monitor>* monitors, Cvc5_stats* acc) {
+                                           const std::vector<Monitor>* monitors, Cvc5_stats* acc, bool expand_arrays = true) try {
   const auto t0 = livehd::work_clock::now();
   Verify_result res;
   res.detail = "solver=cvc5 (bmc property engine, phase=" + opts.phase + ")";
@@ -14692,16 +14696,51 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       charge_solver_work(s, side_charged);
     }
   };
-  // Without memories there are no arrays: QF_BV keeps cvc5 out of theory
-  // combination (shared-term equality propagation dominated the profile).
-  // Hierarchical: a memory in any submodule still brings in arrays.
+  // Keep the same per-entry symbols for the whole unroll, induction and
+  // guard checks. Even a four-entry bank otherwise forces the array solver
+  // to compare symbolic addresses across every pair of cycles. Mining needs
+  // the original terms to relate learned literals back to state symbols.
   bool has_mem = false;
-  for (auto node : design->occurrences().nodes(hhds::Node_order::forward)) {
-    if (graph_util::type_op_of(node) == Ntype_op::Memory) {
-      has_mem = true;
-      break;
+  bool small_only = expand_arrays && opts.spec_mining_work == 0;
+  auto inspect_memories = [&](hhds::Graph* graph) {
+    for (auto node : graph->occurrences().nodes(hhds::Node_order::forward)) {
+      if (graph_util::type_op_of(node) == Ntype_op::Memory) {
+        has_mem = true;
+        const auto sig = read_mem_sig(node);
+        if (sig.addr_w <= 0 || static_cast<uint32_t>(sig.addr_w) > kArray_blast_index_bits) {
+          small_only = false;
+          break;
+        }
+      }
+    }
+  };
+  inspect_memories(design);
+  if (monitors) {
+    for (const auto& monitor : *monitors) {
+      if (monitor.graph) {
+        inspect_memories(monitor.graph);
+      }
     }
   }
+  std::optional<Array_blaster> arrays;
+  if (has_mem && small_only) {
+    arrays.emplace(tm);
+    has_mem = false;
+  }
+  auto solver_term = [&](const cvc5::Term& t) {
+    if (!arrays) {
+      return t;
+    }
+    auto rewritten = arrays->rewrite(t);
+    if (arrays->failed() || arrays->saw_large_array()) {
+      throw Use_array_theory{};
+    }
+    return rewritten;
+  };
+  auto check_bad = [&](cvc5::Solver& s, const cvc5::Term& bad, const cvc5::Term& act) {
+    const auto term = solver_term(bad);
+    return act.isNull() ? s.checkSatAssuming(term) : s.checkSatAssuming({term, act});
+  };
   solver.setLogic(has_mem ? "QF_ABV" : "QF_BV");
   if (opts.work_budget > 0) {
     solver.setOption("reproducible-resource-limit", rlimit_of_ticks(static_cast<long long>(opts.work_budget) * 1000));
@@ -14858,7 +14897,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       solver.setOption("reproducible-resource-limit", rlimit_of_ticks(std::max<long long>(min_ms, remaining)));
     }
     const auto tq = livehd::work_clock::now();
-    cvc5::Result r = act.isNull() ? solver.checkSatAssuming(bad) : solver.checkSatAssuming({bad, act});
+    cvc5::Result r = check_bad(solver, bad, act);
     solver_meter.charge();
     if (solve_budget_on) {
       solve_spent_ms += now_ms(tq);
@@ -14872,7 +14911,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
 
   std::vector<cvc5::Term> asserted;
   auto assert_formula = [&](const cvc5::Term& t) {
-    solver.assertFormula(t);
+    solver.assertFormula(solver_term(t));
     asserted.push_back(t);
   };
   // Assert a fact that is only valid inside `scope`: design tier -> plain, a
@@ -15287,7 +15326,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       if (wi.cyc > up_to_cyc) {
         continue;
       }
-      cvc5::Term v = solver.getValue(wi.t);
+      cvc5::Term v = solver.getValue(solver_term(wi.t));
       if (v.isNull()) {
         continue;
       }
@@ -15825,14 +15864,14 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               std::fprintf(f, "P %s %d\n", esc(pr.msg).c_str(), cyc);
               for (const auto& wi : wit_ins) {
                 if (wi.cyc <= cyc) {
-                  if (cvc5::Term v = solver.getValue(wi.t); !v.isNull()) {
+                  if (cvc5::Term v = solver.getValue(solver_term(wi.t)); !v.isNull()) {
                     std::fprintf(f, "I %d %s %s\n", wi.cyc, esc(wi.name).c_str(), v.getBitVectorValue(2).c_str());
                   }
                 }
               }
               for (size_t c = 0; c < dbg_state.size() && static_cast<int>(c) <= cyc; ++c) {
                 for (const auto& [key, v] : dbg_state[c]) {
-                  if (cvc5::Term x = solver.getValue(v.term); !x.isNull() && x.getSort().isBitVector()) {
+                  if (cvc5::Term x = solver.getValue(solver_term(v.term)); !x.isNull() && x.getSort().isBitVector()) {
                     std::fprintf(f, "S %zu %s %s\n", c, esc(key).c_str(), x.getBitVectorValue(2).c_str());
                   }
                 }
@@ -16749,7 +16788,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           rs.setOption("reproducible-resource-limit", rlimit_of_ticks(std::max<long long>(min_ms, remaining)));
         }
         const auto tq = livehd::work_clock::now();
-        cvc5::Result r = act.isNull() ? rs.checkSatAssuming(bad) : rs.checkSatAssuming({bad, act});
+        cvc5::Result r = check_bad(rs, bad, act);
         charge_side(rs);
         if (solve_budget_on) {
           solve_spent_ms += now_ms(tq);
@@ -16776,7 +16815,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               const bool drive_zero = !rit->second;  // deasserted: active-low -> all-1, active-high -> 0
               cvc5::Term lvl = drive_zero ? tm.mkBitVector(static_cast<uint32_t>(info.w), 0)
                                           : tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {tm.mkBitVector(static_cast<uint32_t>(info.w), 0)});
-              rs.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {t, lvl}));
+              rs.assertFormula(solver_term(tm.mkTerm(cvc5::Kind::EQUAL, {t, lvl})));
             }
           }
           s[name] = Val{t, info.w, info.sgn};
@@ -16809,7 +16848,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           break;
         }
         for (const auto& [l, r] : fe.equalities) {
-          rs.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {l, r}));
+          rs.assertFormula(solver_term(tm.mkTerm(cvc5::Kind::EQUAL, {l, r})));
         }
         snap_in[f] = fsh;
         snap_state[f] = fstate;
@@ -16871,7 +16910,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             continue;
           }
           for (const auto& [l, r] : me.equalities) {
-            rs.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {l, r}));
+            rs.assertFormula(solver_term(tm.mkTerm(cvc5::Kind::EQUAL, {l, r})));
           }
           collect(me, static_cast<int>((mi + 1) * 100000));
         }
@@ -16883,7 +16922,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           for (const auto& [name, v] : fe.outputs) {
             if (name.rfind("\x01nxt:", 0) == 0) {
               cvc5::Term s = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(v.width)), "ks1_" + name.substr(5));
-              rs.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {s, fit_to(tm, v, v.width)}));
+              rs.assertFormula(solver_term(tm.mkTerm(cvc5::Kind::EQUAL, {s, fit_to(tm, v, v.width)})));
               ns[name.substr(5)] = Val{s, v.width, v.is_signed};
             }
           }
@@ -16914,7 +16953,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           for (int f = 0; f < 2; ++f) {
             if (auto it = cond_f[f].find(occ_key); it != cond_f[f].end()) {
               cvc5::Term t = truth(it->second);
-              rs.assertFormula(act.isNull() ? t : tm.mkTerm(cvc5::Kind::IMPLIES, {act, t}));
+              rs.assertFormula(solver_term(act.isNull() ? t : tm.mkTerm(cvc5::Kind::IMPLIES, {act, t})));
             }
           }
         }
@@ -16973,10 +17012,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               // stay unconditional hypotheses for everyone.
               const cvc5::Term hact = act_of(res.props[ix].scope);
               cvc5::Term h = truth(cond_f[0].at(occ_of(ix)));
-              rs.assertFormula(hact.isNull() ? h : tm.mkTerm(cvc5::Kind::IMPLIES, {hact, h}));
+              rs.assertFormula(solver_term(hact.isNull() ? h : tm.mkTerm(cvc5::Kind::IMPLIES, {hact, h})));
             }
             for (size_t i : malive) {
-              rs.assertFormula(mc_f0[i]);  // mined hypothesis at frame 0
+              rs.assertFormula(solver_term(mc_f0[i]));  // mined hypothesis at frame 0
             }
             // A fact of a contract holds where the `requires` beside it do, so a
             // goal may need another candidate in its own frame. One that passed
@@ -17002,7 +17041,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               if (units) {
                 const cvc5::Term kact = act_of(res.props[ix].scope);
                 const cvc5::Term h = truth(cond_f[1].at(occ_of(ix)));
-                rs.assertFormula(kact.isNull() ? h : tm.mkTerm(cvc5::Kind::IMPLIES, {kact, h}));
+                rs.assertFormula(solver_term(kact.isNull() ? h : tm.mkTerm(cvc5::Kind::IMPLIES, {kact, h})));
               }
               return true;
             };
@@ -17276,7 +17315,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         return budget_check(t);
       }
       const auto tq = livehd::work_clock::now();
-      cvc5::Result r = gs.checkSatAssuming(t);
+      cvc5::Result r = gs.checkSatAssuming(solver_term(t));
       charge_side(gs);
       if (solve_budget_on) {
         solve_spent_ms += now_ms(tq);
@@ -17311,7 +17350,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       std::vector<std::pair<int, Val>> vg;
       gs.push();
       for (const auto& [l, r] : ve.equalities) {
-        gs.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {l, r}));
+        gs.assertFormula(solver_term(tm.mkTerm(cvc5::Kind::EQUAL, {l, r})));
       }
       // Baseline: if the frame itself cannot be satisfied, "guard is UNSAT here"
       // says nothing about the guard. Report nothing rather than accuse.
@@ -17621,6 +17660,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   aggregate_verify_verdict(res);
   res.elapsed_work = now_ms(t0);
   return res;
+} catch (const Use_array_theory&) {
+  // A construct outside the exact rewrite must restart the entire solver.
+  // Mixing the original arrays with previously expanded entries is unsound.
+  return prove_properties_impl(design, opts, sub_lib, monitors, acc, false);
 }
 
 static Verify_result prove_properties_unchecked(hhds::Graph* design, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,

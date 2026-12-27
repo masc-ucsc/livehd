@@ -227,8 +227,11 @@ Frame_role frame_role(const ph::Technology& tech, const ph::Component& c) {
 }
 
 ph::Rect obstacle_rect(const ph::Technology& tech, const ph::Component& c, int64_t halo_x_dbu, int64_t halo_y_dbu) {
-  auto b = Capacity_bins::footprint(c.place);
-  if (!tech.macros.at(c.macro).klass.starts_with("CORE") && ph::placement_mask(c, tech) == ph::Placement_mask::none) {
+  const auto& m = tech.macros.at(c.macro);
+  // A frame read from a DEF has no dimensions.
+  auto b = c.place.width && c.place.height ? Capacity_bins::footprint(c.place)
+                                           : ph::placed_rect(m, c.place, tech.dbu, {-m.origin_x, -m.origin_y, m.width - m.origin_x, m.height - m.origin_y});
+  if (!m.klass.starts_with("CORE") && ph::placement_mask(c, tech) == ph::Placement_mask::none) {
     b.xl -= halo_x_dbu;
     b.xh += halo_x_dbu;
     b.yl -= halo_y_dbu;

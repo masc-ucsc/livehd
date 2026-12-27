@@ -85,10 +85,22 @@ Inventory inventory(const fs::path& directory) {
 
 // The compile cache materializes the graph closure without the library's
 // ownership ledger. That ledger describes which designs may prune a module,
-// never the module's logic. Keep the artifact and dependency inventories exact.
+// never the module's logic. Neither do the names of deleted modules. Every
+// trial of a core search leaves some, and the next run has fewer trials.
+// Keep the artifact and dependency inventories exact.
 Inventory compiled_inventory(const fs::path& directory) {
   auto files = inventory(directory);
   files.erase("lhd_owners.json");
+  if (const auto modules = files.find("library.txt"); modules != files.end()) {
+    std::ifstream input(directory / modules->first);
+    llvm::SHA256 hash;
+    for (std::string line; std::getline(input, line);) {
+      if (!line.starts_with("graph_io_deleted ")) {
+        hash.update(line + '\n');
+      }
+    }
+    modules->second = llvm::toHex(hash.final(), /*LowerCase=*/true);
+  }
   return files;
 }
 
@@ -163,7 +175,7 @@ bool Physical_cache::restore(const fs::path& net, const fs::path& place, const f
     reason_ = "incompatible or incomplete generation";
     if (manifest.HasParseError() || !manifest.IsObject() || !manifest.HasMember("schema") || !manifest["schema"].IsInt() || manifest["schema"].GetInt() != 1
         || !manifest.HasMember("descriptor") || !manifest["descriptor"].IsString() || manifest["descriptor"].GetString() != descriptor_
-        || !manifest.HasMember("compiled") || !manifest.HasMember("dependencies") || !manifest.HasMember("artifacts")) {
+        || !manifest.HasMember("compiled") || !manifest.HasMember("dependencies") || !manifest.HasMember("generated") || !manifest.HasMember("artifacts")) {
       return false;
     }
     reason_ = "compiled design changed";
@@ -171,7 +183,7 @@ bool Physical_cache::restore(const fs::path& net, const fs::path& place, const f
       return false;
     }
     reason_ = "technology or timing inputs changed";
-    if (!matches(manifest["dependencies"], dependencies(dependencies_))) {
+    if (!matches(manifest["dependencies"], dependencies(dependencies_)) || !matches(manifest["generated"], dependencies(generated_))) {
       return false;
     }
     reason_ = "damaged physical generation";
@@ -308,6 +320,8 @@ void Physical_cache::publish(const fs::path& net, const fs::path& place, const f
   write_inventory(writer, compiled_inventory(compiled_));
   writer.Key("dependencies");
   write_inventory(writer, dependencies(dependencies_));
+  writer.Key("generated");
+  write_inventory(writer, dependencies(generated_));
   writer.Key("artifacts");
   write_inventory(writer, artifacts);
   writer.EndObject();

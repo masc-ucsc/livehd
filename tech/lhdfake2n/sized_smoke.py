@@ -58,11 +58,14 @@ prove("functions", root / "instances.v", root / "models.v", "all", *library)
 endmodule
 """)
 (root / "design.sdc").write_text("create_clock -period 0.07 [get_ports clk]\n")
+# Check the mapped strengths and legal pin geometry on one roomy floorplan.
+# Searching for the smallest routable area repeats the whole synthesis.
 result = run(
     "synth", "synth", root / "design.v", "--top", "sized_top", "--emit", f"verilog:{root}/net.v",
     "--set", f"synth.liberty={tech}/cells.lib", "--set", f"synth.sdc={root}/design.sdc",
     "--set", f"synth.lef={tech}/tech.lef,{tech}/cells.lef", "--set", "synth.rcx_rules=",
     "--set", "synth.place=true", "--set", "synth.place.legalize=true", "--set", "synth.route.io_layers=M4:M5",
+    "--set", "synth.place.utilization=0.40", "--set", "synth.place.area_restarts=0",
 )  # fmt: skip
 layout = (root / "synth/synth/place/out.def").read_text()
 ports = layout.split("PINS 28 ;")[1].split("END PINS")[0]

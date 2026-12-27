@@ -45,11 +45,24 @@ struct Virtual_tree {
     return std::max(shared.buffers() + 1, isolated.buffers());
   }
 
+  // The cells of a stage: the root alone, and behind it what the levels up to the leaves need.
+  [[nodiscard]] double drivers(size_t stage) const {
+    double count = stage > 0 ? sinks : 1;
+    for (size_t j = levels; stage > 0 && j >= stage; --j) {
+      count = std::ceil(count / branch);
+    }
+    return count;
+  }
+  // What the fullest of them drives.
+  [[nodiscard]] double loads(size_t stage) const {
+    const double next = stage < levels ? drivers(stage + 1) : sinks;
+    return stage > 0 ? std::min(branch, next) : next;
+  }
+  // Every stage has the same part of the wire, and its cells share that.
+  [[nodiscard]] double metal(size_t stage, double wire_cap) const { return wire_cap / static_cast<double>(levels + 1) / drivers(stage); }
+
   float load(size_t stage, float cin, double sink_cap, float wire_cap) const {
-    const double wire = wire_cap / static_cast<double>(levels + 1);
-    const double drivers = std::min(std::pow(branch, static_cast<double>(stage)), std::ceil(sinks / branch));
-    const double pins = stage < levels ? branch * cin : branch * (sink_cap / sinks);
-    return static_cast<float>(pins + wire / std::max(1., drivers));
+    return static_cast<float>(loads(stage) * (stage < levels ? cin : sink_cap / sinks) + metal(stage, wire_cap));
   }
 };
 }  // namespace livehd::timing::fast

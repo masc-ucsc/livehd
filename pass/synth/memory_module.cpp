@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -36,7 +37,23 @@ namespace gu = livehd::graph_util;
 namespace fs = std::filesystem;
 namespace livehd::synth {
 std::string memory_instance_key(const hhds::Node_class& mem) {
-  return std::format("{:016x}", livehd::hash_util::fnv1a64(std::format("{}/{}", mem.get_graph()->get_name(), gu::default_instance_name(mem))));
+  // A region is named after its definition and what it holds (`top__a_0123456789abcdef`, pass.partition), so it gets another name when
+  // other logic joins or leaves it. The memory is the same, and an edited design finds its views and its place by name.
+  const std::string region{mem.get_graph()->get_name()};
+  std::string_view parent{region};
+  constexpr std::string_view mark = "__a_";
+  if (const auto at = parent.rfind(mark); at != std::string_view::npos && at > 0) {
+    const auto tail = parent.substr(at + mark.size());
+    const auto digits = tail.substr(0, 16);
+    // Only the partitioner's optional region disambiguator may follow the hash.
+    const auto suffix = tail.substr(digits.size());
+    const bool numbered
+        = suffix.starts_with("_r") && suffix.size() > 2 && suffix[2] != '0' && suffix.find_first_not_of("0123456789", 2) == std::string_view::npos;
+    if ((suffix.empty() || numbered) && digits.size() == 16 && digits.find_first_not_of("0123456789abcdef") == std::string_view::npos) {
+      parent = parent.substr(0, at);
+    }
+  }
+  return std::format("{:016x}", livehd::hash_util::fnv1a64(std::format("{}/{}", parent, gu::default_instance_name(mem))));
 }
 
 namespace {

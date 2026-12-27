@@ -33,6 +33,7 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
         '--set', f'synth.liberty={data}/sky130hd.lib',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true',
         # A coarse density grid and a short GP keep each run a few seconds; routing is what this test checks.
+        '--set', 'synth.place.utilization=0.40', '--set', 'synth.place.area_restarts=0',
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80']
 
 

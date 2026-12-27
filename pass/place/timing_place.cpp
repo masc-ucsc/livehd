@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -85,7 +86,8 @@ Weight_list timing_weight_list(const physical::Parasitics& nets, const Timing_fe
   };
   std::vector<Timed_net> timed;
   timed.reserve(nets.nets.size());
-  const auto* indexed = timing.ranking() && timing.ranking()->parasitics.get() == &nets ? &*timing.ranking() : nullptr;
+  const auto* ranking = timing.ranking();
+  const auto* indexed = ranking && ranking->layout && ranking->parasitics.get() == &nets ? ranking : nullptr;
   // Borrow feedback: filtering controls must not duplicate all detailed pin
   // records or ranking values. Indexed rankings need only one exclusion bit
   // per pin; a different RC snapshot retains the label-based fallback below.
@@ -242,15 +244,84 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
   }
   return weights;
 }
+Prects_library timing_weight_roles(const Result& state, const Options& options) {
+  auto roles = state.floorplan.nets.empty() ? Prects_library{} : prects_library(options.technology().cells, options.control_ports);
+  roles.reset_is_data = pcrs_active(options);
+  return roles;
+}
 }  // namespace
+std::vector<double> critical_pulls(const std::vector<Timed_reader>& readers, double exponent) {
+  constexpr double window = .2, most = .2;
+  std::map<double, double> worst;  // the slowest path by clock period; a clock that is met takes its period
+  for (const auto& reader : readers) {
+    auto& slack = worst.try_emplace(reader.period, 0).first->second;
+    slack = std::min(slack, reader.slack);
+  }
+  std::vector<double> shares;
+  shares.reserve(readers.size());
+  for (const auto& [slack, period] : readers) {
+    shares.push_back((period - slack) / (period - worst.at(period)));
+  }
+  double low = 1 - window;
+  if (const auto count = static_cast<size_t>(most * double(shares.size())); count < shares.size()) {
+    auto ordered = shares;
+    std::ranges::nth_element(ordered, ordered.begin() + static_cast<std::ptrdiff_t>(count), std::greater{});
+    low = std::max(low, ordered[count]);
+  }
+  std::vector<double> pulls(readers.size(), 0);
+  if (low >= 1) {  // more than that share the slowest path, or there are too few readers for a share: only this path is pulled
+    if (std::ranges::any_of(shares, [](double share) { return share < 1; })) {
+      std::ranges::transform(shares, pulls.begin(), [](double share) { return share < 1 ? 0. : 1.; });
+    }
+    return pulls;
+  }
+  for (size_t i = 0; i < readers.size(); ++i) {
+    if (shares[i] > low) {
+      pulls[i] = std::pow(std::min(1., (shares[i] - low) / (1 - low)), exponent);
+    }
+  }
+  return pulls;
+}
+std::map<std::string, double> critical_readers(const physical::Parasitics& nets, const Timing_feedback& timing, double exponent,
+                                               const Prects_networks* controls) {
+  const auto control = [&](const Pin_label& pin) { return controls && controls->pins.contains(pin); };
+  std::vector<Timed_reader> readers;
+  std::vector<const Pin_label*> labels;
+  for (const auto& net : nets.nets) {
+    if (const auto driver = timing.find_rank(net.driver); (driver && driver->clock) || control(net.driver)) {
+      continue;
+    }
+    for (const auto& node : net.nodes) {
+      if (node.pin.empty() || node.pin == net.driver || control(node.pin)) {
+        continue;
+      }
+      const auto pin = timing.find_rank(node.pin);
+      const double period = pin && pin->period > 0 ? pin->period : timing.clock_period;
+      if (pin && !pin->clock && std::isfinite(pin->slack) && period > 0) {
+        readers.push_back({pin->slack, period});
+        labels.push_back(&node.pin);
+      }
+    }
+  }
+  const auto pulls = critical_pulls(readers, exponent);
+  std::map<std::string, double> result;
+  for (size_t i = 0; i < pulls.size(); ++i) {
+    if (pulls[i] > 0) {
+      result.emplace(labels[i]->str(), pulls[i]);
+    }
+  }
+  return result;
+}
+std::map<std::string, double> critical_readers(const Result& state, const Options& options, const Timing_feedback& timing) {
+  const auto controls = timing_weight_controls(state, options, timing, timing_weight_roles(state, options));
+  return critical_readers(*state.parasitics, timing, options.timing_exponent, &controls);
+}
 std::map<std::string, double> timing_weights(const physical::Parasitics& nets, const Timing_feedback& timing, double min_weight, double max_weight,
                                              double margin, double exponent) {
   return data_timing_weights(nets, timing, min_weight, max_weight, margin, exponent, nullptr);
 }
 void refresh_timing_weights(Result& state, const Options& options, const Timing_feedback& timing) {
-  auto roles = state.floorplan.nets.empty() ? Prects_library{} : prects_library(options.technology().cells, options.control_ports);
-  roles.reset_is_data = pcrs_active(options);
-  refresh_timing_weights(state, options, timing, roles);
+  refresh_timing_weights(state, options, timing, timing_weight_roles(state, options));
 }
 void refresh_timing_weights(Result& state, const Options& options, const Timing_feedback& timing, const Prects_library& library_roles) {
   const auto controls = timing_weight_controls(state, options, timing, library_roles);
@@ -366,6 +437,8 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
   w.Double(options.timing_margin);
   w.Key("timing_exponent");
   w.Double(options.timing_exponent);
+  w.Key("timing_pull");
+  w.Double(options.timing_pull);
   w.Key("timing_smoothing");
   w.Double(options.timing_smoothing);
   w.Key("initial_weights");
@@ -431,6 +504,8 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
     trial.previous.reset();
     trial.changed_cells.clear();
     trial.net_weights = weights;
+    // The round has no timing of its own. It pulls on the slow paths of the placement it starts from, not on those of the first one.
+    trial.reader_pulls = options.timing_pull > 0 ? critical_readers(result.placed, options, best) : std::map<std::string, double>{};
     trial.iterations = std::clamp(options.iterations / static_cast<int>(rounds), 1, 100);
     trial.min_iterations = std::min(trial.iterations, 20);
     trial.final_iterations = trial.iterations;

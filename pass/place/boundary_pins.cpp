@@ -624,6 +624,8 @@ namespace {
 dp::PinTiming split_pin_timing(const Boundary_pin_model& model, const dp::PinTiming& original) {
   dp::PinTiming result;
   result.coefficient = original.coefficient;
+  result.growth_distance = original.growth_distance;
+  result.growth_limit = original.growth_limit;
   result.driver.assign(model.original_pin.size(), -1);
   result.weight.assign(model.original_pin.size(), 0);
   const auto& design = model.design;

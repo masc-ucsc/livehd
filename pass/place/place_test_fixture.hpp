@@ -3,8 +3,12 @@
 // Placement fixtures of place_test.
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <format>
+#include <fstream>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "inou/lefdef/physical.hpp"
 #include "place.hpp"
@@ -37,6 +41,25 @@ inline Options plain_options() {
   o.macro_refine_rounds = 0;
   o.macro_anchor.enabled = false;
   return o;
+}
+
+// A macro "ram" with one pin at its left side and one at its right side.
+inline std::vector<std::string> lefs_with_ram(const std::filesystem::path& root, double width, double height) {
+  std::filesystem::create_directories(root);
+  std::ofstream(root / "ram.lef") << std::format(R"(VERSION 5.8 ;
+MACRO ram
+ CLASS BLOCK ; ORIGIN 0 0 ; SIZE {0} BY {1} ; SYMMETRY X Y ;
+ PIN A
+  DIRECTION INPUT ; PORT LAYER M4 ; RECT 0 0.972 0.024 0.996 ; END
+ END A
+ PIN Y
+  DIRECTION OUTPUT ; PORT LAYER M4 ; RECT {2} 0.972 {0} 0.996 ; END
+ END Y
+END ram
+END LIBRARY
+)",
+                                                 width, height, width - .024);
+  return {"tech/lhdfake2n/base/tech.lef", "tech/lhdfake2n/base/cells.lef", (root / "ram.lef").string()};
 }
 
 // HPWL in microns from LEF pin geometry in each component's final

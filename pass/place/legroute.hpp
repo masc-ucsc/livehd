@@ -14,12 +14,16 @@
 #include <utility>
 #include <vector>
 
+#include "chain_order.hpp"
 #include "core/timing_feedback.hpp"
 #include "gcell_hints.hpp"
 #include "inou/lefdef/physical.hpp"
 #include "inou/lefdef/tech_profile.hpp"
 
 namespace livehd::placement {
+namespace lr {
+struct Route_memo;
+}
 // legroute: the routability step at the end of placement. What exists today is its
 // minimal core: a tile grid with per-layer track capacity, a clock charge, a negotiated global router with optional
 // FastRoute pattern seeds, and congestion maps. legroute_plan() routes one placement on that grid and reports what
@@ -55,10 +59,11 @@ struct Legroute_options {
     std::shared_ptr<const Pin_models> pins;
     bool alternate_trees = true;
     bool critical_sinks = true;           // keep the sinks that set a critical net's slack off the fanout stages
-    // On a critical net, also try the tree that places and sizes its buffers by each sink's slack (wire RC included) and keep
-    // it when the modeled worst slack of the net improves. A buffer must gain timed_buffer_cost_ps to be used, and no sink
-    // may arrive more than timed_sink_margin_ps later than in the counted tree.
-    bool timed_trees = false;
+    // Also try the tree that places and sizes its buffers by each sink's slack (wire RC included), and keep it when the modeled
+    // worst slack of the net improves. It is searched for a critical net, however short, and for one that the counted tree
+    // would make critical. A buffer must gain timed_buffer_cost_ps to be used. A sink may arrive timed_sink_margin_ps later
+    // than in the counted tree, or as late as leaves it more slack than any critical net has.
+    bool timed_trees = true;
     double timed_buffer_cost_ps = 2, timed_sink_margin_ps = 5;
     bool enforce_local_capacity = false;  // retry using the fixed placement's remaining pin and site capacity
     double wire_ohm_dbu = 0;
@@ -81,6 +86,9 @@ struct Legroute_options {
   std::shared_ptr<const gcell::Realization_history> history;
   std::shared_ptr<const gcell::Hints> retained_guides;  // selected grid for the post-verdict local repair
   std::shared_ptr<const std::map<std::string, gcell::Hints::Net>> buffer_guides;
+  // Shared by plans of one placement that differ in their timing only (route_memo()): a net whose pins stay in their tiles keeps the way
+  // it had when buffers were planned the last time.
+  std::shared_ptr<lr::Route_memo> memo;
   Buffer_drive buffer_drive;  // populated only while planning virtual buffer trees during the gate
   // The gcell: tile_rows placement rows tall, tile_flops times the widest single-row flop wide (and never narrower than
   // the widest movable cell). A larger gcell gives the detailed router more room around a bound route and cell site,
@@ -183,6 +191,7 @@ Legroute_options real_capacity_options(const Legroute_options&);
 // The real capacity share of an edge (Legroute_options::real_share resolved against the technology profile).
 double legroute_real_share(const Legroute_options&, const physical::Tech_profile*);
 void validate_legroute_options(const Legroute_options&);
+std::shared_ptr<lr::Route_memo> route_memo();
 
 // Metal that exists later but not yet in the floorplan (DBU): the planned power grid. Its shapes (rails, stripes and
 // via landings) take the tracks they cover; the nets and vias are kept for the snapshot of a measured pose.
@@ -292,10 +301,7 @@ struct Legroute_plan_report {
   // reported only, beside the 5 x 5 measure that is the real capacity: one gcell alone, and 3 x 3 gcells
   double density_gcell_peak = 0, density_near_peak = 0;
   size_t density_gcell_full = 0, density_near_full = 0;
-  struct Pin_move {
-    size_t component;
-    int64_t x, y;  // proposed lower-left in DBU, before terminal legalization
-  };
+  using Pin_move = Cell_move;
   std::vector<Pin_move> pin_moves;
   // Legroute_options::repair_moves: the proposed moves, in the order they were planned, and the gcells over a real pin
   // or density capacity the proposal leaves over by its own bookkeeping (the caller measures again to know)
@@ -382,6 +388,12 @@ Legroute_plan_report legroute_plan(const physical::Technology&, physical::Floorp
                                    const Legroute_power& = {}, const physical::Tech_profile* = nullptr, size_t net_pops = 100000,
                                    Legroute_congestion* congestion = nullptr, std::ostream* tree_report = nullptr, gcell::Hints* hints = nullptr,
                                    Legroute_cut_check* cut = nullptr);
+// For a plan that routes every net without overflow, but puts buffers into tiles without room for them: plans the buffers again for
+// the sites and pins that are free. True when fewer tiles are short then: the report, the congestion and the cut check are the ones of
+// the new plan. Moving cells away for these buffers costs far more, and the new places may be short of room again.
+bool legroute_fit_buffers(const physical::Technology&, physical::Floorplan&, const timing::Feedback&, const Legroute_options&, const Legroute_power&,
+                          const physical::Tech_profile*, size_t net_pops, Legroute_plan_report& report, Legroute_congestion* congestion = nullptr,
+                          Legroute_cut_check* cut = nullptr);
 // On pin or density shortages, try repartitioning the buffered data nets with hard
 // local reservations. Both attempts use the same real-capacity checks and pin timing.
 bool legroute_plan_has_clock(const gcell::Buffer_assignments&, const timing::Feedback&);

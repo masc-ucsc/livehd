@@ -12,6 +12,7 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -443,6 +444,8 @@ static void measure_forks(const physical::Technology& tech, const physical::Floo
   }
 }
 
+std::shared_ptr<lr::Route_memo> route_memo() { return std::make_shared<lr::Route_memo>(); }
+
 static Layer_capacity_grid take_capacity(lr::Grid& g) {
   Layer_capacity_grid result{g.x0, g.y0, g.tile_w, g.tile_h, g.cols, g.rows, {}};
   for (size_t i = 0; i < g.layers.size(); ++i) {
@@ -770,6 +773,9 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       }
       state.overlap = overlap_sites;
       out.repairs = repair_full_gcells(d, g, std::move(state), options.repair_moves, int(std::max(1u, options.repair_reach)), &out.repair_left);
+      if (!options.buffer_guides) {  // the frame with the planned buffers is the caller's: its cells trade places below
+        order_chains(fp, tech, out.repairs);
+      }
       std::fprintf(stderr,
                    "legroute plan: local repair proposes %zu cell moves (base reach %u gcells) for %zu gcells over a real pin "
                    "capacity and %zu over a real density; %zu gcells left over by its own count\n",
@@ -906,8 +912,44 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     }
     nets.push_back(std::move(request));
   }
+  // Repeaters never stand in these cones.
+  const auto controlled = [&](const lr::Net& net) {
+    const auto& driver = net.pins[size_t(net.driver)];
+    const auto& cones = options.buffer_drive.control_drivers;
+    return cones && cones->contains(driver.comp < 0 ? "@port:" + fp.terminals.at(size_t(driver.term)).name : fp.components.at(size_t(driver.comp)).name.str());
+  };
+  lr::Crossing crossing;
+  auto* memo = options.buffer_drive.fanout ? options.memo.get() : nullptr;
+  if (options.buffer_drive.fanout) {
+    crossing = lr::crossing_price(g, options.buffer_drive);
+    if (const std::array grid{g.x0, g.y0, g.tile_w, g.tile_h, int64_t(g.cols), int64_t(g.rows)}; memo && memo->grid != grid) {
+      memo->grid = grid;
+      memo->trees.clear();
+    }
+    for (auto& request : nets) {
+      const auto& net = d.nets[size_t(request.net)];
+      if (request.endpoints.size() < 2) {
+        continue;
+      }
+      if (memo && !request.retained) {
+        const auto old = memo->trees.find(fp.nets[net.frame].name);
+        request.before = old != memo->trees.end() && old->second.first == request.pin_tile ? &old->second.second : nullptr;
+      }
+      const auto [left, right] = std::ranges::minmax(request.endpoints | std::views::transform([&](int t) { return g.col(t); }));
+      const auto [low, high] = std::ranges::minmax(request.endpoints | std::views::transform([&](int t) { return g.row(t); }));
+      const double span = double(right - left) * double(g.tile_w) + double(high - low) * double(g.tile_h);
+      request.repeated = net.driver >= 0 && span > 2 * options.buffer_drive.reach_dbu && !controlled(net);
+    }
+  }
   const auto routes = lr::global_route(g, cap_h, cap_v, options.capacity_share, nets, options.global_margin, options.global_rounds, net_pops,
-                                       options.global_astar_weight, options.global_pattern, options.global_rip_window, options.rescue_pops);
+                                       options.global_astar_weight, options.global_pattern, options.global_rip_window, options.rescue_pops, &crossing);
+  if (memo) {
+    for (size_t i = 0; i < nets.size(); ++i) {
+      if (routes.trees[i].routed && !routes.trees[i].edges.empty()) {
+        memo->trees.insert_or_assign(fp.nets[d.nets[size_t(nets[i].net)].frame].name, std::pair{nets[i].pin_tile, routes.trees[i]});
+      }
+    }
+  }
   if (options.buffer_drive.fanout) {
     const auto& drive = options.buffer_drive;
     const auto& macro = tech.macros.at(drive.master);
@@ -943,7 +985,10 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     std::set<Name> used_cells, used_nets;
     std::vector<size_t> original_net, priority(nets.size());
     std::iota(priority.begin(), priority.end(), 0);
-    std::stable_sort(priority.begin(), priority.end(), [&](size_t a, size_t b) { return nets[a].crit > nets[b].crit; });
+    // The criticality ends a little above the worst slack. When the budget cannot serve every net, the others follow by their slack.
+    std::stable_sort(priority.begin(), priority.end(), [&](size_t a, size_t b) {
+      return nets[a].crit != nets[b].crit ? nets[a].crit > nets[b].crit : d.nets[size_t(nets[a].net)].slack < d.nets[size_t(nets[b].net)].slack;
+    });
     if (drive.largest_first_over) {
       const auto load = [&](size_t i) {
         const size_t pins = d.nets[size_t(nets[i].net)].pins.size();
@@ -951,9 +996,14 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       };
       std::stable_sort(priority.begin(), priority.end(), [&](size_t a, size_t b) { return load(a) > load(b); });
     }
+    for (const auto& net : d.nets) {
+      if (net.crit > 0) {
+        buffer_resources.critical_slack_ps = std::max(buffer_resources.critical_slack_ps, net.slack);
+      }
+    }
     size_t remaining = drive.max_cells;
     enum class Refusal { growth, control, no_fit, excluded };
-    constexpr std::array reasons{"growth budget", "control cone", "no admissible buffered tree", "clock, reset or unrouted"};
+    constexpr std::array reasons{"growth budget", "control cone", "no admissible buffered tree", "clock or unrouted"};
     struct Deferred {
       size_t sinks = 0, net = 0, cells = 0;
       double area = 0.;
@@ -973,8 +1023,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
           longest = {tree.edges.size(), size_t(nets[i].net), net.pins.size() - 1};
         }
       };
-      if (!tree.routed || net.reset || net.clock || net.propagated_clock || net.driver < 0 || net.pins.size() < 2) {
-        if (tree.routed && net.driver >= 0 && net.pins.size() >= 2) {
+      if (!tree.routed || net.clock || net.propagated_clock || net.constant || net.driver < 0 || net.pins.size() < 2) {
+        if (tree.routed && !net.constant && net.driver >= 0 && net.pins.size() >= 2) {
           beyond_reach(Refusal::excluded);
         }
         continue;
@@ -1008,9 +1058,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
           }
         }
       };
-      if (drive.control_drivers
-          && (driver_pin.comp < 0 ? drive.control_drivers->contains("@port:" + fp.terminals.at(driver_pin.term).name)
-                                  : drive.control_drivers->contains(fp.components.at(driver_pin.comp).name.str()))) {
+      if (controlled(net)) {
         refused(Refusal::control);
         continue;
       }
@@ -1067,7 +1115,11 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
           source_ohm = it->second;
         }
       }
-      if (short_net && std::ranges::none_of(drive.strengths, [&](const auto& s) { return s.resistance_ohm < source_ohm && s.fanout >= net.pins.size() - 1; })) {
+      // A search by slack can put only the readers that can wait behind a buffer. The two rules below ask for one that serves the
+      // whole short net better than its source does.
+      const bool by_slack = drive.timed_trees && drive.critical_sinks && net.crit > 0 && source_ohm > 0;
+      if (short_net && !by_slack
+          && std::ranges::none_of(drive.strengths, [&](const auto& s) { return s.resistance_ohm < source_ohm && s.fanout >= net.pins.size() - 1; })) {
         refused(Refusal::no_fit);
         continue;
       }
@@ -1108,9 +1160,12 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         // gate delay to its load. Price the actual pin capacitances and shared wire
         // first so ordinary local nets need no candidate trees.
         const double load = std::accumulate(sink_ff.begin(), sink_ff.end(), 0.) + wire_ff();
-        if (std::ranges::none_of(drive.strengths, [&](const auto& s) {
-              return s.area <= remaining_area + 1e-9 && s.isolates(source_ohm, load, sink_ff.size(), driven_input ? 0. : s.intrinsic_ps);
-            })) {
+        const bool worth = by_slack
+                               ? source_ohm * load * 1e-3 > drive.timed_buffer_cost_ps  // the most that a buffer can take off the source
+                               : std::ranges::any_of(drive.strengths, [&](const auto& s) {
+                                   return s.area <= remaining_area + 1e-9 && s.isolates(source_ohm, load, sink_ff.size(), driven_input ? 0. : s.intrinsic_ps);
+                                 });
+        if (!worth) {
           refused(Refusal::no_fit);
           continue;
         }
@@ -1304,6 +1359,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       report.component_pressure.resize(fp.components.size());
       report.component_hot_distance.resize(fp.components.size());
       std::erase_if(report.repairs, [&](const auto& move) { return move.component >= fp.components.size(); });
+      order_chains(fp, tech, report.repairs);
       std::erase_if(report.pin_moves, [&](const auto& move) { return move.component >= fp.components.size(); });
       return report;
     }
@@ -1719,17 +1775,47 @@ bool legroute_plan_has_clock(const gcell::Buffer_assignments& plans, const timin
   return std::ranges::any_of(plans, [&](const auto& entry) { return clock(entry.first) || std::ranges::any_of(entry.second.sinks, clock); });
 }
 
+bool legroute_fit_buffers(const physical::Technology& tech, physical::Floorplan& frame, const timing::Feedback& timing, const Legroute_options& options,
+                          const Legroute_power& power, const physical::Tech_profile* profile, size_t net_pops, Legroute_plan_report& report,
+                          Legroute_congestion* congestion, Legroute_cut_check* cut) {
+  const auto shortage = [](const Legroute_plan_report& r) { return r.hard_pin_full_gcells + r.pin_full_gcells + r.density_full_gcells; };
+  if (!options.buffer_drive.fanout || options.buffer_drive.enforce_local_capacity || report.unrouted || report.overflow_tracks || !shortage(report)) {
+    return false;
+  }
+  auto local = options;
+  local.buffer_drive.enforce_local_capacity = true;
+  Legroute_congestion next_congestion;
+  Legroute_cut_check next_cut;
+  auto next = legroute_plan(tech, frame, timing, local, power, profile, net_pops, congestion ? &next_congestion : nullptr, nullptr, nullptr,
+                            cut ? &next_cut : nullptr);
+  if (next.unrouted || next.overflow_tracks || shortage(next) >= shortage(report)) {
+    return false;
+  }
+  next.seconds += report.seconds;
+  report = std::move(next);
+  if (congestion) {
+    *congestion = std::move(next_congestion);
+  }
+  if (cut) {
+    *cut = std::move(next_cut);
+  }
+  return true;
+}
+
 Legroute_plan_report legroute_buffer_verdict(const physical::Technology& tech, physical::Floorplan& frame, const timing::Feedback& timing,
                                              const Legroute_options& options, const Legroute_power& power, const physical::Tech_profile* profile,
                                              size_t net_pops, gcell::Hints* hints) {
-  auto report = legroute_plan(tech, frame, timing, options, power, profile, net_pops, nullptr, nullptr, hints);
+  auto selected_options = options;
+  if (!selected_options.memo) {
+    selected_options.memo = route_memo();
+  }
+  auto report = legroute_plan(tech, frame, timing, selected_options, power, profile, net_pops, nullptr, nullptr, hints);
   if (!options.keep_edge_capacity || !options.buffer_drive.fanout) {
     return report;
   }
   const auto score = [](const Legroute_plan_report& r) {
     return std::tuple{r.unrouted, r.overflow_tracks, r.hard_pin_full_gcells + r.pin_full_gcells + r.density_full_gcells};
   };
-  auto selected_options = options;
   const auto trial = [&](Legroute_options candidate, bool require_lower_fanout) {
     gcell::Hints adjusted;
     auto next = legroute_plan(tech, frame, timing, candidate, power, profile, net_pops, nullptr, nullptr, hints ? &adjusted : nullptr);

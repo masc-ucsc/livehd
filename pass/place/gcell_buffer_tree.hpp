@@ -30,8 +30,12 @@ struct Buffer_topology {
 // fanout stage. Past the reach they get a repeater of their own, shared only with other direct sinks. A sink marked 2
 // is behind one stage of its own at the root instead, shared with at most three other such sinks: one level for the
 // critical sinks while the source drives only that stage's input.
+// `reserve` takes the room of a stage at a tile or refuses it. `site` only tells where a stage could stand (empty:
+// anywhere). Loads beyond a stretch without sites, such as a macro, get their stage before the stretch when the way over
+// it exceeds the reach: the long wire then drives one input and not all of them.
 inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edges, std::span<const int> pins, unsigned fanout, double reach, int columns,
-                                       int64_t width, int64_t height, const std::function<bool(int)>& reserve = {}, std::span<const char> direct = {}) {
+                                       int64_t width, int64_t height, const std::function<bool(int)>& reserve = {}, std::span<const char> direct = {},
+                                       const std::function<bool(int)>& site = {}) {
   Buffer_topology result;
   if (pins.size() < 2 || fanout < 2 || columns <= 0 || reach <= 0) {
     throw std::invalid_argument("invalid global buffer tree");
@@ -44,7 +48,8 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
   struct Vertex {
     absl::InlinedVector<Load, 4> loads;  // a route tile mostly passes a few loads up
     int parent = -1;
-    uint32_t up = 0;  // the index of the parent tile
+    uint32_t up = 0;   // the index of the parent tile
+    double ahead = 0;  // the wire from this tile up to the next one where a stage could stand, or to the root
   };
   // The route's tiles and the pins' tiles in ascending order; each keeps its neighbors in edge order (flat lists of
   // tile indices, which sort like the tiles).
@@ -93,6 +98,10 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
       if (child.parent < 0) {
         child.parent = tiles[at];
         child.up = at;
+        child.ahead = tiles[next] / columns == tiles[at] / columns ? width : height;
+        if (site && i > 0 && !site(tiles[at])) {
+          child.ahead += vertices[at].ahead;
+        }
         order.push_back(next);
       }
     }
@@ -192,8 +201,11 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
     auto& parent = vertices[here.up];
     const double step = tile / columns == here.parent / columns ? width : height;
     std::vector<Load> at_limit, direct_at_limit;
+    // The next stage could only stand beyond the reach. One here serves all the loads behind it; for a single load it pays
+    // when the load is not next to it.
+    const bool last_site = here.ahead > std::max(reach, step);
     for (auto load : loads) {
-      if (load.distance > 0 && load.distance + step > reach) {
+      if (last_site ? loads.size() > 1 || load.distance > .25 * reach : load.distance > 0 && load.distance + here.ahead > reach) {
         (load.direct ? direct_at_limit : at_limit).push_back(load);
       } else {
         load.distance += step;

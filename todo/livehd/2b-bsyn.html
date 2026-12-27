@@ -38,16 +38,20 @@ take the smallest form that is fast enough for each operator.</li>
 <li><strong>To be decided by the owner</strong>, once the mapper uses adder cells: stop trying generated adders and
 multipliers on every run. Keep the generated memories.</li>
 </ul></li>
-<li><strong>I — Use placed wires.</strong> The first part <a href="#landed-i">landed</a>.
+<li id="pending-i"><strong>I — Use placed wires.</strong> The first parts <a href="#landed-i">landed</a>, and <a href="#landed-p">so did</a>
+the placement for the clock.
 <ul>
+<li><strong>Next: when tiles stay full, move only their cells.</strong> The placer then widens the cells of those tiles and
+resumes the solve. Such a round moves all cells: its filler particles start at random places, and their uneven field pushes much
+harder than the wires pull. In one of three <code>litepci</code> placements 18 rounds made the wires 90% longer. Start the fillers
+evenly, and keep the push in proportion to the wires.</li>
 <li>Map again only where the wires differ a lot from the estimate, and raise X to 15%.</li>
 <li>Judge on routed designs whether the two sizing steps can replace the older resize and repair steps.</li>
-<li><strong>Next: pull slow paths together.</strong> When a design misses its clock, the placer gives every failing net almost
-the same weight, so the slowest paths get no shorter wires than the others. Pull the driver and each late reader of a net
-together instead, hardest on the slowest path. Watch the routed demand, because the other wires get longer.</li>
+<li>Size the design once more after the buffers and the clock tree are built. Today nothing does.</li>
 <li>The search for the smallest core synthesizes the design again at every size. Keep the netlist, and only place it again.</li>
-<li>The timer takes a chain of planned buffers for about a quarter slower than the real one, since each part of the wire waits
-for the load of all of that part. Take half of the wire, as for a real buffer.</li>
+<li>The wire estimate does not know the shape of the core, nor that memories are in the way.</li>
+<li><strong>To be decided by the owner:</strong> ports are timed against the ideal clock edge, while registers wait for the
+clock tree. So a path from a port gains the delay of the tree, and one to a port loses it.</li>
 </ul></li>
 <li><strong>K — Let the last rounds finish.</strong>
 <ul>
@@ -241,7 +245,52 @@ wires had set the clock.</li>
 <li>Shortest period on <code>lhdfake2n</code> at a clock of 1 ps, for blocks of <code>../HighTide</code>: the repeaters take
 <code>cnn</code> from 3,539 to 519 ps, <code>liteeth</code> from 640 to 353 ps and <code>litepci</code> from 765 to 484 ps.
 Narrower trees take another 5% off on average over five blocks, 2% to 8% each, and add 5% to the area of the cells.</li>
-<li>A placed run still gets neither. It plans repeaters from the positions.</li>
+<li>A placed run plans its repeaters from the positions instead, and gets narrower trees only for nets beyond a limit of the
+library.</li>
+</ul></li>
+<li id="landed-p"><strong>P — Place for the clock.</strong> <span class="status landed">landed</span>
+<ul>
+<li>The placer pulls the driver and each late reader of a net <a href="../../pass/place/README.md">together</a>, hardest on
+the slowest path (<code>synth.place.timing_pull</code>). It used to give every failing net almost the same weight. The first
+rough placement already does it.</li>
+<li>Cell pins use up the same tracks as wires. Where the pitch is small, the placer now spreads cells that would leave a bin
+without tracks. Without it the global router could not finish the larger blocks.</li>
+<li>When spreading only makes the wires longer, the solve stops and returns the best placement it had.</li>
+<li>Buffers are planned where there is room for them, slowest nets first. A bare wire over a memory now costs what it adds in
+delay, so long nets go around when that is sooner. Repeaters may also use area in proportion to the memories, since a block
+that is mostly memories needs as many of them as a large one.</li>
+<li>The clock tree gives time from registers with slack to the slow ones next to them. Next to memories its trunk grows
+<a href="../../pass/place/pcrs/README.md">outwards</a> from the clock port, also through the narrow channels between
+them. The old one joined the leaves in pairs and wandered around the memories.</li>
+<li>Memories move to the edge of the core when the cells fill at least a fifth of the area that the memories leave free, because
+narrow strips behind a memory are in the way then. In an emptier core they stay where they are.</li>
+<li>The other arrangements of the memories are only tried when the first one left the wires over three times as long as at their
+shortest. In most blocks the search found nothing better and took up to half of the time.</li>
+<li>Nets that break a limit of the library get their buffers before the placement. Without them blocks that are mostly memories
+ended two to three times slower. All other nets wait for the placement, because trees made for the estimated wires cost about 5%
+of the speed on average.</li>
+<li>Making room in a full tile used to pull single buffers out of the chains that delay a clock. The chain then ran back and forth
+between two places and every way added delay, up to 3 ns in the worst block. Now the buffers of a chain trade places until it
+passes each place once.</li>
+<li>Cells for constants no longer pile up on one spot beside a memory. The last repair after global routing now also runs when some
+wires do not fit.</li>
+<li>The timer took a chain of planned buffers for a quarter slower than the real one. Now both agree.</li>
+<li><strong>After an edit the core and the memories stay where they are</strong>, and only the cells are placed again. This also
+holds when the size of the core came from a search. Such a run used to forget its placement when the first size was too small.</li>
+<li>Shortest period on <code>lhdfake2n</code> between registers, after global routing with real buffers and the clock tree,
+for blocks of <code>../HighTide</code>, as the mean of up to three placements:
+<table>
+<thead><tr><th>Block</th><th>Before</th><th>Now</th></tr></thead>
+<tbody>
+<tr><td>minimax</td><td>655 ps</td><td>687 ps (its ports: 524 to 373 ps)</td></tr>
+<tr><td>litedram</td><td>456 ps</td><td>304 ps</td></tr>
+<tr><td>NVDLA m</td><td>520 ps</td><td>370 ps</td></tr>
+<tr><td>NVDLA a</td><td>696 ps</td><td>315 ps</td></tr>
+<tr><td>liteeth</td><td>1,922 ps</td><td>521 ps</td></tr>
+<tr><td>NVDLA p</td><td>1,738 ps</td><td>662 ps</td></tr>
+<tr><td>litepci</td><td>refused</td><td>1,530 to 4,208 ps, see <a href="#pending-i">I</a></td></tr>
+</tbody>
+</table></li>
 </ul></li>
 </ul>
 

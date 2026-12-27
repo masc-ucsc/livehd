@@ -193,7 +193,7 @@ struct Options {
   double growth_electrical = 0.3;    // synth.place.growth.electrical
   // synth.place.repair.iterations: after the first sizing + buffering pass, re-place with the timing weights of the result
   // (new buffers are timed nets, so their rank weight puts them near their loads) and repair again, up to this many times,
-  // keeping an iteration only while it improves timing. 0: one pass.
+  // keeping an iteration only while it improves timing. One that gains less than 1% is the last. 0: one pass.
   unsigned repair_iterations = 3;
   unsigned eval_budget = 6;  // synth.place.eval_budget
   std::optional<double> density_weight_seed;
@@ -239,6 +239,9 @@ struct Options {
   std::map<std::string, physical::Status> stage_pin_status;
   std::function<bool(Placement_stage, const Result&)> after_stage;
   std::shared_ptr<const physical::Floorplan> restart_seed;
+  // restart_seed is the finished placement of an earlier version of this design: its generated core and its memories stay where they
+  // are while they fit this version, and only the cells are placed.
+  bool keep_floorplan = false;
   Placement_stage completed_stage = Placement_stage::final;
   std::vector<std::string> lefs;
   // Mapped instance to fixed DEF instance, witnessed by a direct flop output on both sides.
@@ -312,6 +315,9 @@ struct Options {
   // Net weights from slack / clock period: a net with at least this fraction of its period as slack weighs 1
   // (0: the legacy slack-rank weights); the rise below the margin is raised to timing_exponent.
   double timing_margin = default_timing_margin, timing_exponent = 1;
+  // How hard global placement pulls the reader of a slow path to its driver, in net weights, on top of the weight 1 that every net
+  // then has. The reader of the slowest path gets all of it, a path with a fifth less delay nothing. 0: weights of whole nets instead.
+  double timing_pull = 4;
   // synth.timing.*: the shared critical-target selector replaces the margin weights when it is on.
   bool shared_timing_targets = false;
   double timing_window_percent = 10, timing_max_cell_percent = 10;
@@ -510,20 +516,20 @@ struct Options {
   bool clock_trunk_replant = false;
   // synth.clock.tree.trunk_fanout: most children of a native clock stage above the leaves (0: the leaf fanout).
   size_t clock_trunk_fanout = 0;
-  bool clock_enable_with_gate = true;
+  bool clock_enable_with_gate = true;    // a discrete gate's enable storage is balanced with the gate's clock pin
   bool clock_compact_gate_forks = true;  // synth.clock.tree.compact_gate_forks
-  bool clock_score_half_cycle = false;
+  bool clock_score_half_cycle = false;   // score clock trials without the endpoints an inverted clock branch reaches
   bool clock_time_inverted_capture = false;
-  bool clock_windows = false;  // pad leaves only as far as their setup/hold windows need (Clock_schedule::windows)  // score clock
-                               // trials without the endpoints an inverted clock branch reaches  // a discrete gate's enable storage
-                               // is balanced with the gate's clock pin
+  bool clock_windows = false;  // leaves that capture slow paths wait and so share the slack with their neighbours (Clock_schedule::windows)
   // Most balance padding per arm, ps. -2 (auto): clock_skew_period_fraction of the shortest clock period; -1: no limit.
   double clock_pad_limit_ps = -1;
   unsigned clock_leaf_drive_steps = 0, clock_skew_rounds = 0, clock_gate_merge_trials = 0, clock_gate_leaf_trials = 0, clock_gate_clone_trials = 0,
            clock_gate_raise_trials = 0, clock_gated_leaves = 0, clock_gate_copies = 1;
   bool clock_source_fork = false;
   bool clock_balance = false;
-  bool clock_balance_unverified = false;  // keep the balanced tree when no check can score it
+  bool clock_balance_unverified = false;  // keep the balanced tree when no check can score it; alone, balance only then
+  // Wanted arrivals and gates that drive leaves need balancing as well, so they switch the automatic choice on.
+  [[nodiscard]] bool balances_clock() const { return clock_balance || (clock_balance_unverified && (!clock_arrival_targets.empty() || clock_gated_leaves)); }
   // synth.clock.tree.balance_bounds: 0 all (arrival offset, hold margin, hold TNS), 1 hold (no arrival offset bound),
   // 2 setup (setup alone decides a timed balanced tree). Clock_schedule::balance_bounds.
   uint8_t clock_balance_bounds = 0;
@@ -561,7 +567,7 @@ struct Options {
   bool plan_global_buffers = false;
   bool alternate_buffer_trees = true;
   bool critical_buffer_sinks = true;
-  bool timed_buffer_trees = false;        // critical nets: buffers placed and sized by sink slack on the routed tree
+  bool timed_buffer_trees = true;         // critical nets: buffers placed and sized by sink slack on the routed tree
   unsigned buffer_replans = 0;            // rounds that plan the late buffers again with the timing of the realized ones
   bool virtual_planned_strengths = true;  // estimate the trees with the strengths and source shielding of the global plan
   bool clock_after_gr = false;
@@ -585,6 +591,8 @@ struct Options {
   std::string macro_seed = "free", macro_seed_state;
   std::shared_ptr<const std::vector<Macro_pose>> macro_replay_poses;
   bool macro_seed_optional = false;  // replayed state came from the workdir's training: a stale one warns and places freely
+  // Internal: macro_replay_poses are where restart_seed has its macros (keep_floorplan), not a state that somebody chose.
+  bool macro_replay_last = false;
   // synth.place.macro.arrangement_search (auto|true|false): the macro plan also tries these generators and keeps the arrangement whose
   // handoff (or, with eval_iterations, short final-cell GP) is best by arrangement_search_metric beyond the margin; a
   // generator's own macro stage spreads its cells with cell_iterations.
@@ -648,6 +656,8 @@ struct Options {
   // Diagnostic only: exact edited-cell names whose successful ECO seeds/sites are recorded in qor.eco.trace.
   std::vector<std::string> eco_trace_cells;
   std::map<std::string, double> net_weights;
+  // Readers on the slow paths before the first global placement and the share (0, 1] of timing_pull each one starts with, by pin label.
+  std::map<std::string, double> reader_pulls;
   double utilization = 0.30, aspect = 1, density = 0.5;
   // a generated core (no die, core or floorplan given) may grow when routability needs it (legroute): placement
   // restarts at a lower utilization (Placement_area_restart)
@@ -742,8 +752,8 @@ struct Options {
   std::optional<std::pair<double, double>> macro_pdn_origin;
   // macro.edge_snap: after native macro legalization, slide a movable macro toward its nearest core edge when the
   // clear sliver between it and that edge (or an edge-anchored macro) is at most {x, y} microns. Unset (`off`)
-  // disables it (the default); a negative axis is `auto`: one tenth of the core extent on that axis (OpenROAD mpl's
-  // notch threshold).
+  // disables it; a negative axis is `auto`: one tenth of the core extent on that axis (OpenROAD mpl's notch threshold)
+  // where the standard cells fill at least a fifth of the area that the macros leave free, else nothing.
   std::optional<std::pair<double, double>> macro_edge_snap;
   bool macro_slivers = true;  // close macro slivers narrower than their clearance (macro_edge.hpp Edge_snap_limits::slivers)
   // macro.row_strip: with a technology profile whose handoff cuts rows around macros (Tech_profile::tap_row_halo),
@@ -792,8 +802,8 @@ struct Options {
   std::string route_model = "rsmt";
   Stage_route fp_route, macro_route, final_route;
   int route_degree = 40, route_accuracy = 3;
-  // standard-cell pins per um^2 the routability estimate allows per bin (track_capacity.hpp lef_pin_capacity_um2);
-  // -1 auto (from the LEF pitches), 0 leaves standard-cell pins out
+  // standard-cell pins per um^2 that take all tracks of a bin in the routability estimate, which the wires share;
+  // -1 auto (one per site on fine pitches, track_capacity.hpp lef_pin_capacity), 0 leaves standard-cell pins out
   double route_pin_capacity = -1;
   // FastRoute layer adjustment the routability estimate shares with OpenROAD: RUDY capacity is (1 - this) of the LEF tracks,
   // as `set_global_routing_layer_adjustment` reduces FastRoute's
@@ -898,6 +908,7 @@ struct Result {
   // What pass.pcrs built or kept in this call (null when it did not run): which cells serve which domain.
   std::shared_ptr<const pcrs::Stats> pcrs_stats;
   unsigned fp_resized_cells = 0, fp_repair_edits = 0;
+  bool kept_macros = false;  // Options::keep_floorplan held for the memories
   // Unknown constant bits tied low under Options::unknown_const_zero (zero otherwise).
   size_t unknown_const_tied = 0;
   // Own the last FP topology trial; declared before graph so it outlives it.

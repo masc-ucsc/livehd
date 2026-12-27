@@ -87,6 +87,7 @@
 #include "handoff_rows.hpp"
 #include "hash_util.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
+#include "macro_clearance.hpp"
 #include "macro_edge.hpp"
 #include "macro_seed.hpp"
 #include "macro_snap.hpp"

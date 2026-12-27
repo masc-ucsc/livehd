@@ -33,7 +33,7 @@ sdc.write_text(
     # Early enough that the buffered bank needs hold buffers.
     "set_input_delay -clock clk 0.058 [get_ports {advance d rst}]\n"
     # A private copy costs the enable about 9 ps, which its bank must have to spare.
-    f"set_input_delay -clock clk {0.257 if placing else 0.261} [get_ports valid_in]\n"
+    f"set_input_delay -clock clk {0.26 if placing else 0.261} [get_ports valid_in]\n"
     "set_output_delay -clock clk 0.01 [all_outputs]\n"
 )
 options = [
@@ -225,19 +225,21 @@ def check_arrival():
     pins = [{"pin": f"payload[{bit}]:K", "clock_pin": True, "gate": False} for bit in range(16)]
     (route / "clock_audit.json").write_text(json.dumps({"pins": pins, "unclocked_flops": []}))
     options.remove("synth.clock.tree.skew_period_fraction=0.20")
-    options.append("synth.clock.tree.skew_period_fraction=0.035")
-    # The second gate shifts the clock by 11.8 ps. The bound is 11.2 ps at
-    # the first period and 12.4 ps at the second.
-    for period, allowed in ((0.32, False), (0.355, True)):
+    options.append("synth.clock.tree.skew_period_fraction=0.05")
+    # At the first period the second gate shifts the clock by 17.1 ps where 15.2 ps
+    # were planned, and the bound is 16 ps. At the second period it shifts it by
+    # 15.3 ps, and the bound is 17.75 ps.
+    for period, allowed, shift in ((0.32, False, 17.1), (0.355, True, 15.3)):
         sdc.write_text(original.replace("period 0.3 ", f"period {period} "))
-        folder, result = run("--set", f"synth.clock.fallback.fixed_flops={seed}", iterations=70)
+        # Only the two arms compared here: another one can be faster than both.
+        folder, result = run("--set", f"synth.clock.fallback.fixed_flops={seed}", "--set", "synth.clock.fallback.pass_limit=2", iterations=70)
         assert (folder / "fixed.def").read_bytes() == frame.read_bytes()
         trials = {t["mode"]: t for t in result["trials"]}
         incumbent, candidate = trials["buffered"], trials["keep"]
         assert len(incumbent["gate_members"]) == 1 and len(candidate["gate_members"]) == 2
         assert incumbent["proof"] == candidate["proof"] == "proven-full"
         assert not incumbent["reject"] and candidate["setup_ps"] > incumbent["setup_ps"]
-        assert 11.4 < candidate["shift_ps"] < 12.2, candidate["shift_ps"]
+        assert abs(candidate["shift_ps"] - shift) < 0.5, candidate["shift_ps"]
         assert candidate["reject"] == ([] if allowed else ["arrival"])
         winner = result["selected"]
         assert winner == fastest_legal(result) and (winner == "keep") == allowed

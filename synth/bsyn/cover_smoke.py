@@ -65,6 +65,11 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
 
 
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
+# The two multiplier flows are independent of the carry, publication and replay checks.
+shard, shards = int(os.environ.get("TEST_SHARD_INDEX", 0)), int(os.environ.get("TEST_TOTAL_SHARDS", 1))
+if shards > 1:
+    Path(os.environ["TEST_SHARD_STATUS_FILE"]).touch()
+
 multiplier = "input [5:0] a,b, output reg y); wire [11:0] p=a*b; always @(posedge clk) y<=p[7];"
 for key, body in (
     ("gate", "input [9:0] a,b, output reg [9:0] y); always @(posedge clk) y<=a^b;"),
@@ -73,6 +78,8 @@ for key, body in (
     ("mul", multiplier),
     ("mul_xag", multiplier),
 ):
+    if int(key.startswith("mul")) % shards != shard:
+        continue
     rtl = root / f"{key}.v"
     rtl.write_text(f"module m(input clk, {body} endmodule\n")
     expected = synth(rtl, 1)
@@ -90,6 +97,9 @@ for key, body in (
     assert proof["verdict"] == "proven-full" and not proof["bounded"], proof
     assert synth(rtl, 1, calls=8) == synth(rtl, 4, calls=8)
 
+
+if shard != 0:
+    raise SystemExit(0)
 
 # A measured round may change the carry network, but only a balanced seed may also try clean.
 for seed in ("balanced", "clean"):

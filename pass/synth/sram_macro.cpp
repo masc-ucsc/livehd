@@ -130,11 +130,11 @@ std::string lef_of(const std::string& name, const std::vector<Pin>& pins, const 
   std::string out
       = std::format("MACRO {}\n  FOREIGN {} 0 0 ;\n  SYMMETRY X Y R90 ;\n  SIZE {} BY {} ;\n  CLASS BLOCK ;\n", name, name, um(plan.width), um(plan.height));
   size_t lr = 0, tb = 0;
-  const auto emit = [&](const std::string& pin, bool input, const std::string& layer, const std::string& rect) {
+  const auto emit = [&](const std::string& pin, bool input, const std::string& layer, const std::string& rect, bool clock = false) {
     out += std::format(
-        "  PIN {}\n    DIRECTION {} ;\n    USE SIGNAL ;\n    SHAPE ABUTMENT ;\n    PORT\n      LAYER {} ;\n      RECT {} ;\n    "
+        "  PIN {}\n    DIRECTION {} ;\n    USE {} ;\n    SHAPE ABUTMENT ;\n    PORT\n      LAYER {} ;\n      RECT {} ;\n    "
         "END\n  END {}\n",
-        pin, input ? "INPUT" : "OUTPUT", layer, rect, pin);
+        pin, input ? "INPUT" : "OUTPUT", clock ? "CLOCK" : "SIGNAL", layer, rect, pin);
   };
   for (const auto& p : pins) {
     const bool clock = p.input && p.name.starts_with("clk");
@@ -143,7 +143,7 @@ std::string lef_of(const std::string& name, const std::vector<Pin>& pins, const 
       if (p.input && !clock) {
         emit(pname, true, t.lr_layer, rect_text(plan.lr.at(lr++)));
       } else {
-        emit(pname, p.input, t.tb_layer, rect_text(plan.tb.at(tb++)));
+        emit(pname, p.input, t.tb_layer, rect_text(plan.tb.at(tb++)), clock);
       }
     }
   }

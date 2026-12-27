@@ -1885,10 +1885,10 @@ void Engine::compute_loads() {
 // and plan the balanced tree each one is timed as until then. Branching b =
 // ceil(N^(1/L)) <= fanout over L = ceil(log_fanout N) buffer levels; the net's
 // wire capacitance is split evenly over the L + 1 driving stages and then over
-// the drivers of each stage, so the root sees b buffer inputs plus its share of
-// the wire, an inner buffer b buffer inputs plus a smaller share, a leaf buffer
-// b sink pins plus its share. The estimate never assumes a wire shorter than
-// the direct net's.
+// the drivers of each stage. A leaf buffer sees b sink pins plus its share of
+// the wire, an inner one b buffer inputs plus a larger share, and the root the
+// buffers of the first stage: b at most, one while a chain of repeaters leads to
+// the loads. The estimate never assumes a wire shorter than the direct net's.
 void Engine::plan_virtual_trees() {
   virtual_count_ = 0;
   virtual_area_ = 0;
@@ -1898,7 +1898,7 @@ void Engine::plan_virtual_trees() {
   if (wire_.net_virtual.empty()) {
     return;
   }
-  const size_t C = corners_, stride = max_virtual_levels + 1;
+  const size_t C = corners_, stride = virtual_slots;
   const auto nets =
       std::min<size_t>(netlist_->nets(), wire_.net_virtual.size());
   virt_levels_.assign(netlist_->nets(), 0);
@@ -1908,8 +1908,8 @@ void Engine::plan_virtual_trees() {
   virt_cells_.assign(netlist_->nets(), 0);
   virt_branch_.assign(netlist_->nets(), 0);
   virt_delay_.assign(arrival_.size(), std::numeric_limits<float>::quiet_NaN());
-  virt_stage_load_.assign(netlist_->nets() * C * stride, 0.f);
-  direct_load_.assign(netlist_->nets() * C, 0.f);
+  virt_stage_.assign(netlist_->nets() * C * stride, {});
+  direct_behind_.assign(netlist_->nets() * C, 0.f);
   for (uint32_t net = 0; net < nets; ++net) {
     plan_virtual_tree(net, false);
   }
@@ -1930,7 +1930,7 @@ void Engine::total_virtual_trees() {
 // One net of plan_virtual_trees. A replan keeps the decision that the net is a
 // tree and plans it again around the sinks now kept on its root.
 Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float spare_ps) {
-  const size_t C = corners_, stride = max_virtual_levels + 1;
+  const size_t C = corners_, stride = virtual_slots;
   const auto& vt = wire_.net_virtual[net];
   if (vt.buffer_type == no_index || vt.buffer_type >= types_.types()) {
     return {};
@@ -1961,6 +1961,7 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float 
   size_t sinks = 0, kept = 0;
   float sink_cap[32]{}, kept_cap[32]{}, largest[32]{};
   float far_wire = 0;
+  uint32_t far_sink = no_index;
   for (const auto sink : netlist_->sinks_of(net)) {
     if (netlist_->untimed(sink)) {
       continue;
@@ -1979,7 +1980,13 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float 
         largest[k] = std::max(largest[k], cap);
       }
     }
-    far_wire = std::max(far_wire, wire_delay(sink, 0));
+    if (const auto delay = wire_delay(sink, 0); delay > far_wire) {
+      far_wire = delay;
+      far_sink = sink;
+    }
+  }
+  if (!replan) {
+    keep_direct(net);
   }
   const bool synth = !wire_.virtual_fanout.empty();
   const auto limit = [&](uint32_t type) { return type < wire_.virtual_fanout.size() && wire_.virtual_fanout[type] ? wire_.virtual_fanout[type] : no_index; };
@@ -2036,13 +2043,10 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float 
     if (table != no_index) {
       const float cin = std::max(types_.pin_cap(vt.buffer_type, barc->from, 0, 0), types_.pin_cap(vt.buffer_type, barc->from, 0, 1));
       const float stage = types_.lookup(table, Query{0.f, cin + sink_cap[0] / sinks, 0.f, 0.f});
-      float best_delay = far_wire;
-      for (size_t m = 2; stage > 0 && m <= max_virtual_levels + 1; ++m) {
-        const float delay = far_wire / m + (m - 1) * stage;
-        if (delay < best_delay) {
-          best_delay = delay;
-          repeaters = m - 1;
-        }
+      if (stage > 0) {
+        const auto delay = [&](size_t m) { return far_wire / m + (m - 1) * stage; };
+        const auto m = std::clamp<size_t>(static_cast<size_t>(std::sqrt(far_wire / stage)), 1, max_virtual_levels);
+        repeaters = delay(m + 1) < delay(m) ? m : m - 1;
       }
     }
   }
@@ -2075,10 +2079,10 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float 
   const auto packed_count = Virtual_tree::packed_buffers(sinks, fanout);
   const auto balanced_count = tree.buffers();
   const auto levels = tree.levels;
-  const auto stage_load = [&](size_t k, float cin, size_t j, bool packed) {
+  const auto stage_of = [&](size_t k, float cin, size_t j, bool packed) {
     const float wire_cap = wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * C + k];
     if ((boundary || single) && j == 0) {
-      return cin + kept_cap[k] + wire_cap / (levels + 1);
+      return virtual_stage(cin + kept_cap[k], wire_cap / (levels + 1), 1. + kept);
     }
     if (packed) {
       // Mixed levels can have both pins and children. Bound the heaviest
@@ -2089,12 +2093,13 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float 
       if (j > size_t(boundary) && j < levels) {
         load = std::max(load, fanout * largest[k]);
       }
-      return load + wire_cap / (levels + 1);
+      return virtual_stage(load, wire_cap / (levels + 1), children + pins);
     }
     if (pair_entry && j == 1) {
-      return (balanced_count - 1) * cin + wire_cap / (levels + 1);
+      return virtual_stage((balanced_count - 1) * cin, wire_cap / (levels + 1), balanced_count - 1);
     }
-    return tree.load(j, cin, sink_cap[k], wire_cap) + (j == 0 ? kept_cap[k] : 0.f);
+    const double metal = tree.metal(j, wire_cap), root = j == 0 ? kept_cap[k] : 0.;
+    return virtual_stage(tree.load(j, cin, sink_cap[k], wire_cap) - metal + root, metal, tree.loads(j) + (j == 0 ? kept : 0));
   };
   const auto input_cap
       = [&](uint32_t type, const Arc& arc, size_t k) { return std::max(types_.pin_cap(type, arc.from, k, 0), types_.pin_cap(type, arc.from, k, 1)); };
@@ -2117,6 +2122,13 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float 
         break;
       }
     }
+    // The wire of a stage to the reader that is farthest away.
+    const float far_res = far_sink == no_index ? 0.f : way_resistance(net, far_sink, 0) / (levels + 1);
+    const auto along = [&](const Virtual_stage& stage, float& path, float& slew) {
+      const auto [delay, out] = (*ramp_[0])(slew, std::min(far_wire / (levels + 1), far_res * stage.behind));
+      path += delay;
+      slew = out;
+    };
     constexpr unsigned both = 2;
     const auto through = [&](const Arc& arc, float slew, float load, unsigned edge) {
       float delay = 0, out = 0;
@@ -2179,20 +2191,31 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float 
           for (unsigned path_index = 0; path_index < (pair_entry ? 2u : 1u); ++path_index) {
             const unsigned edge = pair_entry ? path_index : both;
             float slew = 10.f, path = 0;
+            const auto root = shield ? Virtual_stage{cin, 0} : stage_of(0, cin, 0, dense);
             if (darc) {
-              const float load = shield ? cin : stage_load(0, cin, 0, dense);
-              std::tie(path, slew) = through(*darc, slew, load, edge);
-              valid &= !synth || legal(dtype, dlocal, load, slew, kept + (shield || boundary || single ? 1 : width));
+              std::tie(path, slew) = through(*darc, slew, root.load, edge);
+              valid &= !synth || legal(dtype, dlocal, root.load, slew, kept + (shield || boundary || single ? 1 : width));
             }
             source = std::max(source, path);
+            along(root, path, slew);
+            float settled = -1, reached = path;
             for (size_t j = shield ? 0 : 1; j <= levels; ++j) {
-              const float load = stage_load(0, cin, j, dense);
-              const auto [d, sl] = through(*arc, slew, load, pair && j == 1 ? 1 - edge : edge);
+              const auto stage = stage_of(0, cin, j, dense);
+              const auto [d, sl] = through(*arc, slew, stage.load, pair && j == 1 ? 1 - edge : edge);
               path += d;
               slew = sl;
               const auto cap = types_.max_capacitance(type, arc->to, 0);
               const auto branches = pair_entry && !dense && j == 1 ? balanced_count - 1 : width;
-              valid &= synth ? legal(type, arc->to, load, sl, branches) : cap <= 0 || load <= cap;
+              valid &= synth ? legal(type, arc->to, stage.load, sl, branches) : cap <= 0 || stage.load <= cap;
+              const float entered = std::exchange(settled, slew);
+              along(stage, path, slew);
+              // The middle of a long chain: its stages are alike once the transition settles.
+              if (j > 0 && virtual_slot(j + 1, levels) == 1 && std::abs(settled - entered) < .01f) {
+                const size_t skipped = levels + 1 - virtual_slots + 1 - j;
+                path += skipped * (path - reached);
+                j += skipped;
+              }
+              reached = path;
             }
             delay = std::max(delay, path);
           }
@@ -2276,16 +2299,13 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float 
   // Count from the leaves back toward the source. A shielding stage
   // and any single-branch repeaters each cost a full cell.
   virt_cells_[net] = std::max(vt.boundary, static_cast<uint32_t>(first + (packed ? packed_count + boundary : balanced_count)));
-  for (size_t k = 0; !replan && k < C; ++k) {
-    direct_load_[net * C + k] = load_[net * C + k];
-  }
   for (size_t k = 0; k < C; ++k) {
     const float cin = input_cap(btype, *barc, k);
     if (isolated) {
-      virt_stage_load_[(net * C + k) * stride] = cin;
+      virt_stage_[(net * C + k) * stride] = {cin, 0};
     }
-    for (size_t j = 0; j <= levels; ++j) {
-      virt_stage_load_[(net * C + k) * stride + j + first] = stage_load(k, cin, j, packed);
+    for (size_t j = levels + 1; j-- > 0;) {  // the chain comes last: the place in the middle is for its buffers
+      virt_stage_[(net * C + k) * stride + virtual_slot(j + first, levels + first)] = stage_of(k, cin, j, packed);
     }
   }
   return plan;
@@ -2401,11 +2421,13 @@ bool Engine::order_virtual_trees() {
   struct Load {
     float slack;
     uint32_t pin;
+    float behind;  // the time from the source to it through the balanced tree
   };
   std::vector<Load> loads;
   bool changed = false;
   const auto nets =
       std::min<size_t>(netlist_->nets(), wire_.net_virtual.size());
+  const auto latest = [&](uint32_t pin) { return std::max(arrival(pin, 0, 0), arrival(pin, 0, 1)); };
   for (uint32_t net = 0; net < nets; ++net) {
     if (!virtual_net(net) || wire_.net_virtual[net].boundary) {
       continue;  // deadline ordering cannot bypass a mandatory stage
@@ -2413,7 +2435,7 @@ bool Engine::order_virtual_trees() {
     loads.clear();
     for (const auto sink : netlist_->sinks_of(net)) {
       if (!netlist_->untimed(sink)) {
-        loads.push_back({clock_pin_[sink] == 0 ? slack(sink) : inf, sink});
+        loads.push_back({clock_pin_[sink] == 0 ? slack(sink) : inf, sink, latest(sink) - latest(netlist_->driver_of(net))});
       }
     }
     std::ranges::stable_sort(loads, {}, &Load::slack);
@@ -2427,12 +2449,17 @@ bool Engine::order_virtual_trees() {
     }
     // The failing slacks with `keep` sinks on the root: the worst and the
     // total, or nothing when a sink that passed would fail.
-    const float balanced = plan.sink_ps;
+    const auto balanced = plan;
     const auto score = [&](const Virtual_plan& now, size_t keep) -> std::optional<std::pair<float, double>> {
       float worst = 0;
       double total = 0;
       for (size_t i = 0; i < loads.size(); ++i) {
-        const float next = loads[i].slack - ((i < keep ? now.source_ps : now.sink_ps) - balanced);
+        float later = now.sink_ps - balanced.sink_ps;
+        if (i < keep) {  // the whole wire to it, behind the source alone
+          const float wire = way_resistance(net, loads[i].pin, 0) * virt_stage_[static_cast<size_t>(net) * corners_ * virtual_slots].behind;
+          later = now.source_ps - balanced.source_ps + std::min(wire_delay(loads[i].pin, 0), wire) - loads[i].behind;
+        }
+        const float next = loads[i].slack - later;
         if (next < 0 && !(loads[i].slack < 0)) {
           return {};
         }
@@ -2488,10 +2515,45 @@ float Engine::virtual_delay(uint32_t net, uint32_t sink, size_t slot,
   return virtual_sink(net, sink, slot % corners_, t, slew).first;
 }
 
+// From the driver of a net to a sink for a transition of the driver, as the arrival at the sink has it: a requirement goes back by
+// what the arrival came forward by, or the pins before a long wire look later than the paths through them are.
+float Engine::net_delay(uint32_t net, uint32_t sink, size_t slot, unsigned t, float slew) const {
+  if (virtual_net(net)) {
+    return virtual_delay(net, sink, slot, t, slew);
+  }
+  const size_t k = slot % corners_;
+  return (*ramp_[k])(slew, wire_delay(sink, k)).first;
+}
+
+// A driver with these pins and this metal on a net of its own.
+Engine::Virtual_stage Engine::virtual_stage(double pins_ff, double metal_ff, double loads) const {
+  const auto readers = std::max<size_t>(1, static_cast<size_t>(std::lround(loads)));
+  const double behind = wire_.sharing.metal_behind(metal_ff, readers) + wire_.sharing.pins_behind(pins_ff / static_cast<double>(readers), pins_ff);
+  return {static_cast<float>(pins_ff + metal_ff), static_cast<float>(behind)};
+}
+
+// While the net has no tree: what the resistance on the way to a sink charges.
+void Engine::keep_direct(uint32_t net) {
+  for (size_t k = 0; k < corners_; ++k) {
+    const size_t at = static_cast<size_t>(net) * corners_ + k;
+    const double metal = wire_.net_cap_ff.empty() ? 0. : wire_.net_cap_ff[at];
+    direct_behind_[at] = virtual_stage(std::max(0., load_[at] - metal), metal, static_cast<double>(netlist_->sinks_of(net).size())).behind;
+  }
+}
+
+// The resistance on the way to a sink. A placed net only has the delay, which comes from that resistance and what is behind it.
+float Engine::way_resistance(uint32_t net, uint32_t sink, size_t k) const {
+  if (sink < wire_.sink_res_kohm.size() && wire_.sink_res_kohm[sink] > 0) {
+    return wire_.sink_res_kohm[sink];
+  }
+  const float behind = direct_behind_[static_cast<size_t>(net) * corners_ + k];
+  return behind > 0 ? wire_delay(sink, k) / behind : 0.f;
+}
+
 std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink,
                                              size_t k, unsigned t,
                                              float slew) const {
-  const size_t C = corners_, stride = max_virtual_levels + 1;
+  const size_t C = corners_, stride = virtual_slots;
   const auto levels = virt_levels_[net];
   const auto btype = virt_buffer_[net];
   const Arc *barc = nullptr;
@@ -2501,47 +2563,40 @@ std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink,
       break;
     }
   }
-  // Each stage's wire. An estimated net has its path resistance. The Elmore
-  // delay to this sink of a placed one is about
-  // R_path * W / 2 (W its whole wire and pin load), which gives the path
-  // resistance; a stage covers 1/(levels + 1) of that path and drives only its
-  // own load, so its Elmore delay is that share of R_path times the stage load
-  // (the whole stage load, not half: kept pessimistic), and never more than its
-  // share of the direct delay. A stage that shields the root sits on the root's
-  // pin: the wire is shared by the stages after it.
+  // A stage covers 1/(levels + 1) of the way to this sink. That resistance charges what a net of its own with the
+  // loads and the wire of the stage has behind it, and takes no longer than its share of the direct way. A stage that
+  // shields the root sits on the root's pin: the wire is shared by the stages after it.
   const size_t first = virt_isolated_[net];
   const float direct = wire_delay(sink, k);
-  const float net_total = load_[static_cast<size_t>(net) * C + k] > 0
-                              ? direct_load_[static_cast<size_t>(net) * C + k]
-                              : 0.f;
   const auto segments = static_cast<float>(levels + 1 - first);
-  const float known = sink < wire_.sink_res_kohm.size() ? wire_.sink_res_kohm[sink] : 0.f;
-  const float r_path = known > 0 ? known : net_total > 0 ? 2.f * direct / net_total : 0.f;
-  const float r_share = r_path / segments;
-  const auto stage_tau = [&](size_t j) {
-    const float load =
-        virt_stage_load_[(static_cast<size_t>(net) * C + k) * stride + j];
-    return j < first ? 0.f : std::min(direct / segments, r_share * load);
-  };
+  const float r_path = way_resistance(net, sink, k);
+  const auto* slots = &virt_stage_[(static_cast<size_t>(net) * C + k) * stride];
+  const auto stage = [&](size_t j) -> const Virtual_stage& { return slots[virtual_slot(j, levels)]; };
+  const auto stage_tau = [&](size_t j) { return j < first ? 0.f : std::min(direct / segments, r_path / segments * stage(j).behind); };
   const auto& ramp = *ramp_[k];
   if (sink < virt_kept_.size() && virt_kept_[sink] != 0) {
     // Kept on the root: its whole path in one stage, into the root's load.
-    const float load = virt_stage_load_[(static_cast<size_t>(net) * C + k) * stride];
-    return ramp(slew, std::min(direct, r_path * load));
+    return ramp(slew, std::min(direct, r_path * stage(0).behind));
   }
-  float delay = 0;
+  float delay = 0, settled = -1;
+  const bool inverts = barc && barc->sense == Sense::negative;
   for (size_t j = 1; j <= levels; ++j) {
+    const float reached = delay;
     const auto [dw, sw] = ramp(slew, stage_tau(j - 1));
     delay += dw;
     slew = sw;
-    const Query q{
-        slew, virt_stage_load_[(static_cast<size_t>(net) * C + k) * stride + j],
-        0.f, 0.f};
+    const Query q{slew, stage(j).load, 0.f, 0.f};
     const unsigned edge = barc && barc->sense == Sense::negative && j % 2 ? 1 - t : t;
     const auto dt = barc ? types_.table(*barc, k, 0, edge) : no_index;
     const auto st = barc ? types_.table(*barc, k, 1, edge) : no_index;
     delay += dt == no_index ? 0.f : types_.lookup(dt, q);
     slew = st == no_index ? slew : std::max(0.f, types_.lookup(st, q));
+    // The middle of a long chain: its stages are alike once the transition settles.
+    if (const float entered = std::exchange(settled, slew); !inverts && j > 1 && virtual_slot(j + 1, levels) == 1 && std::abs(slew - entered) < .01f) {
+      const size_t skipped = levels + 1 - virtual_slots + 1 - j;
+      delay += skipped * (delay - reached);
+      j += skipped;
+    }
   }
   const auto [dw, sw] = ramp(slew, stage_tau(levels));
   return {delay + dw, sw};
@@ -2596,12 +2651,11 @@ bool Engine::compute_net_load(uint32_t net) {
     early = std::max(0.f, early + wire_.si_early_cap_ff[net]);
   }
   if (virtual_net(net)) { // the root drives the first stage of its planned tree
-    const size_t stride = max_virtual_levels + 1;
+    const size_t stride = virtual_slots;
     for (size_t k = 0; k < C; ++k) {
-      sum[k] = virt_stage_load_[(static_cast<size_t>(net) * C + k) * stride];
+      sum[k] = virt_stage_[(static_cast<size_t>(net) * C + k) * stride].load;
     }
-    early = virt_stage_load_[(static_cast<size_t>(net) * C + hold_corner_) *
-                             stride];
+    early = virt_stage_[(static_cast<size_t>(net) * C + hold_corner_) * stride].load;
   }
   for (size_t k = 0; k < C; ++k) {
     changed = changed || load_[net * C + k] != sum[k];
@@ -3286,12 +3340,7 @@ void Engine::recompute_required(uint32_t p) {
           if (netlist_->untimed(sink) || clock_pin_[sink] != 0) {
             continue;
           }
-          const float through =
-              virtual_net(net)
-                  ? virtual_delay(net, sink, s, t, slew_[index(p, s, t)])
-                  : wire_delay(sink, k);
-          requirement =
-              std::min(requirement, required_[index(sink, s, t)] - through);
+          requirement = std::min(requirement, required_[index(sink, s, t)] - net_delay(net, sink, s, t, slew_[index(p, s, t)]));
         }
       }
       for (const auto j : types_.arcs_from(type, local)) {
@@ -3717,10 +3766,7 @@ void Engine::walk_windows(const Critical_target_policy& policy, std::span<float>
             if constexpr (!Room) {
               ++critical_arc_states_;
             }
-            const float delay =
-                virtual_net(net) ? virtual_delay(net, pin, slot, t,
-                                                 slew_[index(driver, slot, t)])
-                                 : wire_delay(pin, corner);
+            const float delay = net_delay(net, pin, slot, t, slew_[index(driver, slot, t)]);
             auto &rat = required[driver * 2 + t];
             rat = std::min(rat, required[pin * 2 + t] - delay);
           }
@@ -4618,10 +4664,7 @@ Engine::estimate_path(std::span<const uint32_t> pins) const {
         }
         for (unsigned t = 0; t < 2; ++t) {
           if (std::isfinite(path[i - 1][t].at)) {
-            extend(t, t,
-                   virtual_net(net) ? virtual_delay(net, pin, slot, t,
-                                                    slew_[index(from, slot, t)])
-                                    : wire_delay(pin, corner));
+            extend(t, t, net_delay(net, pin, slot, t, slew_[index(from, slot, t)]));
           }
         }
         continue;
@@ -4750,7 +4793,7 @@ size_t Engine::bytes() const {
          + of(depth_) + of(predecessor_) + of(clock_pin_) + of(pin_clock_) + of(load_) + of(early_load_) + of(edit_samples_) + of(arc_delay_) + of(cell_base_)
          + of(port_input_) + of(electrical_pins_) + of(arc_offset_) + of(case_value_) + of(case_rows_) + of(port_load_) + of(endpoints_) + of(cut_)
          + of(behind_) + of(excluded_) + of(wire_.net_cap_ff) + of(wire_.sink_delay_ps) + of(wire_.sink_slew_ps) + of(wire_.sink_res_kohm) + of(key_)
-         + of(queued_) + of(virt_delay_) + of(virt_stage_load_) + of(direct_load_) + of(endpoint_required_);
+         + of(queued_) + of(virt_delay_) + of(virt_stage_) + of(direct_behind_) + of(endpoint_required_);
 }
 
 // ---- Edit sessions
@@ -5306,7 +5349,7 @@ void Engine::rollback(size_t to) {
       break;
     case Undo_kind::virtual_plan: {
       const auto &old = virtual_undo_.back();
-      const size_t net = u.index, C = corners_, stride = max_virtual_levels + 1;
+      const size_t net = u.index, C = corners_, stride = virtual_slots;
       wire_.net_virtual[net] = old.options;
       virt_levels_[net] = old.levels;
       virt_isolated_[net] = old.isolated;
@@ -5314,8 +5357,8 @@ void Engine::rollback(size_t to) {
       virt_buffer_[net] = old.buffer;
       virt_cells_[net] = old.cells;
       virt_branch_[net] = old.branch;
-      std::ranges::copy(old.stage_load, virt_stage_load_.begin() + static_cast<std::ptrdiff_t>(net * C * stride));
-      std::ranges::copy(old.direct_load, direct_load_.begin() + static_cast<std::ptrdiff_t>(net * C));
+      std::ranges::copy(old.stage, virt_stage_.begin() + static_cast<std::ptrdiff_t>(net * C * stride));
+      std::ranges::copy(old.direct_behind, direct_behind_.begin() + static_cast<std::ptrdiff_t>(net * C));
       virtual_count_ = old.count;
       virtual_area_ = old.area;
       virtual_undo_.pop_back();
@@ -5687,14 +5730,14 @@ void Engine::grow_virtual(size_t nets) {
   virt_packed_.resize(nets, 0);
   virt_cells_.resize(nets, 0);
   virt_branch_.resize(nets, 0);
-  virt_stage_load_.resize(nets * corners_ * (max_virtual_levels + 1), 0.f);
-  direct_load_.resize(nets * corners_, 0.f);
+  virt_stage_.resize(nets * corners_ * virtual_slots);
+  direct_behind_.resize(nets * corners_, 0.f);
 }
 
 void Engine::save_virtual(uint32_t net) {
-  const size_t C = corners_, stride = max_virtual_levels + 1;
-  const auto stage = virt_stage_load_.begin() + static_cast<std::ptrdiff_t>(net * C * stride);
-  const auto direct = direct_load_.begin() + static_cast<std::ptrdiff_t>(net * C);
+  const size_t C = corners_, stride = virtual_slots;
+  const auto stage = virt_stage_.begin() + static_cast<std::ptrdiff_t>(net * C * stride);
+  const auto direct = direct_behind_.begin() + static_cast<std::ptrdiff_t>(net * C);
   virtual_undo_.push_back({wire_.net_virtual[net], virt_levels_[net], virt_isolated_[net], virt_packed_[net], virt_buffer_[net], virt_cells_[net], virt_branch_[net],
                            {stage, stage + static_cast<std::ptrdiff_t>(C * stride)}, {direct, direct + static_cast<std::ptrdiff_t>(C)},
                            virtual_count_, virtual_area_});
@@ -5715,9 +5758,7 @@ void Engine::replan_tree(uint32_t net) {
   virt_levels_[net] = 0;
   virt_cells_[net] = 0;
   compute_net_load(net);
-  for (size_t k = 0; k < corners_; ++k) {
-    direct_load_[net * corners_ + k] = load_[net * corners_ + k];
-  }
+  keep_direct(net);
   // A sink kept on the root still counts against the fanout of a direct net.
   size_t sinks = 0;
   bool kept = false;

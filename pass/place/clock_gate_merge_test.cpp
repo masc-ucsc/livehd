@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 
 #include "core/file_utils.hpp"
 #include "gtest/gtest.h"
@@ -367,6 +368,79 @@ TEST_F(ClockGateMerge, SkipsBalanceWhenTheBaselineCannotScoreATrial) {
   ASSERT_TRUE(search.HasMember("unsupported_checks"));
   EXPECT_TRUE(std::ranges::any_of(search["unsupported_checks"].GetArray(),
                                   [](const auto& reason) { return std::string_view(reason.GetString()).find("-rise_from") != std::string_view::npos; }));
+}
+
+TEST_F(ClockGateMerge, TheAutomaticBalanceIsForTreesThatNoCheckCanScore) {
+  const std::string unscored = "set_false_path -rise_from [get_ports en]\n";
+  opts.clock_balance = opts.clock_balance_unverified = true;
+  const auto balanced = build(pair(), 10, 0, .05, unscored);
+  opts.clock_balance = false;
+  const auto automatic = build(pair(), 10, 0, .05, unscored);
+  EXPECT_STREQ(automatic.report["useful_skew"]["balance_decision"].GetString(), "accepted_unverified");
+  EXPECT_EQ(automatic.placed.floorplan.nets, balanced.placed.floorplan.nets);
+  EXPECT_EQ(automatic.buffers, balanced.buffers);
+  // Where timing can score the tree it stays as it was planned.
+  const auto scored = build(pair(), 10, 0);
+  opts.clock_balance_unverified = false;
+  const auto plain = build(pair(), 10, 0);
+  EXPECT_EQ(scored.report["useful_skew"]["timed_plans"].GetUint(), 1u);
+  EXPECT_EQ(scored.placed.floorplan.nets, plain.placed.floorplan.nets);
+  // Wanted arrivals ask for balancing.
+  EXPECT_FALSE(opts.balances_clock());
+  opts.clock_balance_unverified = true;
+  EXPECT_FALSE(opts.balances_clock());
+  opts.clock_arrival_targets["r0:CLK"] = {0., 25.};
+  EXPECT_TRUE(opts.balances_clock());
+}
+
+TEST_F(ClockGateMerge, ALeafWithTimeToSpareBehindItWaitsForItsSlowPath) {
+  // r6 is on the clock itself and the others are behind gates, so r6 captures first. Its input comes late.
+  auto fp = pair();
+  auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
+  std::erase(net("g1").connections, physical::Connection{"r6", "CLK"});
+  net("io_aclk").connections.push_back({"r6", "CLK"});
+  const auto arrival = [](const Run& run) {
+    for (const auto& network : run.report["networks"].GetArray()) {
+      for (const auto& leaf : network["branches"].GetArray()) {
+        for (rapidjson::SizeType i = 0; leaf["leaf"].GetBool() && i < leaf["children"].Size(); ++i) {
+          if (std::string_view(leaf["children"][i].GetString()) == "r6:CLK") {
+            return leaf["estimated_sink_arrivals_ps"][i].GetDouble();
+          }
+        }
+      }
+    }
+    return -1.;
+  };
+  const std::string late = "set_input_delay -max -clock io_aclk 10.15 [get_ports d6]\n";
+  const auto plain = build(fp, 10, 0, .05, late);
+  opts.clock_windows = true;
+  const auto shared = build(fp, 10, 0, .05, late);
+  const auto& search = shared.report["useful_skew"];
+  EXPECT_STREQ(search["window_decision"].GetString(), "accepted");
+  EXPECT_EQ(search["window_leaves"].GetUint(), 1u);
+  EXPECT_GE(search["window_rounds"].GetUint(), 1u);
+  EXPECT_LT(search["unbalanced_setup_ps"].GetDouble(), 0);
+  EXPECT_GT(search["selected"]["worst_setup_ps"].GetDouble(), search["unbalanced_setup_ps"].GetDouble() + 1);
+  EXPECT_GT(arrival(shared), arrival(plain) + 1);
+  // The output behind r6 is as late as its input: a later clock would only move the failure there.
+  const auto stuck = build(fp, 10, 0, .05, late + "set_output_delay -max -clock io_aclk 11 [get_ports q6]\n");
+  EXPECT_STREQ(stuck.report["useful_skew"]["window_decision"].GetString(), "no_delay_needed");
+  EXPECT_EQ(stuck.buffers, plain.buffers);
+  // Without a hold check the report is still JSON.
+  const auto unheld = build(fp, 10, 0, .05, late + "set_false_path -hold -from [get_clocks io_aclk] -to [get_clocks io_aclk]\n");
+  ASSERT_TRUE(unheld.report.IsObject());
+  EXPECT_STREQ(unheld.report["useful_skew"]["window_decision"].GetString(), "accepted");
+  EXPECT_TRUE(unheld.report["useful_skew"]["window_hold_ps"].IsNull());
+  // The searches that follow edit the tree with the delay. It is no shift of theirs, however small the one they may make.
+  const std::string later = "set_input_delay -max -clock io_aclk 10.3 [get_ports d6]\n";
+  const auto first_merge = [&](bool windows) {
+    opts.clock_windows = windows;
+    const auto run = build(fp, 10, 2, .005, later);
+    EXPECT_STREQ(run.report["useful_skew"].HasMember("window_decision") ? run.report["useful_skew"]["window_decision"].GetString() : "off",
+                 windows ? "accepted" : "off");
+    return std::string{run.report["gate_merge_trials"][0]["decision"].GetString()};
+  };
+  EXPECT_EQ(first_merge(true), first_merge(false));
 }
 
 TEST_F(ClockGateMerge, BalancesThroughABufferAndADiscreteGate) {
@@ -1058,8 +1132,12 @@ TEST_F(ClockGateMerge, PartitionsDistantPrivateSinksBeforeParentFit) {
   for (const auto& t : locked.report["gate_partition_trials"].GetArray()) {
     EXPECT_STREQ(t["decision"].GetString(), "clock_offset");
   }
-  EXPECT_EQ(locked.placed.floorplan.nets, baseline.placed.floorplan.nets);
-  EXPECT_EQ(locked.placed.floorplan.components, baseline.placed.floorplan.components);
+  // The refused copies leave no trace. The tree itself depends on the arrival budget, so compare under the same one.
+  opts.clock_gated_leaves = 0;
+  const auto untried = build(fp, 10, 0, 0, copy_sdc);
+  opts.clock_gated_leaves = 1;
+  EXPECT_EQ(locked.placed.floorplan.nets, untried.placed.floorplan.nets);
+  EXPECT_EQ(locked.placed.floorplan.components, untried.placed.floorplan.components);
   auto& obstacle = fp.blockages.emplace_back();
   obstacle.rectangles.push_back({0, 0, 138000, 54400});
   const auto blocked = build(fp, 10, 0, 1, copy_sdc);
@@ -1194,6 +1272,8 @@ TEST_F(ClockGateMerge, ElectricallyLimitedCopyUsesOnlyAnEquivalentAllowedGateMas
   std::ofstream(opts.liberty) << lib;
   std::ofstream(opts.lefs[1]) << lef;
   opts.clock_gate_clone_trials = 1;
+  // With leaves of 12 sinks the copy saves a buffer.
+  const auto source_fanout = std::exchange(opts.clock_source_fanout, 12), leaf_fanout = std::exchange(opts.clock_leaf_fanout, 12);
   auto fp = copy_fixture();
   auto trial = build(fp, 10, 0, 1, copy_sdc);
   const auto attempts = trial.report["gate_clone_trials"].GetArray();
@@ -1230,6 +1310,8 @@ TEST_F(ClockGateMerge, ElectricallyLimitedCopyUsesOnlyAnEquivalentAllowedGateMas
   // rejects the original size; the alternative must receive a separate STA trial.
   opts.runtime_policy.reset();
   opts.resize_dont_use.clear();
+  opts.clock_source_fanout = source_fanout;
+  opts.clock_leaf_fanout = leaf_fanout;
   opts.clock_gate_clone_trials = 12;
   opts.liberty = opts.output_dir + "/clone_timing.lib";
   lib.erase(lib.find("max_fanout : 4;", output), std::string("max_fanout : 4;").size());

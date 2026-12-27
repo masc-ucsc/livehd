@@ -5,7 +5,8 @@ continue (the retained placement session, IO resynthesis, the area-retry carry; 
 R1: the graph saved in an entry iterates as the live one (LHD_STEPS_DEBUG). R2: each entry's frame DEF round-trips.
 R3: a full run with lhd.steps=light, then --from global_router and --from final_plan.clock_tree on its
 workdir, and a fresh --until final_plan.optimize followed by --from final_plan.clock_tree, all give the same placement
-DEF, routed DEF, timing.json and placement QoR as the uninterrupted run."""
+DEF, routed DEF, timing.json and placement QoR as the uninterrupted run. The same for the restarts of a run that misses
+its clock: only there the placement pulls the pins of slow paths together, and every entry has to keep these pulls."""
 import json
 import os
 from pathlib import Path
@@ -27,9 +28,11 @@ endmodule
 ''')
 sdc = root / 'dut.sdc'
 sdc.write_text('create_clock -name clk -period 3.6 [get_ports clk]\n')
+fast = root / 'fast.sdc'
+fast.write_text('create_clock -name clk -period 0.06 [get_ports clk]\n')
 
 
-def flow(w):
+def flow(w, sdc=sdc):
     return [lhd, 'synth', str(source), '--top', 'dut', '-q',
             '--set', f'synth.liberty={data}/cells.lib', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={data}/tech.lef,{data}/cells.lef',
             '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.route=true',
@@ -64,6 +67,12 @@ def results(q):
     return q
 
 
+def without_counters(out):
+    # A restart after the timing of the placement seed evaluates the timer once less than the whole run.
+    timing = {k: v for k, v in out['place/qor.json']['physical_timing'].items() if not k.endswith(('builds', 'evaluations'))}
+    return {**out, 'place/qor.json': {**out['place/qor.json'], 'physical_timing': timing}}
+
+
 def same(a, b, what):
     for k in a:
         assert a[k] == b[k], f'{what}: {k} differs from the uninterrupted run'
@@ -94,6 +103,18 @@ part, _ = run(flow(w2) + ['--until', 'final_plan.optimize'], 'until160')
 assert part['steps']['partial'], part['steps']
 run([lhd, 'synth', '--workdir', str(w2), '--from', 'final_plan.clock_tree'], 'w2_r170')
 same(ref, outputs(w2), '--until final_plan.optimize, then --from final_plan.clock_tree')
+
+# R3 where the clock is missed: the pulls of an entry are fractions, and the next entry has them unchanged
+w4 = root / 'w4'
+run(flow(w4, fast), 'fast')
+ref = outputs(w4)
+pulls = [(w4 / 'steps' / step / 'entry/option_pulls.extra.tsv').read_text() for step in ('140-fp_plan.frame', '180-global_router')]
+assert pulls[0] == pulls[1] and any(0 < float(line.split('\t')[1]) < 1 for line in pulls[0].splitlines()), pulls[0][:500]
+run([lhd, 'synth', '--workdir', str(w4), '--from', 'global_router'], 'fast_r180')
+same(ref, outputs(w4), '--from global_router, missed clock')
+run([lhd, 'synth', '--workdir', str(w4), '--from', 'fp_plan.frame'], 'fast_r140')
+same(without_counters(ref), without_counters(outputs(w4)), '--from fp_plan.frame, missed clock')
+assert (w4 / 'steps/180-global_router/entry/option_pulls.extra.tsv').read_text() == pulls[0]
 
 # Stop at the handoff to inspect realized branches without running detail.
 w3 = root / 'w3'

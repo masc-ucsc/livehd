@@ -605,12 +605,12 @@ def audit_checks(audit, trial):
             for c in pin["corners"]:
                 require(c["supported"], f"unsupported clock at {name}")
                 checked = False
-                for phase, edge, opposite, duration in (
+                for phase, source_edge, opposite, duration in (
                     ("high", "rise", "low", high),
                     ("low", "fall", "high", domain["period_ps"] - high),
                 ):
                     wave = c[phase]
-                    require(wave["source_edge"] == edge, f"wrong source edge at {name}")
+                    require(wave["source_edge"] == source_edge, f"wrong source edge at {name}")
                     width = finite(wave["width_ps"])
                     expected = duration + finite(c[opposite]["early_ps"]) - finite(wave["late_ps"])
                     # The timer computes pulse widths and slacks in single precision.
@@ -1196,6 +1196,10 @@ class Search:
             "synth.clock.audit": "true",
             "synth.clock.tree": "true",
             "synth.clock.tree.balance": "verified",
+            # The trials are compared pin by pin: no arrival moves by more than the fraction of the period below, and all
+            # trees have the same leaf buffers, whether clock gates drive leaves or not.
+            "synth.clock.tree.windows": "false",
+            "synth.clock.tree.leaf_drive_steps": "0",
             "synth.clock.tree.gated_leaves": "4",
             "synth.clock.tree.skew_period_fraction": "0.05",
             "synth.place.virtual_buffers.after_gr": "true",
@@ -1269,6 +1273,7 @@ class Search:
             "synth.clock.tree.incremental_trials",
             "synth.clock.tree.gated_leaves",
             "synth.clock.tree.gate_copies",
+            "synth.clock.tree.leaf_drive_steps",
             "synth.clock.tree.skew_period_fraction",
             "synth.clock.tree.skew_hold_margin_ps",
             "synth.clock.gate_min_bits",

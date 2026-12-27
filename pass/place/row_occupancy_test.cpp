@@ -173,6 +173,9 @@ TEST(RowOccupancy, FrameRolesAndReservedRectangles) {
   const auto macro = component("m", "BLOCK", ph::Status::FIXED);
   EXPECT_EQ(frame_role(tech, macro), Frame_role::obstacle);
   EXPECT_EQ(obstacle_rect(tech, macro, 30, 40), (ph::Rect{270, 60, 530, 340}));
+  auto read = macro;
+  read.place.width = read.place.height = 0;  // a DEF has no dimensions
+  EXPECT_EQ(obstacle_rect(tech, read, 30, 40), (ph::Rect{270, 60, 530, 340}));
   const auto tap = component("t", "CORE WELLTAP", ph::Status::FIXED);
   EXPECT_TRUE(fixed_physical_cell(tap, tech.macros.at("CORE WELLTAP")));
   EXPECT_EQ(frame_role(tech, tap), Frame_role::obstacle);

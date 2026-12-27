@@ -105,9 +105,9 @@ struct Timed {
   }
 };
 
-tmap::Tree_width width(Design& d, float window = .2F) {
+tmap::Tree_width width(Design& d, float window = .2F, bool limits_only = false) {
   Timed timed(d);
-  const auto widths = tmap::tree_widths(timed.session, timed.binding, d.cells, d.inputs.wire, window);
+  const auto widths = tmap::tree_widths(timed.session, timed.binding, d.cells, d.inputs.wire, window, limits_only);
   return widths.empty() ? tmap::Tree_width{} : widths.at(timed.netlist.net_of(timed.output("driver")));
 }
 
@@ -202,6 +202,22 @@ TEST(TreeWidths, ANetWithTimeToSpareNeedsOneOnlyForALimit) {
   EXPECT_GE(got.loads, 2u);
   Design urgent(40, 1000);
   EXPECT_GT(got.loads, width(urgent).loads);
+}
+
+// A design that gets a placement: only a net that the library does not allow as it is cannot wait for the places of its readers.
+TEST(TreeWidths, BeforeAPlacementOnlyALimitAsksForATree) {
+  Design urgent(40, 1000), limited(40, 1000);
+  auto& text = limited.inputs.liberty_text;
+  text.insert(text.find("capacitance", text.find("cell(INVx1)")), "max_transition : 100; ");
+  EXPECT_GE(width(urgent).loads, 2u);
+  EXPECT_EQ(width(urgent, .2F, true).loads, 0u);
+  EXPECT_GE(width(limited, .2F, true).loads, 2u);
+  EXPECT_EQ(width(limited, .2F, true).loads, width(limited).loads);
+  const auto buffers = [](Design& d) {
+    return tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 48, {.color_edges = true, .wire_window = .2F, .wire_limits_only = true}).buffers;
+  };
+  EXPECT_EQ(buffers(urgent), 0u);
+  EXPECT_GT(buffers(limited), 0u);
 }
 
 TEST(TreeWidths, RespectBufferAndDesignFanoutLimits) {

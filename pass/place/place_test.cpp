@@ -24,6 +24,7 @@
 #include "growth_budget.hpp"
 #include "graph/graph_library_singleton.hpp"
 #include "gtest/gtest.h"
+#include "handoff_rows.hpp"
 #include "inou/lefdef/lef_writer.hpp"
 #include "inou/lefdef/mapped_graph.hpp"
 #include "macro_tracks.hpp"
@@ -2466,15 +2467,63 @@ END )" << name
   };
   const auto off = run("off", std::nullopt);
   EXPECT_FALSE(off.reported);
-  // auto: one tenth of the core extent (about 1.6 um) may not reach every sliver; 20 um reaches them all.
+  // auto moves nothing in a core without cells; 20 um reaches every sliver.
   const auto automatic = run("auto", std::pair{-1.0, -1.0});
   EXPECT_TRUE(automatic.reported);
+  EXPECT_EQ(automatic.moved, 0);
   const auto wide = run("wide", std::pair{20.0, 20.0});
   EXPECT_TRUE(wide.reported);
   EXPECT_GT(wide.moved, 0);
   // Every macro reaches a core edge; track alignment may shift its origin by less than one routing pitch.
   EXPECT_LE(wide.worst_gap, 460);
   EXPECT_LE(wide.worst_gap, off.worst_gap);
+}
+// macro.edge_snap=auto acts where the cells fill at least a fifth of the area beside the macros.
+TEST(Placement, AutomaticEdgeSnapNeedsAFullCore) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "edge_snap_auto";
+  const auto lefs = lefs_with_ram(root, 2.4, 2.016);
+  const auto limits = [&](int buffers) {
+    hhds::GraphLibrary source, placed;
+    auto io = source.create_io("edge_snap_auto");
+    io->add_input("a", 0);
+    io->set_bits("a", 1);
+    io->add_output("y", 0);
+    io->set_bits("y", 1);
+    auto graph = io->create_graph();
+    auto signal = graph->get_input_pin("a");
+    gu::set_bits(signal, 1);
+    for (int i = 0; i <= buffers; ++i) {
+      const std::string master_name = i == buffers / 2 ? "ram" : "B17";
+      auto master = source.find_io(master_name);
+      if (!master) {
+        master = source.create_io(master_name);
+        master->add_input("A", 0);
+        master->add_output("Y", 0);
+      }
+      auto cell = gu::create_typed_node(*graph, Ntype_op::Sub);
+      cell.set_subnode(master);
+      cell.set_name("u" + std::to_string(i));
+      cell.create_sink_pin("A").connect_driver(signal);
+      signal = cell.create_driver_pin("Y");
+      gu::set_bits(signal, 1);
+    }
+    graph->get_output_pin("y").connect_driver(signal);
+    auto options = plain_options();
+    options.lefs = lefs;
+    options.output_dir = (root / std::to_string(buffers)).string();
+    options.core = {0, 0, 4.8, 4.032};
+    options.iterations = 100;
+    options.bins = 8;
+    options.macro_edge_snap = std::pair{-1.0, -1.0};
+    const auto result = place(*graph, placed, options);
+    EXPECT_NO_THROW(check_legality(physical::read_lef(options.lefs), result.floorplan, options)) << buffers;
+    rapidjson::Document qor;
+    qor.Parse(result.qor.c_str());
+    return std::pair{qor["macro_edge_snap"]["x_um"].GetDouble(), qor["macro_edge_snap"]["y_um"].GetDouble()};
+  };
+  // A buffer takes .0242 um2 of the 14.51 um2 beside the memory: 16.7% and 25%.
+  EXPECT_EQ(limits(100), (std::pair{0., 0.}));
+  EXPECT_EQ(limits(150), (std::pair{.48, .403}));
 }
 // macro.dead_space and macro.refine_rounds (on by default, off in plain_options()): off reports nothing, metric leaves placement
 // unchanged, and collapse plus refinement keep the macro frame legal.
@@ -2532,7 +2581,7 @@ END )" << name
     options.core = {0, 0, 16.56, 16.32};
     options.iterations = 100;
     options.bins = 8;
-    options.macro_edge_snap = std::pair{-1.0, -1.0};
+    options.macro_edge_snap = std::pair{1.6, 1.6};
     options.macro_dead_space = parse_dead_space_options(dead);
     options.macro_refine_rounds = rounds;
     options.macro_refine_iterations = 10;
@@ -2624,7 +2673,7 @@ END )" << name
     options.core = {0, 0, 16.56, 16.32};
     options.iterations = 120;
     options.bins = 8;
-    options.macro_edge_snap = std::pair{-1.0, -1.0};
+    options.macro_edge_snap = std::pair{1.6, 1.6};
     options.macro_anchor.enabled = anchors;
     options.macro_anchor.start_overflow = 1;  // first GP sample
     options.macro_anchor.refresh_interval = 20;
@@ -5052,6 +5101,323 @@ TEST(Placement, WishedSpreadMovesTheNewCells) {
   EXPECT_EQ(run(70, 0), std::pair(0, 11));
   EXPECT_EQ(run(70, 60), std::pair(0, 10));
   EXPECT_EQ(run(120, 120), std::pair(46, 0));
+}
+
+// A macro that does not fit into the wanted shape changes the shape of a generated core, not its utilization.
+TEST(Placement, AMacroLimitsTheShapeOfAGeneratedCore) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "core_shape";
+  hhds::GraphLibrary source;
+  auto io = source.create_io("core_shape");
+  io->add_input("a", 0);
+  io->add_output("y", 0);
+  io->set_bits("a", 1);
+  io->set_bits("y", 1);
+  auto graph = io->create_graph();
+  gu::set_bits(graph->get_input_pin("a"), 1);
+  auto ram = source.create_io("ram");
+  ram->add_input("A", 0);
+  ram->add_output("Y", 0);
+  auto cell = gu::create_typed_node(*graph, Ntype_op::Sub);
+  cell.set_subnode(ram);
+  cell.set_name("ram");
+  cell.create_sink_pin("A").connect_driver(graph->get_input_pin("a"));
+  auto out = cell.create_driver_pin("Y");
+  gu::set_bits(out, 1);
+  graph->get_output_pin("y").connect_driver(out);
+  auto o = plain_options();
+  o.lefs = lefs_with_ram(root, 1.2, 6.048);
+  o.output_dir = root.string();
+  o.iterations = 20;
+  o.bins = 8;
+  for (const auto& [aspect, width] : {
+           std::pair{ 3., 2.4},
+           { 1., 2.4},
+           {.25, 1.9}
+  }) {
+    o.aspect = aspect;
+    hhds::GraphLibrary placed;
+    const auto rows = place(*graph, placed, o).floorplan.rows;
+    ASSERT_FALSE(rows.empty());
+    const double wide = rows.front().count * .048, high = double(rows.size()) * .168;
+    EXPECT_NEAR(wide, width, .06) << aspect;
+    EXPECT_NEAR(wide * high, 1.2 * 6.048 / o.utilization, .6) << aspect;
+    EXPECT_GE(high, 6.048) << aspect;
+  }
+}
+
+// After an edit the core and the memories stay where the last placement has them. A version that would fill this core clearly more gets
+// its own.
+TEST(Placement, AnEditedDesignKeepsItsCoreAndItsMemories) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "kept_floorplan";
+  auto o = plain_options();
+  o.lefs = lefs_with_ram(root, 2.4, 2.016);
+  o.final_cells = true;
+  o.macro_legalize_cells = false;
+  o.iterations = 60;
+  o.bins = 8;
+  const auto run = [&](const std::string& name, int cells, std::shared_ptr<const physical::Floorplan> last, const std::function<void(Options&)>& change = {}) {
+    hhds::GraphLibrary source, placed;
+    auto io = source.create_io("kept");
+    io->add_input("a", 0);
+    io->add_output("y", 0);
+    io->set_bits("a", 1);
+    io->set_bits("y", 1);
+    auto graph = io->create_graph();
+    auto driver = graph->get_input_pin("a");
+    gu::set_bits(driver, 1);
+    for (int i = 0; i < cells + 2; ++i) {
+      const bool ram = i == 100 || i == 200;
+      const char* master = ram ? "ram" : "B17";
+      auto cell_io = source.find_io(master);
+      if (!cell_io) {
+        cell_io = source.create_io(master);
+        cell_io->add_input("A", 0);
+        cell_io->add_output("Y", 0);
+      }
+      auto cell = gu::create_typed_node(*graph, Ntype_op::Sub);
+      cell.set_subnode(cell_io);
+      cell.set_name((ram ? "ram" : "b") + std::to_string(i));
+      cell.create_sink_pin("A").connect_driver(driver);
+      driver = cell.create_driver_pin("Y");
+      gu::set_bits(driver, 1);
+    }
+    graph->get_output_pin("y").connect_driver(driver);
+    auto options = o;
+    options.output_dir = (root / name).string();
+    options.restart_seed = last;
+    options.keep_floorplan = last != nullptr;
+    if (change) {
+      change(options);
+    }
+    auto result = place(*graph, placed, options);
+    check_legality(options.technology().lef, result.floorplan);
+    std::map<std::string, std::pair<int64_t, int64_t>> rams;
+    for (const auto& c : result.floorplan.components) {
+      if (c.name.view().starts_with("ram")) {
+        rams.emplace(c.name.str(), std::pair{c.place.x, c.place.y});
+      }
+    }
+    EXPECT_EQ(rams.size(), 2u);
+    return std::tuple{result.floorplan, rams, result.kept_macros};
+  };
+  const auto [first, places, none] = run("first", 300, nullptr);
+  EXPECT_FALSE(none);
+  EXPECT_NE(std::get<0>(run("alone", 312, nullptr)).die, first.die);
+  const auto last = std::make_shared<const physical::Floorplan>(first);
+  const auto [edited, same_places, kept] = run("edited", 312, last);
+  EXPECT_TRUE(kept);
+  EXPECT_EQ(edited.die, first.die);
+  EXPECT_EQ(edited.rows.size(), first.rows.size());
+  EXPECT_EQ(same_places, places);
+  const auto [grown, other_places, moved] = run("grown", 500, last);
+  EXPECT_FALSE(moved);
+  EXPECT_GT(grown.die.xh * grown.die.yh, 1.1 * first.die.xh * first.die.yh);
+
+  // Also when the finished placement has no rows below its memories.
+  auto cut = std::make_shared<physical::Floorplan>(first);
+  cut->rows = cut_macro_rows(first, o.technology().lef, 0, 0, 0);
+  EXPECT_NE(cut->rows.size(), first.rows.size());
+  const auto [routed, routed_places, routed_kept] = run("routed", 312, cut);
+  EXPECT_TRUE(routed_kept);
+  EXPECT_EQ(routed.die, first.die);
+  EXPECT_EQ(routed_places, places);
+
+  // And when the user fixes one of the memories.
+  auto frame = first;
+  std::erase_if(frame.components, [](const auto& c) { return c.name.str() != "ram100"; });
+  ASSERT_EQ(frame.components.size(), 1u);
+  frame.components.front().place.status = Ann_place::Status::FIXED;
+  for (auto& terminal : frame.terminals) {
+    terminal.status = Ann_place::Status::FIXED;
+  }
+  frame.nets.clear();
+  const auto fixed = (root / "fixed.def").string();
+  physical::write_def(frame, fixed);
+  const auto [pinned, pinned_places, pinned_kept] = run("pinned", 312, last, [&](Options& options) { options.floorplan = fixed; });
+  EXPECT_TRUE(pinned_kept);
+  EXPECT_EQ(pinned_places, places);
+
+  // Places that somebody chose go before those of the last run, whatever size the core has now.
+  auto chosen = std::make_shared<std::vector<Macro_pose>>();
+  for (const auto& [name, at] : places) {
+    chosen->push_back({name, "ram", "N", double(at.first) / first.dbu, double(at.second) / first.dbu});
+  }
+  const auto choose = [&](Options& options) { options.macro_replay_poses = chosen; };
+  const auto [own, own_places, own_kept] = run("own", 500, last, choose);
+  EXPECT_FALSE(own_kept);
+  EXPECT_GT(own.die.xh * own.die.yh, 1.1 * first.die.xh * first.die.yh);
+  EXPECT_EQ(own_places, places);
+}
+
+// The buffers of a net that crosses a macro start in the middle of it, where none of them can stay. They go beside it at once, because
+// the next steps size the design and plan its clock tree for these positions.
+TEST(Placement, WishedCellsLeaveAMacro) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "wished_macro";
+  hhds::GraphLibrary source, placed;
+  auto io = source.create_io("wished_macro");
+  io->add_input("a", 0);
+  io->add_output("y", 0);
+  io->set_bits("a", 1);
+  io->set_bits("y", 1);
+  auto graph = io->create_graph();
+  physical::Floorplan frame;
+  frame.design = "wished_macro";
+  frame.dbu = 1000;
+  frame.die = {0, 0, 126 * 48, 24 * 168};
+  for (int row = 0; row < 24; ++row) {
+    frame.rows.push_back({"row" + std::to_string(row), "reed", 0, row * 168, 126, 48, row % 2 ? physical::Orientation::FS : physical::Orientation::N});
+  }
+  auto o = plain_options();
+  o.lefs = lefs_with_ram(root, 2.4, 2.016);
+  o.output_dir = root.string();
+  o.iterations = 0;
+  o.bins = 2;
+  o.density = .8;
+  o.legalize_cells = true;
+  o.wished = true;
+  auto driver = graph->get_input_pin("a");
+  gu::set_bits(driver, 1);
+  const Ann_place ram(1824, 1008, 2400, 2016);
+  for (int i = 0; i <= 20; ++i) {
+    const char* master = i < 20 ? "B17" : "ram";
+    auto cell_io = source.find_io(master);
+    if (!cell_io) {
+      cell_io = source.create_io(master);
+      cell_io->add_input("A", 0);
+      cell_io->add_output("Y", 0);
+    }
+    auto cell = gu::create_typed_node(*graph, Ntype_op::Sub);
+    cell.set_subnode(cell_io);
+    cell.set_name(i < 20 ? "b" + std::to_string(i) : "ram");
+    cell.create_sink_pin("A").connect_driver(driver);
+    driver = cell.create_driver_pin("Y");
+    gu::set_bits(driver, 1);
+    auto seed = i < 20 ? Ann_place(2400 + 48 * i, 2016, 144, 168) : ram;
+    seed.status = i < 20 ? physical::Status::PLACED : physical::Status::FIXED;
+    cell.attr(attrs::place).set(seed);
+    if (i < 20) {
+      o.changed_cells.push_back("b" + std::to_string(i));
+    } else {
+      frame.components.push_back({"ram", "ram", seed});
+    }
+  }
+  graph->get_output_pin("y").connect_driver(driver);
+  o.previous = std::make_shared<physical::Floorplan>(frame);
+  const auto result = place(*graph, placed, o);
+  ASSERT_EQ(result.floorplan.components.size(), 21u);
+  for (const auto& c : result.floorplan.components) {
+    if (c.name.view() == "ram") {
+      EXPECT_EQ(c.place.x, ram.x);
+      EXPECT_EQ(c.place.y, ram.y);
+    } else {
+      EXPECT_FALSE(c.place.x < ram.x + ram.width && c.place.x + c.place.width > ram.x && c.place.y < ram.y + ram.height && c.place.y + c.place.height > ram.y)
+          << c.name.view() << ' ' << c.place.x << ' ' << c.place.y;
+    }
+  }
+}
+
+// Two memories leave a channel that their margins close. The constant inputs in it all have the same nearest free spot, at its end, where
+// their tie cells stand side by side. Once they have a place that a routing plan has seen, they keep it.
+TEST(Placement, TheTieCellsOfAClosedChannelDoNotShareASite) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "closed_channel";
+  std::filesystem::create_directories(root);
+  constexpr int inputs = 24;
+  {
+    std::ofstream lef(root / "ram.lef");
+    lef << "VERSION 5.8 ;\nMACRO ram\n CLASS BLOCK ; ORIGIN 0 0 ; SIZE 2.4 BY 2.016 ; SYMMETRY X Y ;\n";
+    for (int i = 0; i < inputs; ++i) {
+      const double y = .2 + .06 * i;
+      lef << std::format(" PIN D[{}]\n  DIRECTION INPUT ; PORT LAYER M4 ; RECT 2.376 {:.3f} 2.4 {:.3f} ; END\n END D[{}]\n", i, y, y + .024, i);
+    }
+    lef << "END ram\nEND LIBRARY\n";
+  }
+  hhds::GraphLibrary source;
+  auto io = source.create_io("closed_channel");
+  io->add_input("a", 0);
+  io->add_output("y", 0);
+  io->set_bits("a", 1);
+  io->set_bits("y", 1);
+  auto graph = io->create_graph();
+  gu::set_bits(graph->get_input_pin("a"), 1);
+  physical::Floorplan frame;
+  frame.design = "closed_channel";
+  frame.dbu = 1000;
+  frame.die = {0, 0, 168 * 48, 32 * 168};
+  for (int row = 0; row < 32; ++row) {
+    frame.rows.push_back({"row" + std::to_string(row), "reed", 0, row * 168, 168, 48, row % 2 ? physical::Orientation::FS : physical::Orientation::N});
+  }
+  const auto add = [&](const std::string& name, const std::shared_ptr<hhds::GraphIO>& cell_io, Ann_place place) {
+    auto cell = gu::create_typed_node(*graph, Ntype_op::Sub);
+    cell.set_subnode(cell_io);
+    cell.set_name(name);
+    place.status = physical::Status::FIXED;
+    cell.attr(attrs::place).set(place);
+    frame.components.push_back({name, std::string(cell_io->get_name()), place});
+    return cell;
+  };
+  auto buffer_io = source.create_io("B17");
+  buffer_io->add_input("A", 0);
+  buffer_io->add_output("Y", 0);
+  auto buffer = add("buffer", buffer_io, Ann_place(0, 30 * 168, 144, 168));
+  buffer.create_sink_pin("A").connect_driver(graph->get_input_pin("a"));
+  gu::set_bits(buffer.create_driver_pin("Y"), 1);
+  graph->get_output_pin("y").connect_driver(buffer.get_driver_pin("Y"));
+  auto ram_io = source.create_io("ram");
+  ram_io->add_input("D", 0);
+  ram_io->set_bits("D", inputs);
+  for (int i = 0; i < 2; ++i) {
+    auto ram = add("ram" + std::to_string(i), ram_io, Ann_place(960 + i * 3072, 1680, 2400, 2016));  // twice the margin between them
+    gu::create_const(*graph, *Dlop::create_integer(i ? 0 : (1 << inputs) - 1)).connect_sink(ram.create_sink_pin("D"));
+  }
+  auto o = plain_options();
+  o.lefs = {"tech/lhdfake2n/base/tech.lef", "tech/lhdfake2n/base/cells.lef", (root / "ram.lef").string()};
+  o.liberty = "tech/lhdfake2n/base/cells.lib";
+  o.output_dir = root.string();
+  o.iterations = 0;
+  o.bins = 2;
+  o.halo_x = o.halo_y = .336;
+  o.wished = true;
+  const auto run = [&](const physical::Floorplan& last) {
+    hhds::GraphLibrary placed;
+    auto options = o;
+    options.previous = std::make_shared<physical::Floorplan>(last);
+    return place(*graph, placed, options).floorplan;
+  };
+  const auto ties = [](physical::Floorplan& fp) {
+    std::vector<physical::Component*> cells;
+    for (auto& c : fp.components) {
+      if (c.name.view().starts_with("__place_tie")) {
+        cells.push_back(&c);
+      }
+    }
+    return cells;
+  };
+  auto far = run(frame);
+  ASSERT_EQ(ties(far).size(), 2u * inputs);
+  for (auto* tie : ties(far)) {
+    tie->place.x = tie->place.y = 0;
+  }
+  auto first = run(far);
+  std::set<std::pair<int64_t, int64_t>> sites;
+  for (const auto* tie : ties(first)) {
+    const auto& p = tie->place;
+    EXPECT_TRUE(sites.emplace(p.x, p.y).second) << tie->name.view() << ' ' << p.x << ' ' << p.y;
+    for (const auto& ram : frame.components) {
+      if (const auto& m = ram.place; ram.macro.view() == "ram") {
+        EXPECT_FALSE(p.x < m.x + m.width + 336 && p.x + p.width > m.x - 336 && p.y < m.y + m.height + 336 && p.y + p.height > m.y - 336)
+            << tie->name.view() << ' ' << p.x << ' ' << p.y;
+      }
+    }
+    // At one of the ends of the channel, or right of the second memory.
+    EXPECT_LE(p.x < 5000 ? std::abs(p.x - 3360) : std::abs(p.x - 6768), 480) << tie->name.view();
+  }
+  EXPECT_EQ(run(first).components, first.components);
+
+  // Three rows further away is near enough.
+  auto edited = first;
+  auto& moved = ties(edited)[0]->place;
+  moved.y += moved.y < 2688 ? -3 * 168 : 3 * 168;
+  EXPECT_EQ(run(edited).components, edited.components);
 }
 
 // Somebody else edits a copy of the placed netlist. Its other cells stay where they are.

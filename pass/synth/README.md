@@ -681,7 +681,9 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   gains more than its price. The readers behind one input of another module
   count as one load that takes the room of all of them, because the module
   that drives them cannot tell them apart. If they are more than a stage is to
-  have, they get buffers in their own module.
+  have, they get buffers in their own module. In a placed run only the nets
+  beyond a limit get such a tree. For the others the placement does better: it
+  brings the urgent readers of a net together and plans buffers for the rest.
 
 - **Nets that cross regions.** Count local pins separately. One remote
   color contributes one input load, even if several cells read that bit.

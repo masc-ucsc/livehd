@@ -37,11 +37,11 @@ bool has_clock_pin(const ph::Macro& m) {
   return std::any_of(m.pins.begin(), m.pins.end(), [](const auto& p) { return p.second.use == "CLOCK"; });
 }
 bool power_use(const std::string& use) { return use == "POWER" || use == "GROUND"; }
-// A flop input that is not data, scan or clock: an asynchronous set/reset (left out of criticality). A clock gate has
-// a clock pin too, and its enable is data: taken for a reset, every net that reached one stayed out of the timing and
-// of the late buffer plan.
+// A flop input that is not data, scan or clock: an asynchronous set/reset, whose recovery is left out of the criticality. A clock gate
+// and a memory have a clock pin too, and their other inputs are data: taken for resets, every net that reached one stayed out of the
+// timing.
 bool reset_pin(const ph::Macro& m, const std::string& pin, const ph::Pin& p) {
-  if (m.clock_gate || !has_clock_pin(m) || p.direction != "INPUT" || p.use == "CLOCK") {
+  if (m.clock_gate || !m.klass.starts_with("CORE") || !has_clock_pin(m) || p.direction != "INPUT" || p.use == "CLOCK") {
     return false;
   }
   return !(pin.starts_with("D") || pin.starts_with("SI") || pin.starts_with("SE") || pin.starts_with("Q"));
@@ -186,7 +186,8 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
         p.clock = lp->second.use == "CLOCK";
         net.clock |= p.clock;
         net.power |= power_use(lp->second.use);
-        net.reset |= reset_pin(m, c.pin, lp->second);
+        p.reset = reset_pin(m, c.pin, lp->second);
+        net.reset |= p.reset;
       }
       if (p.output && net.driver < 0) {
         net.driver = int(net.pins.size());
@@ -196,13 +197,20 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
     if (net.driver < 0 && !net.pins.empty()) {
       net.driver = 0;
     }
+    if (net.driver >= 0 && net.pins[size_t(net.driver)].comp >= 0) {
+      net.constant = std::ranges::none_of(d.macro[size_t(net.pins[size_t(net.driver)].comp)]->pins,
+                                          [](const auto& pin) { return pin.second.direction != "OUTPUT" && !power_use(pin.second.use); });
+    }
     net.routed = !net.clock && !net.power && net.pins.size() >= 2;
-    if (net.routed && !net.reset) {
-      net.timed_sinks = true;
+    if (net.routed) {
+      net.timed_sinks = !net.reset;
       for (const auto& p : net.pins) {
         // full or ranking-only feedback alike
         const auto r = timing.pin_rank(p.comp >= 0 ? fp.components[p.comp].name : "PIN", std::string(p.name));
         net.propagated_clock |= r.clock;
+        if (net.reset && (p.reset || p.output)) {
+          continue;  // the slack of the source can come from the recovery of a reset pin
+        }
         if (!r.clock && std::isfinite(r.slack)) {
           net.slack = std::min(net.slack, r.slack * unit);
         } else if (!p.output) {
@@ -220,7 +228,7 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
     // critical, whatever the window says (ties at that slack stay critical).
     std::vector<double> slacks;
     for (const auto& net : d.nets) {
-      if (net.routed && !net.reset && std::isfinite(net.slack)) {
+      if (net.routed && std::isfinite(net.slack)) {
         slacks.push_back(net.slack);
       }
     }
@@ -233,7 +241,7 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
       cut = slacks[keep - 1];
     }
     for (auto& net : d.nets) {
-      if (net.routed && !net.reset && std::isfinite(net.slack) && net.slack <= cut) {
+      if (net.routed && std::isfinite(net.slack) && net.slack <= cut) {
         net.crit = std::clamp((th - net.slack) / std::max(1e-9, th - wns), 0.0, 1.0);
       }
     }

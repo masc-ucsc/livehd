@@ -73,6 +73,10 @@ void Technology::check_clock_sinks(const std::map<std::string, std::string>& ins
           clocks.insert(pin);
         }
         for (const auto& arc : port.arcs) {
+          // A macro can make the clock that times its other outputs. That output pin is a source.
+          if (const auto from = cell.pins.find(arc.related_pin); from != cell.pins.end() && from->second.direction == "output") {
+            continue;
+          }
           const bool edge = arc.type == "rising_edge" || arc.type == "falling_edge";
           const bool check = arc.type.starts_with("setup_") || arc.type.starts_with("hold_");
           if (edge || (check && cell.sequential && !cell.latch)) {

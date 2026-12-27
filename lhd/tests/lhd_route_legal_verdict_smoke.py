@@ -11,6 +11,7 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 
 root = Path(os.environ['TEST_TMPDIR']) / 'route_legal_verdict'
 root.mkdir()
@@ -48,131 +49,157 @@ def run(name, extra=(), code=0):
 
 
 fixed = ['--set', 'synth.place.utilization=0.30']
-passes = run('passes', fixed + ['--set', 'synth.place.legroute.real_share=0.8'])
-assert 'detail_router.route' in passes['recipe'], passes.get('error')
-verdict = json.loads((root / 'passes/synth/route/legal_verdict.json').read_text())
-assert not verdict['legal_frame']['failure']['failed'], verdict['legal_frame']['failure']
-assert verdict['legal_frame']['failure']['model'] == 'real, legal frame', verdict['legal_frame']['failure']
-assert verdict['gate_frame']['failure']['model'] == 'real, gate frame', verdict['gate_frame']['failure']
-assert verdict['settled'] > 0 and verdict['unsettled'] == 0, verdict
-assert (root / 'passes/synth/route/routed.def').is_file()
-
-# 5% of the tracks at real capacity: the gate frame fails too, but with verdict_frame=legal only the legal frame stops.
-stopped = run('stopped', fixed + ['--set', 'synth.place.legroute.real_share=0.05'], code=13)
-assert stopped['status'] == 'fail' and stopped['error']['class'] == 'unroutable', stopped.get('error')
-message = stopped['error']['message']
-assert 'legal frame' in message and 'legal_verdict.json' in message, message
-assert 'continue_on_failure=true' in stopped['error']['hint'], stopped['error']
-assert 'detail_router.route' not in stopped['recipe'], stopped['recipe']
-work = root / 'stopped/synth'
-verdict = json.loads((work / 'route/legal_verdict.json').read_text())
-assert verdict['legal_frame']['failure']['failed'], verdict['legal_frame']['failure']
-assert json.loads((work / 'route/unroutable.json').read_text())['failed']
-assert not (work / 'route/routed.def').exists(), 'nothing is routed'
-place_qor = json.loads((work / 'place/qor.json').read_text())
-assert place_qor['route']['stopped'] == 'unroutable' and place_qor['route']['verdict_frame'] == 'legal', place_qor['route']
-
-# Force pressure in the conservative plan. A previous fit can save rounds, but
-# the router must always check the real capacity, even on a hit.
-history = root / 'history'
-history_base = [arg.replace('plan.tile_rounds=1', 'plan.tile_rounds=8') for arg in base] + fixed
-for attempt, share in enumerate(['0.8', '0.8', '0.9']):
-    command = history_base + ['--workdir', str(history), '--until', 'global_router',
-                              '--set', 'synth.place.legroute.capacity_share=0.05',
-                              '--set', 'synth.place.legroute.plan.history=true', '--set', 'synth.place.legroute.plan.dense=false',
-                              '--set', f'synth.place.legroute.real_share={share}']
-    if attempt == 1:
-        # Restart at the same placement. Repeating GP may change the seed.
-        command.extend(['--from', 'global_router'])
-    p = subprocess.run(command, capture_output=True, text=True, timeout=180)
-    assert p.returncode == 0, p.stderr[-1500:]
-    plan = json.loads((history / 'synth/place/final/legroute_plan_selection.json').read_text())
-    assert plan['history_hit'] == (attempt == 1), plan['gate']
-    assert plan['failure']['model'] == 'real' and not plan['failure']['failed'], plan['failure']
-    if attempt == 0:
-        cold = plan
-    elif attempt == 1:
-        assert plan['rounds_run'] < cold['rounds_run'], plan['gate']
-        assert plan['selected_round'] == cold['selected_round'], plan['gate']
-
-# Even under a very tight comfort budget, a dense solve should stop
-# immediately on a fit. An impossible cut gets bounded feedback and a
-# fresh full route, which still reports the capacity failure.
-for name, share in [('dense_fit', '0.8'), ('dense_cut', '0.05')]:
-    work = root / name
-    command = history_base + ['--workdir', str(work), '--until', 'global_router',
-                              '--set', 'synth.place.legroute.capacity_share=0.05',
-                              '--set', f'synth.place.legroute.real_share={share}']
-    p = subprocess.run(command, capture_output=True, text=True, timeout=180)
-    assert p.returncode == 0, p.stderr[-1500:]
-    plan = json.loads((work / 'synth/place/final/legroute_plan_selection.json').read_text())
-    assert plan['verdict']['model'] == 'real'
-    assert plan['dense']['net_pops'] == 2000 and plan['dense']['global_rounds'] == 2
-    assert ('--set synth.place.calibrate=true --until global_router' in p.stderr) == (name == 'dense_cut'), p.stderr[-1200:]
-    if name == 'dense_fit':
-        assert not plan['failure']['failed'] and plan['outcome'] == 'fits', plan['failure']
-        assert plan['rounds_run'] == 1 and plan['gate']['resumes'] == 0, plan['gate']
-        assert plan['gate']['final_residual'] == 0
-    else:
-        assert plan['failure']['failed'] and plan['dense']['minimum_cut_overflow'] > 0
-        assert 2 < plan['rounds_run'] < 9 and plan['gate']['stop'] == 'no reduction in unavoidable cut overflow', plan['gate']
-
-# Exercise both defaults on a generated core without specifying either option.
-# Run past the GR checkpoint so the area search can publish its winner.
-# An over-ambitious start is bounded, and an explicit maximum is honored.
-for name, maximum in [('bounded', 0.80), ('manual', 0.65)]:
-    options = ['--set', 'synth.place.legroute.real_share=0.8', '--set', 'synth.place.area_search.start=0.9']
-    if name == 'manual':
-        options.extend(['--set', f'synth.place.area_search.max={maximum}'])
-    selected = run(name, options)
-    # The manual case has three upper edge pins that need more than a
-    # single track stub to reach a via landing and meet minimum area.
-    assert selected['qor']['place']['route']['complete']
-    point = (root / name / 'place_search.txt').read_text().split()
-    assert point[0] == 'utilization' and float(point[1]) == maximum, point
 # The GR-only endpoint must refine a passing start, save the selected
 # point and stop before detailed routing, even with area growth disabled.
 search = ['--until', 'global_router', '--set', 'synth.place.legroute.plan.dense=true',
           '--set', 'synth.place.utilization=0',
           '--set', 'synth.place.area_search.max=0.7', '--set', 'synth.place.area_search.tolerance=0.03']
 start = ['--set', 'synth.place.area_search.start=0.6']
-trial = run('gr_search', search + start + ['--set', 'synth.place.legroute.real_share=0.8'])
-assert 'detail_router.route' not in trial['recipe']
-assert trial['qor']['place']['global_route']['verdict'] == 'passed'
-point = (root / 'gr_search/place_search.txt').read_text().split()
-assert float(point[1]) == 0.675, point
+hint = '--set synth.place.calibrate=true --until global_router'
+group = sys.argv[1] if len(sys.argv) > 1 else 'all'
+if group in ('capacity', 'all'):
+    passes = run('passes', fixed + ['--set', 'synth.place.legroute.real_share=0.8'])
+    assert 'detail_router.route' in passes['recipe'], passes.get('error')
+    verdict = json.loads((root / 'passes/synth/route/legal_verdict.json').read_text())
+    assert not verdict['legal_frame']['failure']['failed'], verdict['legal_frame']['failure']
+    assert verdict['legal_frame']['failure']['model'] == 'real, legal frame', verdict['legal_frame']['failure']
+    assert verdict['gate_frame']['failure']['model'] == 'real, gate frame', verdict['gate_frame']['failure']
+    assert verdict['settled'] > 0 and verdict['unsettled'] == 0, verdict
+    assert (root / 'passes/synth/route/routed.def').is_file()
 
-# Explicit cell density seeds the first trial, including the literal 0.5. With
-# the same workdir, changing the seed must override the previous winner.
-for target in (0.5, 0.6):
-    opts = ['--until', 'global_router', '--set', 'synth.place.legroute.real_share=0.8',
-            '--set', 'synth.place.area_restarts=1', '--set', f'synth.place.density={target}',
-            '--set', 'synth.place.aspect=1.4']
-    placed = run('seed', opts)['qor']['place']
-    gp = json.loads((root / 'seed/synth/place/gp_history.json').read_text())
-    assert gp['target_density'] == target, gp['target_density']
-    assert placed['global_route']['verdict'] == 'passed'
-    point_seed = (root / 'seed/place_search.txt').read_text().split()
-    assert float(point_seed[3]) == target and float(point_seed[5]) == target, point_seed
-    rows = [line.split() for line in (root / 'seed/synth/place/out.def').read_text().splitlines() if line.startswith('ROW ')]
-    width = int(rows[0][7]) * int(rows[0][11])
-    height = len(rows) * (int(rows[1][4]) - int(rows[0][4]))
-    assert abs(width - 1.4 * height) <= 1.4 * (int(rows[1][4]) - int(rows[0][4])), (width, height)
+    # 5% of the tracks at real capacity: the gate frame fails too, but with verdict_frame=legal only the legal frame stops.
+    stopped = run('stopped', fixed + ['--set', 'synth.place.legroute.real_share=0.05'], code=13)
+    assert stopped['status'] == 'fail' and stopped['error']['class'] == 'unroutable', stopped.get('error')
+    message = stopped['error']['message']
+    assert 'legal frame' in message and 'legal_verdict.json' in message, message
+    assert 'continue_on_failure=true' in stopped['error']['hint'], stopped['error']
+    assert 'detail_router.route' not in stopped['recipe'], stopped['recipe']
+    work = root / 'stopped/synth'
+    verdict = json.loads((work / 'route/legal_verdict.json').read_text())
+    assert verdict['legal_frame']['failure']['failed'], verdict['legal_frame']['failure']
+    assert json.loads((work / 'route/unroutable.json').read_text())['failed']
+    assert not (work / 'route/routed.def').exists(), 'nothing is routed'
+    place_qor = json.loads((work / 'place/qor.json').read_text())
+    assert place_qor['route']['stopped'] == 'unroutable' and place_qor['route']['verdict_frame'] == 'legal', place_qor['route']
 
-# An explicit outline owns its geometry even with the explicit automatic default.
-frame = run('frame', ['--until', 'global_router', '--set', 'synth.place.utilization=0',
-                       '--set', 'synth.place.density=0.6', '--set', 'synth.place.die=0,0,90,70'])
-assert frame['qor']['place']['gp_target_density'] == 0.6
-assert not (root / 'frame/place_search.txt').exists()
+    assert (root / 'stopped.log').read_text().count(hint) == 1
+    assert hint not in (root / 'passes.log').read_text()
 
-# Without a forced start, the previous point is rechecked. An impossible
-# search on a fresh workdir must never publish a successful utilization.
-retry = run('gr_search', search + ['--set', 'synth.place.legroute.real_share=0.8'])
-assert retry['qor']['place']['global_route']['verdict'] == 'passed'
-assert (root / 'gr_search/place_search.txt').read_text().split()[1] == point[1]
-fail = run('gr_fail', search + start + ['--set', 'synth.place.legroute.real_share=0.05', '--set', 'synth.place.area_restarts=2'], code=7)
-assert 'not routable' in fail['error']['message'], fail['error']
-assert not (root / 'gr_fail/place_search.txt').exists()
+    # Force pressure in the conservative plan. A previous fit can save rounds, but
+    # the router must always check the real capacity, even on a hit.
+    history = root / 'history'
+    history_base = [arg.replace('plan.tile_rounds=1', 'plan.tile_rounds=8') for arg in base] + fixed
+    for attempt, share in enumerate(['0.8', '0.8', '0.9']):
+        command = history_base + ['--workdir', str(history), '--until', 'global_router',
+                                  '--set', 'synth.place.legroute.capacity_share=0.05',
+                                  '--set', 'synth.place.legroute.plan.history=true', '--set', 'synth.place.legroute.plan.dense=false',
+                                  '--set', f'synth.place.legroute.real_share={share}']
+        if attempt == 1:
+            # Restart at the same placement. Repeating GP may change the seed.
+            command.extend(['--from', 'global_router'])
+        p = subprocess.run(command, capture_output=True, text=True, timeout=180)
+        assert p.returncode == 0, p.stderr[-1500:]
+        plan = json.loads((history / 'synth/place/final/legroute_plan_selection.json').read_text())
+        assert plan['history_hit'] == (attempt == 1), plan['gate']
+        assert plan['failure']['model'] == 'real' and not plan['failure']['failed'], plan['failure']
+        if attempt == 0:
+            cold = plan
+        elif attempt == 1:
+            assert plan['rounds_run'] < cold['rounds_run'], plan['gate']
+            assert plan['selected_round'] == cold['selected_round'], plan['gate']
+
+    # Even under a very tight comfort budget, a dense solve should stop
+    # immediately on a fit. An impossible cut gets bounded feedback and a
+    # fresh full route, which still reports the capacity failure.
+    for name, share in [('dense_fit', '0.8'), ('dense_cut', '0.05')]:
+        work = root / name
+        command = history_base + ['--workdir', str(work), '--until', 'global_router',
+                                  '--set', 'synth.place.legroute.capacity_share=0.05',
+                                  '--set', f'synth.place.legroute.real_share={share}']
+        p = subprocess.run(command, capture_output=True, text=True, timeout=180)
+        assert p.returncode == 0, p.stderr[-1500:]
+        plan = json.loads((work / 'synth/place/final/legroute_plan_selection.json').read_text())
+        assert plan['verdict']['model'] == 'real'
+        assert plan['dense']['net_pops'] == 2000 and plan['dense']['global_rounds'] == 2
+        assert ('--set synth.place.calibrate=true --until global_router' in p.stderr) == (name == 'dense_cut'), p.stderr[-1200:]
+        if name == 'dense_fit':
+            assert not plan['failure']['failed'] and plan['outcome'] == 'fits', plan['failure']
+            assert plan['rounds_run'] == 1 and plan['gate']['resumes'] == 0, plan['gate']
+            assert plan['gate']['final_residual'] == 0
+        else:
+            assert plan['failure']['failed'] and plan['dense']['minimum_cut_overflow'] > 0
+            assert 2 < plan['rounds_run'] < 9 and plan['gate']['stop'] == 'no reduction in unavoidable cut overflow', plan['gate']
+            # Spreading a few tiles goes on from the placement there is. With a new density weight all cells would move.
+            spread = [e for e in json.loads((work / 'synth/place/final/placement_session.json').read_text())['events'] if e['phase'] == 'plan_rebalance']
+            assert len(spread) == plan['gate']['resumes'] > 0, spread
+            assert not any(e['density_reset'] or e['wirelength_restart'] for e in spread), spread
+
+    # Exercise both defaults on a generated core without specifying either option.
+    # Run past the GR checkpoint so the area search can publish its winner.
+    # An over-ambitious start is bounded, and an explicit maximum is honored.
+    for name, maximum in [('bounded', 0.80), ('manual', 0.65)]:
+        options = ['--set', 'synth.place.legroute.real_share=0.8', '--set', 'synth.place.area_search.start=0.9']
+        if name == 'manual':
+            options.extend(['--set', f'synth.place.area_search.max={maximum}'])
+        selected = run(name, options)
+        # The manual case has three upper edge pins that need more than a
+        # single track stub to reach a via landing and meet minimum area.
+        assert selected['qor']['place']['route']['complete']
+        point = (root / name / 'place_search.txt').read_text().split()
+        assert point[0] == 'utilization' and float(point[1]) == maximum, point
+
+if group in ('search', 'all'):
+    trial = run('gr_search', search + start + ['--set', 'synth.place.legroute.real_share=0.8'])
+    assert 'detail_router.route' not in trial['recipe']
+    assert trial['qor']['place']['global_route']['verdict'] == 'passed'
+    point = (root / 'gr_search/place_search.txt').read_text().split()
+    assert float(point[1]) == 0.675, point
+
+    # Explicit cell density seeds the first trial, including the literal 0.5. With
+    # the same workdir, changing the seed must override the previous winner.
+    for target in (0.5, 0.6):
+        opts = ['--until', 'global_router', '--set', 'synth.place.legroute.real_share=0.8',
+                '--set', 'synth.place.area_restarts=1', '--set', f'synth.place.density={target}',
+                '--set', 'synth.place.aspect=1.4']
+        placed = run('seed', opts)['qor']['place']
+        gp = json.loads((root / 'seed/synth/place/gp_history.json').read_text())
+        assert gp['target_density'] == target, gp['target_density']
+        assert placed['global_route']['verdict'] == 'passed'
+        point_seed = (root / 'seed/place_search.txt').read_text().split()
+        assert float(point_seed[3]) == target and float(point_seed[5]) == target, point_seed
+        rows = [line.split() for line in (root / 'seed/synth/place/out.def').read_text().splitlines() if line.startswith('ROW ')]
+        width = int(rows[0][7]) * int(rows[0][11])
+        height = len(rows) * (int(rows[1][4]) - int(rows[0][4]))
+        assert abs(width - 1.4 * height) <= 1.4 * (int(rows[1][4]) - int(rows[0][4])), (width, height)
+
+    # An explicit outline owns its geometry even with the explicit automatic default.
+    frame = run('frame', ['--until', 'global_router', '--set', 'synth.place.utilization=0',
+                           '--set', 'synth.place.density=0.6', '--set', 'synth.place.die=0,0,90,70'])
+    assert frame['qor']['place']['gp_target_density'] == 0.6
+    assert not (root / 'frame/place_search.txt').exists()
+
+    # Without a forced start, the previous point is rechecked. An impossible
+    # search on a fresh workdir must never publish a successful utilization.
+    retry = run('gr_search', search + ['--set', 'synth.place.legroute.real_share=0.8'])
+    assert retry['qor']['place']['global_route']['verdict'] == 'passed'
+    assert (root / 'gr_search/place_search.txt').read_text().split()[1] == point[1]
+    # After an edit the design keeps the core it still routes in: one placement, not another search.
+    original = source.read_text()
+    source.write_text(original.replace('ra + rb', 'ra - rb'))
+    edited = run('gr_search', search + ['--set', 'synth.place.legroute.real_share=0.8'])
+    source.write_text(original)
+    assert edited['qor']['place']['global_route']['verdict'] == 'passed'
+    points = re.findall(r'core search: utilization ([0-9.]+) (\w+)', (root / 'gr_search.log').read_text())
+    assert points == [(point[1], 'routable')], points
+    assert (root / 'gr_search/place_search.txt').read_text().split()[1] == point[1]
+    fail = run('gr_fail', search + start + ['--set', 'synth.place.legroute.real_share=0.05', '--set', 'synth.place.area_restarts=2'], code=7)
+    assert 'not routable' in fail['error']['message'], fail['error']
+    assert not (root / 'gr_fail/place_search.txt').exists()
+    assert (root / 'gr_fail.log').read_text().count(hint) == 1
+
+if group not in ('detail', 'all'):
+    raise SystemExit(0)
+
 # With no guide margin on two layers, GR fits at 79% but DR leaves an open.
 # A full search must try a larger frame before saving a successful point.
 # The crossed operands make the wiring dense enough for that.
@@ -191,13 +218,7 @@ assert 'core search: utilization 0.5700 routable' in retry, trace[-1400:]
 assert trial['qor']['place']['route']['complete']
 assert (root / 'dr_feedback/place_search.txt').read_text().split()[1] == '0.5700'
 
-# A failed checkpoint can still produce a DEF or a successful exit code.
-# Warn once at the final verdict, preserving the primary error and its hint.
-hint = '--set synth.place.calibrate=true --until global_router'
-for case in ['gr_fail', 'stopped']:
-    log = (root / (case + '.log')).read_text()
-    assert log.count(hint) == 1, log[-1200:]
-assert hint not in trace and hint not in (root / 'passes.log').read_text()
+assert hint not in trace
 floor = search + ['--set', 'synth.place.area_search.start=0.26', '--set', 'synth.place.legroute.real_share=0.05',
                   '--set', 'synth.place.area_restarts=2']
 run('floor', floor, code=7)

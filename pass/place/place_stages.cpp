@@ -35,6 +35,10 @@ static Result place_single(hhds::Graph& source, hhds::GraphLibrary& library, con
   return result;
 }
 Result place(hhds::Graph& source, hhds::GraphLibrary& library, const Options& requested) { return place(source, library, requested, {}); }
+// synth.place.macro.arrangement_search=auto tries the other arrangements only when the wires of the free macro plan end more than this many
+// times as long as they were at their shortest. Its solve starts with all macros on one pile and pushes them out through the cells. In a full
+// core that doubles the wires at most, and other arrangements hardly ever have shorter ones. Much more means that it tore the netlist apart.
+static constexpr double kTornWires = 3;
 // synth.place.macro.arrangement_search: with two or more hard macros the macro plan tries the built-in arrangements beside its own
 // (free) result and hands the best one to the final cell placer, together with the cells its own GP spread around it
 // (the final pass starts from them). A generator fixes its arrangement, derives the IO from it and runs the macro-stage
@@ -60,6 +64,11 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
     return m != tech.macros.end() && ph::hard_macro(m->second);
   });
   if (hard < (options.arrangement_search == "true" ? 1 : 2)) {
+    return;
+  }
+  rapidjson::Document solve;
+  solve.Parse(macro.qor.c_str());
+  if (options.arrangement_search != "true" && solve.IsObject() && solve.HasMember("gp_wire_growth") && solve["gp_wire_growth"].GetDouble() <= kTornWires) {
     return;
   }
   // the shared evaluation budget comes back when the exploration ends, also on an early return or a throw
@@ -455,6 +464,18 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   macro_options.output_dir += "/macro";
   const auto start = std::chrono::steady_clock::now();
   const auto& tech = options.technology().lef;
+  if (options.keep_floorplan && options.restart_seed && options.macro_seed == "free" && !options.macro_replay_poses && !options.fp_place && !options.gui) {
+    std::vector<Macro_pose> poses;
+    for (const auto& c : options.restart_seed->components) {
+      if (const auto master = tech.macros.find(c.macro); master != tech.macros.end() && ph::hard_macro(master->second)) {
+        poses.push_back({c.name, c.macro, ph::orientation_name(c.place.orientation), double(c.place.x) / tech.dbu, double(c.place.y) / tech.dbu});
+      }
+    }
+    if (!poses.empty()) {
+      macro_options.macro_replay_poses = std::make_shared<const std::vector<Macro_pose>>(std::move(poses));
+      macro_options.macro_seed_optional = macro_options.macro_replay_last = true;
+    }
+  }
   // The final-cell options for a macro-stage result: fixes its hard macros and pins and writes its frame to mdir.
   // A deferred-legalization handoff drops its movable cells from m: copy m first to use it again.
   const auto final_input = [&](Result& m, const std::string& mdir, int& fixed) {
@@ -505,6 +526,7 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     cell_options.macro_magnet.enabled = false;
     cell_options.completed_stage = Placement_stage::final;
     cell_options.restart_seed = cell_seed;
+    cell_options.keep_floorplan = false;
     cell_options.quadratic_seed_handoff = options.quadratic_seed_macro == "final" || options.quadratic_seed_macro == "both";
     // Only this completed macro-plan handoff may replace fixed macro poses in
     // the retained cell optimizer. Ordinary rebinds keep fixed bodies immutable.
@@ -528,7 +550,9 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   };
   auto macro_library = std::make_unique<hhds::GraphLibrary>();
   auto macro = place_single(source, *macro_library, macro_options);
-  search_macro_arrangements(source, options, macro_options, final_input, macro, macro_library);
+  if (!macro.kept_macros) {
+    search_macro_arrangements(source, options, macro_options, final_input, macro, macro_library);
+  }
   const auto macro_end = std::chrono::steady_clock::now();
   const auto staged_halo = resolved_macro_halo(options, tech.sites.at(macro.floorplan.rows.front().site).height);
   Channel_refinement channels;
@@ -549,7 +573,7 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
       plan.Parse(macro.accepted_chunk_plan->c_str());
       fenced = !plan.IsObject() || !plan.HasMember("chunks") || !plan["chunks"].IsArray() || plan["chunks"].Size() != 1;
     }
-    channels = refine_channels(tech, macro.floorplan, options, !pdn && !authored && !fenced && !macro_options.macro_legalize_cells);
+    channels = refine_channels(tech, macro.floorplan, options, !pdn && !authored && !fenced && !macro_options.macro_legalize_cells && !macro.kept_macros);
     if (channels.moved) {
       // Keep the GP snapshot (and its QoR) available for comparison. The
       // published macro DEF must match the frame handed to the cell solve.
@@ -578,6 +602,7 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   result.macro_halos = channels.macro_halos;
   result.fp_resized_cells = macro.fp_resized_cells;
   result.fp_repair_edits = macro.fp_repair_edits;
+  result.kept_macros = macro.kept_macros;
   {
     // macro.pdn is decided by the macro plan (the final pass only reads the level off the fixed frame): report the
     // plan's request, level and attempts.

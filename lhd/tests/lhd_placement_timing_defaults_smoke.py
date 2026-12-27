@@ -129,6 +129,7 @@ td = q['timing_driven']
 assert td['initial_timing_source'] == 'post_synthesis_estimated_wire', td
 assert set(td['initial_weights'].values()) == {1}, td
 assert td['timing_min_weight'] == .5 and td['timing_max_weight'] == 2 and td['timing_smoothing'] == .5, td
+assert td['timing_pull'] == 4 and td['timing_exponent'] == 1, td
 assert td['skipped_setup_met'] and td['rounds'] == [], td
 assert 'fp_plan.net_weights' in [p['name'] for p in timed['phases']]
 
@@ -303,6 +304,8 @@ run('routing_range_zero', ['--set', 'synth.place=true', '--set', 'synth.place.ro
     success=False, expect='macro routing pressure')
 # These controls share one message that does not name the option.
 for name, setting in [('weight_below_one', 'timing_max_weight=0.5'),
+                      ('pull_negative', 'timing_pull=-1'),
+                      ('pull_above_range', 'timing_pull=101'),
                       ('min_weight_zero', 'timing_min_weight=0'),
                       ('min_weight_above_one', 'timing_min_weight=1.1'),
                       ('spread_below_zero', 'timing_spread_weight=-0.1'),

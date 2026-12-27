@@ -453,6 +453,10 @@ filegroup(
         "busorder.hpp",
         "macro_seed.cpp",
         "macro_seed.hpp",
+        "macro_clearance.cpp",
+        "macro_clearance.hpp",
+        "chain_order.cpp",
+        "chain_order.hpp",
         "quadratic_seed.cpp",
         "quadratic_seed.hpp",
         "clock_attract.cpp",
@@ -680,6 +684,40 @@ cc_test(
     srcs = ["macro_seed_test.cpp"],
     copts = COPTS,
     deps = [":quadratic_seed", "@googletest//:gtest_main"],
+)
+
+# Moves the cells that global placement left on a macro beside it.
+cc_library(
+    name = "macro_clearance",
+    srcs = ["macro_clearance.cpp"],
+    hdrs = ["macro_clearance.hpp"],
+    copts = COPTS,
+    deps = ["@dreamplace//dreamplace/native:placer"],
+)
+
+cc_test(
+    name = "macro_clearance_test",
+    size = "small",
+    srcs = ["macro_clearance_test.cpp"],
+    copts = COPTS,
+    deps = [":macro_clearance", "@googletest//:gtest_main"],
+)
+
+# Puts the identical stages of a buffer chain in the order of its way.
+cc_library(
+    name = "chain_order",
+    srcs = ["chain_order.cpp"],
+    hdrs = ["chain_order.hpp"],
+    copts = COPTS,
+    deps = [":technology_rc", "//inou/lefdef:inou_lefdef"],
+)
+
+cc_test(
+    name = "chain_order_test",
+    size = "small",
+    srcs = ["chain_order_test.cpp"],
+    copts = COPTS,
+    deps = [":chain_order", ":legroute_test_frame", "@googletest//:gtest_main"],
 )
 
 # Multi-hop macro-to-macro dataflow pulls for the macro-stage GP (synth.place.macro.affinity, off by default).
@@ -1041,6 +1079,7 @@ cc_library(
         ":gui",
         ":macro_dead_space",
         ":macro_affinity",
+        ":macro_clearance",
         ":quadratic_seed",
         ":clock_attract",
         ":region_mesh",
@@ -1141,6 +1180,7 @@ cc_test(
     ],
     deps = [
         "//inou/lefdef:test_policy",
+        ":handoff_rows",
         ":place",
         ":preroute",
         "//pass/opentimer:pass_opentimer",
@@ -1209,6 +1249,21 @@ cc_test(
         "//pass/abc:pass_abc",
         "//pass/opentimer:pass_opentimer",
         "//pass/tmap:pass_tmap",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "timing_place_test",
+    size = "small",
+    srcs = [
+        "place_test_fixture.hpp",
+        "timing_place_test.cpp",
+    ],
+    copts = COPTS,
+    data = ["//tech/lhdfake2n:base"],
+    deps = [
+        ":place",
         "@googletest//:gtest_main",
     ],
 )
@@ -1378,6 +1433,7 @@ cc_library(
     copts = COPTS,
     visibility = ["//visibility:public"],
     deps = [
+        ":chain_order",
         ":gcell_hints",
         ":fast_route_pattern",
         ":row_occupancy",
@@ -1476,6 +1532,14 @@ cc_library(
     hdrs = ["track_capacity.hpp"],
     visibility = ["//visibility:public"],
     deps = ["//inou/lefdef:inou_lefdef"],
+)
+
+cc_test(
+    name = "track_capacity_test",
+    size = "small",
+    srcs = ["track_capacity_test.cpp"],
+    copts = COPTS,
+    deps = [":track_capacity", "@googletest//:gtest_main"],
 )
 
 cc_library(

@@ -1686,6 +1686,29 @@ const hhds::OccurrenceNodeRange& Encoder::forward_nodes(hhds::Graph* g, const an
 Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, std::string_view prefix, const Io_name_map<cvc5::Term>* shared_mems,
                         const Io_name_map<Val>* shared_reads) {
   Encoded out;
+  // A forked solver may inherit a locked static-initialization guard.
+  // Keep scratch containers local and parse the debug filter once per encode.
+  const std::vector<Val> empty_operands;
+  const std::set<uint64_t> dbg_nodes = [] {
+    std::set<uint64_t> s;
+    if (const char* e = livehd::debug::env<"LHD_LEC_DBG_NIDS">()) {
+      std::string str(e), cur;
+      for (char c : str) {
+        if (c == ',') {
+          if (!cur.empty()) {
+            s.insert(std::stoull(cur));
+          }
+          cur.clear();
+        } else {
+          cur += c;
+        }
+      }
+      if (!cur.empty()) {
+        s.insert(std::stoull(cur));
+      }
+    }
+    return s;
+  }();
   auto gio = g->get_io();
 
   // A producer and its consumer can reach the same pin through different hierarchy views.
@@ -2377,7 +2400,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           // commit point per memory. This is a FORMAL refusal, not a read error:
           // the language allows the shape, so it parses
           // and regenerates, and the user opts back in per memory.
-          static const std::vector<std::string> no_ignored;
+          const std::vector<std::string> no_ignored;
           if (auto error = mixed_memory_edge_error(node, ignore_memory_ ? *ignore_memory_ : no_ignored); !error.empty()) {
             return fail_unsupported(error);
           }
@@ -3676,10 +3699,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         continue;
       }
 
-      auto pid = [&](hhds::Port_id p) -> std::vector<Val>& {
-        static std::vector<Val> empty;
+      auto pid = [&](hhds::Port_id p) -> const std::vector<Val>& {
         auto it = by_pid.find(p);
-        return it == by_pid.end() ? empty : it->second;
+        return it == by_pid.end() ? empty_operands : it->second;
       };
 
       // Filled by the Concat arm and re-read by the X-plane block after the
@@ -4317,26 +4339,6 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         pin2val[dpin.get_occurrence_index()] = out_val;
       }
       {
-        static const std::set<uint64_t> dbg_nodes = [] {
-          std::set<uint64_t> s;
-          if (const char* e = livehd::debug::env<"LHD_LEC_DBG_NIDS">()) {
-            std::string str(e), cur;
-            for (char c : str) {
-              if (c == ',') {
-                if (!cur.empty()) {
-                  s.insert(std::stoull(cur));
-                }
-                cur.clear();
-              } else {
-                cur += c;
-              }
-            }
-            if (!cur.empty()) {
-              s.insert(std::stoull(cur));
-            }
-          }
-          return s;
-        }();
         if (!dbg_nodes.empty()) {
           uint64_t nid = static_cast<uint64_t>(node.get_debug_nid());
           if (dbg_nodes.count(nid)) {

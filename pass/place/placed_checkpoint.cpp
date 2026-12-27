@@ -21,16 +21,16 @@ namespace dp = DreamPlace::native;
 
 // The archive below lists every field of these structs. Update both the writer and the reader when a type changes.
 // String-bearing records use structured bindings in the writer to check their arity independently of the C++ ABI.
-static_assert(sizeof(dp::GpState) == 1856, "DreamPlace::native::GpState changed: update placed_checkpoint.cpp");
-static_assert(sizeof(dp::Design) == 1208, "DreamPlace::native::Design changed: update placed_checkpoint.cpp");
+static_assert(sizeof(dp::GpState) == 1888, "DreamPlace::native::GpState changed: update placed_checkpoint.cpp");
+static_assert(sizeof(dp::Design) == 1224, "DreamPlace::native::Design changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::GpConvergence) == 48, "DreamPlace::native::GpConvergence changed: update placed_checkpoint.cpp");
-static_assert(sizeof(dp::PinTiming) == 88, "DreamPlace::native::PinTiming changed: update placed_checkpoint.cpp");
+static_assert(sizeof(dp::PinTiming) == 104, "DreamPlace::native::PinTiming changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::PinGapPull) == 64, "DreamPlace::native::PinGapPull changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::CohesionGroup) == 112, "DreamPlace::native::CohesionGroup changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::Layout) == 48, "DreamPlace::native::Layout changed: update placed_checkpoint.cpp");
 
 namespace {
-constexpr uint64_t kSessionMagic = 0x4c48'4453'4553'0002ULL;  // "LHDSES" v2
+constexpr uint64_t kSessionMagic = 0x4c48'4453'4553'0003ULL;  // "LHDSES" v3
 constexpr uint64_t kIoFlowMagic = 0x4c48'4449'4f46'0001ULL;   // "LHDIOF" v1
 
 template <class T>
@@ -150,6 +150,8 @@ struct Out {
     (*this)(p.driver);
     (*this)(p.weight);
     (*this)(p.coefficient);
+    (*this)(p.growth_distance);
+    (*this)(p.growth_limit);
     (*this)(p.gap_pulls);
     (*this)(p.maximum_gap_fraction);
   }
@@ -354,6 +356,8 @@ struct In {
     (*this)(p.driver);
     (*this)(p.weight);
     (*this)(p.coefficient);
+    (*this)(p.growth_distance);
+    (*this)(p.growth_limit);
     (*this)(p.gap_pulls);
     (*this)(p.maximum_gap_fraction);
   }

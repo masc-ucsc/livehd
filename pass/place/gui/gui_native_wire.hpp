@@ -33,7 +33,7 @@ void field(A& a, PinGapPull& v) {
 }
 template <class A>
 void field(A& a, PinTiming& v) {
-  livehd::binary_message::fields(a, v.driver, v.weight, v.coefficient, v.gap_pulls, v.maximum_gap_fraction);
+  livehd::binary_message::fields(a, v.driver, v.weight, v.coefficient, v.growth_distance, v.growth_limit, v.gap_pulls, v.maximum_gap_fraction);
 }
 // Preserve every physical input. The inverse connectivity is derived and is rebuilt on receipt.
 template <class A>

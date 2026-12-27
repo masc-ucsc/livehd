@@ -35,13 +35,21 @@ using Sink_arrivals = std::map<Pin_label, Sink_waveform>;
 struct Leaf_slack_edge {
   size_t from, to;
   double slack_ps, margin_ps;
+  bool hold = false;
 };
 std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, const std::vector<Leaf_slack_edge>& edges);
-// Arrival windows in one pass: each leaf is delayed by what its failing edges need (hold as the launch, setup as the
-// capture), capped by the slack its other edges leave with their partner held still (setup as the launch, hold as the
-// capture) and by its budget. Partners only ever move later, which only adds slack to those caps, so a delay never
-// breaks an edge that passed. A need beyond the cap is met in part.
-std::vector<double> window_leaf_delays(const std::vector<double>& budgets, const std::vector<Leaf_slack_edge>& edges);
+// Delays that share the lacking setup slack among consecutive paths. A leaf that captures a failing path moves later until that path
+// meets its margin or the paths that the leaf launches are as late as the ones it captures; those then pass the rest on to the next
+// leaves. Nothing moves for a path that passes, no leaf moves beyond its budget, and no hold path gets worse than the worst one is now.
+// A leaf below a clock gate moves with the leaf that drives the gate: `above` names that one, 0 when there is none. The delays are the
+// leaves' own, without the ones they inherit.
+std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, const std::vector<size_t>& above, const std::vector<Leaf_slack_edge>& edges);
+// Whether a tree with such delays is worth keeping. A built tree misses its plan by a few ps, on the hold side too: the worst setup slack
+// must gain more than the worst hold slack loses. When both stay, the sum over the setup endpoints decides. Only failing slack counts.
+struct Tree_slack {
+  double setup, hold, setup_tns;
+};
+bool leaf_delays_pay(const Tree_slack& before, const Tree_slack& after);
 struct Clock_bound_violation {
   std::string pin;
   double reference_ps, trial_ps, limit_ps, excess_ps;

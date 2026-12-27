@@ -49,6 +49,9 @@ same_as_cold() {  # <what> <workdir> <ref> <impl> [options]: the warm verdict is
   OUT=$warm_out
 }
 
+part="${1:-all}"
+case "$part" in all|clocks|design|budget) ;; *) echo "unknown group: $part" >&2; exit 1 ;; esac
+if [[ "$part" == all || "$part" == clocks ]]; then
 # ---- 1. the clocks the parents drive in -------------------------------------
 # One side clocks a register from `ca`, the other from `cb`: equal exactly while
 # the parent ties them. All three leaves need the phase schedule.
@@ -101,6 +104,9 @@ endmodule"; } >"$W/twins_$port.v"
 done
 same_as_cold "twin definitions, one with tied clocks" twins twins_ca twins_cb
 
+fi
+
+if [[ "$part" == all || "$part" == design ]]; then
 # ---- 3. a cut proven through its memory reads --------------------------------
 # `mem[x] ^ mem[y]` cancels while x == y. The cut alone says nothing about the
 # two addresses, so its proof may not enter the cone cache.
@@ -245,6 +251,9 @@ done
 same_as_cold "a synchronous against an asynchronous memory reset" clear clear_sync clear_async
 [ "$V" != PROVEN-full ] || bad "a synchronous and an asynchronous memory reset were proven equal"
 
+fi
+
+if [[ "$part" == all || "$part" == budget ]]; then
 # ---- 10. a larger budget -------------------------------------------------------
 # The tap differs when `en`, which its parent never sets, or when a * b is a
 # product of two primes, which takes work to find. The parent answers the tap's
@@ -271,6 +280,8 @@ L budget primes_ref primes_impl --set formal.work_budget=1
 echo "$OUT" | grep -q "^lec\[hier\]: 'mid' PROVEN-bounded.*(cache)" || { echo "$OUT"; bad "the same small budget did not replay"; }
 same_as_cold "a larger budget" budget primes_ref primes_impl
 [ "$V" = REFUTED-cex ] || bad "the broken tap gave '$V' under the default budget, not REFUTED-cex"
+
+fi
 
 [ "$fail" -eq 0 ] && echo "PASS: warm verdicts match runs without a cache"
 exit $fail

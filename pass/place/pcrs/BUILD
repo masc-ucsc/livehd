@@ -4,8 +4,8 @@ load("//tools:regression.bzl", "cc_test")
 
 cc_library(
     name = "pcrs",
-    srcs = ["pcrs.cpp", "clock_gate.cpp", "clock_tree.cpp"],
-    hdrs = ["pcrs.hpp", "clock_gate.hpp", "clock_tree.hpp"],
+    srcs = ["pcrs.cpp", "clock_gate.cpp", "clock_tree.cpp", "clock_ways.cpp"],
+    hdrs = ["pcrs.hpp", "clock_gate.hpp", "clock_tree.hpp", "clock_ways.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
     deps = [
@@ -39,7 +39,7 @@ cc_library(
 cc_test(
     name = "pcrs_test",
     size = "small",
-    srcs = ["pcrs_test.cpp", "clock_gate_test.cpp", "clock_tree_test.cpp"],
+    srcs = ["pcrs_test.cpp", "clock_gate_test.cpp", "clock_tree_test.cpp", "clock_ways_test.cpp"],
     copts = COPTS,
     deps = [
         ":pcrs",
@@ -73,7 +73,7 @@ cc_test(
 
 filegroup(
     name = "clock_placement_srcs",
-    srcs = ["clock_gate.cpp", "clock_gate.hpp", "clock_tree.cpp", "clock_tree.hpp"],
+    srcs = ["clock_gate.cpp", "clock_gate.hpp", "clock_tree.cpp", "clock_tree.hpp", "clock_ways.cpp", "clock_ways.hpp"],
     visibility = ["//pass/place:__pkg__"],
 )
 

@@ -560,6 +560,237 @@ TEST(LegrouteGlobal, SlackDrivenTreeReplacesTheCountedOneOnlyWhenTheNetSlackImpr
   EXPECT_LE(tight->area, counted->area + 1e-9);
 }
 
+TEST(LegrouteGlobal, TheSearchBySlackKeepsToTheTilesWithRoom) {
+  // Many readers twenty gcells from a weak source: all in one tile, behind a macro that covers tiles 6 to 14.
+  auto g = grid(21, 1);
+  g.tile_w = g.tile_h = 100;
+  g.dbu = g.site = g.row_h = 1;
+  g.placeable_sites.assign(g.size(), 100);
+  g.blocked_buffer_centers.assign(g.size(), false);
+  for (int t = 6; t <= 14; ++t) {
+    g.blocked_buffer_centers[t] = true;
+  }
+  Global_net net;
+  net.endpoints = {0, 20};
+  net.pin_tile.assign(13, 20);
+  net.pin_tile.front() = 0;
+  for (int tile : net.pin_tile) {
+    net.pin_xy.emplace_back(g.cx(g.col(tile)), g.cy(g.row(tile)));
+  }
+  net.crit = 1;
+  Global_tree route;
+  for (int t = 0; t < 20; ++t) {
+    route.edges.emplace_back(t, t + 1);
+  }
+  Legroute_options::Buffer_drive drive{"BUFx1", "A", "Y", 16, 400};
+  drive.strengths.push_back({"BUFx1", 1, 10, 1000, 1, 0, 16});
+  drive.strengths.push_back({"BUFx4", 4, 8, 250, 4, 0, 16});
+  drive.wire_ohm_dbu = 4;
+  drive.wire_cap_ff_dbu = .02;
+  Buffer_resources free_room;
+  free_room.edge_limit.assign(2 * g.size(), 8);
+  free_room.edge_use.assign(2 * g.size(), 0);
+  free_room.free_sites.assign(g.size(), 100);
+  free_room.window_sites.assign(g.size(), 100);
+  free_room.free_pins.assign(g.size(), 100);
+  for (auto [a, b] : route.edges) {
+    ++free_room.edge_use[2 * a];
+  }
+  const std::vector<double> sink_ff(12, 2.), slack(12, 0.);
+  const auto solve = [&](Buffer_resources& room) { return choose_buffer_tree(g, net, route, drive, sink_ff, 1000, 1, 32, 1000, 1000, room, slack); };
+  const auto worst = [&](const Buffer_fit& f) { return -*std::ranges::max_element(f.arrival_ps); };
+  const double bare = unbuffered_slack(g, net, route, drive, sink_ff, slack, 1000);
+  auto room = free_room;
+  const auto first = solve(room);
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(first->timed);
+  EXPECT_GT(worst(*first), bare + 100);
+  // The tiles of that tree take no more pins: the next one stands beside them, and still beats the wire without buffers.
+  auto less = free_room;
+  for (const auto& b : first->topology.branches) {
+    less.free_pins[b.tile] = 0;
+  }
+  room = less;
+  const auto second = solve(room);
+  ASSERT_TRUE(second);
+  EXPECT_TRUE(second->timed);
+  EXPECT_GT(worst(*second), bare + 100);
+  for (const auto& b : second->topology.branches) {
+    EXPECT_EQ(less.free_pins[b.tile], 100) << b.tile;
+  }
+  // Every tile takes a pin pair, but the windows only hold small buffers, one or two of them.
+  auto small = free_room;
+  small.window_sites.assign(g.size(), 2);
+  room = small;
+  const auto third = solve(room);
+  ASSERT_TRUE(third);
+  EXPECT_GT(worst(*third), bare + 100);
+  EXPECT_TRUE(std::ranges::all_of(room.window_sites, [](double left) { return left >= -1e-9; }));
+  // No room at all: the net keeps its wire, and nothing is charged.
+  auto none = free_room;
+  none.window_sites.assign(g.size(), 0);
+  room = none;
+  EXPECT_FALSE(solve(room));
+  EXPECT_EQ(room.edge_use, none.edge_use);
+  EXPECT_EQ(room.free_pins, none.free_pins);
+}
+
+TEST(LegrouteGlobal, ATimedTreeWithoutBuffersLeavesTheNetToItsSource) {
+  // The way is longer than the reach of a repeater, but the source is strong and the wire fast: a repeater only adds its own delay, so
+  // the search for the best worst slack ends with the source alone. There is nothing to build then, and the net keeps its wires.
+  auto g = grid(21, 1);
+  g.tile_w = g.tile_h = 100;
+  g.dbu = g.site = g.row_h = 1;
+  Global_net net;
+  net.endpoints = net.pin_tile = {0, 10, 20};
+  for (int tile : net.pin_tile) {
+    net.pin_xy.emplace_back(g.cx(g.col(tile)), g.cy(g.row(tile)));
+  }
+  net.crit = 1;
+  Global_tree route;
+  for (int t = 0; t < 20; ++t) {
+    route.edges.emplace_back(t, t + 1);
+  }
+  Legroute_options::Buffer_drive drive{"BUFx1", "A", "Y", 4, 700};
+  drive.strengths.push_back({"BUFx1", 1, 10, 1000, 1, 0, 4});
+  drive.strengths.push_back({"BUFx4", 4, 8, 250, 4, 0, 4});
+  drive.wire_ohm_dbu = .01;
+  drive.wire_cap_ff_dbu = .001;
+  drive.timed_trees = false;
+  Buffer_resources free_room;
+  free_room.edge_limit.assign(2 * g.size(), 8);
+  free_room.edge_use.assign(2 * g.size(), 0);
+  free_room.free_sites.assign(g.size(), 100);
+  free_room.free_pins.assign(g.size(), 100);
+  for (auto [a, b] : route.edges) {
+    ++free_room.edge_use[2 * a];
+  }
+  const std::vector<double> sink_ff(2, 2.), slack(2, 0.);
+  auto room = free_room;
+  const auto counted = choose_buffer_tree(g, net, route, drive, sink_ff, 50, 1, 32, 1000, 1000, room, slack);
+  ASSERT_TRUE(counted);
+  EXPECT_FALSE(counted->masters.empty());
+  drive.timed_trees = true;
+  room = free_room;
+  EXPECT_FALSE(choose_buffer_tree(g, net, route, drive, sink_ff, 50, 1, 32, 1000, 1000, room, slack));
+  EXPECT_STREQ(room.refusal, "no branch");
+  EXPECT_EQ(room.edge_use, free_room.edge_use);
+  EXPECT_EQ(room.free_sites, free_room.free_sites);
+  EXPECT_EQ(room.free_pins, free_room.free_pins);
+}
+
+TEST(LegrouteGlobal, SlackDrivenTreeLetsAReaderWaitAndSavesACriticalOneOfAShortNet) {
+  // One gcell, three readers, a weak source. No buffer serves the whole net better than the source, but the two readers that can
+  // wait do well behind a small one, and take their load off the critical reader.
+  auto g = grid(1, 1);
+  g.tile_w = g.tile_h = 10;
+  g.dbu = g.site = g.row_h = 1;
+  Global_net net;
+  net.endpoints = {0};
+  net.pin_tile.assign(4, 0);
+  net.pin_xy.assign(4, {5, 5});
+  net.crit = 1;
+  Legroute_options::Buffer_drive drive{"BUF", "A", "Y", 4, 100};
+  drive.strengths.push_back({"BUF", 1, 20, 2000, 2, 100, 4});
+  const Buffer_resources free_room{
+      {0, 0},
+      {0, 0},
+      {20},
+      {20}
+  };
+  const std::vector<double> sink_ff{5., 5., 5.}, slack{0., 200., 200.};
+  auto room = free_room;
+  auto counted_only = drive;
+  counted_only.timed_trees = false;
+  EXPECT_FALSE(choose_buffer_tree(g, net, {}, counted_only, sink_ff, 1000, 2, 8, 100, 1000, room, slack));  // 15 ps to every reader
+  room = free_room;
+  room.critical_slack_ps = 50;
+  const auto shielded = choose_buffer_tree(g, net, {}, drive, sink_ff, 1000, 2, 8, 100, 1000, room, slack);
+  ASSERT_TRUE(shielded);
+  EXPECT_TRUE(shielded->timed);
+  EXPECT_EQ(shielded->masters.size(), 1u);
+  EXPECT_NEAR(shielded->arrival_ps[0], 6., 1e-9);  // its own load and the input of the buffer
+  EXPECT_GT(shielded->arrival_ps[1], 15. + drive.timed_sink_margin_ps);
+  EXPECT_GT(slack[1] - shielded->arrival_ps[1], room.critical_slack_ps);
+  // The others must not become critical in turn.
+  room = free_room;
+  room.critical_slack_ps = 180;
+  EXPECT_FALSE(choose_buffer_tree(g, net, {}, drive, sink_ff, 1000, 2, 8, 100, 1000, room, slack));
+  // A net with some slack left gets the search once its delay takes it below the critical nets.
+  net.crit = 0;
+  const std::vector<double> later{60., 200., 200.};
+  for (const double critical : {40., 50.}) {
+    room = free_room;
+    room.critical_slack_ps = critical;
+    EXPECT_EQ(choose_buffer_tree(g, net, {}, drive, sink_ff, 1000, 2, 8, 100, 1000, room, later).has_value(), critical == 50.);
+  }
+}
+
+TEST(LegrouteGlobal, ABareSourceOverItsLimitReplacesNoLegalTree) {
+  // Seven light readers along a row of gcells with little room, and a strong source that may drive four. The trees that the search by
+  // slack asks for do not fit. With their gcells closed it ends with the source alone, 9 ps faster than the tree of the counted kind.
+  auto g = grid(6, 1);
+  g.tile_w = g.tile_h = 100;
+  g.dbu = g.site = g.row_h = 1;
+  g.placeable_sites.assign(g.size(), 10);
+  Global_net net;
+  net.endpoints = {0, 5};
+  net.pin_tile = {0, 5, 1, 2, 4, 2, 2, 0};
+  for (int tile : net.pin_tile) {
+    net.pin_xy.emplace_back(g.cx(g.col(tile)), g.cy(g.row(tile)));
+  }
+  net.crit = 1;
+  Global_tree route;
+  for (int t = 0; t + 1 < 6; ++t) {
+    route.edges.emplace_back(t, t + 1);
+  }
+  Legroute_options::Buffer_drive drive{"BUFx1", "A", "Y", 4, 1000};
+  drive.strengths.push_back({"BUFx1", 1, 10, 1000, 1, 0, 4});
+  drive.strengths.push_back({"BUFx4", 4, 8, 250, 4, 0, 4});
+  drive.wire_ohm_dbu = .5;
+  drive.wire_cap_ff_dbu = .01;
+  Buffer_resources room;
+  room.edge_limit.assign(2 * g.size(), 8);
+  room.edge_use.assign(2 * g.size(), 0);
+  room.free_sites.assign(g.size(), 10);
+  room.window_sites.assign(g.size(), 4);
+  room.free_pins = {2, 2, 4, 2, 4, 2};
+  for (auto [a, b] : route.edges) {
+    ++room.edge_use[2 * size_t(a)];
+  }
+  const std::vector<double> slack{10, 0, 0, 10, 0, 10, 10};
+  const auto tree = choose_buffer_tree(g, net, route, drive, std::vector<double>(7, .5), 50, 1, 32, 1000, 1000, room, slack);
+  ASSERT_TRUE(tree) << room.refusal;
+  EXPECT_LE(tree->topology.root.size(), 4u);
+  EXPECT_EQ(tree->electrical_excess, 0);
+}
+
+TEST(LegrouteGlobal, AStageForACriticalNetPaysForItself) {
+  // Three readers with a weak source: 18 ps to each. A buffer takes 3 ps of that source, its own delay and 6 ps for the readers.
+  auto g = grid(1, 1);
+  g.tile_w = g.tile_h = 10;
+  g.dbu = g.site = g.row_h = 1;
+  Global_net net;
+  net.endpoints = {0};
+  net.pin_tile.assign(4, 0);
+  net.pin_xy.assign(4, {5, 5});
+  net.crit = 1;
+  const auto buffers = [&](double own_ps) {
+    Legroute_options::Buffer_drive drive{"BUF", "A", "Y", 4, 100};
+    drive.strengths.push_back({"BUF", 1, own_ps, 1000, 2, 100, 4});
+    Buffer_resources room{
+        {0, 0},
+        {0, 0},
+        {20},
+        {20}
+    };
+    const auto tree = choose_buffer_tree(g, net, {}, drive, {2., 2., 2.}, 3000, 2, 8, 100, 1000, room, std::vector<double>(3, 0.));
+    return tree ? tree->masters.size() : 0;
+  };
+  EXPECT_EQ(buffers(8), 0u);  // 1 ps, less than Buffer_drive::timed_buffer_cost_ps
+  EXPECT_EQ(buffers(5), 1u);
+}
+
 TEST(LegrouteGlobal, LatePinRepairPreservesAnExistingDetour) {
   const auto g = grid(3, 2);
   std::vector<int> cap(g.size(), 1);
@@ -580,6 +811,132 @@ TEST(LegrouteGlobal, LatePinRepairPreservesAnExistingDetour) {
   check_tree(g, result.trees[0], stable.endpoints);
   EXPECT_EQ(result.trees[0].edges.size(), 2u);
 }
+TEST(LegrouteGlobal, ANetKeepsItsEarlierWayWhileThereIsRoom) {
+  const auto g = grid(6, 4);
+  std::vector<int> cap_h(g.size(), 2), cap_v(g.size(), 2);
+  Global_net net;
+  net.endpoints = net.pin_tile = {g.tile(0, 0), g.tile(5, 3)};
+  net.pin_xy = {
+      {0, 0},
+      {5, 3}
+  };
+  const auto route = [&] { return global_route(g, cap_h, cap_v, 1, {net}, 2, 4, 0, 1, true); };
+  const auto first = route();
+  const auto& way = first.trees[0];
+  check_tree(g, way, net.endpoints);
+  ASSERT_FALSE(way.steiner.terminals.empty());
+  net.before = &way;
+  auto again = route();
+  EXPECT_EQ(again.trees[0].edges, way.edges);
+  EXPECT_EQ(again.trees[0].steiner.terminals, way.steiner.terminals);
+  EXPECT_EQ(again.pattern_attempts + again.search_pops, 0u);
+  net.pin_xy[1] = {6, 3};  // the pin moved, but it is still in its tile
+  again = route();
+  EXPECT_EQ(again.trees[0].edges, way.edges);
+  EXPECT_TRUE(again.trees[0].steiner.terminals.empty());
+  const auto taken = way.edges.front();
+  (g.row(taken.first) == g.row(taken.second) ? cap_h : cap_v)[size_t(taken.first)] = 0;
+  again = route();
+  check_tree(g, again.trees[0], net.endpoints);
+  EXPECT_EQ(std::ranges::count(again.trees[0].edges, taken), 0);
+}
+
+TEST(LegrouteGlobal, ABareWayOverAMacroCostsMoreTheLongerItIs) {
+  auto g = grid(16, 3);
+  g.tile_w = g.tile_h = 1000;
+  g.placeable_sites.assign(g.size(), 10);
+  g.blocked_buffer_centers.assign(g.size(), false);
+  for (const auto& [row, first, last] : {
+           std::array{0, 5,  6},
+           {1, 5,  8},
+           {2, 3, 11}
+  }) {
+    for (int c = first; c <= last; ++c) {
+      g.blocked_buffer_centers[size_t(g.tile(c, row))] = true;
+    }
+  }
+  Legroute_options::Buffer_drive drive{"buf", "A", "Y", 8, 4000};
+  drive.strengths = {
+      {"buf", 1, 10, 1000, 1, 0, 8}
+  };
+  EXPECT_TRUE(crossing_price(g, drive).h.empty());  // nothing is known about the wire
+  drive.wire_ohm_dbu = .5;
+  drive.wire_cap_ff_dbu = .011;  // best with a repeater every two tiles
+  const auto price = crossing_price(g, drive);
+  const auto at = [&](int c, int r) { return price.h[size_t(g.tile(c, r))]; };
+  EXPECT_EQ(at(0, 1), 0);
+  EXPECT_EQ(at(5, 0), 0);  // no longer than the way between two repeaters
+  EXPECT_GT(at(5, 1), 0);
+  EXPECT_GT(at(5, 2), 2 * at(5, 1));
+  EXPECT_EQ(at(4, 1), at(5, 1));  // the steps onto the macro and off it are part of the way
+  EXPECT_EQ(at(8, 1), at(5, 1));
+  EXPECT_EQ(at(9, 1), 0);
+  EXPECT_EQ(price.v[size_t(g.tile(0, 0))], 0);
+  g.blocked_buffer_centers.clear();
+  EXPECT_TRUE(crossing_price(g, drive).h.empty());
+}
+
+TEST(LegrouteGlobal, ALongNetGoesAroundAMacroWhenThatIsSooner) {
+  const auto g = grid(20, 9);
+  const std::vector<int> cap(g.size(), 10);
+  Global_net net;
+  net.endpoints = {g.tile(1, 4), g.tile(18, 4)};
+  const auto steps_over_it = [&](bool repeated, float price) {
+    Crossing crossing;
+    crossing.h.assign(g.size(), 0);
+    crossing.v.assign(g.size(), 0);
+    for (int r = 2; r <= 6; ++r) {
+      for (int c = 4; c <= 14; ++c) {
+        crossing.h[size_t(g.tile(c, r))] = price;
+      }
+    }
+    net.repeated = repeated;
+    const auto routes = global_route(g, cap, cap, 1, {net}, 8, 0, 0, 1, true, 0, 0, &crossing);
+    EXPECT_EQ(routes.unrouted, 0u);
+    check_tree(g, routes.trees[0], net.endpoints);
+    return std::ranges::count_if(routes.trees[0].edges,
+                                 [&](const auto& edge) { return g.row(edge.first) == g.row(edge.second) && crossing.h[size_t(edge.first)] > 0; });
+  };
+  EXPECT_EQ(steps_over_it(true, 1), 0);  // the way around is six tiles longer
+  EXPECT_EQ(steps_over_it(true, .3f), 11);
+  EXPECT_EQ(steps_over_it(false, 1), 11);  // too short for repeaters: its wire is bare anywhere
+}
+
+TEST(LegrouteGlobal, OnlyNetsWithRepeatersPayForACrossing) {
+  // Too many short nets for the tracks, and in a row of their own, that no way leaves, too many long ones with repeaters: the router has
+  // those in hand last. A step has its price in every other row above, so it only shows if one of the short nets is made to pay it.
+  const auto g = grid(20, 8);
+  const std::vector<int> cap_h(g.size(), 2);
+  std::vector<int> cap_v(g.size(), 2);
+  Crossing crossing;
+  crossing.h.assign(g.size(), 0);
+  crossing.v.assign(g.size(), 0);
+  for (int c = 0; c < g.cols; ++c) {
+    cap_v[size_t(g.tile(c, 6))] = 0;
+    for (int r = 0; r < 7; r += 2) {
+      crossing.h[size_t(g.tile(c, r))] = 3;
+    }
+  }
+  std::vector<Global_net> nets;
+  std::mt19937 random(17);
+  while (nets.size() < 64) {
+    const int from = g.tile(int(random() % 9), int(random() % 7)), to = g.tile(int(random() % 9), int(random() % 7));
+    if (from != to) {
+      nets.emplace_back().endpoints = {from, to};
+    }
+  }
+  for (int i = 0; i < 3; ++i) {
+    nets.emplace_back().endpoints = {g.tile(0, 7), g.tile(19, 7)};
+    nets.back().repeated = true;
+  }
+  const auto free = global_route(g, cap_h, cap_v, 1, nets, 3, 8, 1000, 1, true, 1);
+  const auto priced = global_route(g, cap_h, cap_v, 1, nets, 3, 8, 1000, 1, true, 1, 0, &crossing);
+  EXPECT_GT(free.monotone_reroutes, 0u);
+  for (size_t i = 0; i < nets.size(); ++i) {
+    EXPECT_EQ(priced.trees[i].edges, free.trees[i].edges) << i;
+  }
+}
+
 TEST(LegrouteGlobal, NegotiationStopsWhenARoundCutsLittleOverflow) {
   // a detour row exists for one of the two nets (3x2 grid, one-track share, search margin 1): negotiation resolves it
   const auto g = grid(3, 2);
@@ -735,6 +1092,40 @@ TEST(LegrouteGlobal, PatternFallbackPreservesMazeDetourAndLeavesNoPartialReserva
   EXPECT_LE(bounded.pattern_work, bounded.pattern_attempts * 12);
   EXPECT_GT(bounded.pattern_work_limited, 0u);
   EXPECT_EQ(bounded.search_pops, before.search_pops);
+}
+
+TEST(LegrouteGlobal, AFallbackTreeDoesNotRunFromOneSinkToTheNext) {
+  const auto g = grid(20, 20);
+  std::vector<int> cap(g.size(), 10);
+  // The first sink opens away from the driver. No pattern gets there, so the whole net goes to the maze.
+  for (const auto& [c, r] : {
+           std::pair{ 9, 0},
+           { 9, 1},
+           {10, 1}
+  }) {
+    cap[size_t(g.tile(c, r))] = 0;
+  }
+  const int driver = g.tile(0, 0), last = g.tile(4, 13);
+  Global_net net;
+  net.endpoints = {driver, g.tile(10, 0), g.tile(13, 9), last};
+  const auto routes = global_route(g, cap, cap, 1, {net}, 2, 0, 0, 1, true);
+  ASSERT_EQ(routes.pattern_fallbacks, 1u);
+  const auto& tree = routes.trees[0];
+  EXPECT_TRUE(tree.maze);
+  check_tree(g, tree, net.endpoints);
+  // Every sink is closer to the one before it than to the driver. The last one still gets its own way of 17 tiles.
+  std::vector<int> way(g.size(), -1), queue{driver};
+  way[size_t(driver)] = 0;
+  for (size_t i = 0; i < queue.size(); ++i) {
+    for (const auto& [a, b] : tree.edges) {
+      const int from = queue[i], to = a == from ? b : b == from ? a : -1;
+      if (to >= 0 && way[size_t(to)] < 0) {
+        way[size_t(to)] = way[size_t(from)] + 1;
+        queue.push_back(to);
+      }
+    }
+  }
+  EXPECT_EQ(way[size_t(last)], 17);
 }
 
 TEST(LegrouteGlobal, RescueSearchesASearchLimitedNetOnceMoreWithItsOwnBudget) {

@@ -23,6 +23,8 @@ struct Measurement {
   std::vector<double> leaf_periods{0};
   bool ranked_paths = false, port_source_pair = false;
   std::vector<Leaf_slack_edge> slack_edges;
+  std::map<uint64_t, double> leaf_arrival;  // mean arrival of a leaf's pins
+  std::map<uint64_t, uint64_t> leaf_above;
   std::vector<std::string> internal_sdc;
   Clock_score score;
   Clock_path_target setup_path, hold_path;
@@ -312,7 +314,16 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     if (pin == timing::fast::no_index) {
       return {};
     }
-    const auto it = layout.sinks.find(label(pin));
+    auto name = label(pin);
+    auto it = layout.sinks.find(name);
+    for (unsigned depth = 0; it == layout.sinks.end() && depth < 64; ++depth) {  // it moves with the leaf that drives its gate
+      const auto gate = layout.carried_by.find(name);
+      if (gate == layout.carried_by.end()) {
+        break;
+      }
+      name = gate->second;
+      it = layout.sinks.find(name);
+    }
     if (it == layout.sinks.end() || it->second.fixed) {
       return {};
     }
@@ -407,7 +418,21 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     }
     for (const auto& [key, slack] : slacks) {
       const auto [from, to, hold] = key;
-      result.slack_edges.push_back({from, to, slack, hold ? hold_margin : 0.});
+      result.slack_edges.push_back({from, to, slack, hold ? hold_margin : 0., hold});
+    }
+    result.leaf_above = layout.leaf_above;
+    std::map<uint64_t, std::pair<double, size_t>> sums;
+    for (const auto& [pin, waveform] : result.arrivals) {
+      if (const auto it = layout.sinks.find(pin); it != layout.sinks.end()) {
+        auto& [sum, count] = sums[it->second.anchor];
+        for (const float arrival : waveform.arrivals) {
+          sum += arrival;
+          ++count;
+        }
+      }
+    }
+    for (const auto& [anchor, total] : sums) {
+      result.leaf_arrival.emplace(anchor, total.first / double(total.second));
     }
     std::ranges::sort(failing);
     std::set<std::tuple<bool, uint64_t, uint64_t>> pairs;
@@ -711,7 +736,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
   };
   auto nominal = initial;
   nominal.balance = false;
-  auto current = evaluate(nominal, rounds > 0);
+  auto current = evaluate(nominal, rounds > 0 || initial.windows);
   out.schedule = nominal;
   out.unsupported_checks = current.unsupported_checks;
   out.half_cycle_endpoints = current.half_cycle_endpoints;
@@ -721,6 +746,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
   // flops its Q reaches. Kept when hold improves without a setup regression; its pins then take the delayed arrival as
   // their reference, so the period-fraction bound of later trials does not undo it.
   auto balance_request = initial;
+  balance_request.balance = true;
   if (reset_follow && !reset_follow->empty() && current.constraints_supported()) {
     out.reset_follow_pins = reset_follow->size();
     const auto late = [](const Sink_waveform& w) {
@@ -786,7 +812,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       }
     }
   }
-  if (initial.balance) {
+  if (initial.balance || (initial.balance_unverified && !current.constraints_supported())) {
     out.unbalanced_score = current.score;
     if (!current.constraints_supported()) {
       out.balance_decision = "unsupported_constraints";
@@ -854,74 +880,136 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       if (!out.schedule.balance && !out.schedule.port_source_stages) {
         (void)build(out.schedule);
       }
-      // Arrival windows. Timing kept the unpadded tree; pad only where a path needs it. Every endpoint's worst path
-      // is a difference constraint between its launch and capture leaves (a port is the fixed vertex), and the least
-      // leaf delays that bring every failing check to its floor without breaking a passing one come from one solve.
-      // A leaf may take at most the spread of the unpadded arrivals: never more than balancing would have added.
-      if (initial.windows && !out.schedule.balance && (current.score.hold < 0 || current.score.setup < 0)) {
-        if (!current.ranked_paths) {
-          auto selected = build(out.schedule);
-          current = time_layout(selected, true);
+    }
+  }
+  // Arrival windows. Only the leaves whose paths need it get padding, in a few rounds: a timed tree shows the worst path of every
+  // endpoint, and the next round solves for all paths seen so far, at the arrivals of the tree without padding.
+  if (initial.windows && !out.schedule.balance && current.constraints_supported() && (current.score.setup < 0 || current.score.hold < 0)) {
+    if (!current.ranked_paths) {
+      auto selected = build(out.schedule);
+      current = time_layout(selected, true);
+    }
+    if (!out.unbalanced_score) {
+      out.unbalanced_score = current.score;
+    }
+    const auto unpadded = out.schedule;
+    const auto base = current.leaf_arrival;
+    double limit = 0;  // the spread of these arrivals: no leaf waits longer than balancing the tree would let it
+    if (!base.empty()) {
+      const auto [first, last] = std::ranges::minmax(std::views::values(base));
+      limit = last - first;
+    }
+    std::map<uint64_t, size_t> vertex{
+        {0, 0}
+    };
+    std::vector<uint64_t> anchors{0};
+    std::map<std::tuple<size_t, size_t, bool>, std::pair<double, double>> paths;  // slack and margin by launch, capture and hold
+    const auto collect = [&](const Measurement& m) {
+      const auto at = [&](size_t leaf) {
+        const auto [it, fresh] = vertex.try_emplace(m.leaf_pins[leaf], anchors.size());
+        if (fresh) {
+          anchors.push_back(m.leaf_pins[leaf]);
         }
-        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
-        for (const auto& [pin, waveform] : original_arrivals) {
-          for (const float a : waveform.arrivals) {
-            lo = std::min<double>(lo, a);
-            hi = std::max<double>(hi, a);
-          }
+        return it->second;
+      };
+      const auto shift = [&](size_t leaf) {
+        const auto now = m.leaf_arrival.find(m.leaf_pins[leaf]);
+        const auto before = base.find(m.leaf_pins[leaf]);
+        return now == m.leaf_arrival.end() || before == base.end() ? 0. : now->second - before->second;
+      };
+      for (const auto& e : m.slack_edges) {
+        const double slack = e.slack_ps + shift(e.from) - shift(e.to);
+        const auto [it, fresh] = paths.try_emplace(std::tuple{at(e.from), at(e.to), e.hold}, slack, e.margin_ps);
+        if (!fresh) {
+          it->second.first = std::min(it->second.first, slack);
         }
-        const double spread = hi > lo ? hi - lo : 0.;
-        std::vector<double> budgets(current.leaf_pins.size(), spread);
-        budgets[0] = 0;
-        const auto wanted = window_leaf_delays(budgets, current.slack_edges);
-        out.window_leaves = 0;
-        out.window_edges = current.slack_edges.size();
-        for (size_t i = 1; i < wanted.size(); ++i) {
-          out.window_requested += wanted[i] > slack_epsilon_ps;
-          out.window_max_ps = std::max(out.window_max_ps, wanted[i]);
-        }
-        for (const double scale : {1., .5}) {
-          auto windowed = out.schedule;
-          for (size_t i = 1; i < wanted.size(); ++i) {
-            if (wanted[i] * scale > slack_epsilon_ps) {
-              windowed.delay_ps[current.leaf_pins[i]] += wanted[i] * scale;
-            }
-          }
-          if (windowed == out.schedule) {
-            out.window_decision = "no_delay_needed";
-            break;
-          }
-          try {
-            auto trial = evaluate(windowed, false);
-            const auto& before = current.score;
-            const auto& after = trial.score;
-            out.window_score = after;
-            if (!trial.pulse_failure().empty()) {
-              out.window_decision = trial.pulse_failure();
-              continue;
-            }
-            if (!trial.constraints_supported()) {
-              out.window_decision = "unsupported_constraints";
-              break;
-            }
-            if (after.setup + slack_epsilon_ps < std::min(0., before.setup) || after.setup_tns + slack_epsilon_ps < before.setup_tns
-                || after.hold_tns <= before.hold_tns + slack_epsilon_ps || after.hold + slack_epsilon_ps < before.hold) {
-              out.window_decision = "timing_regression";
-              continue;
-            }
-            out.window_decision = scale == 1. ? "accepted" : "accepted_half";
-            for (size_t i = 1; i < wanted.size(); ++i) {
-              out.window_leaves += wanted[i] * scale > slack_epsilon_ps;
-            }
-            current = std::move(trial);
-            out.schedule = std::move(windowed);
-            break;
-          } catch (const pcrs::Clock_infeasible&) {
-            out.window_decision = "infeasible_clock_tree";
-          }
-        }
-        (void)build(out.schedule);
       }
+    };
+    collect(current);
+    out.window_decision = "no_delay_needed";
+    auto last = unpadded;
+    std::map<uint64_t, double> missing;  // what the last tree kept back of the arrival a leaf was asked for
+    constexpr unsigned window_rounds = 8;
+    constexpr double most_missing_ps = 15;
+    for (unsigned round = 0; round < window_rounds; ++round) {
+      std::vector<Leaf_slack_edge> edges;
+      for (const auto& [key, path] : paths) {
+        edges.push_back({std::get<0>(key), std::get<1>(key), path.first, path.second, std::get<2>(key)});
+      }
+      for (size_t i = 1; i < anchors.size(); ++i) {  // a leaf without a path of its own can drive the gate of one that has
+        if (const auto up = current.leaf_above.find(anchors[i]); up != current.leaf_above.end() && vertex.try_emplace(up->second, anchors.size()).second) {
+          anchors.push_back(up->second);
+        }
+      }
+      std::vector<double> budgets(anchors.size(), limit);
+      budgets[0] = 0;
+      std::vector<size_t> above(anchors.size(), 0);
+      for (size_t i = 1; i < anchors.size(); ++i) {
+        if (const auto up = current.leaf_above.find(anchors[i]); up != current.leaf_above.end() && vertex.at(up->second) != i) {
+          above[i] = vertex.at(up->second);
+        }
+      }
+      const auto wanted = balance_leaf_slacks(budgets, above, edges);
+      auto padded = unpadded;
+      size_t moved = 0;
+      double most = 0;
+      for (size_t i = 1; i < wanted.size(); ++i) {
+        if (wanted[i] > slack_epsilon_ps) {
+          const auto kept = missing.find(anchors[i]);
+          padded.delay_ps[anchors[i]] += wanted[i] + (kept == missing.end() ? 0. : std::clamp(kept->second, 0., most_missing_ps));
+          ++moved;
+          most = std::max(most, wanted[i]);
+        }
+      }
+      if (padded == last) {
+        break;
+      }
+      last = padded;
+      ++out.window_rounds;
+      try {
+        auto trial = evaluate(padded, true);
+        if (!trial.pulse_failure().empty() || !trial.constraints_supported()) {
+          if (out.window_decision != "accepted") {
+            out.window_decision = trial.pulse_failure().empty() ? "unsupported_constraints" : trial.pulse_failure();
+          }
+          break;
+        }
+        for (size_t i = 1; i < wanted.size(); ++i) {
+          const auto now = trial.leaf_arrival.find(anchors[i]);
+          const auto before = base.find(anchors[i]);
+          if (wanted[i] > slack_epsilon_ps && now != trial.leaf_arrival.end() && before != base.end()) {
+            double asked = wanted[i];
+            for (size_t up = above[i], depth = 0; up && depth < 64; up = above[up], ++depth) {
+              asked += wanted[up];
+            }
+            missing[anchors[i]] += asked - (now->second - before->second);
+          }
+        }
+        collect(trial);
+        const auto& before = current.score;
+        const auto& after = trial.score;
+        if (leaf_delays_pay({before.setup, before.hold, before.setup_tns}, {after.setup, after.hold, after.setup_tns})) {
+          out.window_decision = "accepted";
+          out.window_leaves = moved;
+          out.window_max_ps = most;
+          out.window_edges = edges.size();
+          out.window_score = after;
+          current = std::move(trial);
+          out.schedule = std::move(padded);
+        } else if (out.window_decision != "accepted") {
+          out.window_decision = "timing_regression";
+          out.window_score = after;
+        }
+      } catch (const pcrs::Clock_infeasible&) {
+        if (out.window_decision != "accepted") {
+          out.window_decision = "infeasible_clock_tree";
+        }
+        break;
+      }
+    }
+    (void)build(out.schedule);
+    if (out.window_decision == "accepted") {  // the searches below edit this tree, and their bound on the arrivals counts from it
+      original_arrivals = current.arrivals;
     }
   }
   double area

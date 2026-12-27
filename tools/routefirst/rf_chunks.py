@@ -85,9 +85,9 @@ def partition(frame, nx, ny, plan_path=None):
     current = ""
     cross = []
     with frame.open() as src:
-        for line in src:
-            current = section(line, current)
-            line = line.lstrip()
+        for raw_line in src:
+            current = section(raw_line, current)
+            line = raw_line.lstrip()
             if line.startswith("DESIGN "):
                 design = line.split()[1]
             if line.startswith("DIEAREA "):
@@ -178,12 +178,12 @@ def records(frame):
             lines = record_lines(src, line)
             header = [lines[0]]
             paths = []
-            for line in lines[1:]:
-                part = line.strip()
+            for continuation in lines[1:]:
+                part = continuation.strip()
                 if paths or part.startswith(("+ ROUTED ", "+ FIXED ", "+ COVER ", "+ SHIELD ")):
                     paths.append(part.removesuffix(";").strip())
                 else:
-                    header.append(line)
+                    header.append(continuation)
             head = header[0] if len(header) == 1 else " ".join(part.strip() for part in header) + "\n"
             yield head.split(None, 2)[1], head, paths
         raise ValueError("unterminated NETS")
@@ -414,8 +414,9 @@ def assemble(frame, dest, wires):
                 name = line.split(None, 2)[1]
                 if name in wires:
                     body = "".join(record_lines(src, line)).rstrip()
-                    line = body[:-1] + "\n      " + "\n      ".join(wires[name]) + " ;\n"
+                    out.write(body[:-1] + "\n      " + "\n      ".join(wires[name]) + " ;\n")
                     seen += 1
+                    continue
             out.write(line)
     if seen != len(wires):
         raise ValueError("worker wires do not match source net records")

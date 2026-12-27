@@ -23,7 +23,7 @@ sdc = root / "priority.sdc"
 # last-resort start-net repair unless the repair can spend setup slack.
 # In the other one the late input must have the worst path, by a clear margin,
 # or the search has nothing to compare the gate with.
-early_delay, late_delay = ("0.18", "1.95") if sys.argv[1:] == ["policy"] else ("0.30", "2.05")
+early_delay, late_delay = ("0.18", "1.95") if sys.argv[1:] == ["policy"] else ("0.30", "1.85")
 sdc.write_text(
     "create_clock -period 2.9 -name clk [get_ports clk]\n"
     f"set_input_delay -clock clk {early_delay} [get_ports {{early lane request decision d rst}}]\n"

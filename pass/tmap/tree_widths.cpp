@@ -43,7 +43,7 @@ public:
     }
   }
 
-  std::vector<Tree_width> plan(const std::vector<uint8_t>& roles, float window) {
+  std::vector<Tree_width> plan(const std::vector<uint8_t>& roles, float window, bool limits_only) {
     float period = 0;
     for (const auto& clock : engine_.constraints().clocks) {
       if (std::isfinite(clock.period_ps)) {
@@ -65,7 +65,7 @@ public:
         continue;
       }
       const bool slow = slack < most, limit = beyond_limits(engine_, netlist_, net);
-      if ((slow || limit) && read(net)) {
+      if ((limit || (slow && !limits_only)) && read(net)) {
         widths[net] = slow ? fast_tree(limit) : small_tree();
       }
     }
@@ -262,11 +262,12 @@ private:
 }  // namespace
 
 std::vector<Tree_width> tree_widths(fast::Synth_timing& session, const fast::Fanout_binding& binding, const Match_library& cells,
-                                    const physical::Unplaced_wire& wire, float window) {
+                                    const physical::Unplaced_wire& wire, float window, bool limits_only) {
   if (!wire.active() || wire.places || !(wire.res_ohm_um > 0) || !(wire.cap_ff_um > 0) || !cells.timed() || !cells.buffer()) {
     return {};
   }
-  return Widths(session, binding, cells, wire).plan(fanout_roles(session.bound(), binding, cells, gates_of(session.bound().netlist->types(), cells)), window);
+  return Widths(session, binding, cells, wire)
+      .plan(fanout_roles(session.bound(), binding, cells, gates_of(session.bound().netlist->types(), cells)), window, limits_only);
 }
 
 }  // namespace livehd::tmap

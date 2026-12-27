@@ -199,44 +199,6 @@ assert cold["keep"]["control"] == cold["keep"]["worst_path"][-1]
 assert cold["short"]["late"] == "valid_in" and cold["short"]["worst_path"][-1].endswith(":D")
 assert cold["short"]["restored_checks"][cold["keep"]["control"]] == cold["short"]["data"]
 assert "setup" in cold["keep"]["reject"] and "setup" in cold["ungated"]["reject"]
-first = selected.resolve()
-for _ in range(2):
-    warm = compare("short")
-    for mode, t in warm.items():
-        assert t["physical_hit"] and not cold[mode]["physical_hit"]
-        assert not t["placement_seed_reused"] and not cold[mode]["placement_seed_reused"]
-        for key in ("setup_ps", "hold_ps", "shift_ps", "worst_path", "reject"):
-            assert t[key] == cold[mode][key]
-        for file in ("route/routed.def", "route/clock_audit.json", "route/si.json"):
-            assert t["sha256"][file] == cold[mode]["sha256"][file]
-    assert (first / "route/routed.def").read_bytes() == (selected / "route/routed.def").read_bytes()
-
-previous = selected.resolve()
-
-# Swap the two input port names on their existing wires and landings.
-# This passes geometry verification and preserves every clock branch.
-swapped = root / "swapped"
-(swapped / "route").mkdir(parents=True)
-path = swapped / "route/routed.def"
-text = (previous / "route/routed.def").read_text()
-path.write_text(text.replace(" d[0] ", " TEMP ").replace(" d[1] ", " d[0] ").replace(" TEMP ", " d[1] "))
-subprocess.run(
-    [compiler, "route", "verify", f"def:{path}", f"lef:{tech}", f"lef:{lef}", "--workdir", "work", "--result-json", "verify.json"],
-    cwd=swapped,
-    check=True,
-    capture_output=True,
-)
-assert json.loads((swapped / "verify.json").read_text())["qor"] == warm["short"]["route_verify"]
-audit = json.loads((previous / "route/clock_audit.json").read_text())
-pins = {name: name + ":K" for name in warm["short"]["clock_drivers"]}
-try:
-    driver["routed_nets"](swapped, pins, warm["short"]["clock_drivers"], audit)
-except ValueError as error:
-    assert "wrong DEF connections for PIN:d[" in str(error), error
-else:
-    raise AssertionError("accepted swapped data inputs")
-
-
 class DamagedHandoff(driver["Search"]):
     def call(self, folder, label, *args):
         result = super().call(folder, label, *args)
@@ -273,38 +235,78 @@ class DamagedHandoff(driver["Search"]):
 
 args = SimpleNamespace(top="top", source=source, set=settings())
 driver["search_options"](compiler, args)
-for damage in ("open", "def", "net", "stale", "replaced", "reference", "margin"):
-    search = DamagedHandoff(compiler, args, selected.parent)
-    search.damage = damage
+# Both cases start from a published required gate. The optional
+# replacement must invalidate it even in the same work directory.
+if sys.argv[1:] != ["optional"]:
+    first = selected.resolve()
+    for _ in range(2):
+        warm = compare("short")
+        for mode, t in warm.items():
+            assert t["physical_hit"] and not cold[mode]["physical_hit"]
+            assert not t["placement_seed_reused"] and not cold[mode]["placement_seed_reused"]
+            for key in ("setup_ps", "hold_ps", "shift_ps", "worst_path", "reject"):
+                assert t[key] == cold[mode][key]
+            for file in ("route/routed.def", "route/clock_audit.json", "route/si.json"):
+                assert t["sha256"][file] == cold[mode]["sha256"][file]
+        assert (first / "route/routed.def").read_bytes() == (selected / "route/routed.def").read_bytes()
+
+    previous = selected.resolve()
+
+    # Swap the two input port names on their existing wires and landings.
+    # This passes geometry verification and preserves every clock branch.
+    swapped = root / "swapped"
+    (swapped / "route").mkdir(parents=True)
+    path = swapped / "route/routed.def"
+    text = (previous / "route/routed.def").read_text()
+    path.write_text(text.replace(" d[0] ", " TEMP ").replace(" d[1] ", " d[0] ").replace(" TEMP ", " d[1] "))
+    subprocess.run(
+        [compiler, "route", "verify", f"def:{path}", f"lef:{tech}", f"lef:{lef}", "--workdir", "work", "--result-json", "verify.json"],
+        cwd=swapped,
+        check=True,
+        capture_output=True,
+    )
+    assert json.loads((swapped / "verify.json").read_text())["qor"] == warm["short"]["route_verify"]
+    audit = json.loads((previous / "route/clock_audit.json").read_text())
+    pins = {name: name + ":K" for name in warm["short"]["clock_drivers"]}
     try:
-        search.publish()
-    except ValueError as exc:
-        expected = "changed before publication" if damage in ("stale", "reference") else "no implementation meets"
-        assert expected in str(exc), exc
+        driver["routed_nets"](swapped, pins, warm["short"]["clock_drivers"], audit)
+    except ValueError as error:
+        assert "wrong DEF connections for PIN:d[" in str(error), error
     else:
-        raise AssertionError(f"published {damage} result")
-    failed = json.loads((search.run / "selection.json").read_text())
-    assert failed["selected"] is None and selected.resolve() == previous
-    short = next(t for t in failed["trials"] if t["mode"] == "short")
-    assert short["physical_hit"] and short["proof"] == "proven-full"
-    if damage == "open":
-        assert short["route_verify"]["unrouted"] == 1 and not short["route_verify"]["complete"]
-        assert any("failed DEF readback" in reason for reason in short["reject"])
-    elif damage in ("def", "net", "replaced", "margin"):
-        assert short["route_verify"]["complete"]
-        assert any("changed during verification" in reason for reason in short["reject"])
+        raise AssertionError("accepted swapped data inputs")
 
-# With data 100 ps before the clock, a positive setup result after global routing still fails hold: the
-# setup room holds only a part of the delay. The final audit must start SI from the same state as signoff
-# after a repair that kept some rounds and undid one.
-sdc.write_text(sdc.read_text().replace("clk 0.04 ", "clk -0.1 "))
-after_gr = compare(None, "--set", "synth.clock.tree.after_gr=true")
-assert after_gr["short"]["setup_ps"] > 0 and after_gr["short"]["hold_ps"] < 0
-assert "hold" in after_gr["short"]["reject"] and selected.resolve() == previous
-repair = json.loads((work / "clock_fallback/work/short/synth/synth/route/post_hold.json").read_text())
-assert repair["added_cells"] and {r["kept"] for r in repair["rounds"] if "kept" in r} == {True, False}, repair
+    for damage in ("open", "def", "net", "stale", "replaced", "reference", "margin"):
+        search = DamagedHandoff(compiler, args, selected.parent)
+        search.damage = damage
+        try:
+            search.publish()
+        except ValueError as exc:
+            expected = "changed before publication" if damage in ("stale", "reference") else "no implementation meets"
+            assert expected in str(exc), exc
+        else:
+            raise AssertionError(f"published {damage} result")
+        failed = json.loads((search.run / "selection.json").read_text())
+        assert failed["selected"] is None and selected.resolve() == previous
+        short = next(t for t in failed["trials"] if t["mode"] == "short")
+        assert short["physical_hit"] and short["proof"] == "proven-full"
+        if damage == "open":
+            assert short["route_verify"]["unrouted"] == 1 and not short["route_verify"]["complete"]
+            assert any("failed DEF readback" in reason for reason in short["reject"])
+        elif damage in ("def", "net", "replaced", "margin"):
+            assert short["route_verify"]["complete"]
+            assert any("changed during verification" in reason for reason in short["reject"])
 
-sdc.write_text(sdc.read_text().replace("clk -0.1 ", "clk 0.04 "))
+    # With data 100 ps before the clock, a positive setup result after global routing still fails hold: the
+    # setup room holds only a part of the delay. The final audit must start SI from the same state as signoff
+    # after a repair that kept some rounds and undid one.
+    sdc.write_text(sdc.read_text().replace("clk 0.04 ", "clk -0.1 "))
+    after_gr = compare(None, "--set", "synth.clock.tree.after_gr=true")
+    assert after_gr["short"]["setup_ps"] > 0 and after_gr["short"]["hold_ps"] < 0
+    assert "hold" in after_gr["short"]["reject"] and selected.resolve() == previous
+    repair = json.loads((work / "clock_fallback/work/short/synth/synth/route/post_hold.json").read_text())
+    assert repair["added_cells"] and {r["kept"] for r in repair["rounds"] if "kept" in r} == {True, False}, repair
+    raise SystemExit(0)
+
 write(optional)
 tight = compare("bypass")
 assert list(tight) == ["keep", "bypass", "ungated"]

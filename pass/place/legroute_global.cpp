@@ -27,7 +27,8 @@
 namespace livehd::placement::lr {
 namespace {
 // The maze's Prim-Dijkstra share: a tree tile is a source at this share of the length of its way from the driver (0:
-// the shortest tree, 1: the shortest paths). Use the pattern router's share on the first route of a wide net.
+// the shortest tree, 1: the shortest paths). A net's first route has the share of the trees behind the patterns: a net between
+// far blocks whose pattern finds no room would otherwise run from one block to the next, many times the way to the last one.
 constexpr double kPathShare = 0.3;
 struct Search {  // the per-tile state of one search, valid for the stamp of that search only
   std::vector<unsigned> stamp, tree_stamp;
@@ -274,7 +275,7 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
 
 Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const std::vector<int>& cap_v, double share, const std::vector<Global_net>& nets,
                            unsigned margin_tiles, unsigned rounds, size_t net_pops, double astar_weight, bool pattern_seed, unsigned rip_window,
-                           size_t rescue_pops) {
+                           size_t rescue_pops, const Crossing* crossing) {
   if (!std::isfinite(astar_weight) || astar_weight < 1) {
     throw std::invalid_argument("legroute: global_astar_weight must be finite and at least 1");
   }
@@ -392,6 +393,9 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     double cost = 0;
   };
   std::vector<Fill_cost> fill_h(N), fill_v(N);
+  const Crossing* toll = nullptr;  // for the net in hand
+  const auto toll_of = [&](const Global_net& net) { return net.repeated && crossing && !crossing->h.empty() ? crossing : nullptr; };
+  const auto edge_toll = [&](int e, bool h) { return toll ? double((h ? toll->h : toll->v)[size_t(e)]) : 0.0; };
   const auto edge_cost = [&](int e, bool h, bool allow_over) -> double {
     const int lim = (h ? lim_h : lim_v)[size_t(e)];
     const int use = (h ? use_h : use_v)[size_t(e)];
@@ -406,7 +410,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       cached.cost = (h ? step_h : step_v) + 8.0 / (1.0 + std::exp(-10.0 * (fill - 1.0)));
       cached.use = use;
     }
-    double cost = cached.cost;
+    double cost = cached.cost + edge_toll(e, h);
     if (const int over = use + 1 - lim; over > 0) {
       cost += pres * double(over);
     }
@@ -418,11 +422,8 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   // unroutable net cost a large design its minutes
   const size_t pattern_budget = net_pops ? std::min<size_t>(net_pops, 100000) : 100000;
   size_t pop_limit = net_pops;  // the maze's pops per net: net_pops, rescue_pops in the final rescue
-  const auto route_one = [&](size_t k, bool allow_over, double first_share = kPathShare, int first_grow = 0) {
+  const auto route_one = [&](size_t k, bool allow_over, double path_share = kPathShare, int first_grow = 0) {
     const auto& net = nets[k];
-    // only a wide net has the path share: a net of up to 32 endpoints gets its tree from the pattern topology, and
-    // comes to the maze when that did not fit, which is a congestion case
-    const double path_share = pattern_seed && net.endpoints.size() <= 32 ? 0.0 : first_share;
     auto& tree = out.trees[k];
     tree.edges.clear();
     tree.steiner = {};
@@ -474,9 +475,34 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       return false;
     };
     const bool pattern_first = pattern_seed && (net.endpoints.size() <= 32 || sparse_broadcast);
+    toll = toll_of(net);
+    const auto cost_of = [&](const std::vector<std::pair<int, int>>& tree_edges, bool toll_only = false) {
+      double sum = 0;
+      for (const auto& [a, b] : tree_edges) {
+        const bool h = g.row(a) == g.row(b);
+        sum += edge_toll(a, h) + (toll_only ? 0 : h ? step_h : step_v);
+      }
+      return sum;
+    };
+    std::optional<Global_tree> direct;  // a tree over tiles without a buffer site: the maze looks for a way around them
     if (pattern_first && try_pattern()) {
-      return true;
+      if (!toll || cost_of(tree.edges, true) < 0.1 * cost_of(tree.edges)) {
+        return true;
+      }
+      charge_tree(tree, -1);
+      direct = std::exchange(tree, {});
+      tree.search_attempts = direct->search_attempts;
+      tree.search_pops = direct->search_pops;
+      allow_over = false;
     }
+    const auto keep_direct = [&] {
+      direct->search_attempts = tree.search_attempts;
+      direct->search_pops = tree.search_pops;
+      direct->last_attempt_pops = tree.last_attempt_pops;
+      tree = std::move(*direct);
+      charge_tree(tree, 1);
+      return true;
+    };
     ++mark;
     for (int t : net.endpoints) {
       pend[size_t(t)] = mark;
@@ -527,7 +553,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       while (!heap.empty() && left) {
         if (pop_limit && out.search_pops - initial_pops >= pop_limit) {
           limited = true;
-          ++out.search_limited;
+          out.search_limited += !direct;
           break;
         }
         std::pop_heap(heap.begin(), heap.end(), std::greater<>{});
@@ -570,7 +596,8 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
           // a far sink joins near the driver's side of the tree and not at the end of a long chain
           for (int prev = joint; !attach.empty(); attach.pop_back()) {
             const int q = attach.back();
-            S.reach[size_t(q)] = S.reach[size_t(prev)] + (g.row(prev) == g.row(q) ? step_h : step_v);
+            const bool h = g.row(prev) == g.row(q);
+            S.reach[size_t(q)] = S.reach[size_t(prev)] + (h ? step_h : step_v) + edge_toll(std::min(prev, q), h);
             S.tree_stamp[size_t(q)] = S.gen;
             tree_tiles.push_back(q);
             S.dist[size_t(q)] = path_share * S.reach[size_t(q)];
@@ -613,6 +640,9 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     }
     tree.last_attempt_pops = out.search_pops - initial_pops;
     tree.search_pops += tree.last_attempt_pops;
+    if (direct && (left || cost_of(edges) >= cost_of(direct->edges))) {
+      return keep_direct();
+    }
     if (left) {
       // Even a tree whose bounding box fits the maze budget can exhaust it on detours or
       // repeated frontier updates. No partial path has been charged to the capacity grid.
@@ -633,7 +663,23 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   const auto reserve_unchanged = [&](size_t k) {
     const auto* hint = nets[k].retained;
     if (!hint) {
-      return false;
+      const auto* before = nets[k].before;
+      if (!before || std::ranges::any_of(before->edges, [&](const auto& edge) {
+            const auto [a, b] = edge;
+            const bool h = g.row(a) == g.row(b);
+            return (h ? use_h : use_v)[size_t(a)] >= (h ? lim_h : lim_v)[size_t(a)];
+          })) {
+        return false;
+      }
+      auto& tree = out.trees[k];
+      tree = *before;
+      const auto& pins = nets[k].pin_xy;
+      const auto& steiner = tree.steiner;
+      if (!std::ranges::equal(steiner.terminals, pins, [&](size_t v, const auto& pin) { return steiner.locations[v] == pin; })) {
+        tree.steiner = {};  // a pin moved inside its tile
+      }
+      charge_tree(tree, 1);
+      return true;
     }
     for (size_t e = 0; e < hint->edges.size(); e += 2) {
       const int a = hint->edges[e], b = hint->edges[e + 1];
@@ -802,6 +848,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
         continue;
       }
       charge_tree(tree, -1);
+      toll = toll_of(nets[k]);
       const auto at_capacity = [&](int a, bool h) { return (h ? use_h : use_v)[a] >= (h ? lim_h : lim_v)[a]; };
       const int excess
           = int(std::ranges::count_if(tree.edges, [&](const auto& edge) { return at_capacity(edge.first, g.row(edge.first) == g.row(edge.second)); }));

@@ -101,6 +101,438 @@ TEST(PcrsClock, PhysicalLeafDelayAtAMacroUsesTheCharacterizedStageAndAvailableSi
   EXPECT_EQ(plan_clock_tree(pins, cells, limits).schedule_buffers, 1u);
 }
 
+TEST(PcrsClock, PaddingALeafKeepsTheArrivalsOfTheOthers) {
+  std::vector<Clock_sink> pins;
+  for (int i = 0; i < 64; ++i) {
+    pins.push_back({std::to_string(i), double(i % 16) * 4, double(i / 16) * 4, 1.});
+  }
+  // The stronger buffer pads closest to what is asked. Its input would load the stage above the leaf, and slow down every leaf there.
+  const std::vector<Clock_driver> drivers{
+      {"small", "A", "Y", 1, 30, 1, 0, 0, 0, 15},
+      {"large", "A", "Y", 4, 60, 2, 0, 0, 0, 21}
+  };
+  Clock_limits limits{4, .02, 20.};
+  const auto baseline = plan_clock_tree(pins, drivers, limits);
+  const auto leaf = std::ranges::find_if(baseline.branches, [](const auto& b) { return b.leaf; });
+  ASSERT_NE(leaf, baseline.branches.end());
+  const std::set<size_t> padded(leaf->children.begin(), leaf->children.end());
+  for (auto i : padded) {
+    pins[i].leaf_delay_ps = 21;
+  }
+  const auto trial = plan_clock_tree(pins, drivers, limits);
+  EXPECT_EQ(trial.schedule_buffers, 1u);
+  for (size_t i = 0; i < pins.size(); ++i) {
+    if (padded.contains(i)) {
+      EXPECT_GT(trial.arrival_ps[i], baseline.arrival_ps[i] + 10) << i;
+    } else {
+      EXPECT_NEAR(trial.arrival_ps[i], baseline.arrival_ps[i], 1e-9) << i;
+    }
+  }
+}
+
+TEST(PcrsClock, BufferSitesStepAsideOfMacros) {
+  using Site = std::pair<double, double>;
+  const std::vector<Clock_obstacle> block{
+      {10, 10, 30, 22},
+      {10, 20, 30, 40}
+  };
+  EXPECT_EQ(clear_site({}, 12, 15), Site(12, 15));
+  EXPECT_EQ(clear_site(block, 5, 15), Site(5, 15));
+  EXPECT_EQ(clear_site(block, 12, 15), Site(10, 15));  // the nearest edge
+  EXPECT_EQ(clear_site(block, 20, 21), Site(10, 21));  // both macros cover the edges above and below: it leaves the block at its side
+  EXPECT_EQ(clear_site(block, 20, 11), Site(20, 10));
+}
+
+TEST(PcrsClock, StagesOfAChainStandOnOneShortestWayPastMacros) {
+  using Sites = std::vector<std::pair<double, double>>;
+  const auto sites = [](std::vector<Clock_obstacle> obstacles, double x, double y, double to_x, double to_y, std::vector<double> distances) {
+    return way_sites(obstacles, x, y, to_x, to_y, distances);
+  };
+  // Without a macro in the way they are on the straight line.
+  EXPECT_EQ(sites(
+                {
+  },
+                0, 0, 40, 30, {35, 70}),
+            (Sites{{20, 15}, {40, 30}}));
+  EXPECT_EQ(sites(
+                {
+  },
+                40, 30, 0, 0, {7}),
+            (Sites{{36, 27}}));
+  EXPECT_EQ(sites(
+                {
+  },
+                0, 0, 40, 30, {1000}),
+            (Sites{{40, 30}}));
+  EXPECT_EQ(sites(
+                {
+  },
+                3, 4, 3, 4, {0, 0}),
+            (Sites{{3, 4}, {3, 4}}));
+  EXPECT_TRUE(sites(
+                  {
+                      {-1e9, -1e9, 1e9, 1e9}
+  },
+                  0, 0, 40, 30, {35})
+                  .empty());
+  // The goal is above the macro. The place nearest to the straight line is below it for the second stage, and from there no third stage
+  // could stand on a shortest way. So the chain passes the macro on its left side. The same in every direction.
+  for (const double right : {1., -1.}) {
+    for (const double up : {1., -1.}) {
+      const Clock_obstacle macro{std::min(20 * right, 100 * right), std::min(18 * up, 42 * up), std::max(20 * right, 100 * right), std::max(18 * up, 42 * up)};
+      const auto way = sites({macro}, 0, 0, 48 * right, 42 * up, {22.5, 45, 67.5});
+      ASSERT_EQ(way.size(), 3u);
+      EXPECT_NEAR(way[0].first, 12 * right, 1e-5);
+      EXPECT_NEAR(way[0].second, 10.5 * up, 1e-5);
+      EXPECT_NEAR(way[1].first, 20 * right, 1e-5);
+      EXPECT_NEAR(way[1].second, 25 * up, 1e-5);
+      EXPECT_NEAR(way[2].first, 25.5 * right, 1e-5);
+      EXPECT_NEAR(way[2].second, 42 * up, 1e-5);
+    }
+  }
+}
+
+TEST(PcrsClock, LongWiresCrossAMacroAtItsSideWithEqualArms) {
+  const std::vector<Clock_sink> sinks{
+      {"ramA/CK", -60, -30, 2, true},
+      {"ramB/CK",  60,  30, 2, true}
+  };
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Z", 1, 11, 1, 80, 10, 2, 1, 8}
+  };
+  Clock_limits limits{8, .4, 20, 0};
+  const auto over = plan_clock_tree(sinks, drivers, limits);
+  limits.obstacles = {
+      {-40, -12, 40, 12}
+  };
+  const auto beside = plan_clock_tree(sinks, drivers, limits);
+  const std::vector<Clock_obstacle> inside{
+      {-39.99, -11.99, 39.99, 11.99}
+  };
+  const auto covered = [&](const Clock_tree& tree) {
+    return std::ranges::count_if(tree.branches, [&](const auto& b) { return clear_site(inside, b.x_um, b.y_um) != std::pair{b.x_um, b.y_um}; });
+  };
+  EXPECT_GT(covered(over), 0);
+  EXPECT_EQ(covered(beside), 0);
+  // Every shortest way between the two passes the macro at its side, so it costs no wire and no more stages.
+  EXPECT_EQ(beside.wire_repeaters, over.wire_repeaters);
+  const auto wire = [](const Clock_tree& tree) {
+    double um = 0;
+    for (const auto& b : tree.branches) {
+      um += b.wire_um;
+    }
+    return um;
+  };
+  EXPECT_NEAR(wire(beside), wire(over), .1);
+  EXPECT_NEAR(beside.arrival_ps[0], beside.arrival_ps[1], 1.);
+  for (const auto& b : beside.branches) {
+    EXPECT_LE(b.load_ff, drivers[0].max_load_ff);
+  }
+}
+
+TEST(PcrsClock, TheForkOfTwoArmsMovesSoThatBothPassTheMacros) {
+  // The middle of the straight line is free, but the macros at its left and right leave no way from there to either side.
+  const std::vector<Clock_sink> sinks{
+      {"ramA/CK", -60, -30, 2, true},
+      {"ramB/CK",  60,  30, 2, true}
+  };
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Z", 1, 11, 1, 80, 10, 2, 1, 8}
+  };
+  Clock_limits limits{8, .4, 20, 0};
+  const std::vector<Clock_obstacle> macros{
+      {-50, -25, -2, 25},
+      {  2, -25, 50, 25}
+  };
+  const auto over = plan_clock_tree(sinks, drivers, limits);
+  limits.obstacles = macros;
+  const auto beside = plan_clock_tree(sinks, drivers, limits);
+  size_t covered = 0;
+  for (const auto& b : beside.branches) {
+    for (const auto& o : macros) {
+      covered += b.x_um > o.xl + .01 && b.x_um < o.xh - .01 && b.y_um > o.yl + .01 && b.y_um < o.yh - .01;
+    }
+  }
+  EXPECT_EQ(covered, 0u);
+  EXPECT_EQ(beside.wire_repeaters, over.wire_repeaters);
+  EXPECT_NEAR(beside.arrival_ps[0], beside.arrival_ps[1], 1.);
+  EXPECT_NEAR(beside.arrival_ps[0], over.arrival_ps[0], 1.);
+}
+
+TEST(PcrsClock, AStageThatFitsNowhereBesideAMacroIsSplit) {
+  // Twelve leaves on two sides of a macro. One stage reaches them all from the middle, but from the edge of the macro it is too far.
+  std::vector<Clock_sink> sinks;
+  for (int i = 0; i < 144; ++i) {
+    sinks.push_back({std::to_string(i), -28.4 + .8 * (i % 72), i < 72 ? -18. : 18., 1.});
+  }
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Z", 1, 40, 1, 80, 70, 0, 1, 70}
+  };
+  Clock_limits limits{12, .1, 100};
+  const auto widest = [](const Clock_tree& tree) {
+    size_t most = 0;
+    for (const auto& b : tree.branches) {
+      most = std::max(most, b.leaf ? 0 : b.children.size());
+    }
+    return most;
+  };
+  EXPECT_EQ(widest(plan_clock_tree(sinks, drivers, limits)), 12u);
+  limits.obstacles = {
+      {-40, -15, 40, 15}
+  };
+  const auto beside = plan_clock_tree(sinks, drivers, limits);
+  EXPECT_LT(widest(beside), 12u);
+  for (const auto& b : beside.branches) {
+    EXPECT_FALSE(std::abs(b.x_um) < 39.99 && std::abs(b.y_um) < 14.99) << b.x_um << ' ' << b.y_um;
+    EXPECT_LE(b.load_ff, drivers[0].max_load_ff);
+  }
+}
+
+namespace {
+// A stage of `outward_drivers` takes about .9 ps per micron, and the next one stands best after 40 to 60 um.
+const std::vector<Clock_driver> outward_drivers{
+    {"small", "A", "Z", 1, 40, 1, 400, 100, 0, 5, 100},
+    {"large", "A", "Z", 3, 90, 3, 130, 100, 0, 6, 100}
+};
+Clock_limits outward_limits() {
+  Clock_limits limits{8, .1, 40, 0};
+  limits.trunk_drive_steps = std::numeric_limits<unsigned>::max();
+  limits.outward = true;
+  return limits;
+}
+Clock_source outward_source(double x, double y) {
+  Clock_source source;
+  source.x_um = x;
+  source.y_um = y;
+  source.driver.master = "port";
+  return source;
+}
+}  // namespace
+
+TEST(PcrsClock, ATrunkFromTheSourceBringsTheClockEarlyToWhatIsNear) {
+  // Two groups near the source and two far from it. Joined in their middle, all wait for the way to the far ones and back.
+  std::vector<Clock_sink> sinks;
+  for (const double x : {30., 60., 400., 430.}) {
+    for (int i = 0; i < 8; ++i) {
+      sinks.push_back({std::format("s{:.0f}_{}", x, i), x + i % 4, double(i / 4), 1});
+    }
+  }
+  auto limits = outward_limits();
+  const auto grown = plan_clock_tree(sinks, outward_drivers, limits, outward_source(0, 0));
+  limits.outward = false;
+  const auto joined = plan_clock_tree(sinks, outward_drivers, limits, outward_source(0, 0));
+  EXPECT_TRUE(grown.outward);
+  EXPECT_FALSE(joined.outward);
+  EXPECT_LT(grown.arrival_ps[0], .5 * joined.arrival_ps[0]);
+  EXPECT_LT(grown.arrival_ps[8] - grown.arrival_ps[0], 60);
+  EXPECT_LT(std::ranges::max(grown.arrival_ps), 1.02 * std::ranges::max(joined.arrival_ps));
+  std::vector<unsigned> parents(grown.branches.size());
+  for (const auto& b : grown.branches) {
+    EXPECT_LE(b.load_ff, outward_drivers[b.driver].max_load_ff);
+    EXPECT_LE(b.far_slew_ps, 100);
+    if (!b.leaf) {
+      for (const auto child : b.children) {
+        ++parents.at(child);
+      }
+    }
+  }
+  ASSERT_EQ(grown.roots.size(), 1u);
+  ++parents.at(grown.roots[0]);
+  EXPECT_TRUE(std::ranges::all_of(parents, [](unsigned n) { return n == 1; }));
+  EXPECT_EQ(grown.branches.at(grown.roots[0]).x_um, 0);
+}
+
+TEST(PcrsClock, PaddingALeafDoesNotMoveATrunkFromTheSource) {
+  std::vector<Clock_sink> sinks;
+  for (int i = 0; i < 96; ++i) {
+    sinks.push_back({std::to_string(i), 40. * (i / 8 % 4) + i % 4, 50. * (i / 32) + i % 8 / 4, 1});
+  }
+  Clock_plan_cache cache;
+  const auto limits = outward_limits();
+  const auto baseline = plan_clock_tree(sinks, outward_drivers, limits, outward_source(0, 0), &cache);
+  auto padded = sinks;
+  const auto& leaf = *std::ranges::find_if(baseline.branches, [](const auto& b) { return b.leaf; });
+  for (const auto i : leaf.children) {
+    padded[i].leaf_delay_ps = 40;
+  }
+  const auto fitted = cache.fitted_stages;
+  const auto trial = plan_clock_tree(padded, outward_drivers, limits, outward_source(0, 0), &cache);
+  EXPECT_GT(trial.schedule_buffers, 0u);
+  EXPECT_LT(cache.fitted_stages - fitted, 20u);
+  for (size_t i = 0; i < sinks.size(); ++i) {
+    const double late = trial.arrival_ps[i] - baseline.arrival_ps[i];
+    EXPECT_NEAR(late, std::ranges::contains(leaf.children, i) ? 40 : 0, std::ranges::contains(leaf.children, i) ? 10 : 1e-9) << i;
+  }
+  // The same without anything to reuse.
+  const auto fresh = plan_clock_tree(padded, outward_drivers, limits, outward_source(0, 0));
+  EXPECT_EQ(fresh.arrival_ps, trial.arrival_ps);
+}
+
+TEST(PcrsClock, ATrunkFromTheSourcePassesMacrosAndReachesWhatTheyEnclose) {
+  const std::vector<Clock_sink> sinks{
+      {"ram/CK", 200,  10, 2, true},
+      {"far/CK", 200, 190, 2, true}
+  };
+  auto limits = outward_limits();
+  limits.obstacles = {
+      {40, -40, 160, 100}
+  };
+  const auto covered = [&](const Clock_tree& tree) {
+    return std::ranges::count_if(tree.branches, [&](const auto& b) {
+      return std::ranges::any_of(limits.obstacles,
+                                 [&](const auto& o) { return b.x_um > o.xl + .01 && b.x_um < o.xh - .01 && b.y_um > o.yl + .01 && b.y_um < o.yh - .01; });
+    });
+  };
+  const auto beside = plan_clock_tree(sinks, outward_drivers, limits, outward_source(0, 0));
+  EXPECT_TRUE(beside.outward);
+  EXPECT_EQ(covered(beside), 0);
+  // Obstacles all around one sink, too wide for a wire without a stage: the tree is built, with stages on them.
+  limits.obstacles = {
+      {   0,   30, 700, 400},
+      {   0, -400, 700, -30},
+      { 250, -400, 700, 400},
+      {-400, -400, 150, 400}
+  };
+  const auto enclosed = plan_clock_tree(sinks, outward_drivers, limits, outward_source(-420, 0));
+  EXPECT_FALSE(enclosed.outward);
+  EXPECT_GT(covered(enclosed), 0);
+  EXPECT_EQ(enclosed.arrival_ps.size(), 2u);
+}
+
+TEST(PcrsClock, ALongWireOverAMacroEndsAtASmallBuffer) {
+  // The macro reaches from one side of the core to the other. The large buffer that drives the heavy pins behind it has too large an
+  // input for so long a wire.
+  std::vector<Clock_sink> sinks;
+  for (int i = 0; i < 8; ++i) {
+    sinks.push_back({std::format("ram{}/CK", i), 20. + 5 * (i % 4), 140. + 5 * (i / 4), 45, true});
+  }
+  auto drivers = outward_drivers;
+  drivers[1].input_ff = 4;
+  auto limits = outward_limits();
+  limits.obstacles = {
+      {-900, 10, 900, 135}
+  };
+  const auto tree = plan_clock_tree(sinks, drivers, limits, outward_source(0, 0));
+  EXPECT_TRUE(tree.outward);
+  size_t over = 0;
+  for (const auto& b : tree.branches) {
+    EXPECT_FALSE(b.y_um > 10.01 && b.y_um < 134.99) << b.x_um << ' ' << b.y_um;
+    if (b.y_um <= 10 && !b.leaf) {
+      for (const auto child : b.children) {
+        const auto& next = tree.branches[child];
+        over += next.y_um >= 135 && drivers[next.driver].master == "small";
+      }
+    }
+  }
+  EXPECT_EQ(over, 1u);
+}
+
+TEST(PcrsClock, AStageBetweenTwoMacrosIsABufferWithRoomThere) {
+  // The channel is the short way, and too long for one wire. The large buffer is the faster one, and needs half a micron more on both
+  // sides of its middle.
+  const std::vector<Clock_sink> sinks{
+      {"ram/CK", 3, 400, 2, true}
+  };
+  auto drivers = outward_drivers;
+  drivers[1].input_ff = drivers[1].intrinsic_ps = 1;
+  drivers[1].side_um = .5;
+  auto limits = outward_limits();
+  for (const double width : {.4, 1.2}) {
+    limits.obstacles = {
+        { -500, 50,   0, 350},
+        {width, 50, 500, 350}
+    };
+    const auto tree = plan_clock_tree(sinks, drivers, limits, outward_source(0, 0));
+    EXPECT_TRUE(tree.outward);
+    std::array<size_t, 2> between{};
+    for (const auto& b : tree.branches) {
+      if (b.y_um > 50.01 && b.y_um < 349.99) {
+        EXPECT_GE(b.x_um, 0);
+        EXPECT_LE(b.x_um, width);
+        ++between[b.driver];
+      }
+    }
+    EXPECT_GT(between[0] + between[1], 3u);
+    EXPECT_EQ(between[1] == 0, width < 1);
+  }
+}
+
+TEST(PcrsClock, AChainWithoutRoomInAChannelGivesWayToOneThatFitsThere) {
+  // Two pins of one region at the ends of a channel: their tree is joined in the middle. The large buffer reaches farther, and needs
+  // half a micron more on both sides of its middle. The stages stand in the middle of the channel, or along its edge when one pin is
+  // farther to the right.
+  std::vector<Clock_sink> sinks{
+      {"a/CK",  .2,    0, 2, true},
+      {"b/CK",  .2, 3000, 2, true},
+      {"c/CK", 800,  100, 2, true}
+  };
+  sinks[0].chunk = sinks[1].chunk = "west";
+  sinks[2].chunk = "east";
+  auto drivers = outward_drivers;
+  drivers[0].max_load_ff = 8;
+  drivers[1].side_um = .5;
+  auto limits = outward_limits();
+  for (const double end : {.2, 60.}) {
+    for (const double width : {.4, 1.2}) {
+      sinks[1].x_um = end;
+      limits.obstacles = {
+          { -500, 200,   0, 1200},
+          {width, 200, 500, 1200}
+      };
+      const auto tree = plan_clock_tree(sinks, drivers, limits, outward_source(0, 0));
+      std::array<size_t, 2> between{};
+      for (const auto& b : tree.branches) {
+        if (b.x_um > -499.99 && b.x_um < 499.99 && b.y_um > 200.01 && b.y_um < 1199.99) {
+          EXPECT_NEAR(b.x_um, width / 2, width / 2 + .001);
+          ++between[b.driver];
+        }
+      }
+      EXPECT_GT(between[0] + between[1], 9u);
+      EXPECT_EQ(between[1] == 0, width < 1) << end;
+    }
+  }
+}
+
+TEST(PcrsClock, ASourceDrivesTheArmsOfItsTrunkWhenAllowed) {
+  std::vector<Clock_sink> sinks;
+  for (int i = 0; i < 32; ++i) {
+    sinks.push_back({std::to_string(i), (i / 8 % 2 ? 200. : -200.) + i % 4, (i / 16 ? 200. : -200.) + i % 8 / 4, 1});
+  }
+  auto limits = outward_limits();
+  auto source = outward_source(0, 0);
+  source.driver = outward_drivers[1];
+  const auto one = plan_clock_tree(sinks, outward_drivers, limits, source);
+  EXPECT_EQ(one.roots.size(), 1u);
+  limits.allow_source_fork = true;
+  const auto direct = plan_clock_tree(sinks, outward_drivers, limits, source);
+  EXPECT_TRUE(direct.outward);
+  EXPECT_GT(direct.roots.size(), 1u);
+  EXPECT_LT(std::ranges::max(direct.arrival_ps) + direct.source_cell_delay_ps, std::ranges::max(one.arrival_ps) + one.source_cell_delay_ps);
+}
+
+TEST(PcrsClock, ArmsOfDifferentDirectionHaveTheReachOfTheirLayer) {
+  // Past the macros one arm is mostly horizontal, the other mostly vertical. Vertical wire has much more resistance.
+  const std::vector<Clock_sink> sinks{
+      {"ramA/CK", -60, -60, 2, true},
+      {"ramB/CK",  60,  60, 2, true}
+  };
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Z", 1, 11, 1, 80, 10, 2, 1, 8}
+  };
+  Clock_limits limits{8, .4, 20, 0};
+  limits.directional_rc = std::array{100., .4, 4000., .4};
+  const auto over = plan_clock_tree(sinks, drivers, limits);
+  limits.obstacles = {
+      {-55, -50, 50, 55}
+  };
+  const auto beside = plan_clock_tree(sinks, drivers, limits);
+  EXPECT_GE(beside.wire_repeaters, over.wire_repeaters);
+  for (const auto& b : beside.branches) {
+    EXPECT_LE(b.load_ff, drivers[0].max_load_ff);
+    EXPECT_FALSE(b.x_um > -54.99 && b.x_um < 49.99 && b.y_um > -49.99 && b.y_um < 54.99) << b.x_um << ' ' << b.y_um;
+  }
+}
+
 TEST(PcrsClock, InterleavedChunkSinksHaveIndependentSubtreesAndTimedEntries) {
   std::vector<Clock_sink> sinks;
   for (int i = 0; i < 20; ++i) {

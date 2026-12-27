@@ -36,6 +36,24 @@ Timing_feedback timing_feedback(std::string_view json);
 // legacy slack-RANK weights (worst max_weight, median 1, best min_weight).
 std::map<std::string, double> timing_weights(const physical::Parasitics& nets, const Timing_feedback& timing, double min_weight = .5, double max_weight = 2,
                                              double margin = default_timing_margin, double exponent = 1);
+// The pull between a driver and its reader in global placement follows the time that the slowest path through the reader takes, as a
+// share of the slowest path of that clock (or of the period of a clock that is met): 0 for a path a fifth shorter, 1 for the slowest one,
+// shaped by `exponent`. At most a fifth of the readers are pulled, else there is nothing left that could make room for them: where more
+// than a fifth share the slowest path, only they are.
+struct Timed_reader {
+  double slack, period;  // of its clock, positive
+};
+std::vector<double> critical_pulls(const std::vector<Timed_reader>& readers, double exponent);
+// The readers that are pulled and how hard, by pin label; none on the nets of `controls`.
+std::map<std::string, double> critical_readers(const physical::Parasitics& nets, const Timing_feedback& timing, double exponent = 1,
+                                               const Prects_networks* controls = nullptr);
+// Those of a placement, with the exponent and the control nets of its options.
+std::map<std::string, double> critical_readers(const Result& state, const Options& options, const Timing_feedback& timing);
+// The delay of a wire of length z between well sized cells grows in proportion to reach + z, up to `limit`, from where a repeater pays (um).
+struct Wire_delay_growth {
+  double reach = 0, limit = 0;  // 0: the technology does not tell
+};
+Wire_delay_growth wire_delay_growth(const Options& options);
 // The weights above for every timed non-clock net; nets without timing return to the baseline weight 1, and the
 // weights are smoothed against the previous ones.
 void refresh_timing_weights(Result& state, const Options& options, const Timing_feedback& timing);

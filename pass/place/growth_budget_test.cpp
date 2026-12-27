@@ -96,6 +96,37 @@ TEST(GrowthBudget, MasterSwapsRespectAreaAndMacrosCannotSubsidizeGrowth) {
   EXPECT_FALSE(budget.allows(candidate));
   EXPECT_EQ(changed.get_subnode_io()->get_name(), "INV");
 }
+TEST(GrowthBudget, OnlyRepeatersMayAlsoGrowWithTheMacros) {
+  physical::Technology tech;
+  tech.macros["BUF"] = {.width = 1, .height = 1, .klass = "CORE"};
+  tech.macros["RAM"] = {.width = 10, .height = 20, .klass = "BLOCK"};
+  tech.macros["PAD"] = {.width = 100, .height = 100, .klass = "PAD"};
+  hhds::GraphLibrary library;
+  const auto buf = library.create_io("BUF");
+  const auto bank_io = library.create_io("bank");
+  const auto bank = bank_io->create_graph();
+  instance(*bank, library.create_io("RAM"));
+  for (int i = 0; i < 10; ++i) {
+    instance(*bank, buf);
+  }
+  const auto top = library.create_io("top")->create_graph();
+  instance(*top, bank_io);
+  instance(*top, bank_io);
+  instance(*top, library.create_io("PAD"));
+  Growth_budget budget{.baseline = physical_size(*top, tech), .fraction = .05, .electrical_fraction = .3};
+  EXPECT_DOUBLE_EQ(budget.baseline.area_um2, 20);
+  EXPECT_DOUBLE_EQ(budget.baseline.macro_um2, 400);
+  EXPECT_DOUBLE_EQ(budget.repeater_fraction(), .3 + .05 * 400 / 20);
+  for (int i = 0; i < 27; ++i) {  // 20 * (1 + .05 + .3 + 1) = 47 cells
+    instance(*top, buf);
+  }
+  EXPECT_FALSE(budget.allows(physical_size(*top, tech)));
+  budget.electrical = true;
+  EXPECT_TRUE(budget.allows(physical_size(*top, tech)));
+  instance(*top, buf);
+  EXPECT_FALSE(budget.allows(physical_size(*top, tech)));
+  EXPECT_DOUBLE_EQ((Growth_budget{.electrical_fraction = .3}.repeater_fraction()), .3);
+}
 TEST(GrowthBudget, ResetAndRailTreeBuffersAreNotGrowth) {
   physical::Technology tech;
   tech.macros["BUF"].klass = "CORE";
@@ -116,6 +147,31 @@ TEST(GrowthBudget, ResetAndRailTreeBuffersAreNotGrowth) {
   EXPECT_DOUBLE_EQ(physical_size(*top, tech).area_um2, 10);
   instance(*top, buf).set_name("g_place_rsttree");  // any other new cell is growth
   EXPECT_EQ(physical_size(*top, tech).cells, 11U);
+  EXPECT_FALSE(budget.allows(physical_size(*top, tech)));
+}
+TEST(GrowthBudget, ClockTreeBuffersLeaveTheAllowanceToTheSignals) {
+  physical::Technology tech;
+  tech.macros["BUF"].klass = "CORE";
+  tech.macros["BUF"].width = tech.macros["BUF"].height = 1;
+  hhds::GraphLibrary library;
+  const auto buf = library.create_io("BUF");
+  const auto color = library.create_io("color")->create_graph();
+  instance(*color, buf);
+  const auto top = library.create_io("top")->create_graph();
+  instance(*top, color->get_io());
+  instance(*top, color->get_io());
+  const Growth_budget budget{physical_size(*top, tech)};
+  // The mark tells them apart, not the name: the tree sits in a color that is used twice.
+  for (int i = 0; i < 5; ++i) {
+    instance(*color, buf).attr(attrs::pcrs_clock_buffer).set({});
+  }
+  auto size = physical_size(*top, tech);
+  EXPECT_EQ(size.cells, 2U);
+  EXPECT_EQ(size.clock_cells, 10U);
+  EXPECT_DOUBLE_EQ(size.clock_um2, 10);
+  EXPECT_DOUBLE_EQ(budget.charged_area(size), 2);
+  EXPECT_TRUE(budget.allows(size));
+  instance(*top, buf).set_name("__pcrs_clk_0");
   EXPECT_FALSE(budget.allows(physical_size(*top, tech)));
 }
 TEST(GrowthBudget, TieCellsAreCountedThroughSharedHierarchyAndNeverCharged) {

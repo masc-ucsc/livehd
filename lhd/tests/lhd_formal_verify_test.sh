@@ -43,7 +43,71 @@ verify() {
 }
 
 part="${1:-all}"
-case "$part" in all|core|guards|struct) ;; *) fail "unknown verify group: $part" ;; esac
+case "$part" in all|core|budget|guards|struct) ;; *) fail "unknown verify group: $part" ;; esac
+
+if [ "$part" = all ] || [ "$part" = budget ]; then
+# ---------------------------------------------------------------------------
+# 3. Per-obligation timeout isolation. Sixteen-bit operands exhaust the one-unit
+#    work budget on the first checked cycle of this true multiply identity.
+#    Bit-blasting consumes most of the work. Use one monolithic check so a
+#    failed case split cannot repeat the same expensive solver work.
+#    The easy sibling must still reach a checked cycle independently.
+# ---------------------------------------------------------------------------
+cat >"$W/hard.prp" <<'EOF'
+mod hard(a:U16, b:U16, c:U16, en:Bool) -> (o:U8@[0]) {
+  reg acc:U8 = 0
+  o = acc
+  assert(a + b == b + a, "easy")
+  assert((a * b) * ((a * c) + 1) == (a * a * b * c) + (a * b), "distrib")
+  if en {
+    wrap acc += 1
+  }
+}
+EOF
+# 3a. the run is TIMEOUT-budget: exit 0 with a formal-timeout-budget warning that
+#     says it could not DECIDE — it must never read as a proof or a refutation,
+#     and it must point at the budget knob so the user can retry.
+WDU="$W/wd_report_unknown"
+mkdir -p "$WDU"
+verify hard hard --top hard --set formal.engine=bmc --set formal.split=none --set formal.bound=2 \
+  --set formal.work_budget=1 --workdir "$WDU"
+[ "$RC" -eq 0 ] || fail "a TIMEOUT-budget run exits 0 with a warning (got rc=$RC): $(cat "$OUT")"
+grep -q "^formal verify: 'hard.hard' TIMEOUT-budget" "$OUT" || fail "the run must say it was UNDECIDED (TIMEOUT-budget): $(cat "$OUT")"
+grep -q '"code":"formal-timeout-budget"' "$OUT" || fail "an undecided run must warn (formal-timeout-budget): $(cat "$OUT")"
+grep -q 'neither proved nor refuted' "$OUT" || fail "the warning must say nothing was proved or refuted: $(cat "$OUT")"
+grep -q 'raise --set formal.work_budget' "$OUT" || fail "the warning must point at the budget knob so the user can retry: $(cat "$OUT")"
+grep -qE "^formal verify: .* (PROVEN|REFUTED)-|^  (assert|assume) .*: (PROVEN|REFUTED)-" "$OUT" \
+  && fail "an undecided run must not be reported as a proof or a refutation: $(cat "$OUT")"
+# Timeout isolation: the easy sibling is checked on its own -- proven to the
+# depth the shared total allowed (a budget freeze before the requested last cycle
+# is TIMEOUT-budget "proven to cycle k", owner ruling 2026-10-14) -- and only the
+# hard obligation is the one whose solver gave up.
+grep -qE "'easy'\": (PROVEN-(full|bounded)|TIMEOUT-budget \(proven to cycle [1-9])" "$OUT" || fail "the easy sibling must still prove: $(cat "$OUT")"
+grep -q "'distrib'\": TIMEOUT-budget (solver gave up at cycle" "$OUT" || fail "the hard obligation must time out ALONE: $(cat "$OUT")"
+grep -q "'easy'.*solver gave up" "$OUT" && fail "the easy sibling must not be the one whose solver gave up: $(cat "$OUT")"
+
+# TIMEOUT-budget run report: the solver gave up on the straggler ALONE (the easy
+# sibling is at most budget-frozen, "proven to cycle k"); the structured
+# budget_core names the straggler by id and in_budget_core marks it; the easy
+# sibling stays out of the core.
+python3 - "$WDU" <<'PYEOF' || fail "TIMEOUT-budget formal_report.json contract check failed"
+import json, sys
+d = json.load(open(sys.argv[1] + "/formal_report.json"))
+assert d["run"]["verdict"] == "timeout-budget", d["run"]["verdict"]
+by = {o["msg"]: o for o in d["obligations"]}
+assert set(by) == {"'easy'", "'distrib'"}, list(by)
+gave_up = [o for o in d["obligations"]
+           if o["verdict"] == "timeout-budget" and (o["undecided_why"] or "").startswith("solver gave up")]
+assert len(gave_up) == 1 and gave_up[0]["msg"] == "'distrib'", gave_up
+easy = by["'easy'"]
+assert easy["verdict"] in ("proven-full", "proven-bounded") or (
+    easy["verdict"] == "timeout-budget" and easy["proven_to"] >= 1
+    and (easy["undecided_why"] or "").startswith("proven to cycle")), easy
+if d["budget_core"]:  # best-effort cvc5 API: when present it must be consistent
+    assert gave_up[0]["in_budget_core"] and gave_up[0]["id"] in d["budget_core"], (gave_up, d["budget_core"])
+    assert not easy["in_budget_core"], easy
+PYEOF
+fi
 
 if [ "$part" = all ] || [ "$part" = core ]; then
 # ---------------------------------------------------------------------------
@@ -198,46 +262,6 @@ RC=$?
 grep -q 'assert_always.*PROVEN-' "$OUT" || fail "assert_always must be proven incl. the prologue: $(cat "$OUT")"
 grep -q 'in force (UNCHECKED assume_nocheck' "$OUT" || fail "the nocheck constraint must be disclosed as UNCHECKED: $(cat "$OUT")"
 grep -q 'under 1 UNCHECKED assume(s)' "$OUT" || fail "the headline must disclose the unchecked assume count: $(cat "$OUT")"
-
-# ---------------------------------------------------------------------------
-# 3. Per-obligation timeout isolation. Six-bit operands exhaust the one-unit
-#    work budget on the first checked cycle of this true multiply identity.
-#    Five-bit operands prove within budget. Use one monolithic check so a
-#    failed case split cannot repeat the same expensive solver work.
-#    The easy sibling must still reach a checked cycle independently.
-# ---------------------------------------------------------------------------
-cat >"$W/hard.prp" <<'EOF'
-mod hard(a:U6, b:U6, c:U6, en:Bool) -> (o:U8@[0]) {
-  reg acc:U8 = 0
-  o = acc
-  assert(a + b == b + a, "easy")
-  assert((a * b) * ((a * c) + 1) == (a * a * b * c) + (a * b), "distrib")
-  if en {
-    wrap acc += 1
-  }
-}
-EOF
-# 3a. the run is TIMEOUT-budget: exit 0 with a formal-timeout-budget warning that
-#     says it could not DECIDE — it must never read as a proof or a refutation,
-#     and it must point at the budget knob so the user can retry.
-WDU="$W/wd_report_unknown"
-mkdir -p "$WDU"
-verify hard hard --top hard --set formal.engine=bmc --set formal.split=none --set formal.bound=2 \
-  --set formal.work_budget=1 --workdir "$WDU"
-[ "$RC" -eq 0 ] || fail "a TIMEOUT-budget run exits 0 with a warning (got rc=$RC): $(cat "$OUT")"
-grep -q "^formal verify: 'hard.hard' TIMEOUT-budget" "$OUT" || fail "the run must say it was UNDECIDED (TIMEOUT-budget): $(cat "$OUT")"
-grep -q '"code":"formal-timeout-budget"' "$OUT" || fail "an undecided run must warn (formal-timeout-budget): $(cat "$OUT")"
-grep -q 'neither proved nor refuted' "$OUT" || fail "the warning must say nothing was proved or refuted: $(cat "$OUT")"
-grep -q 'raise --set formal.work_budget' "$OUT" || fail "the warning must point at the budget knob so the user can retry: $(cat "$OUT")"
-grep -qE "^formal verify: .* (PROVEN|REFUTED)-|^  (assert|assume) .*: (PROVEN|REFUTED)-" "$OUT" \
-  && fail "an undecided run must not be reported as a proof or a refutation: $(cat "$OUT")"
-# Timeout isolation: the easy sibling is checked on its own -- proven to the
-# depth the shared total allowed (a budget freeze before the requested last cycle
-# is TIMEOUT-budget "proven to cycle k", owner ruling 2026-10-14) -- and only the
-# hard obligation is the one whose solver gave up.
-grep -qE "'easy'\": (PROVEN-(full|bounded)|TIMEOUT-budget \(proven to cycle [1-9])" "$OUT" || fail "the easy sibling must still prove: $(cat "$OUT")"
-grep -q "'distrib'\": TIMEOUT-budget (solver gave up at cycle" "$OUT" || fail "the hard obligation must time out ALONE: $(cat "$OUT")"
-grep -q "'easy'.*solver gave up" "$OUT" && fail "the easy sibling must not be the one whose solver gave up: $(cat "$OUT")"
 
 # ---------------------------------------------------------------------------
 # 4. No obligations: REFUTED-vacuous (exit 7) with an explicit note — never a vacuous PASS.
@@ -646,28 +670,6 @@ assert d["run"]["verdict"] in ("proven-full", "proven-bounded"), d["run"]["verdi
 assert d["run"]["assume_counts"]["checked_proven"] == 1
 a = [o for o in d["obligations"] if o["kind"] == "assume"]
 assert len(a) == 1 and a[0]["aclass"] == "internal" and a[0]["verdict"] in ("proven-full", "proven-bounded"), a
-PYEOF
-
-# TIMEOUT-budget run report: the solver gave up on the straggler ALONE (the easy
-# sibling is at most budget-frozen, "proven to cycle k"); the structured
-# budget_core names the straggler by id and in_budget_core marks it; the easy
-# sibling stays out of the core.
-python3 - "$WDU" <<'PYEOF' || fail "TIMEOUT-budget formal_report.json contract check failed"
-import json, sys
-d = json.load(open(sys.argv[1] + "/formal_report.json"))
-assert d["run"]["verdict"] == "timeout-budget", d["run"]["verdict"]
-by = {o["msg"]: o for o in d["obligations"]}
-assert set(by) == {"'easy'", "'distrib'"}, list(by)
-gave_up = [o for o in d["obligations"]
-           if o["verdict"] == "timeout-budget" and (o["undecided_why"] or "").startswith("solver gave up")]
-assert len(gave_up) == 1 and gave_up[0]["msg"] == "'distrib'", gave_up
-easy = by["'easy'"]
-assert easy["verdict"] in ("proven-full", "proven-bounded") or (
-    easy["verdict"] == "timeout-budget" and easy["proven_to"] >= 1
-    and (easy["undecided_why"] or "").startswith("proven to cycle")), easy
-if d["budget_core"]:  # best-effort cvc5 API: when present it must be consistent
-    assert gave_up[0]["in_budget_core"] and gave_up[0]["id"] in d["budget_core"], (gave_up, d["budget_core"])
-    assert not easy["in_budget_core"], easy
 PYEOF
 
 # A refuted FORMAL-BLOCK obligation is embedded into the testbench as a

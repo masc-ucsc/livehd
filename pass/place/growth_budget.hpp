@@ -15,14 +15,20 @@ struct Physical_size {
   double area_um2 = 0;
   uint64_t tree_cells = 0;  // reset/rail tree buffers, outside cells and area_um2
   double tree_um2 = 0;
+  // Buffers of the physical clock tree, outside cells and area_um2 too: a tree that delays the clock of many registers would
+  // otherwise leave no allowance for the repeaters of the signals.
+  uint64_t clock_cells = 0;
+  double clock_um2 = 0;
   // Tie cells, a subset of cells and area_um2. Placement mints them for the constant pins it finds (one per pin
   // with synth.place.unknown_const=zero), after the baseline is taken: they are not timing growth and are never
   // charged, or a design with many constant pins has no allowance left before repair starts.
   uint64_t constant_cells = 0;
   double constant_um2 = 0;
+  double macro_um2 = 0;  // hard macros, outside area_um2
   uint64_t charged_cells() const { return cells - constant_cells; }
 };
-// Standard-cell inventory: fixed macro area cannot subsidize logic growth.
+// Standard-cell inventory. The area of the macros is tallied apart: it adds to what repeaters may use (repeater_fraction) and to
+// no other growth.
 // Reset tree buffers (reset_tree.hpp) are structural fanout
 // restructuring, not growth: they count no cell, and their area is tallied
 // apart so that only what upsizing adds above the master they were minted
@@ -42,7 +48,13 @@ struct Growth_budget {
   // with 1-6 ns slews left unbuffered). synth.place.growth.electrical.
   double electrical_fraction = 0.3;
   bool electrical = false;
-  [[nodiscard]] double extra() const { return electrical ? electrical_fraction : 0.0; }
+  // With what the macros add. The wires between and around them are as long as the core is wide, and the standard cells of a design
+  // that is mostly memories say little about how many repeaters those need.
+  [[nodiscard]] double repeater_fraction() const {
+    const double logic = baseline.area_um2 - baseline.constant_um2;
+    return electrical_fraction + (logic > 0 ? fraction * baseline.macro_um2 / logic : 0.0);
+  }
+  [[nodiscard]] double extra() const { return electrical ? repeater_fraction() : 0.0; }
   uint64_t rejected = 0;
   double tree_master_um2 = 0;       // the area of the master trees mint (placement sets it; 0: unknown)
   std::set<std::string> constants;  // tie-cell masters: every measurement against this budget names them

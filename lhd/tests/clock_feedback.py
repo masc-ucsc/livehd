@@ -43,8 +43,8 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def search(late, density=8):
-    flags = [*options, "synth.place.iterations=100", f"synth.place.grid.density={density}", "synth.clock.tree.after_gr=" + str(late).lower()]
+def search(late):
+    flags = [*options, "synth.place.iterations=100", "synth.place.grid.density=8", "synth.clock.tree.after_gr=" + str(late).lower()]
     proc = subprocess.run(
         [
             compiler,
@@ -98,15 +98,16 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U16, rst:Reset, vali
   if advance and valid_in { payload = d }
 }
 """)
-# Use a grid where the feedback arm improves on both keep and parent.
-winner, arms, forecast = search(False, density=9)
-assert winner == "feedback" and arms[winner]["setup_ps"] > arms["keep"]["setup_ps"]
-assert len(forecast["sinks"]) == 17 and len(forecast["copies"]) == 1
-donor = next(iter(forecast["copies"].values()))
-assert sum(s["gate"] == donor for s in forecast["sinks"].values()) == 16
-(cost,) = forecast["controls"][donor + ":GATE"]
-assert cost["wire_ff"] > 0 and abs(cost["extra_pin_ff"] - 1.83) < 0.001
-assert 0 < cost["hold_delay_ps"] < cost["delay_ps"]
+if sys.argv[1:] != ["pilot"]:
+    # On this grid the feedback arm improves on both keep and parent.
+    winner, arms, forecast = search(False)
+    assert winner == "feedback" and arms[winner]["setup_ps"] > arms["keep"]["setup_ps"]
+    assert len(forecast["sinks"]) == 17 and len(forecast["copies"]) == 1
+    donor = next(iter(forecast["copies"].values()))
+    assert sum(s["gate"] == donor for s in forecast["sinks"].values()) == 16
+    (cost,) = forecast["controls"][donor + ":GATE"]
+    assert cost["wire_ff"] > 0 and abs(cost["extra_pin_ff"] - 1.83) < 0.001
+    assert 0 < cost["hold_delay_ps"] < cost["delay_ps"]
 
 # Change the binding, SDC and clock stage in the same workdir. Warming
 # the provisional placement used to shift the final deadlines on this case.
@@ -121,33 +122,35 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d0:U12, d1:U12, rst:Re
 """)
 sdc.write_text(sdc.read_text().replace("advance d rst", "advance d0 d1 rst permit0").replace("valid_in", "permit1"))
 options[-1] = "synth.clock.tree.skew_period_fraction=0.05"
-for repeat in range(3):
-    winner, arms, forecast = search(True)
-    trial = arms["feedback"]
-    assert len(forecast["sinks"]) == 26 and len(forecast["controls"]) == 2 and not forecast["copies"]
-    assert trial["physical_hit"] == bool(repeat), trial
-    snapshot = (
-        winner,
-        forecast,
-        trial["setup_ps"],
-        trial["hold_ps"],
-        trial["sha256"]["route/routed.def"],
-    )
-    if repeat == 0:
-        cold = snapshot
-    else:
-        assert snapshot == cold
+if sys.argv[1:] != ["pilot"]:
+    for repeat in range(3):
+        winner, arms, forecast = search(True)
+        trial = arms["feedback"]
+        assert len(forecast["sinks"]) == 26 and len(forecast["controls"]) == 2 and not forecast["copies"]
+        assert trial["physical_hit"] == bool(repeat), trial
+        snapshot = (
+            winner,
+            forecast,
+            trial["setup_ps"],
+            trial["hold_ps"],
+            trial["sha256"]["route/routed.def"],
+        )
+        if repeat == 0:
+            cold = snapshot
+        else:
+            assert snapshot == cold
 
-# The tighter bank has enough remaining BSYN work that an adaptive pilot
-# used to continue its search and generate a different clock prediction.
-source.write_text(source.read_text().replace("U12", "U8"))
-sdc.write_text(sdc.read_text().replace("period 3", "period 2").replace("0.55", "0.3").replace("2.45", "1.95"))
-for repeat in range(2):
-    winner, arms, forecast = search(False)
-    trial = arms["feedback"]
-    assert len(forecast["sinks"]) == 18 and trial["physical_hit"] == bool(repeat)
-    assert winner != "feedback" and "setup" in trial["reject"]
-    if repeat == 0:
-        cold_plan = forecast
-    else:
-        assert forecast == cold_plan
+if sys.argv[1:] != ["replay"]:
+    # The tighter bank has enough remaining BSYN work that an adaptive pilot
+    # used to continue its search and generate a different clock prediction.
+    source.write_text(source.read_text().replace("U12", "U8"))
+    sdc.write_text(sdc.read_text().replace("period 3", "period 2").replace("0.55", "0.3").replace("2.45", "1.95"))
+    for repeat in range(2):
+        winner, arms, forecast = search(False)
+        trial = arms["feedback"]
+        assert len(forecast["sinks"]) == 18 and trial["physical_hit"] == bool(repeat)
+        assert winner != "feedback" and "setup" in trial["reject"]
+        if repeat == 0:
+            cold_plan = forecast
+        else:
+            assert forecast == cold_plan

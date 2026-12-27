@@ -30,14 +30,12 @@ mkdir -p "$W"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
-# 1. Total solver budget. One hard 6-bit multiply identity plus one trivial
-#    sibling. engine=bmc (one strategy, no fork). The counted spend (work units,
-#    deterministic) confirms the run stays at one floor per obligation. ONE hard
-#    obligation: each burns its whole 1-unit floor in SAT search (~12 s of wall
-#    on the reference host), and a second one only doubled the test time.
+# 1. Total solver budget. One hard multiply identity plus one trivial
+#    sibling. At 16 bits, bit-blasting spends much of the fixed work
+#    allowance before SAT search. The identity must still exhaust it.
 # ---------------------------------------------------------------------------
 cat >"$W/hard2.prp" <<'EOF'
-mod hard2(a:U6, b:U6, c:U6, en:Bool) -> (o:U1@[0]) {
+mod hard2(a:U16, b:U16, c:U16, en:Bool) -> (o:U1@[0]) {
   reg acc:U1 = 0
   o = acc
   assert(a + b == b + a, "easy")
@@ -60,11 +58,7 @@ end=$(date +%s); elapsed=$((end-start))
 
 # A budget-limited run proves nothing and disproves nothing: it is TIMEOUT-budget,
 # which exits 0 with a formal-timeout-budget warning (owner ruling: a timeout is
-# acceptable, never a failure and never a proof). The hardness here is real and
-# not a tool bug: the same three obligations are PROVEN inductively in ~1.5s at
-# 4-bit operands, while the 6-bit bit-blasted nonlinear products outrun the
-# one-second grants — exactly the budget-limited case
-# this file exists to account for. The warning must NAME that cause.
+# acceptable, never a failure and never a proof). The warning must name the cause.
 [ "$rc" -eq 0 ] || fail "a budget-limited TIMEOUT-budget run must exit 0 (rc=$rc): $(cat "$W/budget.out")"
 grep -q "^formal verify: 'hard2.hard2' TIMEOUT-budget" "$W/budget.out" \
   || fail "the budget-limited run must report TIMEOUT-budget: $(cat "$W/budget.out")"
@@ -109,7 +103,7 @@ grep -q "distrib" "$W/budget.out" \
 budget_actual=$(sed -nE 's/.*work budget 1 target \/ ([0-9]+\.[0-9]+) actual.*/\1/p' "$W/budget.out" | head -1)
 [ -n "$budget_actual" ] || fail "could not read actual solver spend: $(cat "$W/budget.out")"
 # The spend is COUNTED work (deterministic, host-load independent): two
-# obligations on the 1-unit floor spend 2.0 (measured); an obligation that never
+# obligations can exceed their 1-unit floors during bit-blasting. A solver that never
 # got a grant FREEZES on the multiply identity, so it would blow far past this.
 awk -v actual="$budget_actual" 'BEGIN { exit !(actual < 4.0) }' \
   || fail "total solver budget not honored: ${budget_actual} work units spent (want < 4: two 1-unit floors)"

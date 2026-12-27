@@ -12,6 +12,7 @@
 #include "logic_depth.hpp"
 #include "sdc.hpp"
 #include "test_library.hpp"
+#include "virtual_tree.hpp"
 
 namespace fast = livehd::timing::fast;
 namespace lt = livehd::liberty::timing;
@@ -1110,6 +1111,58 @@ TEST(FastEngine, WireModelAddsLoadAndDelay) {
   EXPECT_NEAR(engine.arrival(b.port_pin(out), 0, 0) - wired.ar, 2000.f * std::log(1 / (1 - m.middle)), 0.05f * 2000.f);
 }
 
+// A wire takes less than its time constant when the transition that enters it is short. The required time in front of the wire
+// counts the same delay as the arrival behind it, so every pin of a single path has the slack of the path.
+TEST(FastEngine, PinsInFrontOfAWireHaveTheSlackBehindIt) {
+  Bench b({1., 2.});
+  const auto in = b.netlist->add_input_port("in"), clk = b.netlist->add_input_port("clk");
+  const auto launch = b.cell("FF"), capture = b.cell("FF");
+  b.netlist->connect(b.port_pin(clk), b.pin(launch, "CLK"));
+  b.netlist->connect(b.port_pin(clk), b.pin(capture, "CLK"));
+  b.netlist->connect(b.port_pin(in), b.pin(launch, "D"));
+  std::vector<uint32_t> gates, pins{b.pin(launch, "Q")};
+  for (int i = 0; i < 4; ++i) {
+    gates.push_back(b.cell("INV"));
+    b.link(i ? gates[i - 1] : launch, i ? "Y" : "Q", gates[i], "A");
+    pins.push_back(b.pin(gates[i], "A"));
+    pins.push_back(b.pin(gates[i], "Y"));
+  }
+  b.link(gates.back(), "Y", capture, "D");
+  pins.push_back(b.pin(capture, "D"));
+  b.netlist->finalize();
+  fast::Wire_model wire;
+  wire.net_cap_ff.assign(b.netlist->nets() * 2, 0.f);
+  wire.sink_delay_ps.assign(b.netlist->pins() * 2, 0.f);
+  const auto reader = b.pin(gates[2], "A");
+  const auto net = b.netlist->net_of(reader);
+  for (size_t k = 0; k < 2; ++k) {
+    wire.net_cap_ff[net * 2 + k] = 5.f;
+    wire.sink_delay_ps[reader * 2 + k] = 400.f;
+  }
+  fast::Engine engine(*b.netlist, single_clock(300));
+  engine.set_wire(wire);
+  engine.evaluate();
+  const auto on_the_path = [&](const std::string& when) {
+    const auto passed = engine.arrival(reader, 1, 0) - engine.arrival(b.pin(gates[1], "Y"), 1, 0);
+    EXPECT_LT(passed, .9f * engine.wire_delay(reader, 1)) << when << ": the wire is slow against the transition, or the test shows nothing";
+    for (const auto pin : pins) {
+      EXPECT_NEAR(engine.slack(pin), engine.wns(), 1e-3) << when << ", pin " << pin;
+    }
+  };
+  on_the_path("evaluated");
+  const auto start = engine.mark();
+  engine.set_net_wire(net, std::vector<float>{8, 16}, std::vector<uint32_t>{reader}, std::vector<float>{700, 900}, std::vector<float>{0, 0});
+  engine.settle();
+  on_the_path("after a change of that wire");
+  const auto feed = b.netlist->net_of(b.pin(gates[1], "A"));  // another transition enters the wire
+  engine.set_net_wire(feed, std::vector<float>{20, 40}, std::vector<uint32_t>{b.pin(gates[1], "A")}, std::vector<float>{5, 9}, std::vector<float>{0, 0});
+  engine.settle();
+  on_the_path("after a change in front of the driver");
+  engine.rollback(start);
+  engine.settle();
+  on_the_path("rolled back");
+}
+
 TEST(FastEngine, InputPortNetWithoutSlewSeesTheElmoreDelay) {
   // An input port without a transition drives with slew 0: every sink of its net sees slew 0 and the Elmore delay.
   Bench b({1.0});
@@ -1800,27 +1853,124 @@ TEST(FastEngine, VirtualTreeChargesOverloadedDriversBelowTheFanoutLimit) {
     fast::Engine engine(*b.netlist, single_clock(400));
     engine.set_wire(std::move(wire));
     engine.evaluate();
-    // Six 2 fF pins plus 12 fF of wire exceed INV's 5 fF limit. BUF has no such limit.
+    // Six 2 fF pins plus 12 fF of wire exceed INV's 5 fF limit. BUF has no such limit. INV then drives two buffers of 3 fF
+    // and half of the wire.
     const bool overloaded = std::string_view(driver) == "INV";
     EXPECT_EQ(engine.timed_as_tree(d.net), overloaded);
     EXPECT_EQ(engine.virtual_buffer_count(), overloaded ? 2u : 0u);
     EXPECT_DOUBLE_EQ(engine.virtual_buffer_area(), overloaded ? 8. : 0.);
-    EXPECT_FLOAT_EQ(engine.net_load_ff(d.net, 0), overloaded ? 15.f : 24.f);
+    EXPECT_FLOAT_EQ(engine.net_load_ff(d.net, 0), overloaded ? 12.f : 24.f);
+  }
+}
+
+// A long wire with planned repeaters takes as long as the same wire with those repeaters in it: each one drives its own part of
+// the wire, and what the resistance of that part charges follows the same sharing as any other net. To many readers the chain
+// widens at its end, and the buffers of a stage share their part.
+TEST(FastEngine, PlannedRepeatersTakeTheTimeOfRealOnes) {
+  struct Part {
+    uint32_t net = 0;
+    float metal = 0;                // its share of the wire
+    std::vector<uint32_t> readers;  // the pins at its end
+  };
+  // The parts of the wire: the one of the source first, and in the order of the stages the one to reader 0 is the first of each.
+  const auto build = [](Bench& b, const fast::Virtual_tree& tree) {
+    const auto in = b.netlist->add_input_port("in"), clk = b.netlist->add_input_port("clk");
+    const auto launch = b.cell("FF"), first = b.cell("INV");
+    b.netlist->connect(b.port_pin(clk), b.pin(launch, "CLK"));
+    b.netlist->connect(b.port_pin(in), b.pin(launch, "D"));
+    b.link(launch, "Q", first, "A");
+    std::vector<uint32_t> stage{b.cell("BUF")}, outputs;
+    b.link(first, "Y", stage.front(), "A");
+    std::vector<Part> parts;
+    for (size_t j = 0; j <= tree.levels; ++j) {
+      const bool last = j == tree.levels;
+      const auto base = parts.size(), drivers = stage.size(), each = static_cast<size_t>(j ? tree.branch : tree.sinks);
+      for (const auto cell : stage) {
+        outputs.push_back(b.pin(cell, "Y"));
+        parts.push_back({0, 1.f / static_cast<float>((tree.levels + 1) * drivers), {}});
+      }
+      std::vector<uint32_t> next;
+      for (size_t i = 0; i < static_cast<size_t>(last ? tree.sinks : tree.drivers(j + 1)); ++i) {
+        next.push_back(b.cell(last ? "INV" : "BUF"));
+        b.link(stage[i / each], "Y", next.back(), "A");
+        parts[base + i / each].readers.push_back(b.pin(next.back(), "A"));
+      }
+      stage = std::move(next);
+    }
+    b.netlist->finalize();
+    for (size_t i = 0; i < parts.size(); ++i) {
+      parts[i].net = b.netlist->net_of(outputs[i]);
+    }
+    return parts;
+  };
+  const auto time = [](Bench& b, const std::vector<Part>& parts, size_t stages, float kohm, float metal_ff, bool planned) {
+    fast::Wire_model wire;
+    wire.net_cap_ff.assign(b.netlist->nets(), 0.f);
+    wire.sink_delay_ps.assign(b.netlist->pins(), 0.f);
+    wire.sink_slew_ps.assign(b.netlist->pins(), 0.f);
+    wire.sink_res_kohm.assign(b.netlist->pins(), 0.f);
+    for (const auto& part : parts) {
+      wire.net_cap_ff[part.net] = metal_ff * part.metal;
+      for (const auto pin : part.readers) {
+        wire.sink_res_kohm[pin] = kohm / static_cast<float>(stages);
+      }
+    }
+    if (planned) {
+      wire.net_virtual.assign(b.netlist->nets(), {});
+      wire.net_virtual[parts.front().net] = {b.types.find("BUF"), 16, true};
+    }
+    auto engine = std::make_unique<fast::Engine>(*b.netlist, single_clock(10000));
+    engine->set_wire(std::move(wire));
+    engine->evaluate();
+    return engine;
+  };
+  for (const size_t readers : {1, 6, 100, 900}) {
+    size_t longest = 0;
+    for (const float length : {5.f, 12.f, 40.f, 150.f, 400.f}) {
+      Bench plan({1.0}), real({1.0});
+      const auto wire = build(plan, {static_cast<double>(readers), 1, 0});
+      const auto planned = time(plan, wire, 1, length, 10 * length, true);
+      ASSERT_TRUE(planned->timed_as_tree(wire.front().net)) << readers << " readers, length " << length;
+      fast::Virtual_tree tree{static_cast<double>(readers), static_cast<double>(planned->planned_tree(wire.front().net).branch), 1};
+      while (tree.buffers() < planned->virtual_buffer_count()) {
+        ++tree.levels;
+      }
+      ASSERT_EQ(tree.buffers(), planned->virtual_buffer_count());
+      longest = std::max(longest, tree.levels);
+      const auto parts = build(real, tree);
+      const auto built = time(real, parts, tree.levels + 1, length, 10 * length, false);
+      const auto last = parts[parts.size() - static_cast<size_t>(tree.drivers(tree.levels))].readers.front();
+      const float expected = built->arrival(last, 0, 0);
+      EXPECT_NEAR(planned->arrival(wire.front().readers.front(), 0, 0), expected, .01f * expected)
+          << readers << " readers, length " << length << ", " << tree.levels << " stages of " << tree.branch;
+    }
+    EXPECT_GT(longest, 20u);  // far beyond the stages that are kept one by one
   }
 }
 
 // Deadline order keeps the late sink of a tree on the driver, where the realization leaves it. It changes nothing
 // when every sink meets its requirement, and it never makes a passing sink fail.
 TEST(FastEngine, VirtualTreeKeepsTheLateSinkOnTheRoot) {
-  const auto evaluate = [](Bench& b, Fanout_design& d, float period, bool deadline) {
-    d = build_fanout(b, "BUF");
+  using fast::test::linear;
+  const std::string quick
+      = "cell(QUICK) { area : 9; pin(A) { direction : input; capacitance : 1; } pin(Y) { direction : output; function : \"A\"; "
+        "timing() { related_pin : A; timing_sense : positive_unate; "
+        + linear("cell_rise", 5, .1, 1) + linear("cell_fall", 5, .1, 1) + linear("rise_transition", 5, .1, 1) + linear("fall_transition", 5, .1, 1)
+        + " } } }\n";
+  // `way`: of the wire to the late sink. Most of the load is metal then, and the driver and the tree are quick.
+  const auto evaluate = [](Bench& b, Fanout_design& d, float period, bool deadline, float way = 0) {
+    d = build_fanout(b, way > 0 ? "QUICK" : "BUF");
     const size_t C = b.scales.size();
-    auto wire = fanout_wire(b, d);
+    auto wire = fanout_wire(b, d, way > 0 ? std::vector<uint32_t>{b.types.find("QUICK")} : std::vector<uint32_t>{});
     wire.virtual_deadline = deadline;
     wire.net_virtual[d.net].fanout = 4;  // two branches, and room for two sinks next to them
     const auto late = b.netlist->sinks_of(d.loads[3]).front();
     for (size_t k = 0; k < C; ++k) {
       wire.sink_delay_ps[late * C + k] = 60.f;
+      if (way > 0) {
+        wire.net_cap_ff[d.net * C + k] = 200.f;
+        wire.sink_delay_ps[d.sinks[3] * C + k] = way;
+      }
     }
     auto engine = std::make_unique<fast::Engine>(*b.netlist, single_clock(period));
     engine->set_wire(std::move(wire));
@@ -1849,6 +1999,15 @@ TEST(FastEngine, VirtualTreeKeepsTheLateSinkOnTheRoot) {
   const auto meets = evaluate(same, e, relaxed, true);
   EXPECT_EQ(meets->virtual_kept_sinks(), 0u);
   EXPECT_FLOAT_EQ(meets->report().wns_ps, spare);
+  // On the root a reader has its whole wire behind the driver alone. The order counts that wire, so it never loses time.
+  for (const float way : {60.f, 120.f, 240.f}) {
+    Bench far_wide({1.0}, quick), far_tight({1.0}, quick), far_ordered({1.0}, quick);
+    const float at_least = evaluate(far_wide, d, relaxed, false, way)->report().wns_ps;
+    const auto divided = evaluate(far_tight, d, relaxed - at_least - 5, false, way);
+    const auto stays = evaluate(far_ordered, e, relaxed - at_least - 5, true, way);
+    EXPECT_NEAR(divided->report().wns_ps, -5, 0.01);
+    EXPECT_GE(stays->report().wns_ps, divided->report().wns_ps - 0.01) << way;
+  }
 }
 
 TEST(FastEngine, ResetTreeSpendsOnlyAvailableSlackOnArea) {

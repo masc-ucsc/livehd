@@ -38,16 +38,19 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '--set', f'synth.libert
         '--set', f'synth.mapper={os.environ.get("MAPPER", "abc")}', '-q']
 
 
-def run(name, extra, success=True, *, timing_driven=False, constraints=sdc, design=source, default_balance=False):
+def run(name, extra, success=True, *, timing_driven=False, constraints=sdc, design=source, default_shape=False):
     result = root / f'{name}.json'
     args = list(base)
     args[args.index(str(source))] = str(design)
     args[args.index(f'synth.sdc={sdc}')] = f'synth.sdc={constraints}'
     if timing_driven:
         args[args.index('synth.place.timing_driven=false')] = 'synth.place.timing_driven=true'
-    # Balancing is on by default; these runs check the unbalanced tree and the searches around it unless they ask for it.
-    if not default_balance and not any('synth.clock.tree.balance' in word for word in extra):
-        extra = extra + ['--set', 'synth.clock.tree.balance=false']
+    # By default the leaves get faster drivers and share the slack of slow paths. These runs check the plain tree and the searches
+    # around it unless they ask for more.
+    if not default_shape:
+        for option, value in [('balance', 'false'), ('windows', 'false'), ('leaf_drive_steps', '0')]:
+            if not any(f'synth.clock.tree.{option}=' in word for word in extra):
+                extra = extra + ['--set', f'synth.clock.tree.{option}={value}']
     completed = subprocess.run(args + extra + ['--workdir', str(root / name), '--emit-dir', f'def:{root}/{name}_def',
                                                '--result-json', str(result)], capture_output=True, text=True, timeout=60)
     assert result.is_file(), (name, completed.returncode, completed.stdout, completed.stderr)
@@ -194,15 +197,21 @@ if shards == 1 or shard != 0:
 
 if part(1):
     run('clock_repeat', clock_opts)
-    # The balanced tree is the default of the product: it must build, and say how it was decided.
-    for tag, cap, overrides in [('clock_balanced', 24, []), ('clock_narrow', 4, ['--set', 'synth.fanout.clock_max=4'])]:
-        run(tag, ['--set', 'synth.clock.tree=true', '--set', 'synth.fanout.audit=true'] + overrides, default_balance=True)
+    # The default tree, a balanced one and one with small leaves must build, and say how they were decided.
+    for tag, cap, overrides in [('clock_default', 24, []), ('clock_balanced', 24, ['--set', 'synth.clock.tree.balance=true']),
+                                ('clock_narrow', 4, ['--set', 'synth.fanout.clock_max=4'])]:
+        run(tag, ['--set', 'synth.clock.tree=true', '--set', 'synth.fanout.audit=true'] + overrides, default_shape=True)
         audit = json.loads((root / tag / 'synth/place/fanout.json').read_text())
         clocks = [n for n in audit['nets'] if n['role'] == 'clock']
         assert clocks and all(n['limit'] == cap and n['loads'] <= cap for n in clocks), clocks
     decision = json.loads((root / 'clock_balanced/synth/place/pcrs_clock.json').read_text())['useful_skew']['balance_decision']
     assert network['pad_limit_ps'] is None  # default off
     assert decision in ('accepted', 'accepted_unverified', 'clock_offset', 'timing_regression', 'lower_ranked', 'no_timing_gain'), decision
+    automatic = json.loads((root / 'clock_default/synth/place/pcrs_clock.json').read_text())
+    shared = automatic['useful_skew']
+    assert automatic['requested_leaf_drive_steps'] == 4 and 'balance_decision' not in shared, automatic
+    if min(shared['selected']['worst_setup_ps'], shared['selected']['worst_hold_ps']) < 0 or 'window_decision' in shared:
+        assert shared['window_decision'] in ('no_delay_needed', 'accepted', 'timing_regression', 'infeasible_clock_tree'), shared
     assert (root / 'clock/synth/place/pcrs_clock.json').read_bytes() == (root / 'clock_repeat/synth/place/pcrs_clock.json').read_bytes()
     # No first tree by default: the steps before the final rebuild time an ideal clock, and the one tree built from the
     # optimized positions is there and exported. synth.clock.tree.initial=true builds the first tree as well.
@@ -289,7 +298,9 @@ if part(1):
     scheduled_pin, fixed_pin = sorted(clock_pins)[:2]
     schedule_file = root / 'leaf-schedule.json'
     schedule_file.write_text(json.dumps({scheduled_pin: {'delay_ps': 40}, fixed_pin: 0}))
-    run('clock_manual', ['--set', 'synth.clock.tree=true', '--set', f'synth.clock.tree.leaf_schedule={schedule_file}'])
+    # The normal limit of faster leaf buffers, which is higher than one flop can use, says nothing about the delayed pin.
+    run('clock_manual', ['--set', 'synth.clock.tree=true', '--set', f'synth.clock.tree.leaf_schedule={schedule_file}',
+                         '--set', 'synth.clock.tree.leaf_drive_steps=4'])
     manual = json.loads((root / 'clock_manual/synth/place/pcrs_clock.json').read_text())
     assert manual['leaf_scheduled_delay_ps'] == {scheduled_pin: 40}
     assert manual['separate_leaf_pins'] == [scheduled_pin]
@@ -316,7 +327,8 @@ if part(2):
     # The tight clock forces a GP timing round and may repartition the reset loads.
     tight_sdc = root / 'tight.sdc'
     tight_sdc.write_text(sdc.read_text().replace('-period 10 ', '-period 0.05 '))
-    run('round_anchors', ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.leaf_pull=0.25'],
+    # In a core of a fixed size: the last trial of a core search is not always the one that is kept.
+    run('round_anchors', ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.leaf_pull=0.25', '--set', 'synth.place.utilization=0.7'],
         timing_driven=True, constraints=tight_sdc)
     anchored_dir = root / 'round_anchors/synth/place'
     round_anchors = [json.loads(line) for path in (anchored_dir / 'timing_place').glob('round_*/pcrs_clock_clusters.jsonl')

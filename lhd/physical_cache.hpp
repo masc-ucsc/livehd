@@ -18,9 +18,10 @@ class Physical_cache {
 public:
   Physical_cache(std::filesystem::path directory, std::filesystem::path compiled, std::string descriptor,
                  std::vector<std::string> dependencies);
-  // A dependency known only after construction (a generated input such as an
-  // LEF an earlier step writes); add it before restore and publish.
-  void add_dependency(std::string path) { dependencies_.push_back(std::move(path)); }
+  // A dependency that the flow makes from the design (the LEF and Liberty of
+  // its generated memories); add it before restore and publish. It belongs to
+  // the design: a changed one refuses a replay, but not the placement hint.
+  void add_dependency(std::string path) { generated_.push_back(std::move(path)); }
   // A native mapping may have updated the cover before the placement hit.
   // Restore the measurements and cover of the winning placement together.
   bool restore(const std::filesystem::path& net, const std::filesystem::path& place, const std::filesystem::path& route = {},
@@ -37,7 +38,7 @@ public:
 private:
   std::filesystem::path    directory_, compiled_;
   std::string              descriptor_, reason_;
-  std::vector<std::string> dependencies_;
+  std::vector<std::string> dependencies_, generated_;
 };
 
 }  // namespace lhd

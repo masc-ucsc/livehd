@@ -2,6 +2,7 @@
 #pragma once
 // legroute internals shared by its files (legroute_*.cpp); not a public interface.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -24,7 +26,7 @@ struct Pin {
   int comp = -1, term = -1;  // floorplan component or terminal
   const physical::Pin* lef = nullptr;
   std::string_view name;
-  bool output = false, clock = false;
+  bool output = false, clock = false, reset = false;
 };
 struct Net {
   size_t frame = 0;       // floorplan net index
@@ -35,6 +37,7 @@ struct Net {
   double slack = std::numeric_limits<double>::infinity();
   double crit = 0;  // window criticality: 1 at WNS, 0 at WNS + crit_window
   bool timed_sinks = false;
+  bool constant = false;  // from a cell without inputs: no edge ever travels on it
 };
 struct Design {
   const physical::Technology& tech;
@@ -130,6 +133,7 @@ Clock_charge clock_tree_charge(const Design&, const Grid&, unsigned rib_tiles);
 // A net routed over the tile grid: a tree of tile edges joining its endpoint tiles by shortest paths on the edges
 // with room. An edge carries at most a share of the narrower tile's tracks in its direction, the fuller an edge the
 // costlier, most critical nets first.
+struct Global_tree;
 struct Global_net {
   int net = -1;
   double crit = 0;             // order: highest first, then the short nets
@@ -140,8 +144,16 @@ struct Global_net {
   std::vector<std::pair<int64_t, int64_t>> pin_xy;
   std::vector<int> pin_tile;
   const gcell::Hints::Net* retained = nullptr;
+  const Global_tree* before = nullptr;  // its way in an earlier route with the same endpoints
   double repeater_delay_budget_ps = 0;  // Maximum extra modeled arrival at any sink when choosing smaller drives.
+  bool repeated = false;                // long enough for repeaters: pays the price of Crossing
 };
+// What the way of a long net costs on top of its length where no buffer can stand, per edge (keyed by its left / lower tile): the delay of
+// the bare wire there against that of a wire with repeaters. So a net goes around a macro when that is sooner.
+struct Crossing {
+  std::vector<float> h, v;  // empty: a buffer can stand everywhere
+};
+Crossing crossing_price(const Grid&, const Legroute_options::Buffer_drive&);
 Legroute_cut_check box_cuts(const std::vector<long>& column_tracks, const std::vector<long>& row_tracks, const std::vector<std::array<int, 4>>& net_boxes);
 struct Global_tree {
   bool routed = false;
@@ -152,6 +164,11 @@ struct Global_tree {
   bool search_limited = false;
   bool topology_disconnected = false;  // exact only in the current coarse capacity graph
   size_t last_attempt_pops = 0, search_pops = 0, search_attempts = 0;
+};
+// The trees of the last route that buffers were planned on, by net, for the pins in these tiles.
+struct Route_memo {
+  std::array<int64_t, 6> grid{};
+  std::unordered_map<Name, std::pair<std::vector<int>, Global_tree>> trees;
 };
 struct Global_routes {
   std::vector<Global_tree> trees;                  // per Global_net
@@ -175,12 +192,13 @@ struct Global_routes {
 // negotiation rounds (rip-up and reroute of the nets on edges over their share; 0: a full edge is closed, one pass)
 Global_routes global_route(const Grid&, const std::vector<int>& cap_h, const std::vector<int>& cap_v, double share, const std::vector<Global_net>&,
                            unsigned margin_tiles, unsigned rounds, size_t net_pops = 0, double astar_weight = 1, bool pattern_seed = false,
-                           unsigned rip_window = 0, size_t rescue_pops = 0);
+                           unsigned rip_window = 0, size_t rescue_pops = 0, const Crossing* crossing = nullptr);
 // Residual resources include all other nets and previously accepted buffer trees.
 struct Buffer_resources {
   std::vector<int> edge_limit, edge_use;  // east, north per tile
   std::vector<double> free_sites, free_pins;
   std::vector<double> window_sites;  // remaining sites in the real verdict's five-by-five density windows
+  double critical_slack_ps = -std::numeric_limits<double>::infinity();  // the most slack a critical net has: a sink below it is critical
   const char* refusal = nullptr;  // final blocking constraint for the current tree, if any
 };
 struct Buffer_fit {
@@ -205,6 +223,9 @@ struct Buffer_fit {
 std::optional<Buffer_fit> choose_buffer_tree(const Grid&, const Global_net&, const Global_tree&, const Legroute_options::Buffer_drive&,
                                              const std::vector<double>& sink_ff, double source_ohm, double base_area, size_t remaining, double area_budget,
                                              double period_ps, Buffer_resources&, std::span<const double> sink_slack_ps = {});
+// The worst slack of a net whose source drives it alone.
+double unbuffered_slack(const Grid&, const Global_net&, const Global_tree&, const Legroute_options::Buffer_drive&, const std::vector<double>& sink_ff,
+                        std::span<const double> sink_slack_ps, double source_ohm);
 Legroute_congestion route_congestion(const Design&, const Grid&, const Global_routes&, const std::vector<Global_net>&, const std::vector<int>& cap_h,
                                      const std::vector<int>& cap_v);
 }  // namespace livehd::placement::lr

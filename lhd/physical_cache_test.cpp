@@ -127,6 +127,9 @@ TEST_F(PhysicalCache, LateDependenciesKeyTheGeneration) {
   changed.add_dependency((root / "generated_cells.lef").string());
   EXPECT_FALSE(changed.restore(root / "restored/net", root / "restored/place"));
   EXPECT_EQ(changed.reason(), "technology or timing inputs changed");
+  // It comes from the design. An edit of one generated memory leaves the places of everything else worth starting from.
+  EXPECT_EQ(changed.placement_hint(), root / "cache/artifacts/place/out.def");
+  EXPECT_EQ(cache().placement_hint(), root / "cache/artifacts/place/out.def");
 }
 
 TEST_F(PhysicalCache, OwnerLedgerDoesNotChangeTheCompiledGraph) {
@@ -139,6 +142,16 @@ TEST_F(PhysicalCache, OwnerLedgerDoesNotChangeTheCompiledGraph) {
   EXPECT_TRUE(warm.restore(root / "restored/net", root / "restored/place")) << warm.reason();
   write("compiled/graph/lhd_owners.json", "unexpected nested file");
   EXPECT_NE(physical_design_digest(root / "compiled"), digest);
+  EXPECT_FALSE(cache().restore(root / "changed/net", root / "changed/place"));
+}
+
+TEST_F(PhysicalCache, DeletedModulesDoNotChangeTheCompiledGraph) {
+  write("compiled/library.txt", "graph_io 1 top\ngraph_io_deleted 3 helper_of_a_trial\n");
+  cache().publish(root / "net", root / "place");
+  write("compiled/library.txt", "graph_io 1 top\n");
+  auto warm = cache();
+  EXPECT_TRUE(warm.restore(root / "restored/net", root / "restored/place")) << warm.reason();
+  write("compiled/library.txt", "graph_io 1 top\ngraph_io 3 helper_of_a_trial\n");
   EXPECT_FALSE(cache().restore(root / "changed/net", root / "changed/place"));
 }
 

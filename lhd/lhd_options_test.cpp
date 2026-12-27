@@ -1066,7 +1066,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                                  "synth.place.halo",  "auto"},
            {                         "synth.place.fp.pin_adjust",  "true"},
            {                      "synth.place.macro.pin_adjust",  "true"},
-           {                       "synth.place.macro.edge_snap",   "off"},
+           {                       "synth.place.macro.edge_snap",  "auto"},
            {                       "synth.place.macro.row_strip",  "auto"},
            {                      "synth.place.macro.dead_space",   "off"},
            {                   "synth.place.macro.refine.rounds",     "0"},
@@ -1298,7 +1298,8 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
   }
 }
 
-// Macro-placement refinements and area sizing remain opt-in. Sub-options keep their values for explicitly enabled features.
+// Macro-placement refinements and area sizing remain opt-in; the edge snap acts in full cores only. Sub-options keep their values for
+// explicitly enabled features.
 TEST(LhdOptions, MacroPlacementRefinementsRemainOptIn) {
   const auto listed = lhd::list_set_options();
   for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
@@ -1311,7 +1312,7 @@ TEST(LhdOptions, MacroPlacementRefinementsRemainOptIn) {
            {           "synth.place.fp.auto.min_copy_share",        "0.02"},
            {               "synth.place.fp.auto.candidates",        "true"},
            {                "synth.place.fp.auto.tolerance",        "0.05"},
-           {                  "synth.place.macro.edge_snap",         "off"},
+           {                  "synth.place.macro.edge_snap",        "auto"},
            {                 "synth.place.macro.dead_space",         "off"},
            {              "synth.place.macro.refine.rounds",           "0"},
            {          "synth.place.macro.refine.iterations",          "30"},

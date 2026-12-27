@@ -46,6 +46,8 @@ static dp::Design fixture() {
   d.pin_timing.emplace();
   d.pin_timing->driver = {-1, 0, -1, 2, -1, 4, -1, 6, -1, 8};
   d.pin_timing->weight = {0, 2, 0, 1, 0, 1, 0, 2, 0, 1};
+  d.pin_timing->growth_distance = 10;
+  d.pin_timing->growth_limit = 30;
   d.build_maps();
   return d;
 }

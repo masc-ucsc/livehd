@@ -1849,6 +1849,24 @@ std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, co
   return proposal;
 }
 }  // namespace detail
+Wire_delay_growth wire_delay_growth(const Options& options) {
+  const auto [r, c] = detail::wire_rc(options, options.technology().lef);
+  if (!(r > 0 && c > 0)) {
+    return {};
+  }
+  constexpr double none = std::numeric_limits<double>::infinity();
+  Wire_delay_growth growth{none, none};
+  for (const auto& cell : options.technology().cells.combinational) {
+    if (!detail::identity(cell) || detail::matches_dont_use(cell.name, options) || cell.intrinsic_ps <= 0 || cell.resistance_ohm <= 0
+        || cell.input_capacitance_ff.empty()) {
+      continue;
+    }
+    // ohm / (ohm / um) and fF / (fF / um): the wire that has the resistance of the driver and the capacitance of the reader.
+    growth.reach = std::min(growth.reach, cell.resistance_ohm / r + cell.input_capacitance_ff.front() / c);
+    growth.limit = std::min(growth.limit, detail::wire_limit(cell, r, c));
+  }
+  return growth.reach < none && growth.limit < none ? growth : Wire_delay_growth{};
+}
 using namespace detail;
 
 void refresh_changed_parasitics(Result& placed, const physical::Floorplan& before, const Options& options) {
@@ -1935,10 +1953,10 @@ static size_t spread_congested_tiles(Result& placed, const Options& options, Leg
   size_t moves = 0;
   const auto local_shortage = [](const auto& r) { return r.pin_full_gcells + r.density_full_gcells; };
   for (unsigned pass = 0; pass < options.legroute_repair_passes && local_shortage(report) && !report.repairs.empty(); ++pass) {
-    // A search cutoff can coexist with a repairable local shortage. The trial
-    // below still has to connect every net and strictly reduce that shortage.
-    const bool limited = options.channel_refine && report.only_search_cutoffs();
-    if ((report.unrouted && !limited) || report.overflow_tracks || report.hard_pin_full_gcells) {
+    // Wires that do not fit often start at an overfull tile: its pins take the tracks, and all its wires leave from there. So neither
+    // overflow nor nets without a path stop the repair. The trial has to strictly reduce the local shortage and must not route worse. A net
+    // without a path counts more than any overflow: it takes no tracks as long as it has none.
+    if (report.hard_pin_full_gcells) {
       break;
     }
     // The measured plan excludes its generated cells from repairs. Multi-row cells and every routed
@@ -1956,7 +1974,8 @@ static size_t spread_congested_tiles(Result& placed, const Options& options, Leg
     refresh_changed_parasitics(next, placed.floorplan, options);
     Legroute_plan_report trial;
     auto accept = measure(next, trial);
-    if (trial.unrouted || trial.overflow_tracks || trial.hard_pin_full_gcells || local_shortage(trial) >= local_shortage(report)) {
+    if (std::pair(trial.unrouted, trial.overflow_tracks) > std::pair(report.unrouted, report.overflow_tracks) || trial.hard_pin_full_gcells
+        || local_shortage(trial) >= local_shortage(report)) {
       break;
     }
     diag::outcome("synth.gr", "gr-local-spread", "time")
@@ -2132,7 +2151,7 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
   }
   if (const auto& budget = options.growth_budget) {
     const auto now = physical_size(graph, tech, nullptr, {}, &budget->constants);
-    const double growth = 1 + budget->fraction + budget->electrical_fraction;
+    const double growth = 1 + budget->fraction + budget->repeater_fraction();
     const double count = std::floor(budget->baseline.charged_cells() * growth + 1e-9) - now.charged_cells();
     const double area = (budget->baseline.area_um2 - budget->baseline.constant_um2) * growth - budget->charged_area(now);
     const auto& macro = tech.macros.at(drive.master);

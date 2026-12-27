@@ -404,6 +404,8 @@ TEST(BoundaryPins, LiveSessionPreservesFillersAcrossOrderingAndRelease) {
     dp::PinTiming timing;
     timing.driver = {-1, 0};
     timing.weight = {0., 1.};
+    timing.growth_distance = 10;
+    timing.growth_limit = 30;
     update.pin_timing = std::move(timing);
     return update;
   };
@@ -423,6 +425,8 @@ TEST(BoundaryPins, LiveSessionPreservesFillersAcrossOrderingAndRelease) {
   EXPECT_EQ(d.net_weights, (std::vector<double>{4}));
   ASSERT_TRUE(d.pin_timing);
   EXPECT_EQ(d.pin_timing->weight, (std::vector<double>{0., 1.}));
+  EXPECT_EQ(d.pin_timing->growth_distance, 10);  // the pins added at the boundary keep the shape of the pull
+  EXPECT_EQ(d.pin_timing->growth_limit, 30);
   for (const auto& pin : boundary.pin_model().anchors) {
     EXPECT_EQ(boundary.pin_model().design.node_x[pin.node], pin.x);
     EXPECT_EQ(boundary.pin_model().design.node_y[pin.node], pin.y);

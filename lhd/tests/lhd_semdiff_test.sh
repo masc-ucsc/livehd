@@ -251,7 +251,7 @@ stats5e() { # ref impl
   python3 -c 'import json,sys
 q = json.load(open(sys.argv[1]))["qor"]
 r, u = q["registers"], q["unpaired"]
-print(*(f"{r[s]["matched"]}/{r[s]["total"]}:{u[s]["other"]}" for s in ("ref", "impl")))' "$W/r5e.json"
+print(*("{}/{}:{}".format(r[s]["matched"], r[s]["total"], u[s]["other"]) for s in ("ref", "impl")))' "$W/r5e.json"
 }
 for pair in "one5e two5e" "two5e one5e"; do
   got=$(stats5e $pair)

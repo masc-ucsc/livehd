@@ -909,7 +909,7 @@ private:
   struct Virtual_plan {
     bool tree = false;
     float source_ps = 0, sink_ps = 0;  // the source alone; through every level
-    uint32_t branch = 0;               // tree cells on the root
+    uint32_t branch = 0;               // the most loads of a stage
   };
   Virtual_plan plan_virtual_tree(uint32_t net, bool replan, float spare_ps = 0);
   void total_virtual_trees();
@@ -925,6 +925,8 @@ private:
                                                      float slew) const;
   [[nodiscard]] float virtual_delay(uint32_t net, uint32_t sink, size_t slot,
                                     unsigned t, float slew) const;
+  // From the driver of a net to a sink, for the transition that leaves the driver.
+  [[nodiscard]] float net_delay(uint32_t net, uint32_t sink, size_t slot, unsigned t, float slew) const;
 
   Netlist *netlist_; // never null, replica() points its copy elsewhere
   const Cell_types &types_;
@@ -968,8 +970,13 @@ private:
   std::vector<float> behind_;  // what the resistance to each sink charges but for the sink's own share; empty: no estimated wire
   // Virtual buffer trees, planned once per wire model: per net the buffer
   // levels (0: timed direct) and per net, corner and stage 0..levels the load
-  // each driver of that stage sees (stage 0 is the root).
-  static constexpr size_t max_virtual_levels = 6;
+  // each driver of that stage sees (stage 0 is the root). A long tree is a chain of single buffers that widens towards its
+  // loads. The buffers of the chain are all alike, so one place is enough for them, next to one for the root and ten for the
+  // last stages: these hold every wider stage of a tree with up to 2048 loads.
+  static constexpr size_t max_virtual_levels = 250, virtual_slots = 12;
+  static constexpr size_t virtual_slot(size_t stage, size_t last) {
+    return stage == 0 || last < virtual_slots ? stage : stage + virtual_slots <= last + 1 ? 1 : stage + virtual_slots - 1 - last;
+  }
   size_t virtual_count_ = 0;
   double virtual_area_ = 0;
   std::vector<uint8_t> virt_levels_;
@@ -985,10 +992,12 @@ private:
   bool virt_ordered_ = false;          // the deadline order ran for this wire model
   Roomy<float> virt_delay_;            // [index(pin, slot, t)] the tree delay a
                                        // sink's arrival used; NaN: none
-  std::vector<float> virt_stage_load_; // [(net * corners + corner) *
-                                       // (max_virtual_levels + 1) + stage]
-  std::vector<float> direct_load_; // [net * corners + corner] the direct net's
-                                   // load (pins and wire)
+  // What a driver of a stage sees, and how much of that the resistance on the way to one of its loads charges (Wire_sharing).
+  struct Virtual_stage {
+    float load = 0, behind = 0;
+  };
+  std::vector<Virtual_stage> virt_stage_;  // [(net * corners + corner) * virtual_slots + virtual_slot(stage)]
+  std::vector<float> direct_behind_;       // [net * corners + corner] the same share in the net without its tree
   std::vector<const Ramp_curve*> ramp_;  // [corner] what a wire makes of the transition of its driver
   std::vector<Electrical_pin> electrical_pins_;
   std::vector<uint32_t> port_input_; // per cell: the index of its input
@@ -1087,13 +1096,17 @@ private:
     Wire_model::Virtual_tree options;
     uint8_t levels, isolated, packed;
     uint32_t buffer, cells, branch;
-    std::vector<float> stage_load, direct_load;
+    std::vector<Virtual_stage> stage;
+    std::vector<float> direct_behind;
     size_t count;
     double area;
   };
   std::vector<Virtual_undo> virtual_undo_;
   void grow_virtual(size_t nets);
   void save_virtual(uint32_t net);
+  void keep_direct(uint32_t net);
+  [[nodiscard]] float way_resistance(uint32_t net, uint32_t sink, size_t corner) const;
+  [[nodiscard]] Virtual_stage virtual_stage(double pins_ff, double metal_ff, double loads) const;
   void replan_tree(uint32_t net);
   void begin_group() {
     begin_edits();

@@ -85,7 +85,9 @@ if shard == 0:
     first, _, net = synth(source)
     assert missed(first[0]) == set(first[0]), first
 
-    # Without an edit nothing is mapped, and every color takes back its finished netlist.
+    # Without an edit nothing is mapped, and every color takes back its finished netlist. The constraints count by what they say,
+    # wherever the file is.
+    sdc = sdc.rename(root / "moved.sdc")
     same, rounds, again = synth(source)
     assert goes_on() == ("joined", 0) and carried()[0] == carried()[1] and carried()[-1], log
     assert not any(map(missed, same)) and not rounds and again == net, (same, rounds)

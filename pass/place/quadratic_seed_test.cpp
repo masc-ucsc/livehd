@@ -111,4 +111,45 @@ TEST(QuadraticSeed, ClockCohesionPullsMaskedSmallNetsOnly) {
   EXPECT_GT(d.node_x[0], 300);
   EXPECT_LT(d.node_x[1], 700);
 }
+TEST(QuadraticSeed, PullsReadersOfSlowPathsToTheirDrivers) {
+  // Node 0 drives node 1, whose own three nets go to the other side.
+  DreamPlace::native::Design d;
+  d.layout.xh = d.layout.yh = 1000;
+  d.layout.site_width = 1;
+  d.num_movable = 2;
+  d.node_x = {500, 500, 0, 1000};
+  d.node_y = {500, 500, 500, 500};
+  d.node_size_x.assign(4, 1);
+  d.node_size_y.assign(4, 1);
+  d.flat_net2pin = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+  d.flat_net2pin_start = {0, 2, 4, 6, 8, 10};
+  d.pin2node = {2, 0, 0, 1, 1, 3, 1, 3, 1, 3};
+  d.pin_offset_x.assign(10, 0);
+  d.pin_offset_y.assign(10, 0);
+  auto plain = d;
+  quadratic_seed(plain, 30);
+  EXPECT_GT(plain.node_x[1], 990);
+  DreamPlace::native::PinTiming slow;
+  slow.driver.assign(10, -1);
+  slow.weight.assign(10, 0);
+  slow.driver[1] = 0;  // the reader at node 0 of the fixed driver, and the reader at node 1 of node 0
+  slow.weight[1] = 1;
+  slow.driver[3] = 2;
+  slow.weight[3] = 1;
+  slow.coefficient = 5;
+  d.pin_timing = slow;
+  auto strong = d;
+  quadratic_seed(strong, 30);
+  EXPECT_LT(strong.node_x[0], 10);
+  EXPECT_LT(strong.node_x[1], 10);
+  // Weaker than the three nets, unless the pull grows with the distance.
+  d.pin_timing->coefficient = 1;
+  auto weak = d;
+  quadratic_seed(weak, 30);
+  EXPECT_GT(weak.node_x[1], 990);
+  d.pin_timing->growth_distance = 50;
+  d.pin_timing->growth_limit = 250;
+  quadratic_seed(d, 30);
+  EXPECT_LT(d.node_x[1], 200);
+}
 }  // namespace livehd::placement

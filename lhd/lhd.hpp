@@ -291,7 +291,6 @@ struct Result {
   int         exit_code = 0;
   bool routing_failed = false;             // a completed GR or DR checkpoint can still report failure
   bool macro_handoff = false;              // generated macro plan handed to this attempt’s final placement
-  bool        physical_cache_hit = false;  // restored the complete physical generation
 
   std::vector<std::string> inputs;
   std::vector<std::string> outputs;
@@ -1055,9 +1054,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "error); auto = gap, degrading to align then off when the macros cannot be legalized (QoR macro_pdn.used_level)"},
     {"place.macro.pdn_origin", "core", Synth_set_option::Kind::file,
      "strap grid origin for macro.pdn alignment: core (row core lower-left) or X,Y microns in the placement frame"},
-    {"place.macro.edge_snap", "off", Synth_set_option::Kind::file,
+    {"place.macro.edge_snap", "auto", Synth_set_option::Kind::file,
      "after native macro legalization, slide macros toward their nearest core edge across slivers of at most this "
-     "width: off, auto (one tenth of the core extent per axis), or X / X,Y microns; keeps halo, channel and legality"},
+     "width: off, auto (one tenth of the core extent per axis where the cells fill a fifth of the free area, else nothing), "
+     "or X / X,Y microns; keeps halo, channel and legality"},
     {"place.macro.slivers", "true", Synth_set_option::Kind::boolean,
      "after native macro legalization, close any clear sliver narrower than the clearance it faces (macro bodies "
      "under 2x their spacing max(channel, 2*halo) apart, or a body under 2x halo from the core edge) by sliding the "
@@ -1188,8 +1188,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "(0 to 1; 0: the absolute budget alone)"},
     {"clock.tree.hold_max_cells", "0", Synth_set_option::Kind::integer, "with clock.tree.hold_area_um2 > 0: most hold buffers inserted (0: no count cap)"},
     {"place.pcrs.reset_follow_sinks", "false", Synth_set_option::Kind::boolean,
-     "with the timed clock search (clock.tree.balance): reset-pipeline flops (pass.pcrs) take their own clock leaves, delayed "
-     "to the earliest clock arrival of the flops their Q reaches (behind a clock gate too), exempt from "
+     "with the timed clock search (clock.tree.windows or clock.tree.balance): reset-pipeline flops (pass.pcrs) take their own clock "
+     "leaves, delayed to the earliest clock arrival of the flops their Q reaches (behind a clock gate too), exempt from "
      "clock.tree.skew_period_fraction and kept when timing improves; false: ordinary sinks of their clock net"},
     {"clock.tree.hold_target_ps", "0", Synth_set_option::Kind::file,
      "with clock.tree.hold_batch: hold slack in ps the repair aims for at each endpoint (a margin over the placement "
@@ -1215,12 +1215,14 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.tree.gate_activity", "", Synth_set_option::Kind::file,
      "JSON map from physical clock net name to the fraction of source cycles toggling (0 to 1) for gate trials"},
     {"clock.tree.leaf_schedule", "", Synth_set_option::Kind::file,
-     "JSON map from physical sink pins to unsigned drive steps or objects with steps and delay_ps"},
+     "JSON map from physical sink pins to unsigned drive steps or objects with steps (default 0) and delay_ps"},
     {"clock.tree.rcx", "false", Synth_set_option::Kind::boolean,
      "use placement RCX for PCRS trials and BSYN clock forecasts without writing SPEF (also enabled by timed RCX export)"},
     {"clock.tree.incremental_trials", "true", Synth_set_option::Kind::boolean, "reuse unchanged clock branches and timing during schedule trials"},
-    {"clock.tree.balance", "true", Synth_set_option::Kind::file,
-     "balance native clock subtrees toward their effective arrival targets: true (by timing where it can be checked, kept where it cannot), verified (only when timing accepts it) or false"},
+    {"clock.tree.balance", "auto", Synth_set_option::Kind::file,
+     "balance native clock subtrees toward their effective arrival targets: auto (where timing cannot check the tree, and with "
+     "clock.tree.arrival_targets or clock.tree.gated_leaves; elsewhere clock.tree.windows shapes the arrivals), true (by timing where "
+     "it can be checked, kept where it cannot), verified (only when timing accepts it) or false"},
     {"clock.tree.balance_bounds", "all", Synth_set_option::Kind::file,
      "the bounds a timed balanced clock tree must also meet beyond no setup regression: all (no sink arrival moves more than "
      "skew_period_fraction of the period, no hold slack below its margin, no hold TNS loss), hold (the arrival bound is "
@@ -1272,14 +1274,16 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "unscored and keeping the balanced tree unverified"},
     {"clock.tree.time_inverted_capture", "false", Synth_set_option::Kind::boolean,
      "score verified rising-launch to inverted-capture paths with the primary clock waveform in PCRS trials; omit ambiguous phase paths"},
-    {"clock.tree.windows", "false", Synth_set_option::Kind::boolean,
-     "when timing rejects the balanced clock tree, pad leaves only as far as the setup and hold of their paths need: one "
-     "solve of the least leaf delays over every endpoint's worst launch/capture leaf pair, kept when timing improves"},
+    {"clock.tree.windows", "true", Synth_set_option::Kind::boolean,
+     "share the slack of slow paths between their neighbours: unless timing accepts a balanced clock tree, a leaf that captures a "
+     "failing path is padded until this path is as late as the ones the leaf launches, in a few timed rounds. A round is kept "
+     "when setup improves, and none plans padding that makes a hold path worse than the worst one of the tree without it"},
     {"clock.tree.pad_limit_ps", "off", Synth_set_option::Kind::file,
      "most delay clock balancing adds to one arm, in ps: off pads each early arm up to the latest one, auto is "
      "synth.clock.tree.skew_period_fraction of the shortest clock period"},
-    {"clock.tree.leaf_drive_steps", "0", Synth_set_option::Kind::integer,
-     "with PCRS clock synthesis, try this many faster legal leaf driver sizes (0 keeps the smallest)"},
+    {"clock.tree.leaf_drive_steps", "4", Synth_set_option::Kind::integer,
+     "with PCRS clock synthesis, try this many faster legal leaf driver sizes (0 keeps the smallest, and is the default with "
+     "clock.tree.gated_leaves, gate_leaf_trials or gate_raise_trials: there the clock gates drive the leaves)"},
     {"place.pcrs.reset_pipeline", "true", Synth_set_option::Kind::boolean,
      "with synth.place.pcrs: pipeline the reset tree with flop levels chosen by placement timing feedback (a level is added "
      "while the tree is on the worst path, taken back where slack allows); every sink of a domain sees the reset the same "
@@ -1291,14 +1295,15 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "tie cells minted by placement are charged"},
     {"place.repair.iterations", "3", Synth_set_option::Kind::integer,
      "after the first sizing and buffering pass, re-place with the result's timing weights (buffers are timed nets, so they stay near "
-     "their loads) and repair again, up to this many times, keeping an iteration only while it improves timing; each iteration may "
-     "use a growing multiple of place.growth; 0 = a single pass"},
+     "their loads) and repair again, up to this many times, keeping an iteration only while it improves timing; one that gains less "
+     "than 1% of the missing slack is the last; each iteration may use a growing multiple of place.growth; 0 = a single pass"},
     {"place.growth.sizing_share", "0.3", Synth_set_option::Kind::file,
      "part of place.growth that gate sizing may use, in (0,1]; buffer insertion may use all of it, so a smaller share keeps more "
      "headroom for the buffer trees of high-fanout nets"},
     {"place.growth.electrical", "0.3", Synth_set_option::Kind::file,
      "extra cell/area allowance (a fraction of the mapped netlist, on top of place.growth) that only buffer trees fixing a "
-     "max_transition/max_capacitance/max_fanout violation may use; timing-driven growth stays within place.growth"},
+     "max_transition/max_capacitance/max_fanout violation and the repeaters of global routing may use, plus place.growth times the "
+     "area of the hard macros; timing-driven growth stays within place.growth"},
     {"place.macro.affinity", "true", Synth_set_option::Kind::boolean,
      "macro GP dataflow pulls: trace macro-to-macro paths forward over low-fanout nets (never through another macro or an "
      "IO, at most max_stages register stages of max_hops nets) and pull each connected macro pair together with an "
@@ -1721,8 +1726,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "layer) and row, spread the cells evenly over the free sites instead of abutting them, and line up the pins of "
      "cells that share a net with a cell in the row below"},
     {"place.route.pin_capacity", "auto", Synth_set_option::Kind::file,
-     "pin capacity per square micron before routability inflation. auto uses track density when both lower routing pitches "
-     "are at most 50 nm. 0 disables pin inflation"},
+     "standard-cell pins per square micron that take all tracks of a routability bin. The wires share these tracks, and "
+     "the cells of a bin that needs more inflate. auto = one pin per site when both lower routing pitches are at most "
+     "50 nm, else 0. 0 leaves the pins out"},
     {"place.fp.route.model", "inherit", Synth_set_option::Kind::file, "route estimator override: inherit, off, rudy, rsmt, auto"},
     {"place.fp.route.switch", "0.05", Synth_set_option::Kind::file, "RUDY mean route overflow at or below which auto latches RSMT"},
     {"place.fp.route.target", "0.000000001", Synth_set_option::Kind::file, "active mean route overflow success level (nonnegative, <= switch)"},
@@ -1794,14 +1800,19 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "weight of the worst failing net, finite, 1..100. Every timed non-clock net is weighted by its slack relative to the "
      "clock period of its own domain: comfortable nets weigh 1, rising to the midpoint "
      "between 1 and this at zero slack, and failing nets share the other half by how far they are toward the worst one; "
-     "1 turns weighting off"},
+     "1 turns weighting off. Global placement uses these weights with timing_pull=0, detailed placement always"},
     {"place.timing_min_weight", "0.5", Synth_set_option::Kind::file,
      "legacy slack-rank weights only (the timing source reports no clock period): weight of the best-slack net, in (0,1]"},
     {"place.timing_exponent", "1", Synth_set_option::Kind::file,
-     "shape of the timing weight, in (0,8]: the criticality (0 at a slack of 0.2 clock periods, 0.5 at zero slack, 1 on "
-     "the worst failing net) is raised to this power; above 1 concentrates the weight on the most critical nets"},
+     "shape of the timing weight and of the pull of timing_pull, in (0,8]: the criticality (0 at a slack of 0.2 clock periods, 0.5 at "
+     "zero slack, 1 on the worst failing net) is raised to this power; above 1 concentrates the weight on the most critical nets"},
+    {"place.timing_pull", "4", Synth_set_option::Kind::file,
+     "how hard global placement and its quadratic seed pull the reader of the slowest path to its driver, in net weights on top of the "
+     "weight 1 of every net, 0..100. The pull falls to nothing for a path a fifth shorter, reaches at most a fifth of the readers, and "
+     "grows with the distance as the delay of the wire does; 0 weighs whole nets by timing_max_weight instead"},
     {"place.timing_spread_weight", "0", Synth_set_option::Kind::file,
-     "extra routing/local spreading protection from incident timing weights, [0,1]; 0 off, 1 inverse-weight response"},
+     "extra routing/local spreading protection from incident timing weights, [0,1]; 0 off, 1 inverse-weight response. Needs the weights "
+     "of whole nets (timing_pull=0)"},
     {"place.macro.detailed", "true", Synth_set_option::Kind::boolean,
      "run detailed cell placement in the movable-macro stage when cell legalization is enabled"},
     {"place.macro.ware_as_macro", "all", Synth_set_option::Kind::file,
@@ -1885,7 +1896,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.macro.measure", "false", Synth_set_option::Kind::boolean,
      "report macro handoff area, WNS, TNS and estimated single-clock MHz in macro_handoff.json"},
     {"place.macro.arrangement_search", "auto", Synth_set_option::Kind::file,
-     "macro plan tries the generator arrangements beside its own and keeps the best timed one: auto (two or more hard macros, constrained timing), true, false"},
+     "macro plan tries the generator arrangements beside its own and keeps the one with the shortest wires (see .metric): auto (two or more hard "
+     "macros, constrained timing, and its own solve left the wires over three times as long as at their shortest), true, false"},
     {"place.macro.arrangement_search.candidates", "color-quadratic,hierarchy-spread", Synth_set_option::Kind::file,
      "generators the macro plan explores (comma list)"},
     {"place.macro.arrangement_search.cell_iterations", "0", Synth_set_option::Kind::integer,
@@ -2197,8 +2209,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "Compare whole-net Steiner splits when planning global-route buffer stages."},
     {"place.virtual_buffers.critical_sinks", "true", Synth_set_option::Kind::boolean,
      "Keep the sinks that set a critical net's slack off the fanout stages when planning global-route buffer stages."},
-    {"place.virtual_buffers.timed_trees", "false", Synth_set_option::Kind::boolean,
-     "On a critical net, place and size the global-route buffer stages by each sink's slack with wire RC, when the modeled worst slack of the net improves and no sink arrives later (measured neutral on routed frequency: off by default)."},
+    {"place.virtual_buffers.timed_trees", "true", Synth_set_option::Kind::boolean,
+     "On a critical net, or one that stages by count and distance would make critical, place and size the global-route buffer stages by "
+     "each sink's slack with wire RC. The tree is kept when the modeled worst slack of the net improves and no sink that arrives later "
+     "becomes critical."},
     {"place.virtual_buffers.replan", "4", Synth_set_option::Kind::integer,
      "Rounds that time the realized late buffers, plan the same global route again with the slack each sink really has (counted and "
      "slack-timed trees both), and keep the plan with the best realized timing. 0: realize the gate's plan."},
@@ -2317,7 +2331,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "breaks a limit of the library. These wires are estimated to be as long as the macro or the design is large, and the delay of "
      "a wire grows with the square of its length. Slow nets with many readers get fanout trees with fewer loads per stage too, where "
      "the wire of a wide stage takes longer than another buffer. A placed run plans its repeaters from the positions "
-     "(place.virtual_buffers.repeaters)"},
+     "(place.virtual_buffers.repeaters), and gets narrower trees only for nets beyond a limit of the library"},
     {"fanout.deadline", "false", Synth_set_option::Kind::boolean,
      "time an unplaced virtual buffer tree with its most urgent loads on the driver, as its realization builds it. false times "
      "every load behind all the levels of a balanced tree"},

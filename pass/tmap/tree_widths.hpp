@@ -21,7 +21,9 @@ struct Tree_width {
 
 // Per net of the timed design. Only the data and reset nets on the slowest paths get a width, and those with a pin beyond a limit
 // of the library. `window`: how much more slack than the worst path those paths have, a fraction of the time that path takes.
+// `limits_only`: just the nets with such a pin. A placement brings the urgent readers of a net together and plans the buffers for the
+// others, so in the design that it gets a tree made for the estimated wires is one stage too many.
 std::vector<Tree_width> tree_widths(timing::fast::Synth_timing& session, const timing::fast::Fanout_binding& binding, const Match_library& cells,
-                                    const physical::Unplaced_wire& wire, float window);
+                                    const physical::Unplaced_wire& wire, float window, bool limits_only = false);
 
 }  // namespace livehd::tmap

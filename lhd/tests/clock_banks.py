@@ -99,6 +99,27 @@ def search(bits, optional, late=1, fraction=0.20):
     return path.parent, result["selected"], trials
 
 
+if sys.argv[1:] == ["alternatives"]:
+    # The ungated route used to report a duplicate via-pad resistor as a
+    # loop. With the looser bound the same placement now qualifies on timing.
+    loose, winner, choices = search(12, True)
+    assert winner == "ungated" and choices["ungated"]["loop_nets"] == 0
+    assert choices["ungated"]["setup_ps"] > choices["local"]["setup_ps"]
+
+    # Only bank 1 needs D checks for its restored term, including after a split.
+    folder, selected, trials = search(10, False)
+    assert selected == "short" and list(trials) == ["keep", "short", "parent", "ungated"]
+    control = trials["keep"]["control"]
+    late_bits = trials["keep"]["gate_members"][control]
+    assert trials["short"]["restored_checks"] == {control: [bit + ":D" for bit in late_bits]}
+    parent = trials["parent"]
+    # Placement decides on which side of the 15 ps margin the parent ends. Either way the margin has to decide it.
+    assert ("hold" in parent["reject"]) == (parent["hold_ps"] < 15) and trials["short"]["hold_ps"] >= 15
+    assert set(parent["parent_bits"]) < set(late_bits)
+    assert parent["restored_checks"] == {control: [bit + ":D" for bit in parent["parent_bits"]]}
+    assert len(trials["ungated"]["restored_checks"]) == 2
+    raise SystemExit(0)
+
 cold = {}
 for repeat in range(3):
     folder, selected, trials = search(12, True, fraction=0.05)
@@ -117,12 +138,6 @@ for repeat in range(3):
             assert cold[mode]["sha256"]["route/routed.def"] == trial["sha256"]["route/routed.def"]
     if not repeat:
         cold = trials
-
-# The ungated route used to report a duplicate via-pad resistor as a
-# loop. With the looser bound the same placement now qualifies on timing.
-loose, winner, choices = search(12, True)
-assert winner == "ungated" and choices["ungated"]["loop_nets"] == 0
-assert choices["ungated"]["setup_ps"] > choices["local"]["setup_ps"]
 
 # Neither balanced counts nor good timing can certify crossed gates.
 bad = root / "bad"
@@ -194,16 +209,3 @@ folder, _, trials = search(12, True, late=0, fraction=0.05)
 local = trials["local"]
 assert not local["physical_hit"] and "synth.clock.bypass_regs=payload0" in read(folder / "local/synth.argv.json")
 assert local["sha256"]["route/routed.def"] != cold["local"]["sha256"]["route/routed.def"]
-
-# Only bank 1 needs D checks for its restored term, including after a split.
-folder, selected, trials = search(10, False)
-assert selected == "short" and list(trials) == ["keep", "short", "parent", "ungated"]
-control = trials["keep"]["control"]
-late_bits = trials["keep"]["gate_members"][control]
-assert trials["short"]["restored_checks"] == {control: [bit + ":D" for bit in late_bits]}
-parent = trials["parent"]
-# Placement decides on which side of the 15 ps margin the parent ends. Either way the margin has to decide it.
-assert ("hold" in parent["reject"]) == (parent["hold_ps"] < 15) and trials["short"]["hold_ps"] >= 15
-assert set(parent["parent_bits"]) < set(late_bits)
-assert parent["restored_checks"] == {control: [bit + ":D" for bit in parent["parent_bits"]]}
-assert len(trials["ungated"]["restored_checks"]) == 2

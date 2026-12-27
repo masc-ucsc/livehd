@@ -103,7 +103,7 @@ def run(margin, edit, winner="fastest", late=False, rcx=False):
 
 # The automatic reserve is 7.8 ps here. The replacement gate moves the clock of
 # the D pins and leaves them 5.5 ps or more.
-for setting in ("auto", "4.5"):
+for setting in sys.argv[1:] or ("auto", "4.5"):
     initial = run(setting, False, "keep" if setting == "auto" else "fastest")
     assert not initial["keep"]["pcrs_hold"]["violations"]
     # The late valid_in alone keeps the source, so that the edit after it can reuse the placement.
@@ -133,11 +133,12 @@ for setting in ("auto", "4.5"):
             assert not bypass["reject"] and not hold["violations"]
 
 
-# The same loss is found with the parasitics of the routed wires, and the
-# original gate stays selected.
-extracted = run("auto", True, "keep", rcx=True)
-assert extracted["bypass"]["setup_ps"] > 0 and extracted["bypass"]["hold_ps"] > 3
-assert extracted["bypass"]["reject"] == ["endpoint_hold_margin"]
+if not sys.argv[1:] or "auto" in sys.argv:
+    # The same loss is found with the parasitics of the routed wires, and the
+    # original gate stays selected.
+    extracted = run("auto", True, "keep", rcx=True)
+    assert extracted["bypass"]["setup_ps"] > 0 and extracted["bypass"]["hold_ps"] > 3
+    assert extracted["bypass"]["reject"] == ["endpoint_hold_margin"]
 
 
 def fixture(gates, slacks, copies=None):

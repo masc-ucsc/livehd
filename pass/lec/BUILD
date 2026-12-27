@@ -681,12 +681,13 @@ sh_test(
 # A warm run may never report a stronger verdict than a run without a cache: what
 # a proof reads besides the two bodies (the clocks the parents drive in, the
 # active assumes, memory read addresses, a child's bound) must be in its key.
-sh_test(
-    name = "lec_cache_context_test",
+[sh_test(
+    name = "lec_cache_context_test" + suffix,
+    args = [group],
     srcs = ["tests/lec_cache_context_test.sh"],
     data = ["//lhd"],
     tags = ["no-sandbox"],  # forks the in-process cvc5 solver per def
-)
+) for suffix, group in [("", "clocks"), ("_design", "design"), ("_budget", "budget")]]
 
 # lec.cones register-cone (compare-point) decomposition: ABC discharges each
 # name-matched register's next-state cone and lec subtracts it from the cvc5

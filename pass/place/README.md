@@ -60,7 +60,10 @@ For a GR-only search, append these options to a synthesis command with
 the design, timing and physical inputs. The search refines the interval
 of passing and failing utilizations before stopping at the GR checkpoint.
 The selected utilization and placement density go in `place_search.txt`
-in the workdir.
+in the workdir. The next run on that workdir starts from them, and keeps
+that core as long as the design still routes in it. Only when it does not
+fit any more does the search go on. `lhd.incremental=false` searches the
+range around it again.
 
 ```sh
 --set synth.place=true --set synth.route=true --until global_router
@@ -148,6 +151,9 @@ The overall utilization ceiling can require a larger core. A positive
 `synth.place.utilization` selects a particular starting size instead of
 searching. Explicit die and core coordinates fix the outline. For a
 generated outline, `synth.place.aspect` controls width divided by height.
+A hard macro with its halo that is taller or wider than this outline
+changes the shape, not the area. The core only grows when the area is too
+small for both sides.
 
 Each generated macro plan fixes the hard macros for one trial. When
 the trial fails, the search grows the memory allowance along with the
@@ -400,6 +406,20 @@ along combinational paths. Its scores are in relative delay units. On the NVDLA 
 identified FQ as the fastest of the three on p, interchanged FS and FH, reversed the FS/FH
 and pin-plan comparisons on o, and slightly favored FQ over the default on c. Selection
 therefore uses measured slack.
+
+### Other arrangements inside the macro plan (`synth.place.macro.arrangement_search`)
+
+The macro plan can try both generators itself. It keeps its own (free) arrangement unless a generator's has wires that are
+at least `margin_pct` shorter at the handoff. Each generator costs another macro-stage GP. The default `auto` spends that
+only when the wires of the free solve end more than three times as long as they were at their shortest
+(`gp_wire_growth` in `macro/qor.json`). The free solve starts with all macros on one pile and pushes them out through the
+cells, and in a full core with many macros that can tear the netlist apart. `true` always searches, `false` never does.
+`macro/explore.json` lists the arrangements that were tried.
+
+With lhdfake2n the free wires end 1.0 to 1.5 times as long as at their shortest in the HighTide blocks liteeth, litepci,
+minimax and NVDLA partitions a and p. Searching there kept the free arrangement, except for one litepci placement whose
+slack got worse, and made the placement 25% to 90% slower. In NVDLA partition o at 70% utilization (17 macros) they end
+about five times as long. A generator halves them, and the first routing plan has less than half the overflow.
 
 ## Color and macro chunk floorplan
 
@@ -665,14 +685,27 @@ and can misstate the length of nets that cross chunk boundaries.
 GP timing feedback is approximate critical-path ranking. It uses characterized
 gate delay at total load and a closed-form Elmore wire estimate, updates the
 existing timing graph for changed RC and gate strengths, and exports only pin
-slacks and clock flags. The weight of a timed non-clock net follows its slack over the clock period of its own domain. A net with a fifth
-of the period to spare weighs 1. The weight rises to the midpoint between 1 and `synth.place.timing_max_weight` (2) at zero slack, and the failing nets
-share the other half by how far each one is toward the worst. `synth.place.timing_exponent` shapes the rise. Without a clock period the nets are weighted
-by the rank of their slack, down to `synth.place.timing_min_weight` (0.5) for the best one. The existing smoothing controls how quickly weights
-change. This feedback does not claim WNS, electrical validity or a certified
+slacks and clock flags. This feedback does not claim WNS, electrical validity or a certified
 period. Resynthesis obtains detailed timing for its selected placement frame;
 physical repair validation and final STA retain the detailed waveform model.
 The placement timing statistics separate ranking and detailed evaluations.
+
+With `synth.place.timing_pull` (4) every net weighs 1, and each reader on a slow path has an additional pull to its driver. The reader of the
+slowest path has the whole weight. The others follow how late their path is: nothing for a path a fifth shorter than the slowest one of its
+clock, and nothing outside the latest fifth of the readers. If more than that fifth share the slowest path, only they are pulled
+(`critical_pulls`). `synth.place.timing_exponent` shapes the rise. The pull also grows with the distance of the two pins as the delay of the
+wire does, up to the longest wire that needs no repeater (`wire_delay_growth`): a micron saved on a long wire is worth more than one on a
+short wire. The first pulls come from the timing seed placement
+(`fp_plan.net_weights`), so from the paths that synthesis ended with: the quadratic seed has springs for them and global placement starts with
+them. Every timing checkpoint computes them again, and a later timing or repair round starts with the pulls of the placement that it
+begins with. Where the memory stage places a generated register file or adder as one unit, only the pins at its outside pull. A weight on a
+whole net does less with the same wire: it also pulls the readers with time to spare, and raises the routing demand that the placer sees.
+
+`synth.place.timing_pull=0` weighs whole nets instead, by the slack of a net over the clock period of its own domain. A net with a fifth
+of the period to spare weighs 1. The weight rises to the midpoint between 1 and `synth.place.timing_max_weight` (2) at zero slack, and the failing nets
+share the other half by how far each one is toward the worst. Without a clock period, with either method, the nets are weighted
+by the rank of their slack, down to `synth.place.timing_min_weight` (0.5) for the best one. The existing smoothing controls how quickly weights
+change.
 
 The primary GP metrics survive accepted timing-refinement rounds. Each attempted
 round records its own GP metrics in `timing_driven.rounds`, and
@@ -756,7 +789,9 @@ for pins without one) and every driver against `max_capacitance`. Tree repair pr
 allowance on the worst net stress first. Once setup is met, `final_plan.repair_electrical` runs one tree sweep with
 `synth.place.growth.electrical` (default 0.3) of extra cell/area allowance on top of `synth.place.growth`, usable only
 by nets that break an electrical limit; while setup still fails electrical trees stay within `synth.place.growth`, so
-they cannot take the room the timing repair loop needs. Measured on HighTide (virtual buffers on, OpenSTA): litepci WNS
+they cannot take the room the timing repair loop needs. The repeaters planned at the global route have the extra
+allowance, too. It also grows with the hard macros, by `synth.place.growth` times their area: the wires between and
+around memories are as long as the core is wide, however small the logic is. Measured on HighTide (virtual buffers on, OpenSTA): litepci WNS
 +258 -> +1041 ps, max-slew violations 7.9k -> 5.9k, max-cap 492 -> 158 (cells +12%, HPWL +28%); liteeth +98 -> +152 ps,
 slew violations 534 -> 118; litedram slew violations 339 -> 207; sha3 +220 -> +235 ps; minimax +65 -> +2 ps (LiveHD's
 own slack now within 10 ps of OpenSTA's instead of 24 ps optimistic).
@@ -802,16 +837,21 @@ unless its bin is over full: it is on a slow path more often than not, and the s
 **Repair loop** (`synth.place.repair.iterations`, default 3; 0 = a single pass). After the first sizing and buffering
 pass the placement those edits were computed for is stale, so the flow re-places warm with the timing weights of the
 repaired result (a new buffer is a timed net: its slack rank pulls it to its loads), then sizes and buffers again. An
-iteration is kept only while `timing_improves` holds, and iteration k may use (k+2) times the growth allowance, so
+iteration is kept only while `timing_improves` holds, and none follows one that gained less than 1% of the slack that
+was still missing. Iteration k may use (k+2) times the growth allowance, so
 growth is bounded by whether it still helps, not by a fixed cap. Measured (pre-CTS, OpenSTA): eyeriss WNS -6.9 ns ->
 -0.65 ns and TNS -25.3M -> -0.24M ps (OpenROAD: -2.6 ns, -1.2M), cnn -8.7 ns -> -1.3 ns and -16.5M -> -0.23M
 (OpenROAD: -7.5 ns, -12.1M), for +8..14% cells and roughly 35 minutes more on these 270k-cell designs.
 `qor.place.repair_loop` reports every iteration. The inventory precedes
-synthesis-buffer cleanup and counts every occurrence of a shared color; macro
-area cannot subsidize standard-cell growth. The reset tree
+synthesis-buffer cleanup and counts every occurrence of a shared color. The
+area of the macros only adds to what repeaters and electrical fixes may use
+(`synth.place.growth.electrical`), not to the allowance for timing. The reset tree
 buffers (`__place_rsttree*`, below) are structural fanout
 restructuring done before the first cell is read, not growth: the inventory
 leaves them out, so a default-on tree does not spend the repair headroom.
+The buffers of the physical clock tree are left out for the same reason and
+reported apart (`clock_cells`): sharing slack between the registers can take
+more small buffers than the signals need repeaters.
 Whole-color replacement and boundary
 master changes are checked before publication. Placement sizing,
 buffer repair and cone resynthesis check their private candidates before RC/timing evaluation.
@@ -844,8 +884,18 @@ movable cells/macros and new cells. Under H2D the seed's IOs (same die) are
 kept before macro planning, whose frame identity includes every IO, so an
 unchanged macro frame is reused; a fresh H2D solve, which already legalized
 every cell, supersedes the seeded cell coordinates
-(`superseded_by_macro_solve`). Later stages save
-feedback and warn when another run could help. The per-color decisions and
+(`superseded_by_macro_solve`).
+
+A run after an edit, with the same options in the same `--workdir`, starts from the last completed
+placement and keeps its floorplan. The generated core stays while the edited design fills it within two
+points of the requested utilization. With the core the memories stay too, when the design still has the
+same ones: the macro stage then runs no global placement, and the final stage places the cells, starting
+from their old positions. With another core, other memories, or less than half of the cells in common,
+the macro stage places everything as usual. `lhd.incremental=false` or another `--workdir` gives a fresh
+floorplan. A core search stores the placement it ends with, also when that trial placed with what the
+smaller cores before it had measured.
+
+Later stages save feedback and warn when another run could help. The per-color decisions and
 used/placed environments are in `synth/place/io_resynth.json`; reusable state is
 in `abc_cache/io_timing.json` and `abc_cache/wire_load.json`. Use a distinct
 `--workdir` for each major placement configuration. `lhd.incremental=false`
@@ -1069,8 +1119,10 @@ what the placement adds itself is virtual until the global route.
   buffer inputs plus its share of the net's wire capacitance (split evenly over
   the L + 1 stages, then over each stage's drivers); every sink sees the L buffer
   stages (Liberty delay and slew at each stage's load) and each stage's wire,
-  whose Elmore delay is the stage's share of the direct path resistance times the
-  whole stage load, capped at its share of the direct wire delay. A root within
+  whose delay is the stage's share of the resistance of the direct way times what
+  a net of its own with that load has behind it (`Wire_sharing`, as for every
+  other net), capped at its share of the direct wire delay: a long wire with
+  planned repeaters takes as long as with those repeaters in it. A root within
   its limits stays direct, as the expansion usually leaves it. Correlation on six
   HighTide designs (estimated against realized worst root-to-sink delay of the
   expanded nets): median ratio about 1.0; about 40% of the expanded nets come out
@@ -1113,6 +1165,16 @@ what the placement adds itself is virtual until the global route.
   timed trial. New cells are legalized by the single-cell ECO and the result is
   re-timed; `virtual_buffers/report.json` records roots, expanded nets, buffers,
   and the displacement figures below.
+- **Trees planned on the global route.** The planner takes the nets from the
+  most critical to the least and divides the route of each into stages. The
+  counted tree starts a new stage after so many loads or so much wire. With
+  `synth.place.virtual_buffers.timed_trees` (the default) the planner also looks
+  for the buffer places and strengths that leave the worst sink the most slack.
+  It does so for every critical net, also for a short one that no buffer makes
+  faster as a whole: a small buffer in front of the sinks that can wait takes
+  their load off the critical ones. A net with time to spare gets the same search
+  when its counted tree would make it critical. A sink may arrive later than in
+  the counted tree while it keeps more slack than the critical nets have.
 - **Sizing at global-route realization.** With placement sizing enabled,
   the real split nets supply the load for each new stage and its driver.
   A leaf can be bypassed together with a change in parent drive strength
@@ -1246,6 +1308,11 @@ counts as generated, so warm and cold runs agree); an imported floorplan or a
 caller-supplied previous floorplan with FS rows rejects it. Supply pins remain physical power/ground pins. No technology, cell or
 signal-pin spelling is hardcoded. Both the physical nets and private graph use
 the selected constant output; later placement/ECO rounds reuse existing ties.
+After legalization every tie moves to the free site nearest to its load. Before
+it, while the cells have only wished positions, a tie moves when it is more than
+ten rows farther from its load than it has to be, as a new one is after an edit.
+Those that move take different sites outside the macros and their margins. The
+others stay where the routing plan has seen them.
 `synth.place.preserve_imported_ties=true` (helper JSON `preserve_imported_ties`)
 keeps characterized imported shared tie cells and their exact graph/physical
 endpoints for fixed-netlist geometry replays. Shared sources keep their ordinary
@@ -1322,6 +1389,13 @@ and waits out the last checkpoint. Moving macros, continuation and scheduled
 objectives retain their own stopping policies. The report records
 `gp_stop_reason="density_stalled"`; legalization still runs, and this stop never
 claims GP convergence.
+A density that stalls just above its target keeps raising its weight, and that
+spreads all cells for the last percent: the wires can grow five times over. So
+a static solve keeps the sample with the best trade of wirelength against
+density. Beyond the target, each further `synth.place.stop_overflow` of density
+costs as much as the whole wirelength. Once a solve costs a quarter more than
+this sample under eight times its density weight, it stops and returns the
+sample. The log says `GP runaway`, and the reason is `density_stalled` as well.
 With feasible density, a static cell solve can similarly hand off on a routing
 plateau. Six samples spanning at least 100 iterations must keep HPWL and
 inflated area within 1%, with less than 1% improvement between the best routing
@@ -1692,7 +1766,7 @@ face with more pins first and moves obstructing movable neighbors only as far
 as their clearances require. If neither face can open legally, the original
 placement stands. This does not reserve sites for clocks inserted later by CTS.
 
-`synth.place.macro.edge_snap` (default `off`) removes slivers between macros
+`synth.place.macro.edge_snap` (default `auto`) removes slivers between macros
 and the core boundary after native macro legalization (ordinary native macro
 flow; H2D is unaffected). Each movable, ungrouped hard macro is assigned to the
 half of the core holding its center, per axis. Nearest first, it slides toward
@@ -1706,7 +1780,11 @@ fixed non-CORE geometry are obstacles; soft blocks and movable cells are not
 (cells are legalized afterwards). The routing-track alignment then runs as
 usual. Values: `off`; `auto`, one tenth of the core extent per axis (the notch
 threshold of OpenROAD's `rtl_macro_placer`, which also pulls macros to the
-boundary with `-boundary_weight`); or `X` / `X,Y` microns. QoR
+boundary with `-boundary_weight`) where the standard cells fill at least a
+fifth of the area that the macros leave free; or `X` / `X,Y` microns. In such a
+core cells have to stand in the strips behind the macros too, far from all the
+others. In an emptier one they stay out of the strips, `auto` does nothing, and
+the macros stay as near to their logic as the placement has put them. QoR
 `macro_edge_snap` records the resolved limits, `moved_macros`, `axis_moves`
 and `distance_um` (in the macro stage QoR, `macro/qor.json`, of staged runs).
 `physical_repair` takes `"macro_edge_snap": "auto" | "off" | X | [X, Y]`.
@@ -1811,8 +1889,8 @@ and the macros moved with their summed displacement. `physical_repair` takes
 
 #### Optional macro planning refinements
 
-The macro edge snap, dead-space collapse, refinement rounds and moving
-anchors remain opt-in. To enable all four explicitly:
+The dead-space collapse, refinement rounds and moving anchors remain opt-in,
+and the edge snap acts in full cores only. To enable all four explicitly:
 
 ```
 --set synth.place.macro.edge_snap=auto --set synth.place.macro.dead_space=auto \
@@ -1821,8 +1899,9 @@ anchors remain opt-in. To enable all four explicitly:
 
 `physical_repair` accepts the equivalent `"macro_edge_snap": "auto"`,
 `"macro_dead_space": "auto"`, `"macro_refine_rounds": 1` and
-`"macro_anchor": true`. Native `Options` and the CLI default to all four
-features off. `macro.channel=auto`, `halo=auto` and `area=fixed` are unchanged.
+`"macro_anchor": true`. Native `Options` default to all four features off, the
+CLI to the last three. `macro.channel=auto`, `halo=auto` and `area=fixed` are
+unchanged.
 Anchor sub-options apply only after enabling anchors; their controls are
 listed below.
 
@@ -1864,6 +1943,18 @@ can try up to eight times the configured reach. A search cutoff alongside
 a local shortage permits a tentative repair only when all unresolved
 nets reached their search limit. The new route must connect every net.
 Physical disconnections and hard pin shortages still block this repair.
+
+Realized buffers and clock buffers can overfill a tile again. The repair after
+them also runs when wires don't fit or nets have no path. Both often start at
+the overfull tile: its pins take the tracks, and all its wires leave from there.
+A pass is kept when the local shortage falls and no more nets than before are
+without a path or, with as many of them, no more tracks are over.
+
+Taking single cells out of a full tile leaves the stages of a buffer chain in
+any order, and so does a global solve that is resumed for the routing. A chain
+that delays a clock then runs back and forth between its places, and every way
+adds delay that the clock plan did not count. So its stages trade places until
+the chain passes each place once. Only stages of the same master trade.
 
 `synth.place.cell_halo=H` or `X,Y` optionally selects a separate clearance for
 standard cells around fixed macros during final cell placement and subsequent
@@ -1938,7 +2029,7 @@ A centroid is a point that pulls its members during placement. It is a record of
 - `position` is `free` (the default: the point is wherever the members are), `at` (pulled to coordinates) or `relative` (to another top-level centroid, at `dx_um`, `dy_um`). A nested centroid takes its position from its parent's layout.
 - `layout` is `floating` (the default: members pulled to the point), `row`, `column` or `array` (`columns`): the members are pulled to slots around the point, in member order, `gap_x_um` and `gap_y_um` apart, before final legalization, which may snap them to rows and sites. A nested centroid is a block in its parent's layout and keeps its own shape.
 - `strength` is the pull in inverse microns (the unit of `synth.place.cohesion`); a record without one takes `synth.place.centroid_strength` (default 0.1). Zero turns the centroid off.
-- `clock` carries the clock decisions for members that are clock sinks: `arrival_ps` (the wanted arrival of their clock pins, as `synth.clock.tree.arrival_targets` gives it; it needs `synth.clock.tree.balance=true`) and `drive_steps` (the absolute drive step of the leaf that holds them, as `leaf_schedule` gives it). `drive` (a leaf driver master) is stored but not read: the planner's step depends on the load. A field set on a centroid that contains others applies to all of them, the nearest setting winning, and an explicit file input wins over a centroid. PCRS reads them both when it groups the flops during placement and when it builds the tree.
+- `clock` carries the clock decisions for members that are clock sinks: `arrival_ps` (the wanted arrival of their clock pins, as `synth.clock.tree.arrival_targets` gives it; not read with `synth.clock.tree.balance=false`) and `drive_steps` (the absolute drive step of the leaf that holds them, as `leaf_schedule` gives it). `drive` (a leaf driver master) is stored but not read: the planner's step depends on the load. A field set on a centroid that contains others applies to all of them, the nearest setting winning, and an explicit file input wins over a centroid. PCRS reads them both when it groups the flops during placement and when it builds the tree.
 - PCRS regenerates leaf groups around the instances owned by authored centroids. A clock gate shared by several leaves contributes its area once across those groups. Use `centroid_edit op=adopt` to save a generated leaf as an authored record. Color cohesion uses a separate set of generated groups.
 
 The final placement compiles the set to the native placer's cohesion groups: a layout is the negated slots as member offsets, a nested centroid adds the parent's group over the same members, a relative position adds one group over both blocks, a position `at` is the group's target, and the hint report (`livehd.placement.hint_results`) lists per centroid the members bound, those that did not resolve, the strength, whether it compiled and why not, and the largest distance of a member from its layout slot. The GUI and the agent socket edit the same records (`centroids`, `centroid_edit`), and dragging a centroid in the page writes its `at` position. Centroids are compiled in plain placement; in the macro stages (`synth.place.macro=h2d`, the floorplan) hint scopes are not bound and centroid records are not read.
@@ -2549,6 +2640,23 @@ iteration; the footprint reaches full size at start + growth iterations.
 The setting is diagnostic and requires `vanished_memory` when nondefault.
 It does not move the independent final-placement timing warm-up.
 
+### Pins in the routing estimate (`synth.place.route.pin_capacity`)
+
+A pin takes a via and a landing from the tracks above its cell. So the routing
+estimate adds the pins of the standard cells to the wires of each bin, in both
+directions, and the cells of a bin that needs more tracks than it has inflate.
+`synth.place.route.pin_capacity` is the number of pins per square micron that
+take all tracks of a bin when no wire crosses it. The default `auto` takes one
+pin per site when both routing layers above the cell pins have a pitch of at
+most 50 nm, and leaves the pins out otherwise, as `0` does. Dense logic has
+0.5 to 1 pin per site. A bin full of it thus still inflates where many wires
+pass, and hardly inflates where few do.
+
+A limit far below the density of the cells inflates every bin. Little happens
+in a dense core, which has no room for it. But next to large memories the cells
+then take twice their area, and their wires grow with them. Without any limit,
+dense logic beside a memory can end up with more pins and wires than tracks.
+
 ### Route model in reports and the routed-truth scorer
 
 The resolved estimator of every stage is written to `route_options.json`. The
@@ -2591,7 +2699,28 @@ and routed DEFs, including nets left without an admissible tree.
 With placement the legroute plan runs by default: after global placement converges, plan rounds route the
 placement on a tile grid, widen the cells of congested nets and resume GP; the best measured round goes to the
 regular terminal legalizer, and leftover overflow is reported (`legroute_plan_selection.json`, `qor.json`), never
-fatal on a fixed die/core. The grid starts at the lowest LEF routing metal with a standard-cell signal pin, or the lowest
+fatal on a fixed die/core. Tiles that are only over their pin or cell-density capacity first lose a few cells to
+their neighbors, for up to `synth.place.legroute.repair` rounds, each routed again. Often it is only the planned
+buffers that have no room there, mostly in the few rows beside a macro. Then the round plans them again for the
+sites and pins that are free (`legroute_fit_buffers`), as the final check does, and no cell moves. A resumed GP goes on with the
+wirelength smoothing that the converged placement ended with, but it moves all cells: where few cells lie between large
+memories, one round can make the wires a tenth longer. Each round first clears the cells that global placement left on a macro
+(`macro_clearance.*`): those with the strongest timing pulls choose first, and each takes the place in reach that
+keeps its nets and critical pin pairs shortest within the target density, not just the nearest edge. The pose is
+timed after that. It is routed with a small search effort, and again with the full effort of the final check when
+that leaves overflow or open nets no cut makes unavoidable, because a needless resume costs far more wire and slack.
+Placements whose cells keep wished positions clear the macros after every solve and edit as well. The next steps size
+the design and plan its clock tree for these positions, and a clock tree planned for registers on a memory is lost
+when they leave it.
+
+Several plans of one placement differ in the slack of the nets only: the retries of a verdict, and the replans that
+follow the timing of the realized buffers. They share their routes (`route_memo`): a net whose pins stay in their
+tiles keeps its way as long as that has room, and only the buffers are planned again.
+
+The planner puts repeaters on every routed signal but the clocks. A reset net is one of them, because its data
+gates can be slow paths. Only the recovery at the reset pin of a register does not count for the order of the nets.
+The other inputs of a cell with a clock pin, such as the addresses of a memory, are data.
+The grid starts at the lowest LEF routing metal with a standard-cell signal pin, or the lowest
 routing metal when no such geometry is available. It follows the detailed router's eligible single-cut vias.
 The first reachable metal is the escape layer. `synth.place.legroute.route_escape` controls whether its tracks
 contribute through-wire capacity. `synth.route.layers=LOW:HIGH` bounds that capacity and detailed signal wires. Unset, the
@@ -2621,7 +2750,9 @@ shapes. This setting leaves through-wire capacity and region cut estimates uncha
 
 Each plan round's global route seeds nets with FastRoute-style L/Z patterns on the remaining edge capacity
 (`synth.place.legroute.global_pattern`, on by default) and falls back to the negotiated maze only where a pattern
-does not fit. A round whose residual has no cell to widen (only unresolved nets, or overflow
+does not fit. Where no buffer can stand, as on a memory, the wire of a net with repeaters is bare. When the planner
+places buffers, such a net therefore pays there for a part of the delay that this adds (`crossing_price`), and goes
+around the memory when that is clearly sooner. A round whose residual has no cell to widen (only unresolved nets, or overflow
 on timing-protected cells only) keeps the measured placement instead of spending a GP slice without a routing
 objective.
 

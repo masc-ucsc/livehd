@@ -244,11 +244,14 @@ def late_buffers():
     check_sites("base", layout, {(name, 3) for name in buffers}, lef=lef)
 
 
-def rows():
+def row_access():
     mixed_tracks()
     row_tracks()
     missed_pins()
     late_buffers()
+
+
+def rows():
     for profile in ("mixed", "renamed"):
         # Put the tall buffer on the clock, where data buffer removal cannot bypass it.
         rtl = (tech / profile / "lane.v").read_text()
@@ -570,6 +573,6 @@ def capacity():
                 assert verdict["overflow_edges"] == 1, route
 
 
-{"rows": rows, "clocks": clocks, "startup": startup, "supplies": supplies, "capacity": capacity}[
+{"rows": rows, "row_access": row_access, "clocks": clocks, "startup": startup, "supplies": supplies, "capacity": capacity}[
     sys.argv[1]
 ]()

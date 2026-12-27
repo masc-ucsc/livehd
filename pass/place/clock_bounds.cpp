@@ -175,27 +175,118 @@ std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, cons
   return result;
 }
 
-std::vector<double> window_leaf_delays(const std::vector<double>& budgets, const std::vector<Leaf_slack_edge>& edges) {
-  if (budgets.empty() || budgets[0] != 0) {
+std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, const std::vector<size_t>& above, const std::vector<Leaf_slack_edge>& edges) {
+  if (budgets.empty() || budgets[0] != 0 || above.size() != budgets.size() || above[0] != 0) {
     throw std::invalid_argument("missing fixed clock vertex");
   }
-  std::vector<double> need(budgets.size(), 0), cap(budgets);
-  for (const auto& e : edges) {
+  struct Leaf {
+    std::vector<uint32_t> captures, launches, early;  // setup into and out of the leaf, hold that a later arrival makes worse
+    std::vector<uint32_t> below;
+    double own = 0, shift = 0;  // its padding; its arrival, with what it inherits
+  };
+  std::vector<Leaf> leaves(budgets.size());
+  double worst_hold = 0;
+  for (uint32_t i = 0; i < edges.size(); ++i) {
+    const auto& e = edges[i];
     if (e.from >= budgets.size() || e.to >= budgets.size() || !std::isfinite(e.slack_ps) || !std::isfinite(e.margin_ps)) {
       throw std::invalid_argument("invalid leaf timing edge");
     }
     if (e.from == e.to) {
       continue;
     }
-    const double gap = e.margin_ps - e.slack_ps;
-    need[e.to] = std::max(need[e.to], gap);
-    cap[e.from] = std::min(cap[e.from], std::max(0., -gap));
+    if (e.hold) {
+      leaves[e.from].early.push_back(i);
+      worst_hold = std::min(worst_hold, e.slack_ps - e.margin_ps);
+    } else {
+      leaves[e.to].captures.push_back(i);
+      leaves[e.from].launches.push_back(i);
+    }
   }
-  std::vector<double> delay(budgets.size(), 0);
-  for (size_t i = 1; i < budgets.size(); ++i) {
-    delay[i] = std::clamp(need[i], 0., std::max(0., cap[i]));
+  // A leaf can give up its own padding, but it cannot arrive earlier than its parent.
+  // Apply the tightest descendant budget to each gate, including gates with no timing edges of their own.
+  auto limit = budgets;
+  for (uint32_t i = 1; i < above.size(); ++i) {
+    if (above[i] >= above.size() || !std::isfinite(limit[i]) || limit[i] < 0) {
+      throw std::invalid_argument("invalid clock leaf parent or arrival budget");
+    }
+    leaves[above[i]].below.push_back(i);
+  }
+  std::vector<uint32_t> order{0};
+  for (size_t i = 0; i < order.size(); ++i) {
+    const auto& children = leaves[order[i]].below;
+    order.insert(order.end(), children.begin(), children.end());
+  }
+  if (order.size() != above.size()) {
+    throw std::invalid_argument("clock leaves that drive each other");
+  }
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    auto& parent = limit[above[*it]];
+    parent = std::min(parent, limit[*it]);
+  }
+  const auto least = [&](const std::vector<uint32_t>& paths) {
+    double slack = std::numeric_limits<double>::infinity();
+    for (auto i : paths) {
+      slack = std::min(slack, edges[i].slack_ps - edges[i].margin_ps + leaves[edges[i].to].shift - leaves[edges[i].from].shift);
+    }
+    return slack;
+  };
+  // What a later arrival of the leaf leaves of the slack of the paths in `which`, over all leaves that move with it. A
+  // leaf below a gate gives up its own padding first.
+  const auto room = [&](auto&& self, uint32_t i, std::vector<uint32_t> Leaf::* which, double most) -> double {
+    double slack = least(leaves[i].*which);
+    if (slack > most) {
+      for (auto j : leaves[i].below) {
+        slack = std::min(slack, self(self, j, which, most - leaves[j].own) + leaves[j].own);
+      }
+    }
+    return slack;
+  };
+  const auto move = [&](auto&& self, uint32_t i, double add) -> void {
+    leaves[i].shift += add;
+    for (auto j : leaves[i].below) {
+      const double absorbed = std::min(leaves[j].own, add);
+      leaves[j].own -= absorbed;
+      if (add > absorbed) {
+        self(self, j, add - absorbed);
+      }
+    }
+  };
+  // A step only moves arrivals later, and every term it reads grows with the arrival of the other leaves: the passes converge.
+  constexpr unsigned most_passes = 500;
+  constexpr double settled_ps = .05;
+  for (unsigned pass = 0; pass < most_passes; ++pass) {
+    double moved = 0;
+    for (uint32_t i = 1; i < budgets.size(); ++i) {
+      const double captured = least(leaves[i].captures);
+      if (captured >= 0) {
+        continue;
+      }
+      const double add = std::min({-captured, (room(room, i, &Leaf::launches, captured) - captured) / 2, room(room, i, &Leaf::early, worst_hold) - worst_hold,
+                                   limit[i] - leaves[i].shift});
+      if (add > slack_epsilon_ps) {
+        leaves[i].own += add;
+        move(move, i, add);
+        moved = std::max(moved, add);
+      }
+    }
+    if (moved < settled_ps) {
+      break;
+    }
+  }
+  std::vector<double> delay;
+  for (const auto& leaf : leaves) {
+    delay.push_back(leaf.own);
   }
   return delay;
+}
+
+bool leaf_delays_pay(const Tree_slack& before, const Tree_slack& after) {
+  constexpr double alike_ps = .5;
+  const double gain = std::min(0., after.setup) - std::min(0., before.setup), loss = std::min(0., before.hold) - std::min(0., after.hold);
+  if (gain - std::max(0., loss) > alike_ps) {
+    return true;
+  }
+  return gain > -alike_ps && loss < alike_ps && after.setup_tns > before.setup_tns + slack_epsilon_ps;
 }
 
 std::map<uint64_t, unsigned> sibling_hold_drives(const Schedule_leaf& target, const std::map<Pin_label, Schedule_leaf>& captures, const Endpoint_hold& before,

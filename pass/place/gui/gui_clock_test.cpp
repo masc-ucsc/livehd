@@ -204,7 +204,8 @@ TEST(GuiClock, EditsStageExistingInputsAndApplyExtendsTheBuiltSchedule) {
   EXPECT_FALSE(edit(R"({"cmd":"clock_edit","op":"drive","leaf":"leafA","step":-1})"));
   EXPECT_FALSE(changed);
   EXPECT_TRUE(edit(R"({"cmd":"clock_edit","op":"arrival","pins":["fb1:CLK"],"wanted_ps":-8})"));
-  EXPECT_NE(std::string(r["note"].GetString()).find("balance"), std::string::npos);  // says what else it needs
+  EXPECT_NE(std::string(r["note"].GetString()).find("balance"), std::string::npos);  // says what turns it off
+  EXPECT_TRUE(edit(R"({"cmd":"clock_edit","op":"option","key":"windows","value":false})"));
   EXPECT_TRUE(edit(R"({"cmd":"clock_edit","op":"option","key":"synth.clock.tree.balance","value":true})"));
   EXPECT_FALSE(edit(R"({"cmd":"clock_edit","op":"option","key":"clock","value":false})"));  // not a tree knob
   EXPECT_FALSE(edit(R"({"cmd":"clock_edit","op":"option","key":"leaf_fanout","value":"1 --set x=y"})"));
@@ -213,6 +214,7 @@ TEST(GuiClock, EditsStageExistingInputsAndApplyExtendsTheBuiltSchedule) {
   s.clock_arrival_targets["fb1:CLK"] = {15., 3.};
   const auto restart = clock_restart(s, edits, "/w/place");
   EXPECT_EQ(restart.set.at("synth.clock.tree.balance"), "true");
+  EXPECT_EQ(restart.set.at("synth.clock.tree.windows"), "false");
   EXPECT_EQ(restart.set.at("synth.clock.tree.leaf_schedule"), "/w/place/gui_clock_leaf_schedule.json");
   EXPECT_EQ(restart.set.at("synth.clock.tree.arrival_targets"), "/w/place/gui_clock_arrival_targets.json");
   ASSERT_EQ(restart.files.size(), 2u);

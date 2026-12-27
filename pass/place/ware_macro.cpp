@@ -235,6 +235,16 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
     }
   }
   model.build_maps();
+  // The wires inside a unit keep their length: a pull between two of its pins has nothing to do.
+  const auto drop_inner_pulls = [&](std::optional<dp::PinTiming>& timing) {
+    for (size_t p = 0; timing && p < timing->weight.size(); ++p) {
+      if (!model.net_mask[model.pin2net[p]]) {
+        timing->driver[p] = -1;
+        timing->weight[p] = 0;
+      }
+    }
+  };
+  drop_inner_pulls(model.pin_timing);
   diag::stat("pass.place", "ware-macro", "progress")
       .msg("{} RF blocks, {} adders, {} cells, {} internal nets, {} movable nodes", memories, adders, cells, internal, model.num_movable)
       .emit();
@@ -279,6 +289,7 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
           || delta.cohesion_groups || delta.pair_anchors || delta.density_reservations) {
         throw std::invalid_argument("WARE macro planning requires fixed topology during macro GP");
       }
+      drop_inner_pulls(delta.pin_timing);
       return delta;
     };
   }

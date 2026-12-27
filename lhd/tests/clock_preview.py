@@ -88,19 +88,22 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid
 # `valid_in` is so late that the feedback search, which knows the clock arrivals,
 # cannot meet setup at once and has to use them. It ends some 90 ps ahead.
 # Hold follows the other arrival one to one. At 0.406 the feedback trial misses
-# hold by about 12 ps with nominal wires and clears the 10 ps reserve by about
-# 11 ps with extracted ones, so neither verdict hangs on a placement detail.
+# the 10 ps reserve by about 7 ps with nominal wires and clears it by about 12 ps
+# with extracted ones, so neither verdict hangs on a placement detail.
 sdc.write_text(
     "create_clock -name clk -period 2 [get_ports clk]\n"
     "set_input_delay -clock clk 0.406 [get_ports {advance d rst}]\n"
     "set_input_delay -clock clk 2.065 [get_ports valid_in]\n"
     "set_output_delay -clock clk 0.1 [all_outputs]\n"
 )
-for repeat in range(2):
+# The extracted comparison needs only the cold reference. Keep replay
+# and failed publication together in a single working directory.
+group = sys.argv[1] if len(sys.argv) > 1 else "all"
+for repeat in range({"alternatives": 0, "rcx": 1}.get(group, 2)):
     plans, trials, folder = run(root, "short", "--set", "synth.clock.fallback.feedback=true")
     assert list(trials) == ["keep", "short_feedback", "short"]
     assert not plans["short_feedback"]["risks"] and plans["short_feedback"]["setup_ps"] > plans["short"]["setup_ps"]
-    assert trials["short_feedback"]["reject"] == ["hold"] and trials["short_feedback"]["hold_ps"] < 0
+    assert trials["short_feedback"]["reject"] == ["hold"] and trials["short_feedback"]["hold_ps"] < 10
     assert trials["short"]["late_loads"] == trials["short"]["data"] and not trials["short"]["reject"]
     assert all(t["physical_hit"] == bool(repeat) for t in trials.values())
     ids = {k: (t["frame_sha256"], t["audit_sha256"]) for k, t in plans.items()}
@@ -109,55 +112,60 @@ for repeat in range(2):
     else:
         assert ids == cold
 
-# Compare both scoring paths on the same bank. RCX must reach the search,
-# the forecast and the delivered route. Re-extraction cannot silently start
-# the next placement from the previous candidate's final coordinates.
-nominal = plans["keep"]
-original = read(folder / "preview_keep/pcrs_clock.json")["useful_skew"]
-for run_number, incremental in enumerate(("true", "true", "false")):
-    estimates, routes, extracted = run(
-        root / "rcx", "short_feedback", "--set", "synth.clock.fallback.feedback=true", "--set", "synth.dr.spef=winner.spef", "--set", "synth.clock.tree.incremental_trials=" + incremental
-    )
-    assert estimates["keep"]["frame_sha256"] == nominal["frame_sha256"]
-    assert estimates["keep"]["setup_ps"] != nominal["setup_ps"]
-    search = read(extracted / "preview_keep/pcrs_clock.json")["useful_skew"]
-    assert search["placement_rcx"] and not search["rcx_fallback_nets_total"]
-    assert search["unbalanced_setup_ps"] != original["unbalanced_setup_ps"]
-    assert bool(search["journal_trials"]) == (incremental == "true")
-    assert all(t["clock_rc"].startswith("rcx:placement_flute:") for t in estimates.values())
-    assert routes["keep"]["reject"] == ["setup"]
-    assert routes["short_feedback"]["hold_ps"] >= 10 and not routes["short_feedback"]["reject"]
-    signatures = {}
-    for name, trial in routes.items():
-        assert not trial["physical_hit"]
-        rc = read(extracted / name / "timing.json")["designs"][0]["parasitics"]
-        assert rc["model"] == "detailed_route_rcx" and not rc["approximate"]
-        assert rc["identity"] == trial["rcx_identity"]
-        spef = (extracted / name / "routed.spef").read_bytes()
-        if name == "short_feedback":
-            assert (root / "winner.spef").read_bytes() == spef
-        assert spef.count(b"*D_NET ") == rc["nets"] > 0
-        assert hashlib.sha256(spef).hexdigest() == trial["sha256"]["routed.spef"]
-        signatures[name] = [trial["sha256"][path] for path in ("route/routed.def", "route/clock_audit.json", "routed.spef")]
-    hashes = {k: (v["audit_sha256"], v["clock_rc"]) for k, v in estimates.items()}
-    if not run_number:
-        reference = signatures, hashes
-    else:
-        assert (signatures, hashes) == reference
+if group in ("rcx", "all"):
+    # Compare both scoring paths on the same bank. RCX must reach the search,
+    # the forecast and the delivered route. Re-extraction cannot silently start
+    # the next placement from the previous candidate's final coordinates.
+    nominal = plans["keep"]
+    original = read(folder / "preview_keep/pcrs_clock.json")["useful_skew"]
+    for run_number, incremental in enumerate(("true", "true", "false")):
+        estimates, routes, extracted = run(
+            root / "rcx", "short_feedback", "--set", "synth.clock.fallback.feedback=true", "--set", "synth.dr.spef=winner.spef", "--set", "synth.clock.tree.incremental_trials=" + incremental
+        )
+        assert estimates["keep"]["frame_sha256"] == nominal["frame_sha256"]
+        assert estimates["keep"]["setup_ps"] != nominal["setup_ps"]
+        search = read(extracted / "preview_keep/pcrs_clock.json")["useful_skew"]
+        assert search["placement_rcx"] and not search["rcx_fallback_nets_total"]
+        assert search["unbalanced_setup_ps"] != original["unbalanced_setup_ps"]
+        assert bool(search["journal_trials"]) == (incremental == "true")
+        assert all(t["clock_rc"].startswith("rcx:placement_flute:") for t in estimates.values())
+        assert routes["keep"]["reject"] == ["setup"]
+        assert routes["short_feedback"]["hold_ps"] >= 10 and not routes["short_feedback"]["reject"]
+        signatures = {}
+        for name, trial in routes.items():
+            assert not trial["physical_hit"]
+            rc = read(extracted / name / "timing.json")["designs"][0]["parasitics"]
+            assert rc["model"] == "detailed_route_rcx" and not rc["approximate"]
+            assert rc["identity"] == trial["rcx_identity"]
+            spef = (extracted / name / "routed.spef").read_bytes()
+            if name == "short_feedback":
+                assert (root / "winner.spef").read_bytes() == spef
+            assert spef.count(b"*D_NET ") == rc["nets"] > 0
+            assert hashlib.sha256(spef).hexdigest() == trial["sha256"]["routed.spef"]
+            signatures[name] = [trial["sha256"][path] for path in ("route/routed.def", "route/clock_audit.json", "routed.spef")]
+        hashes = {k: (v["audit_sha256"], v["clock_rc"]) for k, v in estimates.items()}
+        if not run_number:
+            reference = signatures, hashes
+        else:
+            assert (signatures, hashes) == reference
 
-# Failure must leave the prior generation intact, even when every preview completed.
-plans, trials, _ = run(root, None, "--set", "synth.clock.fallback.hold_ps=2000")
-assert all("hold" in t["reject"] for t in trials.values())
-assert (root / "clock_fallback/selected").resolve() == folder / "short"
+if group in ("selection", "all"):
+    # Failure must leave the prior generation intact, even when every preview completed.
+    plans, trials, _ = run(root, None, "--set", "synth.clock.fallback.hold_ps=2000")
+    assert all("hold" in t["reject"] for t in trials.values())
+    assert (root / "clock_fallback/selected").resolve() == folder / "short"
 
-# There is room to route the forecast winner but its hold violation exhausts
-# the budget. A preview alone must never displace the previous selection.
-plans, trials, failed = run(root, None, "--set", "synth.clock.fallback.feedback=true", "--set", "synth.clock.fallback.pass_limit=10")
-budget = read(failed / "selection.json")["pass_budget"]
-assert budget["charged"] == budget["limit"] == 10
-assert list(trials) == ["keep", "short_feedback"] and trials["short_feedback"]["reject"] == ["hold"]
-assert {"mode": "short", "preview": False, "passes": 1} in budget["skipped"]
-assert (root / "clock_fallback/selected").resolve() == folder / "short"
+    # There is room to route the forecast winner but its hold violation exhausts
+    # the budget. A preview alone must never displace the previous selection.
+    plans, trials, failed = run(root, None, "--set", "synth.clock.fallback.feedback=true", "--set", "synth.clock.fallback.pass_limit=10")
+    budget = read(failed / "selection.json")["pass_budget"]
+    assert budget["charged"] == budget["limit"] == 10
+    assert list(trials) == ["keep", "short_feedback"] and trials["short_feedback"]["reject"] == ["hold"]
+    assert {"mode": "short", "preview": False, "passes": 1} in budget["skipped"]
+    assert (root / "clock_fallback/selected").resolve() == folder / "short"
+
+if group not in ("alternatives", "all"):
+    raise SystemExit(0)
 
 # A skipped pilot still leaves room for a cheaper alternative and both routes.
 plans, trials, limited = run(root, "short", "--set", "synth.clock.fallback.feedback=true", "--set", "synth.clock.fallback.pass_limit=4")

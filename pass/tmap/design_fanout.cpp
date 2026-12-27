@@ -1694,8 +1694,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       return std::min<uint64_t>(kept, at->second.uses.size());
     };
     const auto limits = fanout_limits(bound, data_max);
-    const auto widths
-        = session && options.wire_window > 0 ? tree_widths(*session, binding, cells, inputs.wire, options.wire_window) : std::vector<Tree_width>{};
+    const auto widths = session && options.wire_window > 0 ? tree_widths(*session, binding, cells, inputs.wire, options.wire_window, options.wire_limits_only)
+                                                           : std::vector<Tree_width>{};
     float relaxed = std::numeric_limits<float>::infinity();
     float shield_limit = 0;
     bool setup_met = false;

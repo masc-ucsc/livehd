@@ -1159,19 +1159,63 @@ Clock_planning_model clock_planning_model(const Options& options, const liberty:
   pcrs::Clock_limits limits{options.clock_leaf_fanout, std::max(rc.horizontal_c, rc.vertical_c), std::max(rc.horizontal_r, rc.vertical_r),
                             options.clock_leaf_radius_um};
   limits.balance = options.clock_balance;
+  limits.outward = true;
   limits.target_slew_ps = options.clock_max_slew_ps;
   limits.trunk_drive_steps = options.clock_trunk_drive_steps;
   limits.source_buffer = options.clock_source_buffer;
   limits.source_root_um = options.clock_source_root_um;
   limits.trunk_fanout = options.clock_trunk_fanout;
   limits.pad_limit_ps = options.clock_pad_limit_ps;
-  limits.split_scheduled_leaves = (options.clock_balance || options.clock_split_scheduled_leaves) && !options.clock_leaf_schedule.empty();
+  limits.split_scheduled_leaves
+      = (options.clock_balance || options.clock_balance_unverified || options.clock_split_scheduled_leaves) && !options.clock_leaf_schedule.empty();
   limits.leaf_rc = per_um(leaf_rc);
   limits.trunk_rc = per_um(trunk_rc);
   limits.dbu_per_um = dbu;
   limits.directional_rc = per_um(rc);
+  auto drivers = clock_drivers(options, timing, fp);
+  if (!drivers.empty() && !fp.rows.empty() && options.technology().lef.sites.contains(fp.rows.front().site)) {
+    // Where the middle of the narrowest buffer cannot stand: on a macro with its margins, and outside the core.
+    const auto& tech = options.technology().lef;
+    const auto halo = placement_cell_halo(options, tech.sites.at(fp.rows.front().site), fp.dbu);
+    double half_width = std::numeric_limits<double>::infinity(), half_height = 0;
+    for (auto& driver : drivers) {
+      const auto& macro = tech.macros.at(driver.master);
+      driver.side_um = macro.width / 2;
+      half_width = std::min(half_width, macro.width / 2);
+      half_height = std::max(half_height, macro.height / 2);
+    }
+    for (auto& driver : drivers) {
+      driver.side_um -= half_width;
+    }
+    for (const auto& component : fp.components) {
+      if (frame_role(tech, component) == Frame_role::obstacle && !tech.macros.at(component.macro).klass.starts_with("CORE")) {
+        const bool mask = physical::placement_mask(component, tech) != physical::Placement_mask::none;
+        const auto margin
+            = mask ? gcell::Macro_halo{} : gcell::margin_for(options.legroute_options.macro_halos, component.name.view(), halo.first, halo.second);
+        for (const auto& outline : obstacle_rects(tech, component, 0, 0)) {
+          const auto r = margin.expand(outline);
+          limits.obstacles.push_back({r.xl / dbu - half_width, r.yl / dbu - half_height, r.xh / dbu + half_width, r.yh / dbu + half_height});
+        }
+      }
+    }
+    if (!limits.obstacles.empty()) {
+      constexpr double far = 1e9;
+      double xl = far, yl = far, xh = -far, yh = -far;
+      for (const auto& row : fp.rows) {
+        const auto& site = tech.sites.at(row.site);
+        xl = std::min(xl, row.x / dbu);
+        yl = std::min(yl, row.y / dbu);
+        xh = std::max(xh, (row.x + row.count * row.step) / dbu);
+        yh = std::max(yh, row.y / dbu + site.height);
+      }
+      limits.obstacles.push_back({-far, -far, xl + half_width, far});
+      limits.obstacles.push_back({xh - half_width, -far, far, far});
+      limits.obstacles.push_back({-far, -far, far, yl + half_height});
+      limits.obstacles.push_back({-far, yh - half_height, far, far});
+    }
+  }
 
-  Clock_planning_model result{clock_drivers(options, timing, fp), wires, leaf_rc, trunk_rc, limits};
+  Clock_planning_model result{std::move(drivers), wires, leaf_rc, trunk_rc, limits};
   if (options.clock_gated_leaves && options.clock_balance) {
     const auto& tech = options.technology();
     for (const auto& gate : tech.cells.icgs) {
@@ -1247,6 +1291,7 @@ static std::optional<Options> options_with_centroid_clock(const Options& options
   Options merged = options;
   merged.clock_arrival_targets.insert(derived.arrival.begin(), derived.arrival.end());
   merged.clock_leaf_schedule.insert(derived.schedule.begin(), derived.schedule.end());
+  merged.clock_balance = merged.balances_clock();
   return merged;
 }
 
@@ -1787,6 +1832,30 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       }
     }
   }
+  // The clock pins a domain follows: its gate's, or those of the buffer or cell that drives it.
+  const auto source_clock_pins = [&](const Clock_distribution& d) {
+    std::vector<Pin_label> pins;
+    const auto& source = *d.source_connection;
+    if (source.instance == "PIN") {
+      return pins;
+    }
+    if (const auto arc = gate_clock_arcs.find(d.net_index); arc != gate_clock_arcs.end()) {
+      pins.emplace_back(source.instance, Name(arc->second));
+    } else if (const auto links = placed.prects.links.find(d.source_master.str()); links != placed.prects.links.end()) {
+      for (const auto& [input, output] : links->second) {
+        if (source.pin == output) {
+          pins.emplace_back(source.instance, input);
+        }
+      }
+    } else if (const auto& cell = timing.cells.at(d.source_master.str()); cell.clock_gate) {
+      for (const auto& [input, pin] : cell.pins) {
+        if (pin.clock && pin.direction == "input") {
+          pins.emplace_back(source.instance, input);
+        }
+      }
+    }
+    return pins;
+  };
   const auto plan = [&](const auto& requested) {
     auto unmatched_schedule = requested.drive_steps;
     auto remaining = limits;
@@ -1799,25 +1868,11 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     // The parent still needs the range below each CK pin.
     if (requested.balance || (options.clock_gated_leaves && std::ranges::any_of(plans, &Clock_distribution::gate_leaf))) {
       for (size_t i = 0; i < plans.size(); ++i) {
-        const auto& d = plans[i];
-        if (d.merged_into || d.source_connection->instance == "PIN") {
+        if (plans[i].merged_into) {
           continue;
         }
-        const auto& source = *d.source_connection;
-        if (const auto arc = gate_clock_arcs.find(d.net_index); arc != gate_clock_arcs.end()) {
-          downstream_domains.emplace(Pin_label{source.instance, Name(arc->second)}, i);
-        } else if (const auto links = placed.prects.links.find(d.source_master.str()); links != placed.prects.links.end()) {
-          for (const auto& [input, output] : links->second) {
-            if (source.pin == output) {
-              downstream_domains.emplace(Pin_label{source.instance, input}, i);
-            }
-          }
-        } else if (const auto& cell = timing.cells.at(d.source_master.str()); cell.clock_gate) {
-          for (const auto& [input, pin] : cell.pins) {
-            if (pin.clock && pin.direction == "input") {
-              downstream_domains.emplace(Pin_label{source.instance, input}, i);
-            }
-          }
+        for (auto& pin : source_clock_pins(plans[i])) {
+          downstream_domains.emplace(std::move(pin), i);
         }
       }
     }
@@ -2804,8 +2859,9 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     root_halo = placement_cell_halo(options, tech.lef.sites.at(fp.rows.front().site), fp.dbu);
   }
   std::optional<Clock_schedule_result> useful_skew;
-  if (((timer && options.clock_balance) || options.clock_skew_rounds || options.clock_hold_area_um2 > 0 || !gate_search.candidates.empty()
-       || !gate_search.leaves.empty() || !gate_search.partitions.empty() || gate_search.leaf_candidates || gate_search.clone_candidates)
+  if (((timer && (options.clock_balance || options.clock_balance_unverified || options.clock_windows)) || options.clock_skew_rounds
+       || options.clock_hold_area_um2 > 0 || !gate_search.candidates.empty() || !gate_search.leaves.empty() || !gate_search.partitions.empty()
+       || gate_search.leaf_candidates || gate_search.clone_candidates)
       && !plans.empty()) {
     if (!timer) {
       throw std::invalid_argument("PCRS clock optimization requires a timing session");
@@ -2847,6 +2903,28 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
           const bool fixed = std::ranges::any_of(branch.children, [&](auto child) { return fixed_steps.contains(d.loads.at(child).graph_pin); });
           for (auto child : branch.children) {
             trial.sinks.emplace(d.loads.at(child).name, Schedule_leaf{anchor, branch.drive_steps, fixed, d.loads.at(child).graph_pin, 0, parent});
+          }
+        }
+      }
+      if (requested.windows || schedule.windows) {
+        for (const auto& d : plans) {
+          if (d.merged_into) {
+            continue;
+          }
+          for (const auto& pin : source_clock_pins(d)) {
+            for (const auto* pins : {&d.loads, &d.source_model.direct}) {
+              for (const auto& sink : *pins) {
+                if (!trial.sinks.contains(sink.name)) {
+                  trial.carried_by.emplace(sink.name, pin);
+                }
+              }
+            }
+            const auto gate = trial.sinks.find(pin);
+            for (const auto& branch : d.tree.branches) {
+              if (branch.leaf && gate != trial.sinks.end()) {
+                trial.leaf_above.emplace(d.loads.at(branch.children.front()).graph_pin, gate->second.anchor);
+              }
+            }
           }
         }
       }
@@ -3007,6 +3085,14 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       stages_reused += cache.reused_stages;
       stages_fitted += cache.fitted_stages;
     }
+    const auto worst_slack = [&](const char* key, double ps) {  // null without a check of that kind
+      writer.Key(key);
+      if (std::isfinite(ps)) {
+        writer.Double(ps);
+      } else {
+        writer.Null();
+      }
+    };
     writer.Key("grouping_reuses");
     writer.Uint64(groups_reused);
     writer.Key("trunk_fit_reuses");
@@ -3018,17 +3104,15 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       writer.String(useful_skew->window_decision.c_str());
       writer.Key("window_leaves");
       writer.Uint64(useful_skew->window_leaves);
-      writer.Key("window_requested_leaves");
-      writer.Uint64(useful_skew->window_requested);
       writer.Key("window_edges");
       writer.Uint64(useful_skew->window_edges);
+      writer.Key("window_rounds");
+      writer.Uint64(useful_skew->window_rounds);
       writer.Key("window_max_ps");
       writer.Double(useful_skew->window_max_ps);
       if (useful_skew->window_score) {
-        writer.Key("window_setup_ps");
-        writer.Double(useful_skew->window_score->setup);
-        writer.Key("window_hold_ps");
-        writer.Double(useful_skew->window_score->hold);
+        worst_slack("window_setup_ps", useful_skew->window_score->setup);
+        worst_slack("window_hold_ps", useful_skew->window_score->hold);
       }
     }
     if (useful_skew->half_cycle_endpoints) {
@@ -3047,22 +3131,14 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       }
       writer.EndArray();
     }
+    if (useful_skew->unbalanced_score) {  // the tree as planned, before balancing or arrival windows
+      worst_slack("unbalanced_setup_ps", useful_skew->unbalanced_score->setup);
+    }
     if (!useful_skew->balance_decision.empty()) {
       writer.Key("balance_decision");
       writer.String(useful_skew->balance_decision.c_str());
-      writer.Key("unbalanced_setup_ps");
-      if (std::isfinite(useful_skew->unbalanced_score->setup)) {
-        writer.Double(useful_skew->unbalanced_score->setup);
-      } else {
-        writer.Null();
-      }
       if (useful_skew->balanced_score) {
-        writer.Key("balanced_setup_ps");
-        if (std::isfinite(useful_skew->balanced_score->setup)) {
-          writer.Double(useful_skew->balanced_score->setup);
-        } else {
-          writer.Null();
-        }
+        worst_slack("balanced_setup_ps", useful_skew->balanced_score->setup);
       }
     }
     if (!useful_skew->reset_follow_decision.empty()) {  // synth.place.pcrs.reset_follow_sinks
@@ -3652,6 +3728,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     }
     writer.Key("wire_repeaters");
     writer.Uint64(d.tree.wire_repeaters);
+    writer.Key("outward_trunk");
+    writer.Bool(d.tree.outward);
     writer.Key("source_wire_um");
     writer.Double(d.tree.source_wire_um);
     writer.Key("source_load_ff");

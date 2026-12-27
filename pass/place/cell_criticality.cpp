@@ -61,6 +61,18 @@ std::vector<double> node_weight_criticality(const dp::Design& d) {
       }
     }
   }
+  if (d.pin_timing) {  // both ends of a pull between pins, next to the weight of their net
+    const auto& pulls = *d.pin_timing;
+    for (size_t pin = 0; pin < pulls.weight.size(); ++pin) {
+      if (pulls.weight[pin] > 0) {
+        const double weight = (d.net_weights.empty() ? 1. : d.net_weights[d.pin2net[pin]]) + pulls.weight[pin];
+        for (const int end : {static_cast<int>(pin), pulls.driver[pin]}) {
+          const int node = d.pin2node[end];
+          criticality[node] = std::max(criticality[node], weight);
+        }
+      }
+    }
+  }
   return criticality;
 }
 

@@ -557,12 +557,12 @@ sh_test(
     data = ["//lhd"],
 )
 
-    for part in ["core", "guards", "struct"]
+    for part in ["core", "budget", "guards", "struct"]
 ]
 
 test_suite(
     name = "lhd_formal_verify_test",
-    tests = [":lhd_formal_verify_" + part + "_test" for part in ["core", "guards", "struct"]],
+    tests = [":lhd_formal_verify_" + part + "_test" for part in ["core", "budget", "guards", "struct"]],
 )
 # `lhd formal verify` test-unit face: a `formal` block is an INDEPENDENT test, so
 # it enumerates and selects exactly like a sim `test`. `--list-tests` is a pure
@@ -2058,15 +2058,16 @@ sh_test(
     ],
 )
 
-sh_test(
-    name = "clock_suggest_hierarchy",
+[sh_test(
+    name = "clock_suggest_hierarchy" + suffix,
+    args = [group],
     size = "small",
     srcs = ["clock_suggest_hierarchy.py"],
     data = [
         "//:scripts/clock_suggest.py",
         "//lhd",
     ],
-)
+) for suffix, group in [("", "binding"), ("_readers", "readers")]]
 
 sh_test(
     name = "clock_suggest_shared",
@@ -2135,7 +2136,7 @@ sh_test(
         "//lhd",
         "//tech/lhdfake2n:sized",
     ],
-) for suffix, args in [("", []), ("_controls", ["controls"])]]
+) for suffix, args in [("", []), ("_controls", ["controls"]), ("_optional", ["optional"])]]
 
 # The fixtures below name the winner of a close race between routed clock
 # implementations (a hold reserve met by a few ps, a setup gain of one cell).
@@ -2165,10 +2166,11 @@ _OPT_NUMERICS = select({
         "//lhd",
     ],
     target_compatible_with = _OPT_NUMERICS,
-) for suffix, args in [("", []), ("_preview", ["preview"])]]
+) for suffix, args in [("", []), ("_preview", ["preview"]), ("_controls", ["controls"])]]
 
-sh_test(
-    name = "clock_hold_floor",
+[sh_test(
+    name = "clock_hold_floor" + suffix,
+    args = [group],
     size = "small",
     srcs = ["clock_hold_floor.py"],
     data = [
@@ -2176,7 +2178,7 @@ sh_test(
         "//lhd",
         "//tech/lhdfake2n:sized",
     ],
-)
+) for suffix, group in [("", "auto"), ("_fixed", "4.5")]]
 
 [sh_test(
     name = "clock_corners" + suffix,
@@ -2259,8 +2261,9 @@ sh_test(
     ],
 )
 
-sh_test(
-    name = "clock_gate_copies",
+[sh_test(
+    name = "clock_gate_copies" + suffix,
+    args = [group],
     size = "small",
     srcs = ["clock_gate_copies.py"],
     data = [
@@ -2268,7 +2271,7 @@ sh_test(
         "//lhd",
         "//tech/lhdfake2n:sized",
     ],
-)
+) for suffix, group in [("", "replay"), ("_branches", "branches")]]
 
 sh_test(
     name = "clock_fixed_flops",
@@ -2307,8 +2310,9 @@ sh_test(
     ],
 )
 
-sh_test(
-    name = "clock_banks",
+[sh_test(
+    name = "clock_banks" + suffix,
+    args = [group],
     size = "small",
     srcs = ["clock_banks.py"],
     data = [
@@ -2317,7 +2321,7 @@ sh_test(
         "//lhd",
     ],
     target_compatible_with = _OPT_NUMERICS,
-)
+) for suffix, group in [("", "local"), ("_alternatives", "alternatives")]]
 
 [sh_test(
     name = "clock_split_" + case,
@@ -2332,8 +2336,9 @@ sh_test(
     target_compatible_with = _OPT_NUMERICS if case == "words" else [],
 ) for case in ["words", "preview", "banks", "bits", "slang", "verilog"]]
 
-sh_test(
-    name = "clock_preview",
+[sh_test(
+    name = "clock_preview" + suffix,
+    args = [group],
     size = "small",
     srcs = ["clock_preview.py"],
     data = [
@@ -2341,10 +2346,11 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
-)
+) for suffix, group in [("", "selection"), ("_rcx", "rcx"), ("_alternatives", "alternatives")]]
 
-sh_test(
-    name = "clock_feedback",
+[sh_test(
+    name = "clock_feedback" + suffix,
+    args = [group],
     size = "small",
     srcs = ["clock_feedback.py"],
     data = [
@@ -2353,7 +2359,7 @@ sh_test(
         "//lhd",
     ],
     target_compatible_with = _OPT_NUMERICS,
-)
+) for suffix, group in [("", "replay"), ("_pilot", "pilot")]]
 
 sh_test(
     name = "optional_clock_storage",
@@ -3784,8 +3790,9 @@ sh_test(
     ],
 )
 
-sh_test(
-    name = "lhd_route_legal_verdict_smoke",
+[sh_test(
+    name = "lhd_route_legal_verdict_smoke" + suffix,
+    args = [group],
     size = "small",
     timeout = "moderate",
     srcs = ["lhd_route_legal_verdict_smoke.py"],
@@ -3793,7 +3800,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
-)
+) for suffix, group in [("", "capacity"), ("_search", "search"), ("_detail", "detail")]]
 
 sh_test(
     name = "lhd_color_resynth_smoke",

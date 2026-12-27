@@ -613,6 +613,56 @@ TEST_F(Buffer_repair, RealizedPinsSpreadLocallyAndRefreshRC) {
   EXPECT_FALSE(placed.pin_locations.empty());
 }
 
+TEST_F(Buffer_repair, AnOverfullTileIsAlsoSpreadWhenItsWiresDoNotFit) {
+  // Cells on one spot: their wires leave it in both directions and need more tracks than there are. Spread out, they all fit. When the pins
+  // take tracks too, the wires find no path at all. Then they are at least connected afterwards.
+  constexpr size_t count = 24;
+  Legroute_test_frame f(64, 16);
+  for (size_t i = 0; i < count; ++i) {
+    f.cell("inv", 1600, 2000);
+  }
+  for (size_t i = 0; i < count; ++i) {
+    const int side = 100 + 100 * int(i / 2 % 4);
+    f.cell("inv", i % 2 ? side : 3100 - side, 250 * int(i % 16));
+  }
+  for (size_t i = 0; i < count; ++i) {
+    f.net({
+        {        i, "Y"},
+        {count + i, "A"}
+    });
+  }
+  auto tech = std::make_shared<Technology>(options.lefs, options.liberty, options.tie_masters);
+  tech->lef = f.tech;
+  options.technology_cache = tech;
+  options.resistance_ohm_um = 1;
+  options.capacitance_ff_um = .2;
+  auto& opt = options.legroute_options;
+  opt.tile_rows = 2;
+  opt.tile_flops = 1;
+  opt.clock_charge = false;
+  opt.internal_pin_limit = opt.external_pin_limit = opt.cell_density_limit = 0;
+  opt.real_share = .4;
+  opt.global_rounds = 2;
+  for (const bool charge : {false, true}) {
+    opt.pin_charge = charge;
+    Result placed;
+    placed.graph = graph;
+    placed.floorplan = f.fp;
+    placed.parasitics = std::make_shared<ph::Parasitics>();
+    size_t moves = 0;
+    placed.cells_legal = true;
+    const auto before = realized_frame_plan(placed, options, moves);
+    EXPECT_EQ(before.unrouted > 0, charge);
+    EXPECT_EQ(before.overflow_tracks > 0, !charge);
+    EXPECT_GT(before.pin_full_gcells, 0u);
+    placed.cells_legal = false;
+    const auto after = realized_frame_plan(placed, options, moves);
+    EXPECT_GT(moves, 0u);
+    EXPECT_EQ(after.pin_full_gcells + after.density_full_gcells + after.unrouted, 0u);
+    EXPECT_EQ(after.overflow_tracks > 0, charge);  // the pins still take their tracks
+  }
+}
+
 TEST_F(Buffer_repair, VirtualForkKeepsBothPhysicalOutputsAndRollsBackTogether) { fork_trial(false, 4, true); }
 TEST_F(Buffer_repair, VirtualForkKeepsInvertedReaders) { fork_trial(true, 4, true); }
 TEST_F(Buffer_repair, VirtualForkRejectsOverloadedLane) { fork_trial(false, 5, true); }

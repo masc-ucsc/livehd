@@ -1090,7 +1090,8 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
     // The scalar knobs of the tree build. File-valued inputs are written from the staged decisions at apply.
     static const std::set<std::string> knobs{"balance",          "source_fork",       "leaf_fanout",          "leaf_radius_um",      "max_slew_ps",
                                              "leaf_drive_steps", "skew_rounds",       "skew_period_fraction", "skew_hold_margin_ps", "hold_area_um2",
-                                             "leaf_pull",        "gate_merge_trials", "gate_leaf_trials",     "gate_clone_trials",   "gate_raise_trials"};
+                                             "leaf_pull",        "gate_merge_trials", "gate_leaf_trials",     "gate_clone_trials",   "gate_raise_trials",
+                                             "windows"};
     auto key = string_of(request, "key");
     for (const char* prefix : {"synth.clock.tree.", "clock.tree.", "tree."}) {
       if (key.starts_with(prefix)) {
@@ -1177,7 +1178,7 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
   };
   if (op == "drive") {
     if (!request.HasMember("step") || !request["step"].IsInt() || request["step"].GetInt() < 0 || request["step"].GetInt() > 16) {
-      return error("drive needs step: the absolute leaf drive step, 0 (the default driver) to 16");
+      return error("drive needs step: the absolute leaf drive step, 0 (the smallest legal buffer) to 16");
     }
     // A leaf has one driver: one pin stands for it, and a second request on the same leaf replaces the first.
     std::set<int> leaves;
@@ -1205,9 +1206,10 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
       edits.wanted_ps[pin_of(scene.clock_nets[size_t(net)], k)] = request["wanted_ps"].GetDouble();
     }
     changed = true;
-    return ok(edits.options.contains("synth.clock.tree.balance")
+    const auto balance = edits.options.find("synth.clock.tree.balance");
+    return ok(balance != edits.options.end() && balance->second != "false"
                   ? ""
-                  : "staged; wanted arrivals shape the tree only with balancing on (clock_edit op=option key=balance value=true)");
+                  : "staged; wanted arrivals shape the tree unless balancing is off (clock_edit op=option key=balance value=auto)");
   }
   if (op == "remove") {
     for (const auto& [net, k] : targets) {

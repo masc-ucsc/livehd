@@ -186,24 +186,94 @@ TEST(ClockBounds, RequiresTheSameEndpointsClockWaveformsAndDomains) {
   other.at("A:CK").arrivals.pop_back();
   EXPECT_FALSE(check_clock_bounds({}, {}, base, other, .05, 0).same_coverage);
 }
-TEST(ClockBounds, WindowsDelayOnlyAsFarAsFailingEdgesNeedAndPassingEdgesAllow) {
-  // Leaf 1 launches a hold path into leaf 2 that fails by 300 ps, and a setup path into leaf 3 with 200 ps to spare.
-  // Leaf 2 captures a setup path from leaf 3 that fails by 50 ps. Leaf 4 launches a failing hold path but captures a
-  // passing hold path with only 20 ps of slack. Leaf 5 has nothing to fix.
+TEST(ClockBounds, BalancePassesLackingSlackOnToTheNextLeaves) {
+  const std::vector<double> budgets{0, 1000, 1000, 1000};
+  const std::vector<size_t> alone(4, 0);
+  // Leaf 1 launches a path into leaf 2 that fails by 100 ps; the path from there into leaf 3 has 60 ps to spare.
+  auto x = balance_leaf_slacks(budgets, alone,
+                               {
+                                   {1, 2, -100, 0},
+                                   {2, 3,   60, 0}
+  });
+  EXPECT_EQ(x[1], 0);  // an earlier launch is not on offer: arrivals only move later
+  EXPECT_NEAR(x[2], 100, .2);
+  EXPECT_NEAR(x[3], 40, .2);
+  // Behind leaf 2 comes a port, which cannot wait: both paths end up equally late.
+  x = balance_leaf_slacks(budgets, alone,
+                          {
+                              {1, 2, -100, 0},
+                              {2, 0,   60, 0}
+  });
+  EXPECT_NEAR(x[2], 80, .2);
+  // A path that passes asks for nothing, also when another one of the same leaf fails.
+  x = balance_leaf_slacks(budgets, alone,
+                          {
+                              {1, 2,  8, 0},
+                              {2, 3, 10, 0},
+                              {3, 1, -1, 5}
+  });
+  EXPECT_NEAR(x[1], 6, .2);  // the margin counts
+  EXPECT_EQ(x[2], 0);
+  EXPECT_EQ(x[3], 0);
+}
+TEST(ClockBounds, BalanceKeepsTheWorstHoldPathAndTheBudget) {
+  const std::vector<size_t> alone(5, 0);
   const std::vector<Leaf_slack_edge> edges{
-      {2, 1, -300, 0}, // hold: from capture 2 to launch 1
-      {1, 3,  200, 0}, // setup: launch 1, capture 3
-      {3, 2,  -50, 0}, // setup: launch 3, capture 2
-      {5, 4, -100, 0}, // hold: capture 5, launch 4
-      {4, 5,   20, 0}, // hold: capture 4, launch 5
+      {1, 2, -100, 0},
+      {2, 1, 10, 0, true}, // leaf 2 captures this hold path: 10 ps to spare
+      {4, 3, -30, 0, true}, // the worst hold path of the design
   };
-  const auto x = window_leaf_delays({0, 1000, 1000, 1000, 1000, 1000}, edges);
-  EXPECT_DOUBLE_EQ(x[1], 200);  // needs 300, its setup path into leaf 3 allows 200
-  EXPECT_DOUBLE_EQ(x[2], 0);    // needs 50 as a setup capture, but it captures the failing hold path: it may not move later
-  EXPECT_DOUBLE_EQ(x[3], 0);    // the failing setup edge it launches forbids a later arrival
-  EXPECT_DOUBLE_EQ(x[4], 20);
-  EXPECT_DOUBLE_EQ(x[5], 0);
-  EXPECT_DOUBLE_EQ(window_leaf_delays({0, 150, 1000, 1000, 1000, 1000}, edges)[1], 150);  // and its budget
+  EXPECT_NEAR(balance_leaf_slacks({0, 1000, 1000, 1000, 1000}, alone, edges)[2], 40, .2);
+  EXPECT_DOUBLE_EQ(balance_leaf_slacks({0, 1000, 25, 1000, 1000}, alone, edges)[2], 25);
+}
+TEST(ClockBounds, LeafDelaysMustGainMoreSetupThanTheyLoseHold) {
+  EXPECT_TRUE(leaf_delays_pay({-200, -75, -900}, {-180, -77, -800}));
+  EXPECT_FALSE(leaf_delays_pay({-200, -75, -900}, {-198, -83, -800}));
+  EXPECT_FALSE(leaf_delays_pay({-200, -75, -900}, {-200, -83, -600})) << "the sum decides only when the worst hold path stays";
+  EXPECT_TRUE(leaf_delays_pay({-200, -75, -900}, {-200.2, -75.2, -600}));
+  EXPECT_FALSE(leaf_delays_pay({-200, -75, -900}, {-200, -60, -900})) << "delays are for setup";
+  EXPECT_FALSE(leaf_delays_pay({-200, -75, -900}, {-202, -75, -600}));
+  // Hold that passes, or has no check, can only lose what then fails.
+  EXPECT_TRUE(leaf_delays_pay({-200, 60, -900}, {-190, 5, -800}));
+  EXPECT_FALSE(leaf_delays_pay({-200, 60, -900}, {-190, -15, -800}));
+  constexpr auto none = std::numeric_limits<double>::infinity();
+  EXPECT_TRUE(leaf_delays_pay({-200, none, -900}, {-190, none, -800}));
+}
+TEST(ClockBounds, BalanceMovesTheLeavesBehindAGateWithIt) {
+  // Leaf 2 also drives the gate of leaf 3, so a later arrival of leaf 2 takes slack from the path that leaf 3 launches into a port.
+  const std::vector<Leaf_slack_edge> edges{
+      {1, 2, -100, 0},
+      {3, 0,   20, 0}
+  };
+  EXPECT_NEAR(balance_leaf_slacks({0, 1000, 1000, 1000}, {0, 0, 0, 0}, edges)[2], 100, .2);
+  EXPECT_NEAR(balance_leaf_slacks({0, 1000, 1000, 1000}, {0, 0, 0, 2}, edges)[2], 60, .2);
+  // Leaf 3 needs 50 ps of its own. When leaf 2 then moves, leaf 3 gives up as much of its padding as it inherits.
+  const auto x = balance_leaf_slacks(
+      {
+          0, 1000, 1000, 1000
+  },
+      {0, 0, 0, 2}, {{1, 3, -50, 0}, {1, 2, -100, 0}});
+  EXPECT_NEAR(x[2], 100, .2);
+  EXPECT_NEAR(x[3], 0, .2);
+  EXPECT_THROW((void)balance_leaf_slacks({0, 1, 1}, {0, 2, 1}, {}), std::invalid_argument);
+}
+
+TEST(ClockBounds, InheritedDelayCountsAgainstTheLeafBudget) {
+  // The gate needs 60 ps and the downstream leaf needs 150 ps. They share the same 100 ps arrival window.
+  const auto x = balance_leaf_slacks(
+      {
+          0, 100, 100
+  },
+      {0, 0, 1}, {{0, 1, -60, 0}, {0, 2, -150, 0}});
+  EXPECT_DOUBLE_EQ(x[1], 60);
+  EXPECT_DOUBLE_EQ(x[1] + x[2], 100);
+  // A tighter budget two levels down also constrains the gate, even if the intermediate leaf needs no delay.
+  const auto y = balance_leaf_slacks(
+      {
+          0, 100, 100, 25
+  },
+      {0, 0, 1, 2}, {{0, 1, -60, 0}});
+  EXPECT_DOUBLE_EQ(y[1], 25);
 }
 }  // namespace
 }  // namespace livehd::placement

@@ -53,12 +53,12 @@ def run(label, after, *args, limit=8, rtl=source):
     # In the full bypass these pins limit setup and the repair may not delay
     # them: only that arm misses the reserve.
     wide = label in ("flat", "both")
-    # On the plan grid the bypass misses the preview hold reserve but
+    # On the plan grid the bypass misses the preview hold reserve by 6 ps but
     # passes it after routed repair.
-    density, iterations = (12, 60) if label == "plan" else (9, 90) if wide else (8, 95)
+    density, iterations = (10, 58) if label == "plan" else (9, 90) if wide else (8, 95)
     args = (*args, "--set", f"synth.place.grid.density={density}", "--set", f"synth.place.iterations={iterations}")
     # The Verilog sources check the reported arms, not a winner.
-    arrivals = ("-min 0.45", "-max 1.6") if wide and rtl is source else ("0.55",)
+    arrivals = ("-min 0.45", "-max 1.6") if wide and rtl is source else ("0.54" if label == "plan" else "0.55",)
     data = "\n".join(f"set_input_delay {arrival} -clock clk [get_ports {{d0 d1}}]" for arrival in arrivals)
     sdc.write_text(constraints.replace("DATA_DELAY", data))
     if wide:

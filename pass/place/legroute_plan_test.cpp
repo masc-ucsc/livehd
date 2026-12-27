@@ -6,7 +6,10 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
+#include <span>
 #include <sstream>
+#include <utility>
 
 #include "gtest/gtest.h"
 #include "legroute_test_frame.hpp"
@@ -300,6 +303,43 @@ TEST(LegroutePlan, TheLargestStarvedTreesAreFundedBeforeTheSmallOnes) {
   EXPECT_EQ(served, (std::vector<size_t>{5, 6}));
 }
 
+// Two equal nets outside the window of the critical ones, and room for the tree of one of them: the one with less slack gets it, wherever
+// it stands in the netlist.
+TEST(LegroutePlan, TheNetWithLessSlackIsFundedFirstOutsideTheCriticalWindow) {
+  const auto left_out = [](double first_ps, double second_ps) {
+    Fixture f;
+    f.tech.macros["buf"] = f.tech.macros.at("inv");
+    for (int64_t row : {750, 1250}) {
+      std::vector<std::pair<size_t, std::string>> pins{
+          {f.cell("inv", 0, row), "Y"}
+      };
+      for (int i = 0; i < 5; ++i) {
+        pins.emplace_back(f.cell("inv", 100 + i * 100, row), "A");
+      }
+      f.net(pins, row == 750 ? first_ps : second_ps);
+    }
+    f.net(
+        {
+            {f.cell("nand",   0, 2500), "Y"},
+            { f.cell("inv", 200, 2500), "A"}
+    },
+        -1000);
+    Legroute_options opt;
+    opt.keep_edge_capacity = true;
+    opt.clock_charge = false;
+    opt.tile_rows = 8;
+    opt.tile_flops = 8;
+    opt.buffer_drive = {"buf", "A", "Y", 2, 10000};
+    opt.buffer_drive.max_cells = 100;
+    opt.buffer_drive.area_budget = 0.075;  // three stages, one tree
+    const auto plan = legroute_plan(f.tech, f.fp, f.timing, opt);
+    EXPECT_EQ(plan.buffer_demand.worst_root, 5u);
+    return plan.buffer_demand.deferred_net;
+  };
+  EXPECT_EQ(left_out(500, -50), 0u);
+  EXPECT_EQ(left_out(-50, 500), 1u);
+}
+
 TEST(LegroutePlan, AShortQuietNetPastItsSourceMaxCapacitanceGetsAStage) {
   const auto stages = [](double limit_ff) {
     Fixture f;
@@ -345,19 +385,54 @@ TEST(LegroutePlan, AShortQuietNetPastItsSourceMaxCapacitanceGetsAStage) {
   EXPECT_EQ(stages(0), 0u) << "no limit in the liberty: as before";
 }
 
-// A clock gate has a clock pin, and its enable is not spelled like a flop's data pin: the net of one was taken for an
-// asynchronous reset and left out of the buffer plan whatever its fanout.
-TEST(LegroutePlan, ANetThatReachesAClockGateEnableIsBufferedLikeData) {
-  const auto trees = [](bool clock_gate) {
+// A flop input that is not spelled like data is an asynchronous reset. Its recovery and the slack that the source has from it are not
+// critical, but the data gates on the same net are. The other inputs of a clock gate or a memory are data, though it has a clock pin.
+TEST(LegroutePlan, OnlyTheRecoveryOfAFlopResetIsLeftOutOfTheSlack) {
+  const auto slack = [](const std::string& klass, bool clock_gate) {
+    Fixture f;
+    auto& state = f.tech.macros["state"] = f.tech.macros.at("dff");
+    state.klass = klass;
+    state.clock_gate = clock_gate;
+    state.pins["EN"] = state.pins.at("D");
+    state.pins.erase("D");
+    f.net({
+        {  f.cell("inv",    0, 1000),  "Y"},
+        {f.cell("state", 3000, 1000), "EN"},
+        {  f.cell("inv",  400, 1000),  "A"}
+    });
+    f.timing.pin("c0:Y").slack = f.timing.pin("c1:EN").slack = -90;
+    f.timing.pin("c2:A").slack = -20;
+    const auto d = lr::build_design(f.tech, f.fp, f.timing, {});
+    EXPECT_EQ(d.nets.front().crit, 1) << "the worst slack that counts";
+    return d.nets.front().slack;
+  };
+  EXPECT_EQ(slack("CORE", false), slack("CORE", true) * 20 / 90);
+  EXPECT_EQ(slack("BLOCK", false), slack("CORE", true));
+}
+
+// A clock can reset flops. Such a net belongs to the clock network, which has buffers of its own.
+TEST(LegroutePlan, ANetOfThePropagatedClockIsKnownByItsDriverWhenItResetsAFlop) {
+  Fixture f;
+  f.tech.macros.at("dff").pins["RN"] = f.tech.macros.at("dff").pins.at("D");
+  f.net({
+      {f.cell("inv",    0, 1000),  "Y"},
+      {f.cell("dff", 3000, 1000), "RN"}
+  });
+  EXPECT_FALSE(lr::build_design(f.tech, f.fp, f.timing, {}).nets.front().propagated_clock);
+  f.timing.pin("c0:Y").clock = true;
+  EXPECT_TRUE(lr::build_design(f.tech, f.fp, f.timing, {}).nets.front().propagated_clock);
+}
+
+// The leaf net of a reset tree can cross the whole core, and data gates read it too. Without repeaters it is the slowest net.
+TEST(LegroutePlan, ANetThatReachesAFlopResetGetsItsBuffers) {
+  const auto sinks = [](const std::string& reader) {
     Fixture f;
     f.tech.macros["buf"] = f.tech.macros.at("inv");
-    auto& gate = f.tech.macros["gate"] = f.tech.macros.at("dff");
-    gate.pins["EN"] = gate.pins.at("D");
-    gate.pins.erase("D");
-    gate.clock_gate = clock_gate;
+    auto& flop = f.tech.macros.at("dff");
+    flop.pins["RN"] = flop.pins.at("D");
     std::vector<std::pair<size_t, std::string>> pins{
-        { f.cell("inv",    0, 1000),  "Y"},
-        {f.cell("gate", 3000, 1000), "EN"}
+        {f.cell("inv",    0, 1000),                                         "Y"},
+        {f.cell("dff", 3000, 1000), std::string(reader == "reset" ? "RN" : "D")}
     };
     for (int i = 0; i < 5; ++i) {
       pins.emplace_back(f.cell("inv", 400 + i * 400, 1000), "A");
@@ -373,10 +448,72 @@ TEST(LegroutePlan, ANetThatReachesAClockGateEnableIsBufferedLikeData) {
     gcell::Hints hints;
     const auto verdict = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
     EXPECT_EQ(verdict.unrouted, 0u);
-    return hints.buffers.size();
+    return hints.buffers.empty() ? size_t(0) : hints.buffers.begin()->second.masters.size();
   };
-  EXPECT_EQ(trees(true), 1u);
-  EXPECT_EQ(trees(false), 0u) << "without the liberty's word the pin spelling decides, as before";
+  EXPECT_GT(sinks("data"), 0u);
+  EXPECT_EQ(sinks("reset"), sinks("data"));
+}
+
+// A constant can hang far from the cell that ties it. It has no edge to repeat, and its load can be a pin the netlist sets by itself.
+TEST(LegroutePlan, AConstantNetGetsNoRepeaters) {
+  const auto repeaters = [](const std::string& driver) {
+    Fixture f;
+    f.tech.macros["buf"] = f.tech.macros.at("inv");
+    f.tech.macros["tie"] = f.tech.macros.at("inv");
+    f.tech.macros.at("tie").pins.erase("A");
+    f.net({
+        {f.cell(driver,    0, 1000), "Y"},
+        { f.cell("inv", 3000, 1000), "A"}
+    });
+    Legroute_options opt;
+    opt.keep_edge_capacity = true;
+    opt.clock_charge = false;
+    opt.tile_rows = 8;
+    opt.tile_flops = 8;
+    opt.buffer_drive = {"buf", "A", "Y", 2, 1000};
+    opt.buffer_drive.max_cells = 100;
+    gcell::Hints hints;
+    const auto verdict = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+    EXPECT_EQ(verdict.unrouted, 0u);
+    return hints.buffers.empty() ? size_t(0) : hints.buffers.begin()->second.masters.size();
+  };
+  EXPECT_GT(repeaters("inv"), 0u);
+  EXPECT_EQ(repeaters("tie"), 0u);
+}
+
+TEST(LegroutePlan, PlansOfOnePlacementShareTheirWays) {
+  Fixture f;
+  f.tech.macros["buf"] = f.tech.macros.at("inv");
+  for (int i = 0; i < 4; ++i) {
+    f.net({
+        {f.cell("inv",    0,  500 + 500 * i), "Y"},
+        {f.cell("inv", 4000, 2500 - 500 * i), "A"}
+    });
+  }
+  Legroute_options opt;
+  opt.clock_charge = false;
+  opt.buffer_drive = {"buf", "A", "Y", 2, 1000};
+  opt.buffer_drive.max_cells = 100;
+  const auto plan = [&] {
+    gcell::Hints hints;
+    testing::internal::CaptureStderr();
+    const auto verdict = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+    const bool reused = testing::internal::GetCapturedStderr().contains("retained 4 net guides, searching 0");
+    EXPECT_EQ(verdict.unrouted, 0u);
+    std::vector<int> tiles;
+    for (const auto& [driver, tree] : hints.buffers) {
+      for (const auto& branch : tree.topology.branches) {
+        tiles.push_back(branch.tile);
+      }
+    }
+    return std::pair{tiles, reused};
+  };
+  const auto alone = plan();
+  EXPECT_FALSE(alone.first.empty());
+  EXPECT_FALSE(alone.second);
+  opt.memo = route_memo();
+  EXPECT_EQ(plan(), alone);  // the first one leaves its ways
+  EXPECT_EQ(plan(), std::pair(alone.first, true));
 }
 
 TEST(LegroutePlan, RemeasuresThreeRowBuffersOnTheOriginalGrid) {
@@ -567,6 +704,43 @@ TEST(LegroutePlan, LocalRepairClearsPinFullGcellsWithMovableCellsOnly) {
   EXPECT_EQ(bounded.repairs.size(), 1u);
 }
 
+TEST(LegroutePlan, AChainLeavesAFullGcellOnce) {
+  // A chain of inverters on one place, and more pins in its gcell than there is room for.
+  Fixture f(64, 8);
+  std::vector<size_t> cells;
+  for (int i = 0; i < 24; ++i) {
+    cells.push_back(f.cell("inv", 800, 500));
+  }
+  for (size_t i = 0; i + 1 < cells.size(); ++i) {
+    f.net({
+        {    cells[i], "Y"},
+        {cells[i + 1], "A"}
+    });
+  }
+  Legroute_options opt;
+  opt.tile_rows = 2;
+  opt.tile_flops = 1;
+  opt.clock_charge = false;
+  opt.repair_moves = 100;
+  const auto proposal = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_GT(proposal.repairs.size(), 1u);
+  ASSERT_LT(proposal.repairs.size(), cells.size());
+  for (const auto& m : proposal.repairs) {
+    auto& pos = f.fp.components.at(m.component).place;
+    pos.x = m.x;
+    pos.y = m.y;
+  }
+  std::set<std::pair<int64_t, int64_t>> passed;
+  std::pair<int64_t, int64_t> here{-1, -1};
+  for (const auto c : std::span(cells).subspan(1, cells.size() - 2)) {  // its ends have no net on one side and trade no places
+    const auto& pos = f.fp.components[c].place;
+    if (const std::pair<int64_t, int64_t> at{pos.x, pos.y}; at != here) {
+      EXPECT_TRUE(passed.insert(at).second) << f.fp.components[c].name.str();  // no stage comes back
+      here = at;
+    }
+  }
+}
+
 TEST(LegroutePlan, LocalRepairUsesGcellsWithAFewSitesTakenByFixedCells) {
   // Every gcell (8 sites x 2 rows) holds a fixed two-site cell. No gcell is wholly free, and
   // the repair still finds destinations, placing each cell at the centre of the gcell
@@ -639,6 +813,49 @@ TEST(LegroutePlan, LocalRepairClearsADensityPocketWithoutFillingAnotherWindow) {
   EXPECT_EQ(after.density_full_gcells, 0u);
   EXPECT_LE(after.density_peak, 1.0 + 1e-6);
   EXPECT_TRUE(after.repairs.empty());
+}
+
+TEST(LegroutePlan, BuffersLeaveAFullPocketBeforeAnyCellDoes) {
+  // The cells of the seven columns of gcells at the right fill them. The driver of eight of these cells is at the left.
+  Fixture f(200, 16);
+  f.tech.macros["buf"] = f.tech.macros.at("inv");
+  std::vector<std::pair<size_t, std::string>> pins{
+      {f.cell("inv", 0, 1000), "Y"}
+  };
+  for (int x = 7200; x < 10000; x += 100) {
+    for (int y = 0; y < 4000; y += 250) {
+      const auto cell = f.cell("inv", x, y);
+      if (y == 2000 && x >= 8000 && pins.size() < 9) {
+        pins.emplace_back(cell, "A");
+      }
+    }
+  }
+  f.net(pins);
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.tile_rows = 2;
+  opt.tile_flops = 1;
+  opt.clock_charge = false;
+  EXPECT_EQ(legroute_plan(f.tech, f.fp, f.timing, opt).density_full_gcells, 0u);
+  opt.buffer_drive = {"buf", "A", "Y", 4, 1e9};
+  opt.buffer_drive.strengths = {
+      {"buf", 1., 10., 100., .025, 0., 4}
+  };
+  auto models = std::make_shared<Legroute_options::Buffer_drive::Pin_models>();
+  models->output_ohm[{Name("inv"), Name("Y")}] = 10000;
+  models->input_ff[{Name("inv"), Name("A")}] = 10;
+  opt.buffer_drive.pins = models;
+  auto plan = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_EQ(plan.unrouted + plan.overflow_tracks, 0u);
+  EXPECT_EQ(plan.buffer_demand.worst_root, 2u);
+  ASSERT_GT(plan.density_full_gcells, 0u);
+  Legroute_congestion map;
+  Legroute_cut_check cut;
+  EXPECT_TRUE(legroute_fit_buffers(f.tech, f.fp, f.timing, opt, {}, nullptr, 100000, plan, &map, &cut));
+  EXPECT_EQ(plan.unrouted + plan.overflow_tracks + plan.density_full_gcells + plan.pin_full_gcells, 0u);
+  EXPECT_LE(plan.buffer_demand.worst_root, 4u);
+  EXPECT_EQ(map.horizontal.size(), size_t(map.cols) * size_t(map.rows));
+  EXPECT_FALSE(legroute_fit_buffers(f.tech, f.fp, f.timing, opt, {}, nullptr, 100000, plan)) << "nothing is short of room now";
 }
 
 TEST(LegroutePlan, ExtendedRepairLeavesAnOverfullWindowOnlyWhenNecessary) {

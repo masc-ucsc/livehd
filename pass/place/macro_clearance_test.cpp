@@ -1,0 +1,224 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "macro_clearance.hpp"
+
+#include <utility>
+#include <vector>
+
+#include "gtest/gtest.h"
+
+namespace livehd::placement {
+namespace {
+// Cells of 2 x 2 around a macro that covers 32..64 in both directions of a 96 x 96 core. Every net has two pins, one on each cell
+// of the pair, in the center of the cell.
+class Floor {
+public:
+  explicit Floor(const std::vector<std::pair<double, double>>& cells, const std::vector<std::pair<int, int>>& nets) {
+    d.layout.xh = d.layout.yh = 96;
+    d.layout.site_width = 1;
+    d.num_movable = int(cells.size());
+    for (const auto& [x, y] : cells) {
+      d.node_x.push_back(x);
+      d.node_y.push_back(y);
+    }
+    d.node_size_x.assign(cells.size(), 2);
+    d.node_size_y.assign(cells.size(), 2);
+    d.node_macro.assign(cells.size(), 0);
+    d.node_x.push_back(32);
+    d.node_y.push_back(32);
+    d.node_size_x.push_back(32);
+    d.node_size_y.push_back(32);
+    d.node_macro.push_back(1);
+    std::vector<std::vector<int>> pins(d.node_x.size());
+    for (const auto& [a, b] : nets) {
+      for (const int node : {a, b}) {
+        pins[size_t(node)].push_back(int(d.pin2node.size()));
+        d.flat_net2pin.push_back(int(d.pin2node.size()));
+        d.pin2node.push_back(node);
+        d.pin2net.push_back(int(d.flat_net2pin_start.size()) - 1);
+        d.pin_offset_x.push_back(1);
+        d.pin_offset_y.push_back(1);
+      }
+      d.flat_net2pin_start.push_back(int(d.flat_net2pin.size()));
+    }
+    d.flat_node2pin_start = {0};
+    for (const auto& mine : pins) {
+      d.flat_node2pin.insert(d.flat_node2pin.end(), mine.begin(), mine.end());
+      d.flat_node2pin_start.push_back(int(d.flat_node2pin.size()));
+    }
+    d.net_weights.assign(nets.size(), 1);
+    d.net_mask.assign(nets.size(), 1);
+  }
+  // The second pin of this net is late: it pulls its driver.
+  void pull(size_t net, double weight) {
+    if (!d.pin_timing) {
+      d.pin_timing.emplace();
+      d.pin_timing->driver.assign(d.pin2node.size(), -1);
+      d.pin_timing->weight.assign(d.pin2node.size(), 0);
+      d.pin_timing->coefficient = 1;
+    }
+    d.pin_timing->driver[2 * net + 1] = int(2 * net);
+    d.pin_timing->weight[2 * net + 1] = weight;
+  }
+  bool on_macro(size_t cell, double halo = 0) const {
+    return d.node_x[cell] < 64 + halo && d.node_x[cell] + 2 > 32 - halo && d.node_y[cell] < 64 + halo && d.node_y[cell] + 2 > 32 - halo;
+  }
+  DreamPlace::native::Design d;
+};
+}  // namespace
+
+TEST(MacroClearance, OnlyCellsOnAMacroMove) {
+  Floor floor(
+      {
+          {10, 10},
+          {40, 47},
+          {30, 47}
+  },
+      {{0, 2}});
+  EXPECT_EQ(clear_macros(floor.d, .7), 1u);
+  EXPECT_FALSE(floor.on_macro(1));
+  EXPECT_EQ(floor.d.node_x[1], 30);  // over the nearest edge, without a net that says otherwise
+  EXPECT_NEAR(floor.d.node_y[1], 47, 1);
+  EXPECT_EQ(floor.d.node_x[0], 10);
+  EXPECT_EQ(floor.d.node_x[2], 30);
+  EXPECT_EQ(floor.d.node_x[3], 32);
+  const auto placed = floor.d;
+  EXPECT_EQ(clear_macros(floor.d, .7), 0u);
+  EXPECT_EQ(floor.d.node_x, placed.node_x);
+  EXPECT_EQ(floor.d.node_y, placed.node_y);
+}
+
+// The bins of the search are four rows wide. A cell can be wider, and reach a macro from the bin before it.
+TEST(MacroClearance, AWideCellStaysOffTheMacroBesideItsBin) {
+  Floor floor(
+      {
+          {40, 47},
+          {24, 47}
+  },
+      {{0, 1}});
+  floor.d.node_size_x[0] = 10;
+  EXPECT_EQ(clear_macros(floor.d, .7), 1u);
+  const double x = floor.d.node_x[0], y = floor.d.node_y[0];
+  EXPECT_TRUE(x + 10 <= 32 || x >= 64 || y + 2 <= 32 || y >= 64) << x << ' ' << y;
+}
+
+TEST(MacroClearance, ACellLeavesTowardsItsNets) {
+  // A little closer to the left edge, but everything it connects to is on the right.
+  Floor floor(
+      {
+          {45, 47},
+          {80, 47},
+          {80, 50}
+  },
+      {{0, 1}, {0, 2}});
+  EXPECT_EQ(clear_macros(floor.d, .7), 1u);
+  EXPECT_FALSE(floor.on_macro(0));
+  EXPECT_GE(floor.d.node_x[0], 64);
+  // A net left out of the placement doesn't count.
+  Floor masked(
+      {
+          {45, 47},
+          {80, 47},
+          {80, 50},
+          {10, 47}
+  },
+      {{0, 1}, {0, 2}, {0, 3}});
+  masked.d.net_mask = {0, 0, 1};
+  EXPECT_EQ(clear_macros(masked.d, .7), 1u);
+  EXPECT_LE(masked.d.node_x[0], 30);
+}
+
+TEST(MacroClearance, AReaderOnASlowPathDecidesTheSide) {
+  // Two nets to the left and one to the right, whose reader is late.
+  const std::vector<std::pair<double, double>> cells{
+      {45, 47},
+      {10, 47},
+      {10, 50},
+      {80, 47}
+  };
+  const std::vector<std::pair<int, int>> nets{
+      {0, 1},
+      {0, 2},
+      {0, 3}
+  };
+  Floor plain(cells, nets);
+  EXPECT_EQ(clear_macros(plain.d, .7), 1u);
+  EXPECT_LE(plain.d.node_x[0], 30);
+  Floor timed(cells, nets);
+  timed.pull(2, 4);
+  EXPECT_EQ(clear_macros(timed.d, .7), 1u);
+  EXPECT_GE(timed.d.node_x[0], 64);
+  // The integrated pull from x=30 to x=64 saves less than the extra 34 units of wire on the left.
+  // Charging the peak pull over the entire distance would incorrectly send the cell to the right.
+  Floor growing(cells, nets);
+  growing.pull(2, .34);
+  growing.d.pin_timing->growth_distance = 25;
+  growing.d.pin_timing->growth_limit = 100;
+  EXPECT_EQ(clear_macros(growing.d, .7), 1u);
+  EXPECT_LE(growing.d.node_x[0], 30);
+  // The same for a net with the weight of a slow path.
+  Floor weighted(cells, nets);
+  weighted.d.net_weights[2] = 4;
+  EXPECT_EQ(clear_macros(weighted.d, .7), 1u);
+  EXPECT_GE(weighted.d.node_x[0], 64);
+}
+
+TEST(MacroClearance, TheSlowestPathChoosesFirst) {
+  // Room for a few cells per bin at this density: the cells in front of the late one would take what is close to its reader.
+  std::vector<std::pair<double, double>> cells(24, {50, 47});
+  std::vector<std::pair<int, int>> nets;
+  cells.emplace_back(70, 47);
+  const int reader = int(cells.size()) - 1;
+  for (int i = 0; i < reader; ++i) {
+    nets.emplace_back(i, reader);
+  }
+  const auto way = [&](const Floor& floor, size_t cell) {
+    return std::abs(floor.d.node_x[cell] - floor.d.node_x[size_t(reader)]) + std::abs(floor.d.node_y[cell] - floor.d.node_y[size_t(reader)]);
+  };
+  Floor plain(cells, nets);
+  EXPECT_EQ(clear_macros(plain.d, .3), 24u);
+  Floor timed(cells, nets);
+  timed.pull(23, 1);
+  EXPECT_EQ(clear_macros(timed.d, .3), 24u);
+  EXPECT_LT(way(timed, 23), way(plain, 23));
+  for (size_t i = 0; i < 24; ++i) {
+    EXPECT_FALSE(timed.on_macro(i));
+    EXPECT_LE(way(timed, 23), way(timed, i));
+  }
+}
+
+TEST(MacroClearance, KeepsTheHaloTheDensityAndTheAllowedArea) {
+  std::vector<std::pair<double, double>> cells(40, {62, 47});
+  Floor floor(cells, {});
+  floor.d.node_halo_x.assign(floor.d.node_x.size(), 0);
+  floor.d.node_halo_y.assign(floor.d.node_x.size(), 0);
+  floor.d.node_halo_x.back() = floor.d.node_halo_y.back() = 3;
+  EXPECT_EQ(clear_macros(floor.d, .5), 40u);
+  std::vector<double> used(12 * 12, 0);
+  for (size_t i = 0; i < 40; ++i) {
+    EXPECT_FALSE(floor.on_macro(i, 3));
+    used[size_t((floor.d.node_y[i] + 1) / 8) * 12 + size_t((floor.d.node_x[i] + 1) / 8)] += 4;
+  }
+  for (const double area : used) {
+    EXPECT_LE(area, .5 * 8 * 8);
+  }
+  // A cell that must stay left of the macro goes there, however far it is.
+  Floor bound(
+      {
+          {62, 47},
+          {80, 47}
+  },
+      {{0, 1}});
+  bound.d.node_boxes.assign(3, {0, 0, 94, 94});
+  bound.d.node_boxes[0].xh = 28;
+  EXPECT_EQ(clear_macros(bound.d, .5), 1u);
+  EXPECT_LE(bound.d.node_x[0], 28);
+  // No room at all: the cell stays for global placement.
+  Floor full(
+      {
+          {45, 47}
+  },
+      {});
+  EXPECT_EQ(clear_macros(full.d, 0), 0u);
+  EXPECT_EQ(full.d.node_x[0], 45);
+}
+}  // namespace livehd::placement

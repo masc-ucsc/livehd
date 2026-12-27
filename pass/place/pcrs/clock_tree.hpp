@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -73,6 +74,7 @@ struct Clock_driver {
   std::vector<Arc> arcs{};
   double reference_slew_ps = 0;
   double paired_input_delay_ps = -1;  // nonnegative for a polarity-preserving two-inverter stage
+  double side_um = 0;                 // how much farther than the narrowest buffer its middle has to stay from an obstacle, horizontally
 };
 void characterize_clock_driver(Clock_driver& driver, const liberty::timing::Cell& cell, std::optional<double> input_slew_ps = {});
 
@@ -84,6 +86,18 @@ struct Clock_source {
   std::vector<Clock_sink> direct{};  // Existing phase-sensitive loads retained at the source.
   std::string chunk{};               // Empty for an external clock.
 };
+
+// A part of the core where the middle of the narrowest clock buffer cannot stand: a macro with its margins, in micrometres.
+struct Clock_obstacle {
+  double xl, yl, xh, yh;
+  bool operator==(const Clock_obstacle&) const = default;
+};
+// The nearest place to (x, y) that is in none of them; (x, y) itself when they leave no place around it.
+std::pair<double, double> clear_site(std::span<const Clock_obstacle> obstacles, double x, double y);
+// Places at the given distances from (x, y), all on one shortest way to (to_x, to_y) and none in an obstacle: of the ways that have them
+// the one nearest to the straight line, seen from the end. Every such way has the same length. Nothing when there is none.
+std::vector<std::pair<double, double>> way_sites(std::span<const Clock_obstacle> obstacles, double x, double y, double to_x, double to_y,
+                                                 std::span<const double> distances);
 
 struct Clock_limits {
   size_t fanout = 8;
@@ -128,6 +142,12 @@ struct Clock_limits {
   // position like flops, each piece on its own leaf, instead of failing the plan with Clock_fork_infeasible, and
   // Clock_tree::cut_forks lists it. Any other fork without a common leaf, such as one a clock trial creates, is refused.
   std::set<Pin_label> cut_forks{};
+  // Without balancing, let the trunk grow from the source outward (clock_ways.hpp) instead of joining neighbours in their middle: every
+  // leaf then gets the clock about as early as its distance from the source allows, and neighbours get it at about the same time.
+  bool outward = false;
+  // A stage planned inside one of these stands beside it, and its wires are measured from there. Left where it is, the
+  // legalizer would put each stage of a chain at either side, and the clock would cross the macro at every stage.
+  std::vector<Clock_obstacle> obstacles{};
 };
 
 // Shortest positive delay of a legal clock buffer driving one copy of its own input at zero wire length.
@@ -176,6 +196,7 @@ struct Clock_tree {
   size_t schedule_buffers = 0;
   // The root buffer planted beside the source by Clock_limits::source_root_um (index in branches).
   std::optional<size_t> source_root{};
+  bool outward = false;  // the trunk grew from the source (Clock_limits::outward)
   // Discrete gate forks cut by position under Clock_limits::cut_forks: "fork (pins, span)", in plan order.
   std::vector<std::string> cut_forks{};
 };
