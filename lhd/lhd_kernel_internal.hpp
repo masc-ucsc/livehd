@@ -91,6 +91,7 @@ inline constexpr std::string_view kFormalCommonFlags[] = {
     "replay_break",
     "consistency",
     "consistency_cycles",
+    "refines",
     "profile",
     "portfolio",
     "effort",

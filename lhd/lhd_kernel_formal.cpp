@@ -41,6 +41,7 @@
 #include "job_manager.hpp"
 #include "latch_contract.hpp"
 #include "lhd_formal_lean.hpp"
+#include "lhd_formal_refines.hpp"
 #include "lhd_formal_replay.hpp"
 #include "lhd_formal_signoff.hpp"
 #include "lhd_kernel_internal.hpp"
@@ -8983,6 +8984,40 @@ void formal_verify_command(Options& opts, Result& res) {
   }
 
   const auto label = formal_labels(opts);
+  // `formal.refines`: the run checks a product of the old and the new version
+  // of the top instead (lhd_formal_refines.hpp), with the contracts of both
+  // versions set aside: the product's own assertions are the relation.
+  static bool refines_product = false;
+  if (const auto old = label("refines", ""); !old.empty() && !refines_product) {
+    if (kind != "pyrope") {
+      throw Lhd_error{"usage", "formal.refines compares two versions of a Pyrope `mod`", "give the design as a .prp file"};
+    }
+    const auto& want = opts.impl_top.empty() ? opts.top : opts.impl_top;
+    if (want.empty()) {
+      throw Lhd_error{"usage", "formal.refines needs --top: the unit whose versions are compared", ""};
+    }
+    const auto product = write_refines_product(path, want.substr(want.rfind('.') + 1), old, workdir(opts) + "/refines");
+    std::print("formal refines: does '{}' refine '{}'? product {}\n  inputs: {}\n", want.substr(want.rfind('.') + 1), product.old_unit, product.file,
+               product.coupling);
+    Options v = opts;
+    v.files = {"verify", product.file};
+    v.top = product.top;
+    v.impl_top.clear();
+    v.impl_kind.clear();
+    v.impl_path.clear();
+    std::erase_if(v.sets, [](const auto& s) { return s.first == "formal.refines"; });
+    // The relation needs an invariant between the two versions, which plain
+    // induction rarely finds: PDR searches for one, unless the run says otherwise.
+    if (std::ranges::none_of(v.sets, [](const auto& s) { return s.first == "formal.pdr"; })) {
+      v.sets.emplace_back("formal.pdr", "true");
+    }
+    struct Product_run {
+      Product_run() { refines_product = true; }
+      ~Product_run() { refines_product = false; }
+    } product_run;
+    formal_verify_command(v, res);
+    return;
+  }
   const bool signoff = setting_enabled(label("signoff", "false"));
   if (signoff && !label("goal", "").empty()) {
     throw Lhd_error{"usage", "formal.signoff accounts for every goal: it does not go with formal.goal", "drop one of the two"};
@@ -9012,7 +9047,7 @@ void formal_verify_command(Options& opts, Result& res) {
     }
     // The clauses and tokens of a contract are goals here, and nowhere else.
     const auto& contract_top = opts.impl_top.empty() ? opts.top : opts.impl_top;
-    Prp2lnast::set_contract_goals(kind == "pyrope", contract_top, block_files, label("goal", ""), label("closed", "true") != "false");
+    Prp2lnast::set_contract_goals(kind == "pyrope" && !refines_product, contract_top, block_files, label("goal", ""), label("closed", "true") != "false");
     struct Reset_contract_goals {
       ~Reset_contract_goals() { Prp2lnast::set_contract_goals(false); }
     } reset_contract_goals;

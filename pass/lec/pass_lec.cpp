@@ -297,6 +297,10 @@ void Pass_lec::setup() {
                        "leaves the sign-off open (0 = off)",
                        "0");
   m.add_label_optional("consistency_cycles", "formal verify: cycles of each random sequence of formal.consistency, after reset", "16");
+  m.add_label_optional("refines",
+                       "formal verify: the old version of the top, a .prp file or another lambda of the design: prove that, in the same "
+                       "environment, the top delivers the tokens the old version delivers, in order, never before it",
+                       "");
   m.add_label_optional("closed",
                        "formal verify: a unit with an `ensures` or a `token` in its signature is seen by its callers through that contract only, "
                        "and proven once beside them (default); false looks inside",

@@ -1005,6 +1005,35 @@ What this does not do: it does not prove that the solver's encoding and the mode
 every run. A replay checks one trace, and the consistency check a few random ones; the
 solver's verdict stays trusted.
 
+## Formal verify: refinement between two versions of a unit
+
+`lhd formal verify new.prp --top U --set formal.refines=old.prp` checks a change of `U`
+instead of its contract (lhd/lhd_formal_refines.hpp). The old version is a .prp file that
+declares a lambda of the same name, or another lambda of the design file with the same ports.
+The relation is on the tokens `U` declares: the first point of a token is where it comes in,
+and the last point is where it leaves.
+
+- **Input coupling.** A token arrives when the first point's `valid` input is 1, with its
+  `data` inputs, and stays offered to each version until that version takes it (`valid` and
+  not `retry`). At most `max` arrived tokens stay untaken by a version: an `assume_nocheck`,
+  `refines.<t>.arrive`. Every other input, the `retry` of the last point included, is the
+  same for both versions in every cycle.
+- **Relation.** The new version delivers at the last point the tokens the old one delivers, in
+  the same order, each in the same cycle or later (`refines.<t>`), and is never more than `max`
+  tokens behind (`refines.<t>.lag`). `max` is the token's `::[max=N]`, 8 by default.
+
+The run writes a product of the two versions, `refines/refines_U.prp` in the workdir, sets the
+contracts of both aside, and proves it as any other unit, with `formal.pdr` on unless the run
+sets it: a proof, or a counterexample with its test bench. The product of two versions is the
+check because it needs nothing written for the pair; LiveHD's refinement checker
+(`sym_refmap`) needs a refinement map and an invariant for each pair.
+
+A caller that only passes tokens sees no difference between the versions. A caller that looks
+at when `U` takes a token, such as an arbiter that grants by `retry`, may: run the same check on
+the caller, `--top Caller` with the caller's old file. Not covered: liveness (a version that
+never delivers refines everything), tokens that leave by `tag`, points with `drop`, `beats`,
+`when` or `port`, and a first point whose `valid` is not an input.
+
 ## Inspecting simulator code
 
 `lhd sim` uses `sim/dut` to build native DUT kernels from the compiled graph.
