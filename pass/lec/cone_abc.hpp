@@ -46,7 +46,7 @@ struct Cone_stats {
   int ands = 0;     // AIG and-gates built
   int pis = 0;      // boundary inputs (the cone's support)
   std::string why;  // Unsupported: the term kind that stopped the blast
-  int64_t conflicts = 0;  // Unknown: the limit that ended the last SAT call
+  int64_t units = 0;  // of livehd::work_clock: the work counted for all that was tried
 };
 
 // Try to prove `diff` (a Boolean term) UNSAT. `backtrack_limit` caps ABC's SAT

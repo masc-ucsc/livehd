@@ -16,10 +16,10 @@ is `test`** (owner-approved 2026-10-13). `formal.work_budget` caps the counted
 work if the target cannot be reached; sampling never gets an extra minimum
 allowance or a proof attempt first. `proof` runs only the proof engines, with a
 default work budget of 120 units. `verify` also runs only proof engines, with
-no default work budget. One exception, which can only refute: after a block was
-REFUTED, the hierarchical driver samples the top once for a real counterexample
-(§3, "Sampling the top before the confirmation"). A silent sample never counts
-toward a verdict.
+no default work budget. `formal.lec.confirm_sample=true` adds one exception, which
+can only refute: after a block was REFUTED, the hierarchical driver samples the
+top once for a real counterexample (§3, "Sampling the top before the
+confirmation"). A silent sample never counts toward a verdict.
 
 ### Deterministic budgets (owner rule 2026-12-02)
 
@@ -698,7 +698,7 @@ equivalent design whose block differs only at inputs the caller never supplies,
 **and** whose absorbing proof is too hard to finish within the cap: raise
 `confirm_work` for such a design. The cap also trades away real traces: a
 confirmation may settle only far beyond it. Use `0` when the replayable trace
-matters more than time and the sample below did not find one.
+matters more than time and the sample below, when it is on, did not find one.
 (`tests/lec_hier_topdown_test.sh` case `s_block`.)
 
 ### Sampling the top before the confirmation (`formal.lec.confirm_sample`)
@@ -707,7 +707,8 @@ The confirmation asks whether the block's difference reaches the top. When it
 does, a random trace of the top from reset usually shows it in seconds, while
 the solver spends all of `confirm_work` on the same question (one-line block
 bugs, `formal.effort=proof`: matched_filter 28 -> 4 s, gemmini 75 -> 5 s, and
-both used to end with the block's witness only). So the driver first samples the
+both used to end with the block's witness only). With `--set
+formal.lec.confirm_sample=true` (default false) the driver first samples the
 REQUESTED TOP, once per run, before the first confirmation that needs a solver:
 
 - It is an ordinary from-reset BMC run of the flat top with the sampler of
@@ -738,8 +739,7 @@ REQUESTED TOP, once per run, before the first confirmation that needs a solver:
   BMC run, and a refute at one keeps its disclosure. Uninterpreted-function boxes
   skip the sample.
 
-`-d lec-confirm-sample` prints why a sample found nothing;
-`--set formal.lec.confirm_sample=false` turns it off.
+`-d lec-confirm-sample` prints why a sample found nothing.
 (`tests/lec_confirm_sample_test.sh`.)
 
 `formal.lec.hier_refute=fail` is the old fail-fast behaviour: it stops at the

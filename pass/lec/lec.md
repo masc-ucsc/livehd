@@ -56,9 +56,9 @@ everything the encoder needs.
 
 Default `lhd lec` effort is `test`: sampling starts immediately. `quick-check`
 and `long-check` select different vector targets. `formal.effort=proof` never
-samples to pass a design, including after an undecided result or a timeout. It samples
-only to find a real counterexample once a block was REFUTED
-(`formal.lec.confirm_sample`), and a silent sample changes nothing. An explicit sampled portfolio
+samples, including after an undecided result or a timeout. The opt-in
+`formal.lec.confirm_sample` lets it look for a real counterexample once a block was
+REFUTED; a silent sample changes nothing. An explicit sampled portfolio
 requires BMC arms with models; its coverage comes from one sampler, never the
 sum of duplicate profiles. Public `formal.rlimit` and `formal.effort_proof`
 are removed.
@@ -917,7 +917,7 @@ pointer to the new name.
 | `formal.lec.collapse` | proven-module collapse: comma-sep def names forced to the sound blackbox | `""` |
 | `formal.lec.hier` | hierarchical decomposition (`formal.lec.hier_order`: `top_down`, the default, or the legacy `bottom_up` leaves-first order described above): LEC every def under `formal.engine`, collapsing proven children (`false` = flat single LEC) | `true` |
 | `formal.lec.hier_refute` | what a REFUTED block means: `fail` (the block's counterexample is the run verdict; its parents are skipped — only a proven child collapses, so a parent over a refuted child would grind out a whole-design flat miter) \| `escalate` (flatten it and prove the parents anyway, so a top PROVEN over a differing block still passes) | `escalate` |
-| `formal.lec.confirm_sample` | after a block is REFUTED, sample the requested top once from reset (at most half of `formal.lec.confirm_work`) before the in-context confirmation. A confirmed mismatch is the run's REFUTED-cex with a top-level trace; finding nothing changes nothing | `true` |
+| `formal.lec.confirm_sample` | after a block is REFUTED, sample the requested top once from reset (at most half of `formal.lec.confirm_work`) before the in-context confirmation. A confirmed mismatch is the run's REFUTED-cex with a top-level trace; finding nothing changes nothing | `false` |
 | `formal.lec.semdiff` | structural def-diff skip: `structural` (drop a structurally-identical def with no solver; `true`/`on` alias) \| `none`. NB cross-front-end pairs never match | `structural` |
 | `formal.lec.state_pairing` | tier-2 uncertain state correspondence: pair name-unmatched flops via semdiff's full-match signature pass, injected as uncertain (drop-and-retry on REFUTE, no bounded-Proven, an ind proof self-certifies + persists pair hints) | `true` |
 | `formal.lec.gold_x` | a `?` bit of the reference: `ignore` (any implementation value matches it) \| `zero` (reads 0, on both sides) | `ignore` |

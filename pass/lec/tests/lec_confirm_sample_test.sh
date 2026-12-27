@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# formal.lec.confirm_sample: when a block is refuted, the driver samples the
+# formal.lec.confirm_sample=true: when a block is refuted, the driver samples the
 # requested top from reset before it re-proves a parent with the block inlined.
 # A mismatch is the answer (REFUTED-cex with a trace of the top). Silence is no
 # answer: every case the solver used to decide keeps its verdict.
@@ -24,7 +24,7 @@ pair() {
 # lec RUN NAME RC [options]
 lec() {
   local run=$1 name=$2 want=$3; shift 3
-  "$LHD" lec --set formal.effort=proof --ref "$W/${name}_ref.v" --impl "$W/${name}_impl.v" --top top --workdir "$W/$run" \
+  "$LHD" lec --set formal.effort=proof --set formal.lec.confirm_sample="${SAMPLE:-true}" --ref "$W/${name}_ref.v" --impl "$W/${name}_impl.v" --top top --workdir "$W/$run" \
     --result-json "$W/$run.json" "$@" > "$W/$run.log" 2>&1
   local rc=$?
   [ "$rc" -eq "$want" ] || bad "$run: rc=$rc (want $want)" "$run"
@@ -108,7 +108,7 @@ for c in free assumed range; do
 done
 prp() {
   local c=$1 want=$2
-  (cd "$W" && "$LHD_ABS" lec --set formal.effort=proof --ref "${c}_ref_top.prp" --impl "${c}_impl_top.prp" --top top --workdir "$W/$c" \
+  (cd "$W" && "$LHD_ABS" lec --set formal.effort=proof --set formal.lec.confirm_sample=true --ref "${c}_ref_top.prp" --impl "${c}_impl_top.prp" --top top --workdir "$W/$c" \
     > "$W/$c.log" 2>&1)
   local rc=$?
   [ "$rc" -eq "$want" ] || bad "$c: rc=$rc (want $want)" "$c"
@@ -124,7 +124,7 @@ for c in assumed range; do
 done
 
 # 5) Off: the block refutation is confirmed by the solver only.
-lec off reach 10 --set formal.lec.confirm_sample=false
+SAMPLE=false lec off reach 10
 hasnt off "sampled from reset"
 has off "'mid' REFUTED (0 child collapse"
 
@@ -172,7 +172,7 @@ EOF
 deep | pair deep "$XOR" "$OR"
 lec cold deep 10
 has cold "^lec: 'top' REFUTED-cex (not equivalent; counterexample found by sampling the top from reset"
-lec deep deep 0 --set formal.lec.confirm_sample=false
+SAMPLE=false lec deep deep 0
 has deep "^lec: 'top' PROVEN-bounded"
 lec deep deep 10
 has deep "'mid' PROVEN-bounded.*(cache)"
@@ -198,7 +198,7 @@ module top(input clk, input rst, input a, input b, input [31:0] x, input [31:0] 
 endmodule
 EOF
 TWO=(--set formal.lec.confirm_work=1 --set formal.simfail_run=false)
-lec two two 10 "${TWO[@]}" --set formal.lec.confirm_sample=false
+SAMPLE=false lec two two 10 "${TWO[@]}"
 has two "'hard' TIMEOUT"
 lec two two 10 "${TWO[@]}"
 hasnt two "'hard' TIMEOUT"

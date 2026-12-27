@@ -6738,7 +6738,7 @@ void lec_command(Options& opts, Result& res) {
   // runs use timeout as a wall-clock cap without extending it to this floor.
   o.min_work = 1;  // per-unit floor (s) once the shared formal.work_budget total is spent (internal)
   o.confirm_work = std::atoi(label("confirm_work", "30").c_str());
-  o.confirm_sample = formal_boolean(label("confirm_sample", "true"));
+  o.confirm_sample = formal_boolean(label("confirm_sample", "false"));
   o.spec_mining_work = std::atoi(label("spec_mining_work", "0").c_str());
   // Statistics are selected once by --stats / lhd.stats.
   o.stats = opts.stats;
@@ -8031,6 +8031,9 @@ void lec_command(Options& opts, Result& res) {
   if (!native_proven && !native_cex && !native_timeout) {
     lec_conclude(top, r.detail);
     return;
+  }
+  if (!(native_proven && (lg_proven || lg_bounded)) && !(native_cex && lg_refuted)) {
+    res.outputs.push_back(log);  // the messages below name it, so a scratch work directory has to stay
   }
   if (lg_failed) {
     throw Lhd_error{"dependency", "lgcheck cross-check failed to run",

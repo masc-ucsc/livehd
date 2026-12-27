@@ -234,7 +234,7 @@ void Pass_lec::setup() {
                        "seeded random traces from reset (at most half of confirm_work). A mismatch cvc5 confirms ends the run as "
                        "REFUTED-cex with a replayable top-level trace. Finding nothing claims nothing: the in-context "
                        "confirmation runs as if the sample had not",
-                       "true");
+                       "false");
   m.add_label_optional("spec_mining_work",
                        "independent work allowance (work units like formal.work_budget, 0 = off) for the SPECULATIVE "
                        "post-run phase, never drawn from `work_budget`: the unproven-def straggler list, the cvc5 budget-CORE "
@@ -289,7 +289,7 @@ void Pass_lec::setup() {
   m.add_label_optional("retry",
                        "verdict-cache TIMEOUT policy: changed (default; an unchanged def that already came back "
                        "TIMEOUT-budget at this budget skips the re-attempt, reported \"TIMEOUT-budget (skipped: known "
-                       "timeout)\") | own (lhd lec: also skip one when only children its proof saw as boxes changed) | "
+                       "timeout)\") | own (hierarchical lhd lec: also skip one when only children its proof saw as boxes changed) | "
                        "all (re-attempt every known timeout)",
                        "changed");
   m.add_label_optional("cross", "also run lgcheck and assert agreement (bring-up only)", "false");

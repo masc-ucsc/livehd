@@ -141,6 +141,12 @@ constexpr int64_t kArithmeticConflictShare = 100;
 // The bit-heap engines have a size limit of their own: with the right heap most nodes merge within a few conflicts. A 64-bit
 // multiply-add has 100000 nodes.
 constexpr int kAbcHeapNodeCap = 120000;
+// Counted work per AIG node (inputs + ANDs) of a network ABC handled: the deterministic stand-in for ABC's time in the caller's work
+// allowance. ~10 us at 250 units per ~ms.
+constexpr int64_t kAbcUnitsPerNode = 3;
+// One that ran into its limits costs far more: 200 ms at 700 nodes, 10 s at 200000 (netlists of lhdtrack, blocks of XiangShan).
+constexpr int64_t kAbcUnitsPerOpenNode = 12;
+constexpr int64_t kAbcUnitsPerConflict = 6;
 // Patterns the `matched` heap compares signals on, in words of 64.
 constexpr size_t kMatchWords = 8;
 
@@ -1682,6 +1688,7 @@ Heap_result sweep_heaps(std::span<const cvc5::Term> diffs, int conflicts, const 
   }
   result.stats.pis = b.pis();
   result.stats.ands = Abc_NtkNodeNum(ntk);
+  result.stats.units = kAbcUnitsPerNode * (int64_t{result.stats.pis} + result.stats.ands);
   Abc_NtkDelete(ntk);
   if (ends.empty()) {
     Gia_ManStop(pairs);
@@ -1692,6 +1699,8 @@ Heap_result sweep_heaps(std::span<const cvc5::Term> diffs, int conflicts, const 
   Gia_Man_t* gia = Gia_ManTransformMiter(used);
   Gia_ManStop(used);
   result.stats.ands = Gia_ManAndNum(gia);
+  const int64_t nodes = int64_t{result.stats.pis} + result.stats.ands;
+  result.stats.units = kAbcUnitsPerNode * nodes;
   const int bits = static_cast<int>(compared.size());
   for (int i = 0; i < bits; ++i) {  // a bit both sides mask off says nothing about the heap
     result.outputs += Gia_ManPoIsConst0(gia, i) ? 0 : 1;
@@ -1726,6 +1735,9 @@ Heap_result sweep_heaps(std::span<const cvc5::Term> diffs, int conflicts, const 
   }
   if (gia != nullptr) {
     Gia_ManStop(gia);
+  }
+  if (result.open > 0) {
+    result.stats.units = kAbcUnitsPerOpenNode * nodes;
   }
   return result;
 }
@@ -1811,9 +1823,11 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   Abc_Obj_t* po = Abc_NtkCreatePo(ntk);
   Abc_ObjAddFanin(po, po_bit);
   Abc_ObjAssignName(po, const_cast<char*>("diff"), nullptr);
+  const int64_t nodes = int64_t{b.pis()} + Abc_NtkNodeNum(ntk);
   if (st != nullptr) {
     st->pis = b.pis();
     st->ands = Abc_NtkNodeNum(ntk);
+    st->units = kAbcUnitsPerNode * nodes;
   }
   if (Abc_NtkCheck(ntk) == 0) {
     Abc_NtkDelete(ntk);
@@ -1927,7 +1941,7 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   const int rv = Abc_NtkIvyProve(&ntk, &params);  // NOTE: replaces ntk
   Abc_NtkDelete(ntk);
   if (rv != 0 && rv != 1 && st != nullptr) {
-    st->conflicts = backtrack_limit;
+    st->units = kAbcUnitsPerOpenNode * nodes + kAbcUnitsPerConflict * backtrack_limit;
   }
   if (rv == 1) {
     return Cone_verdict::Proven;
@@ -1948,12 +1962,12 @@ Race_result<Heap_result> race_heaps(std::span<const cvc5::Term> diffs, const Con
         for (const bool p : r.proven) {
           proven += p ? '1' : '0';
         }
-        return std::format("{} {} {} {} {}", r.stats.pis, r.stats.ands, r.open, r.outputs, proven);
+        return std::format("{} {} {} {} {} {}", r.stats.pis, r.stats.ands, r.stats.units, r.open, r.outputs, proven);
       },
       [&](std::string_view blob, Heap_result& r) {
         std::istringstream input{std::string{blob}};
         std::string proven;
-        if (!(input >> r.stats.pis >> r.stats.ands >> r.open >> r.outputs)) {
+        if (!(input >> r.stats.pis >> r.stats.ands >> r.stats.units >> r.open >> r.outputs)) {
           return false;
         }
         input >> proven;
@@ -1991,6 +2005,7 @@ Arithmetic_result prove_product(const cvc5::Term& diff, int64_t backtrack_limit,
       const auto& r = race.results[i];
       result.stats.pis = r.stats.pis;
       result.stats.ands += r.stats.ands;
+      result.stats.units += r.stats.units;
       if (r.open > 0 && 2 * r.open <= r.outputs && (!best || r.open < fewest)) {
         best = engines[i];
         fewest = r.open;
@@ -2003,12 +2018,13 @@ Arithmetic_result prove_product(const cvc5::Term& diff, int64_t backtrack_limit,
       return {Cone_verdict::Proven, r.stats};
     }
     result.stats.ands += r.stats.ands;
+    result.stats.units += r.stats.units;
   }
   return result;
 }
 
 // Cones with sums of three operands or more. The bits of a sum are often cones of their own, so they go together. Calls
-// `proven(cone, stats)` for those a heap settles and `work(stats)` for what else the heaps cost, until `stop()`.
+// `proven(cone, stats)` for those a heap settles and `work(units)` for what else the heaps cost, until `stop()`.
 template <class Proven, class Work, class Stop>
 void prove_sums(const std::vector<cvc5::Term>& diffs, const Cone_merge_map* merge, Proven&& proven, Work&& work, Stop&& stop) {
   constexpr std::array engines{
@@ -2039,10 +2055,10 @@ void prove_sums(const std::vector<cvc5::Term>& diffs, const Cone_merge_map* merg
       std::fprintf(stderr, "[LEC_CONE] long sums: cones %zu.. of %zu, %zu taken, winner %d, %d %d %d gates: %.300s\n", first, diffs.size(), taken, race.winner,
                    race.results[0].stats.ands, race.results[1].stats.ands, race.results[2].stats.ands, sum.isNull() ? "-" : sum.toString().c_str());
     }
-    Cone_stats rest;
+    int64_t rest = 0;
     if (race.winner < 0) {
       for (const auto& r : race.results) {
-        rest.ands += r.stats.pis + r.stats.ands;
+        rest += r.stats.units;
       }
     }
     for (size_t cone = 0; cone < taken; ++cone) {
@@ -2051,13 +2067,14 @@ void prove_sums(const std::vector<cvc5::Term>& diffs, const Cone_merge_map* merg
         if ((race.winner < 0 || race.winner == i) && cone < r.proven.size() && r.proven[cone]) {
           auto stats = r.stats;
           stats.ands /= static_cast<int>(r.proven.size());
-          rest.ands -= stats.pis + stats.ands;
+          stats.units /= static_cast<int64_t>(r.proven.size());
+          rest -= stats.units;
           proven(first + cone, stats);
           break;
         }
       }
     }
-    if (rest.ands > 0) {
+    if (rest > 0) {
       work(rest);
     }
     misses = taken == 0 ? misses + 1 : 0;
@@ -2094,12 +2111,13 @@ Cone_verdict prove_arithmetic_portfolio(const cvc5::Term& diff, int64_t backtrac
         return result;
       },
       [](const Arithmetic_result& result) {
-        return std::to_string(static_cast<int>(result.verdict)) + " " + std::to_string(result.stats.pis) + " " + std::to_string(result.stats.ands);
+        return std::format("{} {} {} {}", static_cast<int>(result.verdict), result.stats.pis, result.stats.ands, result.stats.units);
       },
       [](std::string_view blob, Arithmetic_result& result) {
         std::istringstream input{std::string{blob}};
         int verdict;
-        if (!(input >> verdict >> result.stats.pis >> result.stats.ands) || verdict < 0 || verdict > static_cast<int>(Cone_verdict::Unknown)) {
+        if (!(input >> verdict >> result.stats.pis >> result.stats.ands >> result.stats.units) || verdict < 0
+            || verdict > static_cast<int>(Cone_verdict::Unknown)) {
           return false;
         }
         result.verdict = static_cast<Cone_verdict>(verdict);
@@ -2113,8 +2131,14 @@ Cone_verdict prove_arithmetic_portfolio(const cvc5::Term& diff, int64_t backtrac
     const auto& result = race.results[race.winner];
     if (stats != nullptr) {
       *stats = result.stats;
+      stats->units += heaps.stats.units;
     }
     return result.verdict;
+  }
+  if (stats != nullptr) {
+    for (const auto& result : race.results) {
+      stats->units += result.stats.units;
+    }
   }
   return Cone_verdict::Unknown;
 }
@@ -2125,15 +2149,8 @@ Cone_verdict abc_prove_unsat(const cvc5::Term& diff, int64_t backtrack_limit, Co
 
 // One streamed result: which cone, what verdict, and its size (diagnostics).
 namespace {
-constexpr size_t kRecord = 17;                                    // u32 index | u8 verdict | u32 pis | u32 ands | u32 conflicts
+constexpr size_t kRecord = 17;                                    // u32 index | u8 verdict | u32 pis | u32 ands | u32 units
 constexpr size_t kNoCone = std::numeric_limits<uint32_t>::max();  // the index of a record that only charges work
-
-// Counted work charged per AIG node (inputs + ANDs) of each cone ABC handled:
-// the deterministic stand-in for ABC's time in the caller's work allowance.
-constexpr int64_t kAbcUnitsPerNode = 3;  // ~10 us of ABC per AIG node at 250 units per ~ms
-// A cone that ran into its limits costs far more: 200 ms at 700 nodes, 10 s at 200000 (netlists of lhdtrack, blocks of XiangShan).
-constexpr int64_t kAbcUnitsPerOpenNode = 12;
-constexpr int64_t kAbcUnitsPerConflict = 6;
 
 void put_u32(unsigned char* p, uint32_t v) {
   p[0] = static_cast<unsigned char>(v & 0xffU);
@@ -2146,10 +2163,6 @@ uint32_t get_u32(const unsigned char* p) {
   return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U) | (static_cast<uint32_t>(p[2]) << 16U) | (static_cast<uint32_t>(p[3]) << 24U);
 }
 
-int64_t cone_units(const Cone_stats& cone) {
-  const auto nodes = static_cast<int64_t>(cone.pis) + cone.ands;
-  return cone.conflicts > 0 ? kAbcUnitsPerOpenNode * nodes + kAbcUnitsPerConflict * cone.conflicts : kAbcUnitsPerNode * nodes;
-}
 }  // namespace
 
 std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, int64_t work_ticks, std::vector<Cone_stats>* st,
@@ -2213,19 +2226,19 @@ std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& d
     const int64_t allowed = livehd::work_clock::units_of_ms(work_ticks);
     const auto stop = [&] { return work_ticks > 0 && spent >= allowed; };
     const auto report = [&](size_t i, Cone_verdict v, const Cone_stats& one) {
-      spent += cone_units(one);
+      spent += one.units;
       unsigned char rec[kRecord];
       put_u32(rec, static_cast<uint32_t>(i));
       rec[4] = static_cast<unsigned char>(v);
       put_u32(rec + 5, static_cast<uint32_t>(one.pis));
       put_u32(rec + 9, static_cast<uint32_t>(one.ands));
-      put_u32(rec + 13, static_cast<uint32_t>(std::min<int64_t>(one.conflicts, std::numeric_limits<uint32_t>::max())));
+      put_u32(rec + 13, static_cast<uint32_t>(std::min<int64_t>(one.units, std::numeric_limits<uint32_t>::max())));
       return write(fds[1], rec, kRecord) == static_cast<ssize_t>(kRecord);
     };
     std::vector<bool> settled(diffs.size(), false);
     prove_sums(
         sums, merge, [&](size_t k, const Cone_stats& one) { settled[sum_at[k]] = report(sum_at[k], Cone_verdict::Proven, one); },
-        [&](const Cone_stats& cost) { report(kNoCone, Cone_verdict::Unknown, cost); }, stop);
+        [&](int64_t units) { report(kNoCone, Cone_verdict::Unknown, {.units = units}); }, stop);
     for (size_t i = 0; i < diffs.size() && !stop(); ++i) {
       if (settled[i]) {
         continue;
@@ -2275,14 +2288,13 @@ std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& d
     Cone_stats one;
     one.pis = static_cast<int>(get_u32(rec + 5));
     one.ands = static_cast<int>(get_u32(rec + 9));
-    one.conflicts = get_u32(rec + 13);
     if (st != nullptr && idx < st->size()) {
       (*st)[idx].pis = one.pis;
       (*st)[idx].ands = one.ands;
     }
     // Counted work for the caller's shared allowance (livehd::work_clock): a
     // deterministic stand-in for ABC's time on this cone.
-    livehd::work_clock::charge(cone_units(one));
+    livehd::work_clock::charge(get_u32(rec + 13));
   }
   close(fds[0]);
   int status = 0;

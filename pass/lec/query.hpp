@@ -378,7 +378,7 @@ struct Lec_options {
   // Hierarchical driver: before a refuted block is confirmed in context, sample the
   // requested top once for a from-reset counterexample, with at most half of
   // confirm_work. Only a counterexample is used; a silent sample changes nothing.
-  bool confirm_sample = true;
+  bool confirm_sample = false;
   std::string decompose = "auto";  // prove each cut/output diff as a separate UNSAT query
                                    // instead of one monolithic OR-miter. Same proof (an OR
                                    // is UNSAT iff every disjunct is), but each query is a

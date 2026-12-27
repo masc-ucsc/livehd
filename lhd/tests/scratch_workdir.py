@@ -3,6 +3,7 @@
 """A run without --workdir removes its scratch directory, unless it names an output there."""
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -36,3 +37,12 @@ for name, passes, args in (
 code, text, left = run("formal", "verify", checked, "--top", "t.t")
 assert len(left) == 1 and left[0] in text, f"formal verify names its report: {left}\n{text}"
 assert (Path(left[0]) / "formal_report.json").is_file(), left
+shutil.rmtree(left[0])
+
+# A cross-check that does not decide names its log.
+checker = root / "lgcheck.sh"
+checker.write_text("#!/bin/sh\necho undecided\nexit 3\n")
+checker.chmod(0o755)
+os.environ["LHD_LGCHECK"] = str(checker)
+code, text, left = run("lec", "--ref", good, "--impl", good, "--top", "t.t", "--set", "formal.effort=proof", "--set", "formal.solver=lgyosys")
+assert code != 0 and len(left) == 1 and left[0] in text, f"the cross-check names its log: {code} {left}\n{text}"

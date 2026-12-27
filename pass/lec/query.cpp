@@ -4942,6 +4942,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
     return std::max<long long>(budget_floor_ms, budget_ms - spent);
   };
+  // An ABC batch settles cones one by one and has nothing to show for one it does not start, so it may use all that is left of this
+  // query's allowance (0 = there is none). It must not use more: one definition would spend what the others were given.
+  auto batch_budget_left = [&]() -> int64_t {
+    if (opts._work_end != livehd::work_clock::time_point{}) {
+      return std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::milliseconds>(opts._work_end - livehd::work_clock::now()).count());
+    }
+    return budget_on ? std::max<int64_t>(1, budget_left_ms()) : 0;
+  };
   // Run one solver query against the remaining allowance and accumulate only
   // time spent inside cvc5. The counter includes every check even when the wall
   // budget is disabled so lhd.stats remains accurate.
@@ -9197,7 +9205,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         std::vector<Cone_stats> step_stats;
         std::vector<Cone_verdict> step_verdicts(step_diffs.size(), Cone_verdict::Unknown);
         if (lec_cones_try(opts.cones)) {
-          step_verdicts = abc_prove_unsat_batch(step_terms, opts.conelimit, budget_on ? std::max<int64_t>(1, budget_left_ms()) : 0, &step_stats);
+          step_verdicts = abc_prove_unsat_batch(step_terms, opts.conelimit, batch_budget_left(), &step_stats);
         }
         for (size_t di = 0; di < step_diffs.size(); ++di) {
           const auto& d = step_diffs[di];
@@ -11217,14 +11225,6 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
       return std::max<int64_t>(1, cone_deadline_ms - spent);
     };
-    // An ABC batch settles cones one by one and has nothing to show for one it does not start, so it may use all that is left of
-    // this query's allowance. It must not use more: one definition would spend what the others were given.
-    auto batch_budget_left = [&]() -> int64_t {
-      if (opts._work_end == livehd::work_clock::time_point{}) {
-        return 0;
-      }
-      return std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::milliseconds>(opts._work_end - livehd::work_clock::now()).count());
-    };
     // Cache lookup first: a cone obligation is self-contained, so its structural
     // digest is a complete key — the same digest is literally the same formula,
     // and a PROVEN transfers with no re-proof. This is what makes lec
@@ -12667,7 +12667,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           for (const auto& [name, diff] : ind_diffs) {
             cones.push_back(diff.substitute(sel, vc));
           }
-          const auto settled = abc_prove_unsat_batch(cones, opts.conelimit, 0);
+          const auto settled = abc_prove_unsat_batch(cones, opts.conelimit, batch_budget_left());
           ask_cones = std::ranges::all_of(settled, [](Cone_verdict c) { return c == Cone_verdict::Proven; });
           if (ask_cones) {
             ++proven;
