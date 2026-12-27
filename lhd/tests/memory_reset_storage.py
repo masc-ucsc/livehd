@@ -68,8 +68,10 @@ for mapper in ("bsyn", "abc"):
     assert got == "proven-full", f"{mapper}: {got}"
 
 # The same array without its reset. The first design writes while the reset is
-# asserted. The second one blocks those writes and powers on at the reset value,
-# so it differs only when the reset arrives after a write.
+# asserted, which refutes. The second one blocks those writes and powers on at the
+# reset value, so it differs only when a second reset arrives after a write. The
+# bounded run releases the reset once and does not see that: the word must stay
+# `proven-bounded` (or refute), never an unbounded proof.
 one = root / "one.prp"
 one.write_text("""pub mod one(we:U1, wa:U1, wd:U4) -> (q:U8@[0]) {
   reg m:[2]U4 = 0xA

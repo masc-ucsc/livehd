@@ -1931,10 +1931,15 @@ TEST(Semdiff, ClockGateCellsKeyAsTheLatchTheyRealize) {
   // The latch of an inserted gate whose AND sits in another region keeps its own cell. A source latch of that name
   // still pairs, and a latch that only contains the word is not a gate.
   const auto split = latches("lgdb_semdiff_icg_split", {"cg.en_latch", "r_clkgate", "q_clkgate.IQ", "s_clkgate_en"});
-  const auto s     = livehd::semdiff::structural_match(ref.get(), split.get(), options);
+  const auto s = livehd::semdiff::structural_match(ref.get(), split.get(), options);
   EXPECT_EQ(s.state.name_pairs, 1U);
   EXPECT_EQ(s.state.b_unpaired, 3U);
   EXPECT_EQ(s.state.b_clock_gates, 2U);
   const auto named = latches("lgdb_semdiff_icg_named", {"r_clkgate"});
   EXPECT_EQ(livehd::semdiff::structural_match(named.get(), named.get(), options).state.name_pairs, 1U);
+
+  // The same latch in the source is the designer's: losing it is a difference, not an inserted gate.
+  const auto lost = livehd::semdiff::structural_match(named.get(), ref.get(), options);
+  EXPECT_EQ(lost.state.a_clock_gates, 0U);
+  EXPECT_EQ(lost.state.a_other, 1U);
 }

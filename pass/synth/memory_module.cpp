@@ -855,7 +855,9 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
           }
         } else if (!reset_input_name.empty() && names_storage(old_name)) {
           // The reset below could not reach this register.
-          diag::err("pass.abc", "memory-lowering", "internal").msg("memory RTL lowering of '{}' has no array position for register '{}'", name, old_name).fatal();
+          diag::err("pass.abc", "memory-lowering", "internal")
+              .msg("memory RTL lowering of '{}' has no array position for register '{}'", name, old_name)
+              .fatal();
         }
       }
       if (gu::type_op_of(node) == Ntype_op::Memory) {
@@ -863,6 +865,22 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       }
     }
     if (!reset_input_name.empty()) {
+      // Yosys names a register after the wire it drives, so one that drives
+      // several pieces of wires has only the cell's own name. While part of the
+      // array is unaccounted for, such a register may hold it.
+      int64_t covered = 0;
+      for (const auto& lane : storage) {
+        covered += lane.second.bits;
+      }
+      if (covered < mem_bits * mem_size) {
+        for (const auto node : result->get_graph()->body().nodes()) {
+          if (gu::type_op_of(node) == Ntype_op::Flop && std::string_view(gu::node_name_of(node)).starts_with('$')) {
+            diag::err("pass.abc", "memory-lowering", "internal")
+                .msg("memory RTL lowering of '{}' cannot tell which storage register '{}' holds", name, gu::node_name_of(node))
+                .fatal();
+          }
+        }
+      }
       // Re-apply the whole-array reset on the lowered storage flops (see the
       // edge loop above): entry N resets to lane N of the init contents (0
       // when the memory has none): a flop reset_pin when the memory's reset is

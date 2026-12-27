@@ -392,6 +392,7 @@ std::string_view reason_text(Match match) {
     case Match::ambiguous : return "several candidates have the same connections";
     case Match::kind      : return "the same connections, but another shape, initial value or kind";
     case Match::bank_bit  : return "a storage bit of a memory";
+    case Match::lowered   : return "a memory kept as registers";
     case Match::clock_gate: return "a clock gate synthesis inserted";
     case Match::none      : return "no counterpart";
     default               : return "";
@@ -1261,7 +1262,7 @@ private:
       for (const int side : {0, 1}) {
         for (size_t i = 0; i < def->index[side].joined.size(); ++i) {
           const auto& d = (*def->index[side].cells)[i];
-          if (d.is_mem == memory && def->index[side].joined[i] == 0 && d.match != Match::bank_bit && d.match != Match::clock_gate && filters_.empty()) {
+          if (d.is_mem == memory && def->index[side].joined[i] == 0 && (d.pair != 0 || d.open()) && filters_.empty()) {
             ++summary.unlisted[side];
             Row row{.status = "unlisted", .reason = "the inventory does not list it"};
             row.side[side] = {.paths = {std::format("{}.{}", def->name[side], spelled(d.name))}, .count = 1, .module = def->name[side], .src = {}};

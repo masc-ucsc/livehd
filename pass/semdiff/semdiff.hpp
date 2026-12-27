@@ -207,12 +207,16 @@ struct State_decision {
     kind,        // unpaired: the same connections, but another width, init or cell kind
     none,        // unpaired: no counterpart
     bank_bit,    // unpaired: a storage bit of a memory the other side keeps
+    lowered,     // unpaired: a memory the other side keeps as registers
     clock_gate,  // unpaired: a clock-gate latch synthesis inserted
   };
   std::string name;  // raw hier name inside its definition
   bool is_mem = false;
   uint64_t pair = 0;
   Match match = Match::none;
+
+  // Unpaired without being accounted for: a possible difference.
+  [[nodiscard]] bool open() const { return pair == 0 && match != Match::bank_bit && match != Match::lowered && match != Match::clock_gate; }
 };
 
 struct Match_result {

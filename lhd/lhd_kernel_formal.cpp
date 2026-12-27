@@ -7123,7 +7123,7 @@ void lec_command(Options& opts, Result& res) {
   //
   //   PROVEN-full          an unbounded (inductive) proof                      -> exit 0
   //   PROVEN-bounded(n)    no difference for n DESIGN cycles from reset,
-  //                        exhaustive over inputs: a proof, to that depth      -> exit 0
+  //                        exhaustive over inputs but the reset, released once -> exit 0
   //   TESTED-sampled(N)    a sampled effort preset: N input vectors agreed     -> exit 0
   //   TIMEOUT-budget/-memory a clock or memory limit stopped it, nothing claimed -> exit 0 + warning
   //   REFUTED-cex          a real counterexample                               -> exit 10
@@ -7177,7 +7177,9 @@ void lec_command(Options& opts, Result& res) {
     switch (t.kind) {
       case livehd::lec::Outcome::Proven_full: return {};
       case livehd::lec::Outcome::Proven_bounded:
-        return std::format("no difference for {} design cycle(s) from reset, exhaustive over inputs; deeper cycles not checked", t.n);
+        // The checked window follows the reset (formal.phase): the reset input stays released in it.
+        return std::format("no difference for {} design cycle(s) from reset, exhaustive over inputs; {} not checked", t.n,
+                           o.phase == "after_reset" ? "a second reset and deeper cycles are" : "deeper cycles are");
       case livehd::lec::Outcome::Refuted_vacuous:
         return lec_contradictory ? "the active assume set is CONTRADICTORY, so the comparison proved nothing"
                                  : "nothing to compare; the comparison proved nothing";

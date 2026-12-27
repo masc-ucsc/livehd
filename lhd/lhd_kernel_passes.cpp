@@ -788,8 +788,8 @@ void semdiff_command(Options& opts, Result& res) {
       if (memories == 0 && bank_bits == 0 && gates == 0) {
         return;
       }
-      std::print("semdiff[stats]: {} unpaired state: {} lowered memory(ies), {} lowered-memory bit(s) in banks, {} inserted clock gate(s), {} other\n",
-                 side, memories, bank_bits, gates, other);
+      std::print("semdiff[stats]: {} unpaired state: {} lowered memory(ies), {} lowered-memory bit(s) in banks, {} inserted clock gate(s), {} other\n", side,
+                 memories, bank_bits, gates, other);
     };
     explain("ref ", st.a_lowered_mems, st.a_bank_bits, st.a_clock_gates, st.a_other);
     explain("impl", st.b_lowered_mems, st.b_bank_bits, st.b_clock_gates, st.b_other);
@@ -858,10 +858,9 @@ void semdiff_command(Options& opts, Result& res) {
   o.list_state = o.state_pairing;
   bool open_registers = false, open_memories = false;
   auto note_open = [&](const livehd::semdiff::Match_result& r) {
-    using Match = livehd::semdiff::State_decision::Match;
     for (const auto* cells : {&r.a_cells, &r.b_cells}) {
       for (const auto& cell : *cells) {
-        if (cell.pair == 0 && cell.match != Match::bank_bit && cell.match != Match::clock_gate) {
+        if (cell.open()) {
           (cell.is_mem ? open_memories : open_registers) = true;
         }
       }

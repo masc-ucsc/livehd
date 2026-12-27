@@ -211,8 +211,8 @@ std::string clock_gate_source(std::string nm) {
 
 // A clock gate synthesis inserted: `<gate>__icg[<k>]`, an integrated cell (region_writer), or `<register>_clkgate`, the
 // latch of a gate whose AND was mapped in another region (design_prepare). A cell model may add its own state segment
-// after either (`.IQ`).
-bool is_inserted_clock_gate(std::string_view name, Ntype_op op) {
+// after either (`.IQ`). A source may name its own latch `<x>_clkgate`, so only the implementation's are inserted ones.
+bool is_inserted_clock_gate(std::string_view name, Ntype_op op, bool impl) {
   const auto closes = [&name](size_t end) { return end == name.size() || name[end] == '.'; };
   if (const auto at = name.rfind("__icg"); at != std::string_view::npos) {
     size_t end = at + 5;
@@ -222,8 +222,8 @@ bool is_inserted_clock_gate(std::string_view name, Ntype_op op) {
     return closes(end);
   }
   constexpr std::string_view latch = "_clkgate";
-  const auto                 at    = name.rfind(latch);
-  return op == Ntype_op::Latch && at != std::string_view::npos && at != 0 && closes(at + latch.size());
+  const auto at = name.rfind(latch);
+  return impl && op == Ntype_op::Latch && at != std::string_view::npos && at != 0 && closes(at + latch.size());
 }
 
 std::string state_key(hhds::Graph* g, const hhds::Node_class& node) {
@@ -473,7 +473,7 @@ struct State_side {
   mutable uint32_t walk = 0;
 };
 
-State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
+State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl) {
   const bool want_labels = opts.explain_noise > 0;
   State_side ss;
   for (auto node : g->body().nodes(hhds::Node_order::forward)) {
@@ -491,7 +491,7 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
       c.aggregate_key = normalize_reg_name(origin.get());
     }
     c.is_mem = op == Ntype_op::Memory;
-    c.clock_gate = is_inserted_clock_gate(node.get_hier_name(), op);
+    c.clock_gate = is_inserted_clock_gate(node.get_hier_name(), op, impl);
     c.kind = hcombine(hstr("\x01skind"), static_cast<uint64_t>(op));
     // COMMIT CLASS folds into the identity for Flop AND Latch,
     // mirroring the initial-value fold below. `posclk` means posedge-vs-negedge
@@ -1807,6 +1807,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
                            : c.t2_pair    ? Match::structure
                            : c.token != 0 ? Match::seeded
                            : c.bank_bit   ? Match::bank_bit
+                           : c.lowered    ? Match::lowered
                            : c.clock_gate ? Match::clock_gate
                            : c.ambiguous  ? Match::ambiguous
                            : c.kind_clash ? Match::kind
@@ -2199,8 +2200,8 @@ void build_sides(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts, Si
     // tokens seed the structural analysis so structure flows through paired
     // state in both directions. One-sided-key cells keep the plain name seed
     // under matching_names (bit-for-bit the pre-state_pairing behavior).
-    State_side ssa = collect_state(a, opts);
-    State_side ssb = collect_state(b, opts);
+    State_side ssa = collect_state(a, opts, false);
+    State_side ssb = collect_state(b, opts, true);
     pair_state(a, b, ssa, ssb, opts, res);
     using Seed_map = absl::flat_hash_map<hhds::Class_index, uint64_t>;
     Seed_map seeds_a, seeds_b;
