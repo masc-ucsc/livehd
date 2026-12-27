@@ -128,7 +128,7 @@ void emit_design_cert(const std::string& base, const CertificateIR& d, std::ostr
   // A DesignCert for a real design is one array literal with thousands of
   // elements; the default recursion depth is exhausted while ELABORATING it, and
   // the definition then becomes noncomputable, which cascades into every
-  // declaration below (including `native_decide`, whose failure looks like a
+  // declaration below (including the kernel decisions, whose failure looks like a
   // proof failure).  The legacy path emits the same two options for the same
   // reason.
   os << "set_option maxRecDepth 1000000\n";
@@ -159,11 +159,11 @@ void emit_design_cert(const std::string& base, const CertificateIR& d, std::ostr
   os << "def " << base << "_step : RuntimeInput → RuntimeState → RuntimeResult :=\n";
   os << "  compileAndRun " << base << "_designCert (allEdges " << base << "_designCert)\n\n";
   os << "/-- Compiler acceptance, independent of clock-bound well-formedness.\n\n";
-  os << "`native_decide`, not `.get!`: a compile failure is a BUILD failure rather\n";
-  os << "than a runtime panic with the hypothesis left undischarged.  (`decide` is\n";
-  os << "not usable -- `Array.map` is not kernel-reducible.) -/\n";
-  os << "theorem " << base << "_compiles : compilesOk " << base << "_designCert = true := by\n";
-  os << "  native_decide\n\n";
+  os << "The kernel decides `compileCheck` (`decide +kernel`, no compiled code): one pass\n";
+  os << "over the nodes, asking what `compileDesign` asks. A compile failure is a BUILD\n";
+  os << "failure rather than a runtime panic with the hypothesis left undischarged. -/\n";
+  os << "theorem " << base << "_compiles : compilesOk " << base << "_designCert = true :=\n";
+  os << "  compilesOk_of_compileCheck " << base << "_designCert (by decide +kernel)\n\n";
   // Compiler acceptance does not establish clock bounds. Check those
   // independently before invoking the all-fire compatibility theorem.
   // The third part bounds every clock a memory's commit table names (DCERT3,
@@ -172,8 +172,8 @@ void emit_design_cert(const std::string& base, const CertificateIR& d, std::ostr
   os << "theorem " << base << "_clock_bounds :\n";
   os << "    (∀ f ∈ " << base << "_designCert.flops, f.clock < " << base << "_designCert.clocks.size) ∧\n";
   os << "    (∀ m ∈ " << base << "_designCert.memories, m.clock < " << base << "_designCert.clocks.size) ∧\n";
-  os << "    (∀ m ∈ " << base << "_designCert.memories, ∀ c ∈ m.commits, c.mask < 2 ^ " << base << "_designCert.clocks.size) := by\n";
-  os << "  native_decide\n\n";
+  os << "    (∀ m ∈ " << base << "_designCert.memories, ∀ c ∈ m.commits, c.mask < 2 ^ " << base << "_designCert.clocks.size) :=\n";
+  os << "  clock_bounds_of_check " << base << "_designCert (by decide +kernel)\n\n";
   os << "/-- The all-fire instance of arbitrary-edge compiler correctness. -/\n";
   os << "theorem " << base << "_step_correct : ∀ inp st,\n";
   os << "    " << base << "_step inp st = interpretDesign " << base << "_designCert (allEdges " << base << "_designCert) inp st :=\n";

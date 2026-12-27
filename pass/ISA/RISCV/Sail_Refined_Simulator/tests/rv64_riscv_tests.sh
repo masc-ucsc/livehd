@@ -9,7 +9,10 @@
 #   3. with SAIL_SIM (sail_riscv_sim) set: lift_run64's commit log against sail_riscv_sim's trace (one block per
 #      step) with the configuration Sail/intake/configs/rv64imac_lift.json, on every program (commit_diff64.py: the
 #      same commits, each with its register, CSR and memory items at physical addresses and every PTE its page walks
-#      read).
+#      read);
+#   4. `lift_run64 <test> check:class` on every program of rv64_class_riscv_tests.tsv, once: the class check (every step
+#      in the class StepOK64 the theorems about the whole machine assume, or the first condition outside it) gives
+#      the table's `inside` or `outside why=<condition>`.
 # ENGINES="<name>..." runs lift_run64 with engine:<name> for each engine in turn (any name lift_run64 takes: arch, fast,
 # generated, fast+cache, generated+cache, fast+block, generated+block, or another knob spelling), each on every
 # program, each with its own logs (OUT_DIR/logs/<engine>/); sail_riscv_sim runs once per program, its trace shared by
@@ -80,5 +83,24 @@ for e in $ENGINES; do
   echo "PASS rv64_riscv_tests: $e: $n programs with the table's verdict, steps and minstret, with and without a commit log ($npass PASS, $((n - npass)) expected failures); $logtext"
   summary+=("$e")
 done
+# the class check, once (it runs the model's own loop, whatever the engine)
+cn=0; cin=0; cbad=0
+: > "$OUT/class.txt"
+while IFS=$'\t' read -r test want; do
+  [[ -z "$test" || "$test" == \#* ]] && continue
+  cn=$((cn + 1))
+  line=$("$X" "$T/$test" check:class 2>&1 | tail -1)
+  echo "$line" >> "$OUT/class.txt"
+  got=$(sed -n 's/.* class=\(inside\|outside\).*/\1/p' <<< "$line")
+  why=$(sed -n 's/.* \(why=[a-z_]*\).*/\1/p' <<< "$line")
+  [[ "$got" == inside ]] && cin=$((cin + 1))
+  [[ "$got" == outside ]] && got="outside $why"
+  if [[ "$got" != "$want" ]]; then
+    echo "FAIL rv64_riscv_tests: lift_run64 $test check:class: '$got', expected '$want' ($line)"; cbad=$((cbad + 1))
+  fi
+done < "$HERE/rv64_class_riscv_tests.tsv"
+if [[ $cn -eq 0 || $cbad -ne 0 ]]; then
+  echo "FAIL rv64_riscv_tests: check:class: $cbad differences in $cn programs"; total_bad=$((total_bad + 1))
+fi
 [[ $total_bad -eq 0 ]] || exit 1
-echo "PASS rv64_riscv_tests: ${#summary[@]} engine$([[ ${#summary[@]} -ne 1 ]] && echo s) (${summary[*]}), each on every program of the table with its verdict, steps and minstret$([[ -n "${SAIL_SIM:-}" && -x "${SAIL_SIM:-}" ]] && echo ", its commit log the same as sail_riscv_sim's" || echo "; commit logs not compared (SAIL_SIM not set)")"
+echo "PASS rv64_riscv_tests: ${#summary[@]} engine$([[ ${#summary[@]} -ne 1 ]] && echo s) (${summary[*]}), each on every program of the table with its verdict, steps and minstret$([[ -n "${SAIL_SIM:-}" && -x "${SAIL_SIM:-}" ]] && echo ", its commit log the same as sail_riscv_sim's" || echo "; commit logs not compared (SAIL_SIM not set)"); check:class as rv64_class_riscv_tests.tsv on $cn programs ($cin inside)"

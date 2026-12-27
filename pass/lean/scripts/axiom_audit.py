@@ -26,7 +26,10 @@ in the corpus (78 CORE-ET, plus CVA6/DINO/regate), the complete set is:
     <Top>_clock_bounds._native.native_decide.ax_N
 
 and nothing else -- no `funext`, no `Quot.lift`, no `Lean.ofReduceBool`, no
-`Lean.trustCompiler`.  An earlier version of this file allowlisted those five on
+`Lean.trustCompiler`.  Since 2026-12-24 the emitter proves both witnesses in the
+kernel (`compilesOk_of_compileCheck`, `clock_bounds_of_check`, each by
+`decide +kernel`), so a fresh export reports the standard three only; the two
+native facts stay admitted, by name, for artifacts emitted before.  An earlier version of this file allowlisted those five on
 the assumption they might appear.  They do not, and allowlisting an axiom that
 has never been observed is how a trust assumption gets broadened silently.
 
@@ -62,9 +65,12 @@ artifact:
 
 Deciding the scope from which obligations happen to be PRESENT would let a file
 pick the easiest mode it can satisfy -- an artifact missing `_next_refines_fast`
-would simply be judged combinational.  An EMPTY required set is a hard failure
+would simply be judged combinational.  An ABSENT required set is a hard failure
 for the same reason: an artifact that proves only `Unrecognized : True` must not
-pass by having nothing asked of it.
+pass by having nothing asked of it.  An EXPLICIT `--required ""` is different:
+it declares a typecheck-only scope (a fast-only legacy export carries no
+refinement theorem), passes with a PASS line that says so, keeps every other
+check, and its caller records TYPECHECKED, never PROVEN.
 
 `--required` REPLACES the derived set and is for callers that know exactly what
 they want. `--min-required` ADDS to it, which is what a replay mode wants: the
@@ -269,12 +275,24 @@ def main() -> int:
                          f"measured standard set ({', '.join(sorted(STANDARD))})")
 
     # R13.1: the legacy-compatibility obligation must USE the separately proved
-    # clock bounds, not infer them from compile acceptance.
+    # clock bounds, not infer them from compile acceptance. An artifact that proves
+    # `_clock_bounds` by `native_decide` shows this in the report (its native fact).
+    # One that proves it in the kernel (`clock_bounds_of_check ... (by decide +kernel)`,
+    # the emitter since 2026-12-24) leaves no axiom to observe, so its source must
+    # show it: `_clock_bounds` is a theorem of the artifact and the proof of
+    # `_step_legacy_correct` names it. Without `--artifact` that cannot be seen.
     legacy = reported("_step_legacy_correct")
     if legacy is not None and "_clock_bounds" in witnesses:
         if not any("_clock_bounds._native" in a for a in reports[legacy]):
-            fails.append(f"`{legacy}` does not cite the `_clock_bounds` native fact; "
-                         f"clock bounds may be inferred from compilation")
+            body = None
+            if src is not None and re.search(rf"^theorem {re.escape(top)}_clock_bounds\b", src, re.M):
+                m = re.search(rf"^theorem {re.escape(top)}_step_legacy_correct\b(.*?)(?=^#|^def |^theorem |\Z)",
+                              src, re.M | re.S)
+                body = m.group(1) if m else None
+            if body is None or not re.search(rf"\b{re.escape(top)}_clock_bounds\b", body):
+                fails.append(f"`{legacy}` does not cite the `_clock_bounds` native fact, and the "
+                             f"artifact does not show its proof using `{top}_clock_bounds`; "
+                             f"clock bounds may be inferred from compilation")
 
     if src is not None:
         # `#audit_axioms` (Projection/AxiomGate) prints the same report and also fails the

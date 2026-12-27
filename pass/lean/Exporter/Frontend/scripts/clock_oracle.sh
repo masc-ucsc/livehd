@@ -57,4 +57,4 @@ if ! nice -n 19 ionice -c 3 "$LAKE" env lean "$FIXTURE" > "$OUT/elaborate.log" 2
 fi
 grep -q 'sorry' "$OUT/elaborate.log" && { echo "[clock-oracle] FAIL: sorry reached the oracle" >&2; exit 1; }
 echo "[clock-oracle] PASS: all $cases case(s) decided"
-echo "[clock-oracle] note: native_decide facts rest on their per-design native axiom by construction"
+echo "[clock-oracle] note: every fact is a kernel decision (decide +kernel)"

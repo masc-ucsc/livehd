@@ -1,9 +1,10 @@
 import LeanSemanticPrimitives.Translation.OpBridge
 
 /- Small symbolic composition lemmas for the optional legacy WF emitter.
-   Concrete checks are local shapes, indexed dependencies, and dense-slot maps;
-   no chunk evaluates nodeCertChunkWfBool over a global allIds list. -/
-deriving instance DecidableEq for NodeCert
+   Concrete checks are local shapes, dependencies found through an index tree, and
+   dense-slot maps (Translation/DenseSlots), each decided by the kernel; no chunk
+   evaluates nodeCertChunkWfBool over a global allIds list. `NodeCert`'s
+   `DecidableEq` (the lookup check) is derived in DenseSlots. -/
 
 namespace LegacyCertWF
 
@@ -23,6 +24,16 @@ theorem deps_indexed (G : GraphCert) (ids : Array Nat) (slot : Nat → Nat)
   have hm := Array.mem_toList_iff.mpr (Array.mem_of_getElem? h)
   rw [enumeration] at hm
   exact (List.mem_append.mp hm).symm
+
+/- The check the emitter uses: every dependency leads back to itself through the slot
+   tree and the index tree of `sources ++ topo` (`DenseSlots.memSlotB`), one or two
+   tree lookups each, where `depsIndexed` reads an array the kernel walks as a list. -/
+theorem deps_of_memSlotB (G : GraphCert) (idx : OpBridge.BT Nat) (slot : Nat → Nat)
+    (aligned : DenseSlots.alignedB idx (G.sources ++ G.topo) = true) (ds : List Nat)
+    (checked : DenseSlots.memSlotB idx slot ds = true) :
+    ∀ d ∈ ds, d ∈ G.topo ∨ d ∈ G.sources := by
+  intro d hd
+  exact (List.mem_append.mp (DenseSlots.mem_of_memSlotB slot aligned checked d hd)).symm
 
 def ChunkWf (G : GraphCert) (ids : List Nat) : Prop :=
   ∀ n ∈ ids, match G.nodes n with
@@ -85,3 +96,14 @@ theorem graph_of_chunks (G : GraphCert)
   obtain ⟨hs, ht, hd⟩ := List.nodup_append.mp unique
   exact ⟨ht, hs, fun n hn hns => hd n hns n hn rfl, nodes, sources⟩
 end LegacyCertWF
+
+-- Axiom gate: the lemmas a legacy WF proof composes rest on the standard axioms only.
+#audit_axioms LegacyCertWF.deps_indexed
+#audit_axioms LegacyCertWF.deps_of_memSlotB
+#audit_axioms LegacyCertWF.const_shape
+#audit_axioms LegacyCertWF.simple_shape
+#audit_axioms LegacyCertWF.chunk_of_shape
+#audit_axioms LegacyCertWF.chunk_of_constants
+#audit_axioms LegacyCertWF.chunk_append
+#audit_axioms LegacyCertWF.dense_nodup
+#audit_axioms LegacyCertWF.graph_of_chunks

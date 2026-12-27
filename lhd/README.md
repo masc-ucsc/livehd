@@ -944,6 +944,96 @@ updates combined with entry writes require one shared clock and edge.
 Native formal also rejects uniform falling-edge memory schedules, although
 their Verilog emission is supported and covered by RTL simulation.
 
+## Formal verify: one model for proofs and simulation
+
+Three programs give a unit its meaning in `lhd formal verify`:
+
+| program | what it is | what uses it |
+| --- | --- | --- |
+| the solver's encoding | `livehd::lec` (pass/lec) turns the graph into SMT terms, one copy per cycle | every verdict of the solver |
+| the exported model | `<Unit>_Lgraph.lean` from `pass.lean` (`legacy` mode): `<Unit>_comb` and `<Unit>_next` | the statements of `<Unit>_Goals.lean` and the proofs of `formal.proofs` |
+| the simulators | the certificate `<Unit>.dcert` of the same graph (`verified_compiler` mode), run by LiveHD's Lean simulators (`cert_run` routes `ir`, `vc` and `fp`, each proved to follow the certificate's semantics), and `lhd sim`'s kernels | simulation |
+
+The model and the certificate come from one scan of one graph (pass/lean/README.md), and
+`pass/lean/tools/tests/sim_compare_test.sh` compares `lhd sim` with the Lean simulators.
+The replay ties the solver to the others: the trace of every refuted goal runs again on the
+unit as exported for Lean (`lower_lean_goals`: the hierarchy flattened, each goal an output
+`goal<k>`, each `assume_nocheck` an output `given<k>`), from the zero state, on each route
+(lhd/lhd_formal_replay.hpp):
+
+- `model`: `<Unit>_comb` and `<Unit>_next` stepped by `lean --run`, the cycles of `out` in the goals;
+- `ir`, `vc`, `fp`: `cert_run` on the certificate, its `STEP` lines;
+- `sim`: `lhd sim` on the same graph saved as an lg: library, its outputs read by `--probe`.
+
+Each route reads the outputs before the edge (sim/formats/trace.md). It must give the goal 0
+at the refuted cycle and 1 at every cycle after reset before it, every `given` 1 up to it, and
+the same outputs as the first route that ran, from the end of reset on:
+
+```
+    replay: agree (model, ir, vc, fp, sim reproduce the failure at cycle 4)
+    replay: DISAGREE (the encodings differ: ir: the goal holds at cycle 4)
+    replay: inconclusive (sim: ...; the trace does not give the start of x1)
+```
+
+A disagreement means that two programs give the unit different meanings: a LiveHD bug. The
+replay is inconclusive when the trace leaves a value open: a register or a memory no reset
+sets, whose start the solver chose, or an input of the unit the trace does not give (the
+output of a closed child). `formal_report.json` carries each replay in the obligation's
+`replay` field.
+
+The goals are stated over the runs the solver checked: a reset of `reset_hold` cycles (the
+report's field), which a pipeline makes longer than `formal.reset_cycles`.
+
+Options (`--set formal.<name>=...`):
+
+| option | default | meaning |
+| --- | --- | --- |
+| `replay` | `auto` | `auto` replays when the unit is exported for Lean (`--emit-dir lean:`, `formal.proofs`); `true`; `false` |
+| `replay_routes` | `model,ir,vc,fp,sim` | the routes to run |
+| `replay_cert_run` | beside `LEAN_PATH` | `cert_run`: a native program, or `cert_run.lean` run by `lean --run` |
+| `consistency` | `0` | with `formal.signoff`: this many random input sequences on every route; a difference leaves the sign-off open and `signoff.json` lists it |
+| `consistency_cycles` | `16` | the cycles of each sequence, after reset |
+| `replay_break` | | a test of the check: invert the goals of one copy of the unit (`model`, `cert` or `sim`) |
+
+The Lean routes need `lean` and `LEAN_PATH` naming the build of formal/lean, as
+`formal.proofs` does (`bash formal/lean/.build-proj.sh` writes `formal/lean/.olean-dev`).
+`lean` runs from that folder, so its toolchain is the one that built it. That build has no
+root module `LeanSemanticPrimitives`, so the model route's copy of the model imports the
+root's Mathlib-free modules instead.
+
+What this does not do: it does not prove that the solver's encoding and the model agree on
+every run. A replay checks one trace, and the consistency check a few random ones; the
+solver's verdict stays trusted.
+
+## Formal verify: refinement between two versions of a unit
+
+`lhd formal verify new.prp --top U --set formal.refines=old.prp` checks a change of `U`
+instead of its contract (lhd/lhd_formal_refines.hpp). The old version is a .prp file that
+declares a lambda of the same name, or another lambda of the design file with the same ports.
+The relation is on the tokens `U` declares: the first point of a token is where it comes in,
+and the last point is where it leaves.
+
+- **Input coupling.** A token arrives when the first point's `valid` input is 1, with its
+  `data` inputs, and stays offered to each version until that version takes it (`valid` and
+  not `retry`). At most `max` arrived tokens stay untaken by a version: an `assume_nocheck`,
+  `refines.<t>.arrive`. Every other input, the `retry` of the last point included, is the
+  same for both versions in every cycle.
+- **Relation.** The new version delivers at the last point the tokens the old one delivers, in
+  the same order, each in the same cycle or later (`refines.<t>`), and is never more than `max`
+  tokens behind (`refines.<t>.lag`). `max` is the token's `::[max=N]`, 8 by default.
+
+The run writes a product of the two versions, `refines/refines_U.prp` in the workdir, sets the
+contracts of both aside, and proves it as any other unit, with `formal.pdr` on unless the run
+sets it: a proof, or a counterexample with its test bench. The product of two versions is the
+check because it needs nothing written for the pair; LiveHD's refinement checker
+(`sym_refmap`) needs a refinement map and an invariant for each pair.
+
+A caller that only passes tokens sees no difference between the versions. A caller that looks
+at when `U` takes a token, such as an arbiter that grants by `retry`, may: run the same check on
+the caller, `--top Caller` with the caller's old file. Not covered: liveness (a version that
+never delivers refines everything), tokens that leave by `tag`, points with `drop`, `beats`,
+`when` or `port`, and a first point whose `valid` is not an input.
+
 ## Inspecting simulator code
 
 `lhd sim` uses `sim/dut` to build native DUT kernels from the compiled graph.

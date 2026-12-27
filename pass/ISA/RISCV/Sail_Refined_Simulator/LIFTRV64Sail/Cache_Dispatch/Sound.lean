@@ -445,7 +445,7 @@ theorem stepC_sim (hcon : Contract code) (pc : UInt64) (x : Regs) (pages : Pages
     · rename_i hr
       have ha := key_mod4_of_ramOK hr
       rw [hcon.exec_result]
-      by_cases hs : cget code c (xlF k.hot pc).toUInt32 = unknownOf code
+      by_cases hs : cget code c (xlF k.hot pages pc).toUInt32 = unknownOf code
       · rw [hs, (hcon.result_miss _ _ _ _ _).mpr rfl]
         exact missC_forget hcon ..
       · have hd := (hc _ ha).resolve_left hs

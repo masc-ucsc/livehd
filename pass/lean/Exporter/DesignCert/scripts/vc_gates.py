@@ -21,7 +21,11 @@ Each gate below cost real time to learn:
                   bindings cost O(N^2) kernel terms.  Measured on SingleCycleCPU:
                   OOM at 27 min / 27 GB under a 40 GB cap; 120 GB uncapped before
                   being killed.  Against 38 s / 7.4 GB for the correct shape.
-                  This gate is a grep.  It runs in milliseconds.
+                  The statement is read from the keyword to the `:=` that
+                  begins the proof (the first one outside brackets and
+                  comments), however many lines it spans; a modifier
+                  (`private`, an attribute) before the keyword does not hide
+                  it.  This gate reads text.  It runs in milliseconds.
 
 Usage: vc_gates.py <generated.lean> <Top> [--quiet]
 Exit 0 iff every gate passes.
@@ -29,6 +33,82 @@ Exit 0 iff every gate passes.
 
 import re
 import sys
+
+_COMMENT_OR_STRING = re.compile(r'"|--|/-')
+_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.S)
+_BLOCK_EDGE = re.compile(r"/-|-/")
+
+
+def code_only(text):
+    """`text` with every comment (`--` to the end of its line, `/- ... -/` nested,
+    doc comments included) replaced by spaces.  Newlines stay, so offsets and line
+    numbers are those of `text`.  A string literal is kept whole, so a `--` inside
+    one does not start a comment."""
+    parts, i, n = [], 0, len(text)
+    while True:
+        m = _COMMENT_OR_STRING.search(text, i)
+        if not m:
+            parts.append(text[i:])
+            return "".join(parts)
+        s = m.start()
+        parts.append(text[i:s])
+        if m.group() == '"':
+            sm = _STRING.match(text, s)
+            j = sm.end() if sm else n
+            parts.append(text[s:j])
+        elif m.group() == "--":
+            j = text.find("\n", s)
+            j = n if j < 0 else j
+            parts.append(" " * (j - s))
+        else:
+            depth, j = 1, s + 2
+            while depth:
+                b = _BLOCK_EDGE.search(text, j)
+                if not b:
+                    j = n
+                    break
+                depth += 1 if b.group() == "/-" else -1
+                j = b.end()
+            parts.append(re.sub(r"[^\n]", " ", text[s:j]))
+        i = j
+
+
+# A theorem's head: an attribute and modifiers may come before the keyword.
+_THEOREM_HEAD = re.compile(
+    r"^[ \t]*(?:@\[[^\]\n]*\][ \t]*)?(?:(?:private|protected|nonrec|noncomputable)[ \t]+)*theorem\b",
+    re.M)
+# What ends a statement at bracket depth 0: the `:=` of its proof, a `where`, or a
+# match alternative `|` that begins a line (not `||` or `|>`).  Brackets are counted,
+# and a `let` or `have` in the statement owns the next `:=` at its depth.
+_STATEMENT_TOKEN = re.compile(r":=|\b(?:let|have|where)\b|\n[ \t]*\|(?![|>])|[()\[\]{}⟨⟩⦃⦄]")
+_OPEN, _CLOSE = set("([{⟨⦃"), set(")]}⟩⦄")
+
+
+def theorem_statements(code):
+    """(line, name, statement) for each theorem of `code` (comments blanked): the
+    text after the keyword up to the first `:=`, `where` or line-leading `|` outside
+    brackets that no `let` or `have` of the statement owns.  A theorem with none of
+    them runs to the end of the text, so a statement is never cut short."""
+    for m in _THEOREM_HEAD.finditer(code):
+        depth, owned, end = 0, 0, len(code)
+        for t in _STATEMENT_TOKEN.finditer(code, m.end()):
+            g = t.group()
+            if g in _OPEN:
+                depth += 1
+            elif g in _CLOSE:
+                depth = max(depth - 1, 0)
+            elif depth > 0:
+                continue
+            elif g in ("let", "have"):
+                owned += 1
+            elif g == ":=" and owned:
+                owned -= 1
+            else:
+                end = t.start()
+                break
+        statement = code[m.end():end]
+        name = (statement.split() or ["?"])[0]
+        yield code.count("\n", 0, m.start()) + 1, name, statement
 
 
 def main() -> int:
@@ -73,15 +153,19 @@ def main() -> int:
     # --- the expensive one, caught by a grep ------------------------------
     # Only THEOREM statements matter: a `def <Top>_residual` is fine and is
     # emitted deliberately for `#eval`.
+    flagged = set()
     for i, ln in enumerate(lines, 1):
         if re.match(r"\s*theorem\b", ln) and "_residual" in ln:
             fails.append(f"line {i}: theorem statement names a ResidualProgram "
                          f"(kernel-defeq blowup): {ln.strip()[:80]}")
-    # A multi-line theorem signature: scan the statement up to `:=`.
-    for m in re.finditer(r"^\s*theorem\s+\S+[^\n]*\n((?:\s+[^\n]*\n)*?)\s*:?=", text, re.M):
-        if "_residual" in m.group(1):
-            fails.append("a multi-line theorem statement names a ResidualProgram "
-                         "(kernel-defeq blowup)")
+            flagged.add(i)
+    # The whole statement, however many lines it spans, up to the `:=` of its proof.
+    # (A regex here once ended the statement only at a line that BEGINS with `:=`,
+    # so a statement whose `:=` ends a line was never closed and never flagged.)
+    for i, name, statement in theorem_statements(code_only(text)):
+        if "_residual" in statement and i not in flagged:
+            fails.append(f"line {i}: the statement of theorem {name} names a "
+                         f"ResidualProgram (kernel-defeq blowup)")
 
     # --- constants must fit their declared width ---------------------------
     # The failure this catches shipped and passed BOTH other gates: the fast

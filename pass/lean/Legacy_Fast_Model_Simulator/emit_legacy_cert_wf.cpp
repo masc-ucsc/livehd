@@ -57,13 +57,16 @@ void emit_legacy_cert_wf(const CertificateIR& c, const LegacyNames& n, const Leg
     os << "#print axioms " << n.base << "_graphCert_wf\n\n";
     return;
   }
-  // Eval is an explicit request for concrete local checks. It shares chunked
-  // composition; it never evaluates global all_ids for each node/chunk.
+  // Every check below is a kernel decision (`decide +kernel`), so the theorem rests on the standard
+  // axioms alone (the `#audit_axioms` line at the end). The checks go through Translation/DenseSlots,
+  // one or two tree lookups per node or dependency (O(n log n)): `<base>_wf_slots` maps each id of
+  // `sources ++ topo` to its position, `<base>_wf_idx` each position to its id, and the node table is
+  // the graph's own `<base>_nodesTree` (emitted whenever cert_wf is on). Eval (an explicit request for
+  // concrete local checks) decides a chunk's shapes by evaluation where no shape lemma applies; it
+  // shares the chunked composition and never evaluates global all_ids for each node or chunk.
   const auto size = std::max<size_t>(1, o.cert_chunk_size);
   const auto count = (c.nodes.size() + size - 1) / size;
   const auto limit = o.cert_chunk_limit ? std::min(count, o.cert_chunk_limit) : count;
-  const auto ids = n.base + "_wf_ids";
-  const auto slot = n.base + "_wf_slot";
   std::vector<uint32_t> all_ids;
   for (const auto& source : c.sources) {
     all_ids.push_back(source.id);
@@ -71,21 +74,27 @@ void emit_legacy_cert_wf(const CertificateIR& c, const LegacyNames& n, const Leg
   for (const auto& node : c.nodes) {
     all_ids.push_back(node.id);
   }
-  std::vector<std::pair<uint32_t, std::string>> slots;
-  for (const auto& [id, index] : c.slot_of) {
-    slots.emplace_back(id, std::to_string(index));
-  }
-  os << "def " << ids << " : Array Nat := " << nat_array(all_ids) << "\n";
-  os << "def " << n.base << "_wf_slots : OpBridge.BT Nat :=\n  " << bst_literal(slots) << "\n";
-  os << "def " << slot << " (id : Nat) : Nat := (OpBridge.BT.find " << n.base << "_wf_slots id).getD " << ids << ".size\n";
-  os << "theorem " << ids << "_enumeration : " << ids << ".toList = " << g << ".sources ++ " << g << ".topo := by native_decide\n\n";
+  const auto slots = n.base + "_wf_slots";
+  const auto idx = n.base + "_wf_idx";
+  const auto table = n.base + "_nodesTree";
+  const auto slot = "(DenseSlots.slotK " + slots + " " + std::to_string(all_ids.size()) + ")";
+  const auto ids = "(" + g + ".sources ++ " + g + ".topo)";
+  const auto lookup = [&](const std::string& chunk) {
+    return "(DenseSlots.lookup_of_lookupB " + g + " " + table + " (fun _ => rfl) " + chunk + " (by decide +kernel))";
+  };
+  // The trees and the chunks are proof data only: `noncomputable`, so the code generator does not compile them.
+  os << "noncomputable def " << slots << " : OpBridge.BT Nat :=\n  " << legacy_slot_tree(c, all_ids) << "\n";
+  os << "noncomputable def " << idx << " : OpBridge.BT Nat :=\n  " << legacy_index_tree(c, all_ids) << "\n";
+  os << "theorem " << n.base << "_wf_aligned : DenseSlots.alignedB " << idx << " " << ids << " = true := by decide +kernel\n";
+  os << "theorem " << n.base << "_wf_dense : " << ids << ".map " << slot << " = List.range " << ids << ".length :=\n";
+  os << "  DenseSlots.dense_of_denseB _ _ (by decide +kernel)\n\n";
   std::vector<std::string> chunks;
   for (size_t i = 0; i < limit; ++i) {
     const auto name = n.base + "_wf_chunk" + std::to_string(i);
     chunks.push_back(name);
     const auto end = std::min(c.nodes.size(), (i + 1) * size);
     bool constants = true, simple = true;
-    os << "def " << name << " : List NodeCert := [\n";
+    os << "noncomputable def " << name << " : List NodeCert := [\n";
     for (size_t j = i * size; j < end; ++j) {
       const auto& node = c.nodes[j];
       constants &= node.op.kind == Operation::Const && node.deps.empty();
@@ -102,18 +111,16 @@ void emit_legacy_cert_wf(const CertificateIR& c, const LegacyNames& n, const Leg
       continue;
     }
     if (constants) {
-      os << "  exact LegacyCertWF.chunk_of_constants " << g << " " << name << " (by native_decide) (by decide)\n\n";
+      os << "  exact LegacyCertWF.chunk_of_constants " << g << " " << name << " " << lookup(name) << " (by decide)\n\n";
     } else {
-      os << "  apply LegacyCertWF.chunk_of_shape " << g << " " << name << " (by native_decide)\n";
+      os << "  apply LegacyCertWF.chunk_of_shape " << g << " " << name << " " << lookup(name) << "\n";
       if (simple) {
         os << "  · exact LegacyCertWF.simple_shape " << name << " (by decide)\n";
       } else {
-        os << "  · native_decide\n";
+        os << "  · decide +kernel\n";
       }
-      // Sparse-to-dense lookup is logarithmic; the actual ID check is an array
-      // access. The generic lemma recovers semantic membership without scans.
-      os << "  · exact LegacyCertWF.deps_indexed " << g << " " << ids << " " << slot << " " << ids << "_enumeration (nodeCertDeps " << name
-         << ") (by native_decide)\n\n";
+      os << "  · exact LegacyCertWF.deps_of_memSlotB " << g << " " << idx << " " << slot << " " << n.base << "_wf_aligned (nodeCertDeps " << name
+         << ") (by decide +kernel)\n\n";
     }
   }
   if (limit != count) {
@@ -123,7 +130,7 @@ void emit_legacy_cert_wf(const CertificateIR& c, const LegacyNames& n, const Leg
   }
   os << "theorem " << n.base << "_graphCert_wf : graphCertWf " << g << " := by\n";
   os << "  apply LegacyCertWF.graph_of_chunks " << g << "\n";
-  os << "  · exact LegacyCertWF.dense_nodup _ " << slot << " (by native_decide)\n";
+  os << "  · exact DenseSlots.nodup_of_dense _ _ " << n.base << "_wf_dense\n";
   os << "  · exact ";
   for (const auto& chunk : chunks) {
     os << "(LegacyCertWF.chunk_append " << g << " _ _ " << chunk << "_wf ";
@@ -132,7 +139,11 @@ void emit_legacy_cert_wf(const CertificateIR& c, const LegacyNames& n, const Leg
   for (size_t i = 0; i < chunks.size(); ++i) {
     os << ")";
   }
-  os << "\n  · native_decide\n";
-  os << "#print axioms " << n.base << "_graphCert_wf\n\n";
+  os << "\n  · exact DenseSlots.none_of_noneB " << g << " " << table << " (fun _ => rfl) _ (by decide +kernel)\n";
+  // A fallback chunk proved by `sorry` (cert_wf_fallback=sorry, an explicit request) leaves a printed
+  // report; any other theorem fails its build on an axiom outside the standard three.
+  const bool sorry_chunk = o.cert_wf != LeanCertWFMode::Eval && o.cert_wf_fallback == LeanCertWFFallback::Sorry
+                           && std::any_of(c.nodes.begin(), c.nodes.end(), [](const CertNode& x) { return !simple_shape(x); });
+  os << (sorry_chunk ? "#print axioms " : "#audit_axioms ") << n.base << "_graphCert_wf\n\n";
 }
 }  // namespace lean_export

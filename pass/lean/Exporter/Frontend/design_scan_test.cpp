@@ -123,7 +123,7 @@ TEST(DesignScan, BankedSumPreservesEveryOperandIncludingDuplicates) {
     std::ofstream out(path);
     emit_design_cert(design, cert, out);
     out << R"(
-example : bv_uint ((banked_sum_step #[] ⟨#[], #[]⟩).outputs[0]!) = 41 := by native_decide
+example : bv_uint ((banked_sum_step #[] ⟨#[], #[]⟩).outputs[0]!) = 41 := by decide +kernel
 )";
     ASSERT_TRUE(out.good());
   }
@@ -397,7 +397,7 @@ TEST(DesignScan, HotmuxLowersToPriorityMuxChain) {
 // The structural test above cannot see a width or priority error: the lowered
 // SHAPE is identical whether or not a control is truncated, and it was in fact
 // identical through two real defects. This emits a DesignCert whose controls are
-// INPUTS, plus independent `native_decide` facts over concrete input vectors, so
+// INPUTS, plus independent kernel-decided facts (`decide +kernel`) over concrete input vectors, so
 // the lowering is checked by evaluating it rather than by inspecting it.
 //
 // Cases: no control active (falls to the default), one active, a MULTI-BIT
@@ -452,7 +452,7 @@ TEST(DesignScan, HotmuxValueOracle) {
       const auto which = design.inputs[ordinal].name.back() - '0';
       args << (ordinal ? ", " : "") << "mk_bv 2 " << by_index[static_cast<size_t>(which)];
     }
-    out << "\nexample : bv_uint ((hotmux_oracle_step #[" << args.str() << "] ⟨#[], #[]⟩).outputs[0]!) = " << expect << " := by native_decide\n";
+    out << "\nexample : bv_uint ((hotmux_oracle_step #[" << args.str() << "] ⟨#[], #[]⟩).outputs[0]!) = " << expect << " := by decide +kernel\n";
   }
   ASSERT_TRUE(out.good());
 }
@@ -540,7 +540,7 @@ TEST(DesignScan, HotmuxSignedValueOracle) {
       const auto& name = design.outputs[i].name;
       ASSERT_TRUE(name == "explicit_default" || name == "implicit_zero");
       out << "\nexample : bv_uint ((hotmux_signed_oracle_step #[" << args.str() << "] ⟨#[], #[]⟩).outputs[" << i
-          << "]!) = " << (name == "explicit_default" ? c.explicit_value : c.implicit_value) << " := by native_decide\n";
+          << "]!) = " << (name == "explicit_default" ? c.explicit_value : c.implicit_value) << " := by decide +kernel\n";
     }
   }
   ASSERT_TRUE(out.good());
@@ -693,7 +693,7 @@ TEST(DesignScan, EndpointMasksPreserveExtractionAndReplacement) {
                "([0, 1, 3, 15, 255] : List Nat).all (fun v => "
                "bv_uint ((interpretDesign "
             << name << "_designCert (allEdges " << name
-            << "_designCert) (inputs a v) ⟨#[], #[]⟩).outputs[0]!) == Int.ofNat (expected a v))) = true := by native_decide\n";
+            << "_designCert) (inputs a v) ⟨#[], #[]⟩).outputs[0]!) == Int.ofNat (expected a v))) = true := by decide +kernel\n";
         ASSERT_TRUE(out.good());
       }
     }
@@ -824,7 +824,7 @@ TEST(DesignScan, ConcatLowersDeclaredWindowsWithoutMutatingGraph) {
       // Wide outputs test sign extension and offsets across bit 64.
       out << "example : (List.range (2^" << c.a_bits << ")).all (fun a => (List.range (2^" << c.b_bits << ")).all (fun b => bv_uint ((interpretDesign " << name
           << "_designCert (allEdges " << name << "_designCert) #[mk_bv " << c.a_bits << " (Int.ofNat a), mk_bv " << c.b_bits
-          << " (Int.ofNat b)] ⟨#[], #[]⟩).outputs[0]!) == expected a b)) = true := by native_decide\n";
+          << " (Int.ofNat b)] ⟨#[], #[]⟩).outputs[0]!) == expected a b)) = true := by decide +kernel\n";
       ASSERT_TRUE(out.good());
       std::filesystem::create_directories(library_name);
       livehd::Hhds_graph_library::save(library_name);
@@ -1169,14 +1169,14 @@ TEST(DesignScan, ActiveLowAsyncResetSurvivesResizingAndControlsNextState) {
 def reset_fixture_initial : RuntimeState := ⟨#[mk_bv 8 5], #[]⟩
 -- rst=0 asserts reset, even with enable=0: both Q and the next state are 7.
 example : bv_uint ((reset_fixture_step #[mk_bv 1 0, mk_bv 1 0, mk_bv 1 0]
-    reset_fixture_initial).outputs[0]!) = 7 := by native_decide
+    reset_fixture_initial).outputs[0]!) = 7 := by decide +kernel
 example : bv_uint ((reset_fixture_step #[mk_bv 1 0, mk_bv 1 0, mk_bv 1 0]
-    reset_fixture_initial).nextState.flops[0]!) = 7 := by native_decide
+    reset_fixture_initial).nextState.flops[0]!) = 7 := by decide +kernel
 -- rst=1 releases reset. Disabled state holds 5; enabled state takes din=12.
 example : bv_uint ((reset_fixture_step #[mk_bv 1 0, mk_bv 1 0, mk_bv 1 1]
-    reset_fixture_initial).nextState.flops[0]!) = 5 := by native_decide
+    reset_fixture_initial).nextState.flops[0]!) = 5 := by decide +kernel
 example : bv_uint ((reset_fixture_step #[mk_bv 1 0, mk_bv 1 1, mk_bv 1 1]
-    reset_fixture_initial).nextState.flops[0]!) = 12 := by native_decide
+    reset_fixture_initial).nextState.flops[0]!) = 12 := by decide +kernel
 )";
       ASSERT_TRUE(out.good());
     }
@@ -1689,7 +1689,7 @@ TEST(DesignScanClocks, OpaqueComputedClockIsRefused) {
 // ordinal correctly and still be useless if a quiet domain commits anyway.
 //
 // These emit a certificate from the real scanner and hand it to Lean, which
-// decides concrete steps with `native_decide`. The fixture is elaborated by
+// decides concrete steps in the kernel (`decide +kernel`). The fixture is elaborated by
 // pass/lean/scripts/clock_oracle.sh.
 // ---------------------------------------------------------------------------
 
@@ -1809,19 +1809,19 @@ TEST(DesignScanClocks, TwoDomainValueOracle) {
   for (const auto& c : cases) {
     out << "\n-- " << c.why << "\n"
         << "example : (compileAndRun clk_value_oracle_designCert " << edges(c.a, c.b) << " #[" << inputs(3, 5) << "] " << st0 << ").nextState.flops[" << fa
-        << "]! = mk_bv 8 " << c.qa << " := by native_decide\n"
+        << "]! = mk_bv 8 " << c.qa << " := by decide +kernel\n"
         << "example : (compileAndRun clk_value_oracle_designCert " << edges(c.a, c.b) << " #[" << inputs(3, 5) << "] " << st0 << ").nextState.flops[" << fb
-        << "]! = mk_bv 8 " << c.qb << " := by native_decide\n";
+        << "]! = mk_bv 8 " << c.qb << " := by decide +kernel\n";
   }
   // allEdges must agree with the all-true vector -- the compatibility claim.
   out << "\n-- allEdges IS the all-fire vector: the preserved schedule.\n"
-      << "example : allEdges clk_value_oracle_designCert = " << edges(true, true) << " := by native_decide\n";
+      << "example : allEdges clk_value_oracle_designCert = " << edges(true, true) << " := by decide +kernel\n";
   // An OUT-OF-RANGE ordinal never fires: `fires` reads e[c]? and defaults false.
   out << "\n-- A SHORT edge vector leaves the missing domain quiet (fail-safe), it does not fire it.\n"
       << "example : (compileAndRun clk_value_oracle_designCert #[] #[" << inputs(3, 5) << "] " << st0 << ").nextState.flops[" << fa
-      << "]! = mk_bv 8 7 := by native_decide\n"
+      << "]! = mk_bv 8 7 := by decide +kernel\n"
       << "example : (compileAndRun clk_value_oracle_designCert #[] #[" << inputs(3, 5) << "] " << st0 << ").nextState.flops[" << fb
-      << "]! = mk_bv 8 9 := by native_decide\n";
+      << "]! = mk_bv 8 9 := by decide +kernel\n";
   ASSERT_TRUE(out.good());
 }
 
@@ -1961,11 +1961,11 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
     out << "\n-- " << why << "\n";
     for (auto [idx, want] : state_expect) {
       out << "example : ((compileAndRun resetfix_designCert " << e << " #[" << in << "] " << st << ").nextState.flops[" << idx << "]!) = mk_bv 8 " << want
-          << " := by native_decide\n";
+          << " := by decide +kernel\n";
     }
     for (auto [idx, want] : out_expect) {
       out << "example : ((compileAndRun resetfix_designCert " << e << " #[" << in << "] " << st << ").outputs[" << idx << "]!) = mk_bv 8 " << want
-          << " := by native_decide\n";
+          << " := by decide +kernel\n";
     }
   };
 
@@ -2041,18 +2041,18 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
   // assert the REJECTION, not the fallback.
   const std::string good_in = inputs(0, 1, 5);
   out << "\n-- checkDesign accepts the scanner's own certificate.\n"
-      << "example : (checkDesign resetfix_designCert).isOk := by native_decide\n";
+      << "example : (checkDesign resetfix_designCert).isOk := by decide +kernel\n";
   out << "\n-- checkRuntime accepts a well-formed call...\n"
-      << "example : (checkRuntime resetfix_designCert " << edges(true, true) << " #[" << good_in << "] " << st << ").isOk := by native_decide\n";
+      << "example : (checkRuntime resetfix_designCert " << edges(true, true) << " #[" << good_in << "] " << st << ").isOk := by decide +kernel\n";
   out << "\n-- ...and REJECTS a SHORT edge vector, rather than running it quiet.\n"
-      << "example : (checkRuntime resetfix_designCert #[true] #[" << good_in << "] " << st << ").isOk = false := by native_decide\n";
+      << "example : (checkRuntime resetfix_designCert #[true] #[" << good_in << "] " << st << ").isOk = false := by decide +kernel\n";
   out << "\n-- ...and an EXTRA entry, which no declared clock could consume.\n"
-      << "example : (checkRuntime resetfix_designCert #[true, true, true] #[" << good_in << "] " << st << ").isOk = false := by native_decide\n";
+      << "example : (checkRuntime resetfix_designCert #[true, true, true] #[" << good_in << "] " << st << ").isOk = false := by decide +kernel\n";
   out << "\n-- ...and a state whose flop count disagrees with the design.\n"
       << "example : (checkRuntime resetfix_designCert " << edges(true, true) << " #[" << good_in
-      << "] (⟨#[mk_bv 8 99], #[]⟩ : RuntimeState)).isOk = false := by native_decide\n";
+      << "] (⟨#[mk_bv 8 99], #[]⟩ : RuntimeState)).isOk = false := by decide +kernel\n";
   out << "\n-- ...and an input array shorter than the declared arity.\n"
-      << "example : (checkRuntime resetfix_designCert " << edges(true, true) << " #[] " << st << ").isOk = false := by native_decide\n";
+      << "example : (checkRuntime resetfix_designCert " << edges(true, true) << " #[] " << st << ").isOk = false := by decide +kernel\n";
 
   // An out-of-range clock ORDINAL is a property of the certificate, so it is
   // checkDesign's to refuse. Built by hand from the scanner's own cert.
@@ -2060,9 +2060,9 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
       << "def resetfix_badOrdinal : DesignCert :=\n"
       << "  { resetfix_designCert with\n"
       << "    flops := resetfix_designCert.flops.map (fun f => { f with clock := 99 }) }\n"
-      << "example : (checkDesign resetfix_badOrdinal).isOk = false := by native_decide\n"
+      << "example : (checkDesign resetfix_badOrdinal).isOk = false := by decide +kernel\n"
       << "example : (designErrors resetfix_badOrdinal).map SimError.tag"
-         " = some \"flopClockOutOfRange\" := by native_decide\n";
+         " = some \"flopClockOutOfRange\" := by decide +kernel\n";
 
   // -- allEdges versus the PRESERVED schedule, on this artifact -------------
   //
@@ -2070,7 +2070,7 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
   // old every-step interpreter. On a TWO-DOMAIN design that is a real statement:
   // it says firing both domains together is what the clockless model did.
   out << "\n-- allEdges IS every domain firing.\n"
-      << "example : allEdges resetfix_designCert = " << edges(true, true) << " := by native_decide\n";
+      << "example : allEdges resetfix_designCert = " << edges(true, true) << " := by decide +kernel\n";
   out << "\n-- and the emitted step agrees with the preserved interpreter here.\n"
       << "example : resetfix_step #[" << good_in << "] " << st << " = interpretDesignLegacy resetfix_designCert #[" << good_in << "] " << st
       << " := resetfix_step_legacy_correct _ _\n";
@@ -2085,7 +2085,7 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
     for (int eb = 0; eb < 2; ++eb) {
       for (int r = 0; r < 2; ++r) {
         out << "example : diffStep resetfix_designCert resetfix_residual " << edges(ea != 0, eb != 0) << " #[" << inputs(r, 1, 5) << "] " << st
-            << " [] = none := by native_decide\n";
+            << " [] = none := by decide +kernel\n";
       }
     }
   }
@@ -2095,23 +2095,23 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
       << "            [⟨" << edges(true, true) << ", #[" << inputs(1, 1, 5) << "]⟩,\n"
       << "             ⟨" << edges(true, true) << ", #[" << inputs(0, 1, 5) << "]⟩,\n"
       << "             ⟨" << edges(false, false) << ", #[" << inputs(0, 1, 5) << "]⟩] 0 = none"
-      << " := by native_decide\n";
+      << " := by decide +kernel\n";
   // EXPECTED values along that trace, so agreement is not the only claim.
   out << "\n-- and the trace's expected values: reset to 7, then load 5, then HOLD 5\n"
       << "-- while the clock is quiet.\n"
       << "def resetfix_afterReset : RuntimeState :=\n"
       << "  (compileAndRun resetfix_designCert " << edges(true, true) << " #[" << inputs(1, 1, 5) << "] " << st << ").nextState\n"
-      << "example : (resetfix_afterReset.flops[0]!) = mk_bv 8 7 := by native_decide\n"
+      << "example : (resetfix_afterReset.flops[0]!) = mk_bv 8 7 := by decide +kernel\n"
       << "def resetfix_afterLoad : RuntimeState :=\n"
       << "  (compileAndRun resetfix_designCert " << edges(true, true) << " #[" << inputs(0, 1, 5) << "] resetfix_afterReset).nextState\n"
-      << "example : (resetfix_afterLoad.flops[0]!) = mk_bv 8 5 := by native_decide\n"
+      << "example : (resetfix_afterLoad.flops[0]!) = mk_bv 8 5 := by decide +kernel\n"
       << "example : ((compileAndRun resetfix_designCert " << edges(false, false) << " #[" << inputs(0, 1, 5)
-      << "] resetfix_afterLoad).nextState.flops[0]!) = mk_bv 8 5 := by native_decide\n";
+      << "] resetfix_afterLoad).nextState.flops[0]!) = mk_bv 8 5 := by decide +kernel\n";
 
   out << "\n-- A QUIET domain is NOT the legacy schedule -- the two differ, which is\n"
       << "-- the whole content of resolving domains.\n"
       << "example : (compileAndRun resetfix_designCert " << edges(true, false) << " #[" << inputs(1, 1, 5) << "] " << st << ").nextState.flops[3]!\n"
-      << "        ≠ (interpretDesignLegacy resetfix_designCert #[" << inputs(1, 1, 5) << "] " << st << ").nextState.flops[3]! := by native_decide\n";
+      << "        ≠ (interpretDesignLegacy resetfix_designCert #[" << inputs(1, 1, 5) << "] " << st << ").nextState.flops[3]! := by decide +kernel\n";
   ASSERT_TRUE(out.good());
 }
 
@@ -2611,27 +2611,27 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   out << "\n-- clk_a quiet: the write does not commit. Checked at EVERY address.\n";
   for (int a = 0; a < 4; ++a) {
     out << "example : ((compileAndRun memfix_designCert " << edges(false, true) << " #[" << wr << "] " << st << ").nextState.mems[0]! (" << a
-        << " : Int)) = mk_bv 8 7 := by native_decide\n";
+        << " : Int)) = mk_bv 8 7 := by decide +kernel\n";
   }
   // 2. clk_a FIRES: the write lands at waddr=2 and nowhere else.
   out << "\n-- clk_a fires: the write lands at address 2, and ONLY there.\n";
   for (int a = 0; a < 4; ++a) {
     out << "example : ((compileAndRun memfix_designCert " << edges(true, false) << " #[" << wr << "] " << st << ").nextState.mems[0]! (" << a
-        << " : Int)) = mk_bv 8 " << (a == 2 ? 55 : 7) << " := by native_decide\n";
+        << " : Int)) = mk_bv 8 " << (a == 2 ? 55 : 7) << " := by decide +kernel\n";
   }
   // 3. the read REGISTERS, independently per domain.
   out << "\n-- Read registers: each commits on its own port's clock.\n"
       << "-- clk_a quiet, clk_b fires: the RAM register HOLDS 99, the ROM register loads.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(false, true) << " #[" << wr << "] " << st
-      << ").nextState.flops[0]!) = mk_bv 8 99 := by native_decide\n"
+      << ").nextState.flops[0]!) = mk_bv 8 99 := by decide +kernel\n"
       << "-- clk_a fires, clk_b quiet: the ROM register HOLDS 99.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, false) << " #[" << wr << "] " << st
-      << ").nextState.flops[1]!) = mk_bv 8 99 := by native_decide\n"
+      << ").nextState.flops[1]!) = mk_bv 8 99 := by decide +kernel\n"
       << "-- both quiet: neither moves.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(false, false) << " #[" << wr << "] " << st
-      << ").nextState.flops[0]!) = mk_bv 8 99 := by native_decide\n"
+      << ").nextState.flops[0]!) = mk_bv 8 99 := by decide +kernel\n"
       << "example : ((compileAndRun memfix_designCert " << edges(false, false) << " #[" << wr << "] " << st
-      << ").nextState.flops[1]!) = mk_bv 8 99 := by native_decide\n";
+      << ").nextState.flops[1]!) = mk_bv 8 99 := by decide +kernel\n";
   // 4. a disabled write does not commit even when its clock fires.
   const auto nowr = inputs({
       {     "we",  0, 1},
@@ -2643,23 +2643,23 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   });
   out << "\n-- enable off with the clock FIRING: still no commit.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << nowr << "] " << st
-      << ").nextState.mems[0]! (2 : Int)) = mk_bv 8 7 := by native_decide\n";
+      << ").nextState.mems[0]! (2 : Int)) = mk_bv 8 7 := by decide +kernel\n";
 
   // 5. the CHECKED API on memory shapes.
   out << "\n-- checkRuntime rejects a state whose MEMORY count disagrees.\n"
       << "example : (checkRuntime memfix_designCert " << edges(true, true) << " #[" << wr
-      << "] (⟨#[mk_bv 8 99, mk_bv 8 99], #[]⟩ : RuntimeState)).isOk = false := by native_decide\n";
+      << "] (⟨#[mk_bv 8 99, mk_bv 8 99], #[]⟩ : RuntimeState)).isOk = false := by decide +kernel\n";
   out << "\n-- checkDesign refuses a memory on an undeclared clock ordinal.\n"
       << "def memfix_badMemClock : DesignCert :=\n"
       << "  { memfix_designCert with\n"
       << "    memories := memfix_designCert.memories.map (fun m => { m with clock := 99 }) }\n"
       << "example : (designErrors memfix_badMemClock).map SimError.tag"
-         " = some \"memClockOutOfRange\" := by native_decide\n";
+         " = some \"memClockOutOfRange\" := by decide +kernel\n";
 
   // 6. allEdges agrees with the preserved interpreter on THIS artifact too.
   out << "\n-- allEdges is every domain firing, and the emitted step matches the\n"
       << "-- preserved interpreter on a design with memory.\n"
-      << "example : allEdges memfix_designCert = " << edges(true, true) << " := by native_decide\n"
+      << "example : allEdges memfix_designCert = " << edges(true, true) << " := by decide +kernel\n"
       << "example : memfix_step #[" << wr << "] " << st << " = interpretDesignLegacy memfix_designCert #[" << wr << "] " << st
       << " := memfix_step_legacy_correct _ _\n";
 
@@ -2682,12 +2682,12 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   for (int ea = 0; ea < 2; ++ea) {
     for (int eb = 0; eb < 2; ++eb) {
       out << "example : diffStep memfix_designCert memfix_residual " << edges(ea != 0, eb != 0) << " #[" << wr << "] " << dst
-          << " [0,1,2,3] = none := by native_decide\n";
+          << " [0,1,2,3] = none := by decide +kernel\n";
     }
   }
   // ...and with the write disabled, so a spurious commit on either side shows.
   out << "example : diffStep memfix_designCert memfix_residual " << edges(true, true) << " #[" << nowr << "] " << dst
-      << " [0,1,2,3] = none := by native_decide\n";
+      << " [0,1,2,3] = none := by decide +kernel\n";
 
   // EXPECTED LOADED VALUES, not just agreement. Two implementations can agree
   // and both be wrong; these pin what the registers must actually hold.
@@ -2702,9 +2702,9 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   out << "\n-- The RAM read register LOADS the addressed cell (raddr=3 -> 44),\n"
       << "-- and the ROM register loads its entry (romaddr=2 -> 3).\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << rd3 << "] " << dst
-      << ").nextState.flops[0]!) = mk_bv 8 44 := by native_decide\n"
+      << ").nextState.flops[0]!) = mk_bv 8 44 := by decide +kernel\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << rd3 << "] " << dst
-      << ").nextState.flops[1]!) = mk_bv 8 3 := by native_decide\n";
+      << ").nextState.flops[1]!) = mk_bv 8 3 := by decide +kernel\n";
   const auto rd1 = inputs({
       {     "we", 0, 1},
       {     "re", 1, 1},
@@ -2715,9 +2715,9 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   });
   out << "-- a DIFFERENT address loads a different cell -- the read is really wired.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << rd1 << "] " << dst
-      << ").nextState.flops[0]!) = mk_bv 8 22 := by native_decide\n"
+      << ").nextState.flops[0]!) = mk_bv 8 22 := by decide +kernel\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << rd1 << "] " << dst
-      << ").nextState.flops[1]!) = mk_bv 8 1 := by native_decide\n";
+      << ").nextState.flops[1]!) = mk_bv 8 1 := by decide +kernel\n";
 
   // MULTI-STEP TRACE. `fwd` is 0, so a read on the SAME step as a write to the
   // same address sees the OLD contents, and the new value only appears on the
@@ -2733,15 +2733,15 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   out << "\n-- No forwarding: the committing step reads the OLD cell (22), and the\n"
       << "-- new value (77) appears only on the NEXT read.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << w2 << "] " << dst
-      << ").nextState.flops[0]!) = mk_bv 8 22 := by native_decide\n"
+      << ").nextState.flops[0]!) = mk_bv 8 22 := by decide +kernel\n"
       << "def memfix_afterWrite : RuntimeState :=\n"
       << "  (compileAndRun memfix_designCert " << edges(true, true) << " #[" << w2 << "] " << dst << ").nextState\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << rd1
-      << "] memfix_afterWrite).nextState.flops[0]!) = mk_bv 8 77 := by native_decide\n";
+      << "] memfix_afterWrite).nextState.flops[0]!) = mk_bv 8 77 := by decide +kernel\n";
   out << "\n-- ...and direct and compiled agree across that whole two-step trace.\n"
       << "example : diffTrace memfix_designCert memfix_residual [0,1,2,3] " << dst << "\n"
       << "            [⟨" << edges(true, true) << ", #[" << w2 << "]⟩,\n"
-      << "             ⟨" << edges(true, true) << ", #[" << rd1 << "]⟩] 0 = none := by native_decide\n";
+      << "             ⟨" << edges(true, true) << ", #[" << rd1 << "]⟩] 0 = none := by decide +kernel\n";
   ASSERT_TRUE(out.good());
 }
 
@@ -2832,22 +2832,22 @@ TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
   out << "\n-- BYTE ENABLES: four 2-bit lanes over an 8-bit cell holding 0xFF.\n";
   out << "-- all lanes enabled: the whole cell is written.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xF, 0) << "] " << st
-      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 0 := by native_decide\n";
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 0 := by decide +kernel\n";
   out << "-- NO lane enabled: nothing is written, even with the clock firing.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0x0, 0) << "] " << st
-      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 255 := by native_decide\n";
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 255 := by decide +kernel\n";
   out << "-- the LOW two lanes only (0b0011): the high nibble must survive.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0x3, 0) << "] " << st
-      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 240 := by native_decide\n";
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 240 := by decide +kernel\n";
   out << "-- the HIGH two lanes only (0b1100): the low nibble must survive.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xC, 0) << "] " << st
-      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 15 := by native_decide\n";
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 15 := by decide +kernel\n";
   out << "-- a selective write leaves OTHER addresses alone.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xF, 0) << "] " << st
-      << ").nextState.mems[0]! (2 : Int)) = mk_bv 8 255 := by native_decide\n";
+      << ").nextState.mems[0]! (2 : Int)) = mk_bv 8 255 := by decide +kernel\n";
   out << "\n-- ...and a QUIET clock still writes nothing, whatever the lanes say.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(false, true) << " #[" << wr(0xF, 0) << "] " << st
-      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 255 := by native_decide\n";
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 255 := by decide +kernel\n";
 
   // FORWARDING: fwd=1 means read port 0 sees write port 0's new data on a
   // same-address collision. Contrast with the fwd=0 fixture, where the same
@@ -2855,7 +2855,7 @@ TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
   out << "\n-- FORWARDING (fwd=1): a same-address read on the WRITING step sees the\n"
       << "-- NEW data. The fwd=0 fixture reads the old cell on that step.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xF, 0) << "] " << st
-      << ").nextState.flops[0]!) = mk_bv 8 0 := by native_decide\n";
+      << ").nextState.flops[0]!) = mk_bv 8 0 := by decide +kernel\n";
   const auto other = inputs({
       {     "we", 0xF, 4},
       {     "re",   1, 1},
@@ -2866,7 +2866,7 @@ TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
   });
   out << "-- a DIFFERENT address is not forwarded: it reads the committed cell.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << other << "] " << st
-      << ").nextState.flops[0]!) = mk_bv 8 255 := by native_decide\n";
+      << ").nextState.flops[0]!) = mk_bv 8 255 := by decide +kernel\n";
 
   // PER-LANE REGRESSION. The paired masks above (0b0011 / 0b1100) cannot catch a
   // SWAP of two lanes inside one nibble: both lanes move together, so exchanging
@@ -2899,13 +2899,13 @@ TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
       expect |= ((en >> lane) & 1 ? new_v : old_v) & mask;
     }
     out << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wrb2(en) << "] " << st6c
-        << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 " << expect << " := by native_decide\n";
+        << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 " << expect << " := by decide +kernel\n";
   }
 
   out << "\n-- direct vs compiled over the byte-enable cases, every tiny address.\n";
   for (int en : {0x0, 0x3, 0xC, 0xF}) {
     out << "example : diffStep memfix_designCert memfix_residual " << edges(true, true) << " #[" << wr(en, 0) << "] " << st
-        << " [0,1,2,3] = none := by native_decide\n";
+        << " [0,1,2,3] = none := by decide +kernel\n";
   }
   ASSERT_TRUE(out.good());
 }
@@ -3682,22 +3682,22 @@ TEST(DesignScanClocks, PerReadRowForwardingValueOracle) {
   out << "\n-- PER-READ FORWARDING ROWS. fwd = 0b10 over one write port: read 1\n"
       << "-- forwards write 0, read 0 does not. On the WRITING step the two ports\n"
       << "-- must disagree -- a whole-cell forwarding flag would make them agree.\n";
-  out << "example : " << run(fire, writing) << ".outputs[0]! = mk_bv 8 22 := by native_decide\n";
-  out << "example : " << run(fire, writing) << ".outputs[1]! = mk_bv 8 77 := by native_decide\n";
+  out << "example : " << run(fire, writing) << ".outputs[0]! = mk_bv 8 22 := by decide +kernel\n";
+  out << "example : " << run(fire, writing) << ".outputs[1]! = mk_bv 8 77 := by decide +kernel\n";
   out << "\n-- A DISABLED write forwards nothing: both ports read the committed cell.\n";
-  out << "example : " << run(fire, quietw) << ".outputs[0]! = mk_bv 8 22 := by native_decide\n";
-  out << "example : " << run(fire, quietw) << ".outputs[1]! = mk_bv 8 22 := by native_decide\n";
+  out << "example : " << run(fire, quietw) << ".outputs[0]! = mk_bv 8 22 := by decide +kernel\n";
+  out << "example : " << run(fire, quietw) << ".outputs[1]! = mk_bv 8 22 := by decide +kernel\n";
   out << "\n-- A DIFFERENT address is not forwarded even on the forwarding port.\n";
-  out << "example : " << run(fire, elsewhere) << ".outputs[0]! = mk_bv 8 33 := by native_decide\n";
-  out << "example : " << run(fire, elsewhere) << ".outputs[1]! = mk_bv 8 33 := by native_decide\n";
+  out << "example : " << run(fire, elsewhere) << ".outputs[0]! = mk_bv 8 33 := by decide +kernel\n";
+  out << "example : " << run(fire, elsewhere) << ".outputs[1]! = mk_bv 8 33 := by decide +kernel\n";
   out << "\n-- CLOCKED NEXT STATE: the write commits on the edge...\n";
-  out << "example : " << run(fire, writing) << ".nextState.mems[0]! (1 : Int) = mk_bv 8 77 := by native_decide\n";
+  out << "example : " << run(fire, writing) << ".nextState.mems[0]! (1 : Int) = mk_bv 8 77 := by decide +kernel\n";
   out << "-- ...and an untouched address is preserved.\n";
-  out << "example : " << run(fire, writing) << ".nextState.mems[0]! (2 : Int) = mk_bv 8 33 := by native_decide\n";
+  out << "example : " << run(fire, writing) << ".nextState.mems[0]! (2 : Int) = mk_bv 8 33 := by decide +kernel\n";
   out << "-- A QUIET clock commits nothing, however the write port is driven.\n";
-  out << "example : " << run(quiet, writing) << ".nextState.mems[0]! (1 : Int) = mk_bv 8 22 := by native_decide\n";
+  out << "example : " << run(quiet, writing) << ".nextState.mems[0]! (1 : Int) = mk_bv 8 22 := by decide +kernel\n";
   out << "-- A DISABLED write commits nothing even on a firing edge.\n";
-  out << "example : " << run(fire, quietw) << ".nextState.mems[0]! (1 : Int) = mk_bv 8 22 := by native_decide\n";
+  out << "example : " << run(fire, quietw) << ".nextState.mems[0]! (1 : Int) = mk_bv 8 22 := by decide +kernel\n";
 }
 
 TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
@@ -3825,7 +3825,7 @@ TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
       {"ra1",  1}
   });
   out << "example : ((compileAndRun colfix_designCert " << fire << " #[" << both << "] " << st
-      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 77 := by native_decide\n";
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 77 := by decide +kernel\n";
   out << "-- only the LOWER-priority write enabled: its value stands.\n";
   const auto only0 = inputs({
       {"we0",  1},
@@ -3840,7 +3840,7 @@ TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
       {"ra1",  1}
   });
   out << "example : ((compileAndRun colfix_designCert " << fire << " #[" << only0 << "] " << st
-      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 55 := by native_decide\n";
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 55 := by decide +kernel\n";
   out << "-- DIFFERENT addresses: both land, neither overwrites the other.\n";
   const auto split = inputs({
       {"we0",  1},
@@ -3857,27 +3857,27 @@ TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
   for (int a = 0; a < 4; ++a) {
     const int want = a == 0 ? 55 : (a == 2 ? 77 : (a == 1 ? 22 : 44));
     out << "example : ((compileAndRun colfix_designCert " << fire << " #[" << split << "] " << st << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 "
-        << want << " := by native_decide\n";
+        << want << " := by decide +kernel\n";
   }
 
   out << "\n-- PER-READ FORWARDING ROWS. fwd = 0b0110: read 0 sees write 1 only,\n"
       << "-- read 1 sees write 0 only. Both read address 1, where both writes\n"
       << "-- land -- so the two reads must DISAGREE, and a single shared row\n"
       << "-- would make them equal.\n"
-      << "example : ((compileAndRun colfix_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[0]!) = mk_bv 8 77 := by native_decide\n"
-      << "example : ((compileAndRun colfix_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[1]!) = mk_bv 8 55 := by native_decide\n";
+      << "example : ((compileAndRun colfix_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[0]!) = mk_bv 8 77 := by decide +kernel\n"
+      << "example : ((compileAndRun colfix_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[1]!) = mk_bv 8 55 := by decide +kernel\n";
 
   out << "\n-- A QUIET clock commits nothing, whichever writes are enabled.\n";
   for (int a = 0; a < 4; ++a) {
     const int want = a == 0 ? 11 : (a == 1 ? 22 : (a == 2 ? 33 : 44));
     out << "example : ((compileAndRun colfix_designCert " << quiet << " #[" << both << "] " << st << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 "
-        << want << " := by native_decide\n";
+        << want << " := by decide +kernel\n";
   }
 
   out << "\n-- direct vs compiled over the collision cases, every tiny address.\n";
   for (const auto& in : {both, only0, split}) {
     for (const auto& e : {fire, quiet}) {
-      out << "example : diffStep colfix_designCert colfix_residual " << e << " #[" << in << "] " << st << " [0,1,2,3] = none := by native_decide\n";
+      out << "example : diffStep colfix_designCert colfix_residual " << e << " #[" << in << "] " << st << " [0,1,2,3] = none := by decide +kernel\n";
     }
   }
   ASSERT_TRUE(out.good());
@@ -4046,23 +4046,23 @@ TEST(DesignScanClocks, WideMatrixHighBitForwardingValueOracle) {
       << "-- The rows DIFFER, so the two read registers must disagree: 55 is\n"
       << "-- write 0's datum and 77 is write 31's. A reader that truncated the\n"
       << "-- matrix, or shared one row between reads, cannot produce this pair.\n";
-  out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[0]!) = mk_bv 8 55 := by native_decide\n";
-  out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[1]!) = mk_bv 8 77 := by native_decide\n";
+  out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[0]!) = mk_bv 8 55 := by decide +kernel\n";
+  out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[1]!) = mk_bv 8 77 := by decide +kernel\n";
   out << "-- the LATER write still wins the committed image.\n";
   out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st
-      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 77 := by native_decide\n";
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 77 := by decide +kernel\n";
   out << "-- the held-off middle writes commit nothing: address 3 is untouched.\n";
   out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st
-      << ").nextState.mems[0]! (3 : Int)) = mk_bv 8 44 := by native_decide\n";
+      << ").nextState.mems[0]! (3 : Int)) = mk_bv 8 44 := by decide +kernel\n";
   out << "-- a QUIET clock commits nothing.\n";
   for (int a = 0; a < 4; ++a) {
     const int want = a == 0 ? 11 : (a == 1 ? 22 : (a == 2 ? 33 : 44));
     out << "example : ((compileAndRun widefwd_designCert " << quiet << " #[" << both << "] " << st << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 "
-        << want << " := by native_decide\n";
+        << want << " := by decide +kernel\n";
   }
   out << "\n-- direct vs compiled, every tiny address.\n";
   for (const auto& e : {fire, quiet}) {
-    out << "example : diffStep widefwd_designCert widefwd_residual " << e << " #[" << both << "] " << st << " [0,1,2,3] = none := by native_decide\n";
+    out << "example : diffStep widefwd_designCert widefwd_residual " << e << " #[" << both << "] " << st << " [0,1,2,3] = none := by decide +kernel\n";
   }
   ASSERT_TRUE(out.good());
 }

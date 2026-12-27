@@ -27,7 +27,10 @@ using Lean_proofs = std::map<const livehd::lec::Prop_result*, std::vector<std::s
 // `--set formal.signoff=true`: every goal is proven, or waived by name in
 // `waivers`; what the result rests on is one list, on stdout and in
 // `json_path`. Returns why the run is not signed off, empty when it is.
+// `consistency`, when given, lists each difference between the routes that run
+// the exported unit (`formal.consistency`, lhd_formal_replay.hpp), and
+// `consistency_run` says what was run: a difference leaves the sign-off open.
 [[nodiscard]] std::string sign_off(const livehd::lec::Verify_result& r, std::string_view top, const std::string& waivers, const std::string& json_path,
-                                   const Lean_proofs& lean);
+                                   const Lean_proofs& lean, const std::vector<std::string>* consistency = nullptr, const std::string& consistency_run = {});
 
 }  // namespace lhd

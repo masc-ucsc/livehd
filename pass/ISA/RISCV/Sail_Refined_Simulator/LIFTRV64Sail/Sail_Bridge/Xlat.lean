@@ -122,13 +122,17 @@ def walkToSail : RV64_Arch_Model.Result RV64_Arch_Model.PTW_Output RV64_Arch_Mod
 def pteAddr (vpn : BitVec 27) (base : BitVec 44) (level : Nat) : BitVec 64 :=
   ((base ++ vpn.extractLsb' (level * 9) 9) ++ 0#3).zeroExtend 64
 
-/-- **A walk the bridge covers**: every PTE the Sv39 walk reads is 8 bytes in RAM outside the windows. -/
+/-- **A walk the bridge covers**: every PTE the Sv39 walk reads is 8 bytes in RAM outside the windows. The walk reads
+the PTE at its level; it goes down a level, and reads the next table's PTE, only when that PTE is valid and not a leaf
+(Sail's `pt_walk`). So nothing is asked below an invalid PTE (a page fault) or a leaf (a 1 GiB or 2 MiB page). -/
 def WalkOK (a : RV64_Arch_Model.Machine) (vpn : BitVec 27) : BitVec 44 → Nat → Prop
   | base, 0 => MemOK a (pteAddr vpn base 0) 8
   | base, l + 1 => MemOK a (pteAddr vpn base (l + 1)) 8 ∧
       let pte := RV64_Arch_Model.readBytes a.mem 8 (pteAddr vpn base (l + 1)).toNat
       let pte : BitVec 64 := pte.cast (by decide)
-      WalkOK a vpn (RV64_Arch_Model.PPN_of_PTE pte) l
+      (RV64_Arch_Model.pte_is_invalid a (pte.extractLsb 7 0) (RV64_Arch_Model.ext_bits_of_PTE pte) = false →
+        RV64_Arch_Model.pte_is_non_leaf (pte.extractLsb 7 0) = true →
+        WalkOK a vpn (RV64_Arch_Model.PPN_of_PTE pte) l)
 
 /-! ## Sail's literal tests at Sv39, by definition -/
 
@@ -282,7 +286,7 @@ theorem Rel.pt_walk1 (h : Rel a s) (vpn : BitVec 27) (ac : RV64_Arch_Model.Acces
         with hc | hc <;>
         dev_rw [hc]
       all_goals dev_rw [walkToSail, ptwErrToSail, ext_get_ptw_error, Bool.not_true, Bool.not_false]
-  · dev_rw [h.pt_walk0 vpn ac p hp mxr sum _ _ hw2]
+  · dev_rw [h.pt_walk0 vpn ac p hp mxr sum _ _ (hw2 hi hl)]
     rfl
 
 /-- **Sail's walk at level 2 is `RV64_Arch_Model`'s** (a gigapage leaf, or the walk at level 1). -/
@@ -324,7 +328,7 @@ theorem Rel.pt_walk2 (h : Rel a s) (vpn : BitVec 27) (ac : RV64_Arch_Model.Acces
         with hc | hc <;>
         dev_rw [hc]
       all_goals dev_rw [walkToSail, ptwErrToSail, ext_get_ptw_error, Bool.not_true, Bool.not_false]
-  · dev_rw [h.pt_walk1 vpn ac p hp mxr sum _ _ hw2]
+  · dev_rw [h.pt_walk1 vpn ac p hp mxr sum _ _ (hw2 hi hl)]
     rfl
 
 /-- **Sail's Sv39 page walk is `RV64_Arch_Model`'s, under `Rel`**, from every level up to 2 (the walk starts at 2), in User

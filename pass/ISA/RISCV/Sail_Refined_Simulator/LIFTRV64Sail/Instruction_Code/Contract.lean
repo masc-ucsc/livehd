@@ -50,8 +50,8 @@ theorem Contract.stepOf_eq {code : CodeKnob} (hc : Contract code) (pc : UInt64) 
     (minstret mcycle mtime mip : UInt64) (minc cnt : Bool) (k : K) :
     stepOf code pc x pages minstret mcycle mtime mip minc cnt k =
       if noIrq mip k.hot && pc &&& 3 == 0 then
-        if ramOK k.hot (xlF k.hot pc) 3 then
-          (resultOf code (decodeOf code (rd32 pages (xlF k.hot pc).toUInt32) k) pc x pages k).elim
+        if ramOK k.hot (xlF k.hot pages pc) 3 then
+          (resultOf code (decodeOf code (rd32 pages (xlF k.hot pages pc).toUInt32) k) pc x pages k).elim
             (fun _ => fin (pc + 4) x pages minstret mcycle mtime mip cnt k)
             (fun rd v => fin (pc + 4) (rset x rd v) pages minstret mcycle mtime mip cnt k)
             (fun t => fin t x pages minstret mcycle mtime mip cnt k)

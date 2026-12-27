@@ -19,6 +19,7 @@ import LeanSemanticPrimitives.SemanticPrimitives
 import LeanSemanticPrimitives.Translation.LGraphModel
 import LeanSemanticPrimitives.Translation.GraphRefine
 import LeanSemanticPrimitives.Translation.LookupTree
+import LeanSemanticPrimitives.Translation.DenseSlots
 
 namespace OpBridge
 
@@ -842,9 +843,9 @@ theorem sra_bridge_sext {wa wb w : Nat} (a : BitVec wa) (b : BitVec wb) :
 /-- The widening case really did diverge -- `zext` vs `sext` of the same shifted
 value are different at these widths, so the fix is a correctness fix, not a
 cosmetic one.  (a = all-ones 65 bits, shift 0.) -/
-example : (bv_zext (sem_sra (BitVec.allOnes 65) (0#7)) : BitVec 192)
+theorem sra_widen_zext_ne_sext : (bv_zext (sem_sra (BitVec.allOnes 65) (0#7)) : BitVec 192)
         ≠ (bv_sext (sem_sra (BitVec.allOnes 65) (0#7)) : BitVec 192) := by
-  native_decide
+  decide +kernel
 
 theorem sext_bridge {wa wam w : Nat} (a : BitVec wa) (amt : BitVec wam) (hamt : amt.toNat = wa) :
     eval_op LGraphOp.Op_Sext w [bvenc a, bvenc amt] = bvenc (bv_sext a : BitVec w) := by
@@ -1566,3 +1567,6 @@ theorem mem_write_be_bridge {a d be : Nat} (m : BitVec a → BitVec d)
   · rw [if_neg h, if_neg h]
 
 end OpBridge
+
+-- Axiom gate: the kernel decisions above rest on the standard axioms only.
+#audit_axioms OpBridge.sra_widen_zext_ne_sext

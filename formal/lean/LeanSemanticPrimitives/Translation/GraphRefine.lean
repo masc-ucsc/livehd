@@ -26,7 +26,7 @@ namespace GraphRefine
 --
 -- VALUE-FREE.  These read `depopts_of`, i.e. `NodeCert` (nid, op, width, deps),
 -- and never touch a value -- so they are shared by every instance of the
--- traversal below, and with them the `native_decide` gates that discharge them.
+-- traversal below, and with them the kernel decisions that discharge them.
 --------------------------------------------------------------------------------
 
 /-- A topo list is dependency-ordered when the head's deps are outside the
@@ -36,8 +36,9 @@ def DepOrdered (G : GraphCert) : List Nat → Prop
   | [] => True
   | n :: ns => (∀ d ∈ depopts_of G n, d ∉ (n :: ns)) ∧ DepOrdered G ns
 
-/-- Decidable `Bool` mirror of `DepOrdered`, so a concrete generated graph can
-discharge dependency-ordering by `native_decide`. -/
+/-- Decidable `Bool` mirror of `DepOrdered`, so a concrete graph can discharge
+dependency-ordering by a decision. It is quadratic in the kernel; a generated legacy
+model decides the order through `Translation/DenseSlots` (`depOrdered_of_slots`). -/
 def DepOrderedB (G : GraphCert) : List Nat → Bool
   | [] => true
   | n :: ns => (depopts_of G n).all (fun d => decide (d ∉ (n :: ns))) && DepOrderedB G ns
@@ -65,7 +66,7 @@ theorem depOrdered_of_bool (G : GraphCert) : ∀ l, DepOrderedB G l = true → D
 -- `DepOrdered` / `DepOrderedB` / `depOrdered_of_bool` are NOT parameterized:
 -- they quantify over `depopts_of`, which reads `NodeCert` (nid, op, width, deps)
 -- and never touches a value.  Both instances share them, and with them the very
--- same `native_decide` gates.
+-- same decided gates.
 --------------------------------------------------------------------------------
 
 section Generic

@@ -1,0 +1,17 @@
+// The unit `stg` of lhd/tests/lhd_formal_contracts_test.sh, unchanged.
+pub mod stg(go:Bool, a:U8, hold:Bool, kill:Bool) -> (o:U8@[], done:Bool@[])
+  token t(s0=(valid=go, retry=hold and v1, data=a), s1=(valid=v1, retry=hold, drop=kill), s2=(valid=v2, data=o), pair=stage)
+  ensures[t](o == a, "payload")
+{
+  reg v1:Bool:[ordering="old"] = false
+  reg x1:U8@[t.s1]:[ordering="old"] = nil
+  reg v2:Bool = false
+  reg x2:U8@[t.s2] = nil
+  assert[t](x1 == a, "carry")
+  o = x2
+  done = v2
+  v2 = v1 and !hold and !kill
+  x2 = x1
+  if !(hold and v1) or kill { v1 = go and !(hold and v1) }
+  if !(hold and v1) { x1 = a }
+}

@@ -1,0 +1,19 @@
+// The unit `ff` of lhd/tests/lhd_formal_contracts_test.sh, unchanged.
+pub mod ff(offer:Bool, x:U4, take:Bool) -> (space:Bool@[], head:U4@[], avail:Bool@[])
+  token items::[max=2](enq=(valid=offer, retry=!space, data=x), deq=(valid=avail, retry=!take, data=head), pair=order)
+  ensures[items](head == x, "order")
+  ensures(avail == (items.len() != 0), "avail")
+{
+  reg n:U2:[ordering="old"] = 0
+  reg e0:U4:[ordering="old"] = nil
+  reg e1:U4:[ordering="old"] = nil
+  space = n < 2
+  avail = n != 0
+  head = e0
+  const pop = take and avail
+  const push = offer and space
+  const m = if pop { (n - 1)#[0..<2] } else { n }
+  if pop { e0 = e1 }
+  if push { if m == 0 { e0 = x } else { e1 = x } }
+  n = if push { (m + 1)#[0..<2] } else { m }
+}

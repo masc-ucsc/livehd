@@ -474,6 +474,15 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_sim_events_test",
+    srcs = ["lhd_sim_events_test.sh"],
+    data = [
+        "lhd_sim_restart_pre_read_test.sh",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "lhd_sim_restore_from_test",
     srcs = ["lhd_sim_restore_from_test.sh"],
     data = ["//lhd"],
@@ -594,6 +603,33 @@ sh_test(
     data = ["//lhd"],
 )
 
+# An `order` hop counts its tokens and follows one of them: deep FIFOs pass,
+# `max` is a claim, and a dropped, repeated or reordered token is refuted.
+sh_test(
+    name = "lhd_formal_token_count_test",
+    size = "large",
+    srcs = ["lhd_formal_token_count_test.sh"],
+    data = ["//lhd"],
+)
+
+# Tokens by identity: lanes (several tokens at one point) and fork/join.
+sh_test(
+    name = "lhd_formal_token_fork_test",
+    size = "large",
+    srcs = ["lhd_formal_token_fork_test.sh"],
+    data = ["//lhd"],
+)
+
+# State written early and rolled back: a renamed register file with a branch
+# kill, and copies that leak a killed write, share a register or let a killed
+# instruction go on.
+sh_test(
+    name = "lhd_formal_token_early_test",
+    size = "large",
+    srcs = ["lhd_formal_token_early_test.sh"],
+    data = ["//lhd"],
+)
+
 # Second part: claims that read state, `kill`, clauses of a `pipe`, fluid ports
 # as points, and the home check.
 sh_test(
@@ -609,6 +645,26 @@ sh_test(
     name = "lhd_formal_contracts_units_test",
     size = "large",
     srcs = ["lhd_formal_contracts_units_test.sh"],
+    data = ["//lhd"],
+)
+
+# One model for proofs and simulation: a counterexample replays the same on the
+# exported unit's routes, a broken copy is caught, and a sign-off compares the
+# routes on random inputs. The Lean routes run when LEAN_PATH names a build of
+# formal/lean; here only lhd sim runs.
+sh_test(
+    name = "lhd_formal_replay_test",
+    size = "large",
+    srcs = ["lhd_formal_replay_test.sh"],
+    data = ["//lhd"],
+)
+
+# `formal.refines`: an inserted elastic stage refines, a reordering buffer does
+# not, and an early take inside an arbiter changes the winner.
+sh_test(
+    name = "lhd_formal_refines_test",
+    size = "large",
+    srcs = ["lhd_formal_refines_test.sh"],
     data = ["//lhd"],
 )
 
@@ -778,6 +834,17 @@ sh_test(
 sh_test(
     name = "lhd_formal_cone_cache_test",
     srcs = ["lhd_formal_cone_cache_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],
+)
+
+# The cone cache with closed units: a stored proof is reused only for a goal
+# that reads the same unit, specialization and instance (two units with one
+# output name, a rewiring, two specializations, two instances, a formal block),
+# and an unchanged design or a closed unit's body edit still reuses the caller.
+sh_test(
+    name = "lhd_formal_cone_cache_contracts_test",
+    srcs = ["lhd_formal_cone_cache_contracts_test.sh"],
     data = ["//lhd"],
     tags = ["no-sandbox"],
 )

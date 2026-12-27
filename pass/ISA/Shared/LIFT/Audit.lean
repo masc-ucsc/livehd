@@ -8,6 +8,7 @@ imports it.
 -/
 import LIFT.Mem
 import LIFT.Engine
+import LIFT.EngineLog
 import LIFT.Engine_Core_Instance
 import LIFT.ISem
 import LIFT.ISemOps
@@ -30,6 +31,14 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.IsaEngine.SoundWith.run_load
 #audit_axioms LIFT.IsaEngine.SoundWith.agree
 #audit_axioms LIFT.select_mem
+-- the logging run ends where the run ends (`EngineLog.lean`): for an engine with the contract, whenever
+-- `logRun` returns, its view, stop and steps left are the reference's loop's
+#audit_axioms LIFT.io_bind_ok
+#audit_axioms LIFT.io_pure_ok
+#audit_axioms LIFT.runN_succ
+#audit_axioms LIFT.IsaEngine.SoundWith.logLoop_eq
+#audit_axioms LIFT.IsaEngine.SoundWith.logRun_eq
+#audit_axioms LIFT.IsaEngine.SoundWith.logRun_load
 -- the engine as a core engine (`Sim.Engine_Core`): the contract gives the core's, with exact stops
 #audit_axioms LIFT.IsaRef.runN_one_stop
 #audit_axioms LIFT.IsaEngine.SoundWith.toEngineCore
@@ -140,7 +149,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- the commit level (`Commit.lean`, milestone M3c, instance B): one instruction's three events from a
 -- fetch state, a reference's run refines a profile's commit spec and its stream is the reference's
 -- commit records, the certificate's words read back, the memory hypothesis (records answered by a
--- memory obey its environment, on the spec's events and on the certificate's words)
+-- memory obey its environment, on the spec's events and on the certificate's words; the CSR reports'
+-- words read back, four per CSR)
 #audit_axioms LIFT.Commit.setWidth_setWidth_le
 #audit_axioms LIFT.Commit.insn_step
 #audit_axioms LIFT.Commit.View.cref_runN
@@ -152,6 +162,9 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.Commit.View.refines
 #audit_axioms LIFT.Commit.View.annot
 #audit_axioms LIFT.Commit.View.stream
+#audit_axioms LIFT.Commit.Csr.ofInts_ints
+#audit_axioms LIFT.Commit.flatMap_ints_drop
+#audit_axioms LIFT.Commit.csrs_ofInts
 #audit_axioms LIFT.Commit.ofInts_ints
 #audit_axioms LIFT.Commit.envMemH_push
 #audit_axioms LIFT.Commit.MemIf.after_append

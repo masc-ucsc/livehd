@@ -70,35 +70,35 @@ def rvForm : Ty → FForm
 
 /-- A load of `n` bytes at the virtual address `a`, when its translation for a read is a plain RAM access. -/
 @[inline] def rdMemF (h : Hot) (pages : Pages) : (n : Nat) → UInt64 → Option (Word (8 * n))
-  | 1 => fun a => let pa := xlR h a
+  | 1 => fun a => let pa := xlR h pages a
     if ramOK h pa 0 then some ((rd8 pages pa.toUInt32).toUInt32 : UInt32) else none
-  | 2 => fun a => let pa := xlR h a
+  | 2 => fun a => let pa := xlR h pages a
     if ramOK h pa 1 then some ((rd16 pages pa.toUInt32).toUInt32 : UInt32) else none
-  | 4 => fun a => let pa := xlR h a
+  | 4 => fun a => let pa := xlR h pages a
     if ramOK h pa 3 then some (rd32 pages pa.toUInt32 : UInt32) else none
-  | 8 => fun a => let pa := xlR h a
+  | 8 => fun a => let pa := xlR h pages a
     if ramOK h pa 7 then some (rd64 pages pa.toUInt32 : UInt64) else none
   | _ => fun _ => none
 
 /-- A store of `n` bytes at the virtual address `a`, when its translation for a write is a plain RAM access. -/
 @[inline] def wrMemF (h : Hot) (pages : Pages) : (n : Nat) → UInt64 → Word (8 * n) → Option Pages
-  | 1 => fun a v => let pa := xlW h a
+  | 1 => fun a v => let pa := xlW h pages a
     if ramOK h pa 0 then some (wr8 pages pa.toUInt32 (v : UInt32).toUInt8) else none
-  | 2 => fun a v => let pa := xlW h a
+  | 2 => fun a v => let pa := xlW h pages a
     if ramOK h pa 1 then some (wr16 pages pa.toUInt32 (v : UInt32)) else none
-  | 4 => fun a v => let pa := xlW h a
+  | 4 => fun a v => let pa := xlW h pages a
     if ramOK h pa 3 then some (wr32 pages pa.toUInt32 (v : UInt32)) else none
-  | 8 => fun a v => let pa := xlW h a
+  | 8 => fun a v => let pa := xlW h pages a
     if ramOK h pa 7 then some (wr64 pages pa.toUInt32 (v : UInt64)) else none
   | _ => fun _ _ => none
 
 /-- The TLB fill of a read's translation at the virtual address `a` (`xlatRCsr`): no change when data accesses are
 not translated or the software TLB has a hit for a read; else (a page walk, which may fill Sail's TLB) it declines.
-The read that follows makes its own test (`rdMemF`: a plain RAM access at the translation). In a loop folded to
-Bare translation (`Profile_Fold.lean`) the test is the literal `true`, so the compiler drops the fill and keeps the
-compiled code's state in machine registers (a test there made it build that state as a heap record at every load). -/
+The read that follows makes its own test (`rdMemF`: a plain RAM access at the translation), which fails wherever this
+one does, so the compiled engine runs each load without this test (`Generated_Engine/Funs.lean`, `@[csimp]`): with it,
+a branch before the read, the compiled code built its state as a heap record at every load when translation was on. -/
 @[inline] def wrCsrF (h : Hot) (s : CS) (a : UInt64) : Option CS :=
-  if h.bareD || look h.tags h.pas 2 a != 0 then some s else none
+  if h.bareD || look h.tags h.pas h.sp s.pages 2 a != 0 then some s else none
 
 /-- `Fast_Engine`'s state as the compiler's target. -/
 @[inline] def fastIface : FIface isemSig64 RV64_Arch_Model.ExceptionType M CS where

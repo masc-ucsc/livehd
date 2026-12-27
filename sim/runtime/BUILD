@@ -23,6 +23,14 @@ cc_library(
 )
 
 cc_library(
+    name = "sim_events",
+    hdrs = ["sim_events.hpp"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = ["//core:debug_env"],
+)
+
+cc_library(
     name = "runtime",
     srcs = ["lhd_sim_llvm_rt.cpp", "sv_initial.cpp", "sv_initial.hpp"],
     copts = COPTS,
@@ -36,6 +44,7 @@ cc_library(
         "//core:sim_values",
         "//core:sim_native_abi",
         "//core:sim_native_rt",
+        ":sim_events",
         ":tb_abi",
         ":tb_integer",
         "//sim/dut:descriptor",

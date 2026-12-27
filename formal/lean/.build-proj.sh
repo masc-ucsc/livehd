@@ -78,6 +78,10 @@ ROOTS=(
   # read it from .olean-dev) and the axiom gate of their @[csimp] theorems
   LeanSemanticPrimitives.Translation.LegacyFast
   LeanSemanticPrimitives.Translation.LegacyFastAudit
+  # the checks a legacy model's proofs decide in the kernel (graph facts through dense slots and
+  # an index tree), their axiom-gate lines and their self-tests (each refusing a broken fixture);
+  # the bridges that use them import Mathlib (lake), so this is where the quick tier builds them
+  LeanSemanticPrimitives.Translation.DenseSlots
   # the axiom gate of every other @[csimp] theorem (FastBV, the residual and vc steps, the direct
   # step, the checkpoint restore, ...): no library module or driver imports it. The quick tier's
   # csimp_gate check fails when a @[csimp] theorem has no #audit_axioms line in a built module.
@@ -120,6 +124,11 @@ ROOTS=(
   HDLProof.Run.Trace
   # the tools' audit: fails the build on a non-standard axiom
   HDLProof.Check.Audit
+  # the library's root module, which every model `lhd formal verify --emit-dir lean:` exports imports
+  # (so a `formal.proofs` file compiles against this build), and the Lean library of Pyrope's formal
+  # contracts with its axiom gate (pass/lean/tools/Pyrope)
+  LeanSemanticPrimitives
+  Pyrope.Audit
   # LIFT, the ISA simulators (pass/ISA, one folder per ISA): each prefix's axiom gate, which imports its modules
   LIFT.Audit
   LIFTRV.Audit
@@ -127,6 +136,12 @@ ROOTS=(
   LIFTRV64Sail.Audit
   LIFTRVIla.Audit
   LIFTTxn.Audit
+  # what the goals of Pyrope's tokens mean for every run (pass/lean/tools/Pyrope): an `order` hop
+  # that counts (Tracker), lanes and fork/join (IdMap), state written early and rolled back
+  # (Rollback); each module has its own axiom-gate lines
+  Pyrope.Tracker
+  Pyrope.IdMap
+  Pyrope.Rollback
 )
 # The proof tools (pass/lean/tools/proof), the simulation drivers (pass/lean/tools/sim) and the
 # tools' tests run interpreted against .olean-dev: their imports are roots.

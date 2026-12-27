@@ -59,7 +59,7 @@ def compileDesign (D : DesignCert) : Except CompileError ResidualProgram :=
             memoryUpdates := D.memories.map compileMemory }
 
 /-- Boolean "did it compile?".  Its own definition rather than an `Except`
-helper, so the `native_decide` target is a single constructor test and does not
+helper, so a decision's target is a single constructor test and does not
 depend on which spelling the library happens to provide. -/
 def compilesOk (D : DesignCert) : Bool :=
   match compileDesign D with

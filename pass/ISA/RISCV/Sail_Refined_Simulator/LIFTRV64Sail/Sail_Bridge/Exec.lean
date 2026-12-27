@@ -18,8 +18,8 @@ Route 1's RV32 `exec_isem` (`LIFTRV32Sail/Sail_Bridge/ISemSailTerms.lean`) at RV
 
 **The side condition** (`ExecSide`, on `RV64_Arch_Model`'s machine): a jump or branch target is even (Sail's `jump_to`
 asserts it); a load's or store's bytes are in RAM outside the CLINT and the HTIF window (`MemOK`; aligned or not: a
-misaligned access traps in both before it accesses) or 4 bytes in HTIF's window (`HtifOK`: the device's read and
-write, `Device.lean`), at the physical address a translation the bridge covers gives (`LoadOK`, `StoreOK`, `XlatW`:
+misaligned access traps in both before it accesses) or 1, 2, 4 or 8 bytes in the CLINT or HTIF's window, or
+outside every memory and window (`DevOK`: the device's read and write, or the access fault, `Mmio.lean`), at the physical address a translation the bridge covers gives (`LoadOK`, `StoreOK`, `XlatW`:
 Bare, or Sv39 with the walk in RAM; for an SC, its probe's fill first, `wr0_fill`); an AMO's `ReadWrite` translation
 covered and successful, at a physical address aligned in RAM outside the windows (`AmoAccOK`; its read and write
 translate on the `ReadWrite` fill to that address, `translateAddr_rw_fill`). Every other kind has none: the CSR
@@ -57,7 +57,7 @@ structure AmoArch (a : RV64_Arch_Model.Machine) (x : BitVec 64) (w : Nat) : Prop
   al : x.toNat % w = 0
 
 /-- **A load's access the bridge covers**: its translation (`XlatW`: Bare, or Sv39 with the walk in RAM), and at the
-physical address it gives, the bytes in RAM outside the windows or 4 bytes in HTIF's window (`memOK64`). -/
+physical address it gives, the bytes in RAM outside the windows or a device access `DevOK` (`memOK64`). -/
 def LoadOK (a : RV64_Arch_Model.Machine) (x : BitVec 64) (w : Nat) : Prop :=
   XlatW a x .Read ∧ ∀ pa, RV64_Arch_Model.xlatPA a x .Read = .Ok pa → memOK64 a w pa
 
@@ -126,20 +126,18 @@ theorem htif_write_res {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) (d : BitVec
 theorem Rel.memNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : memOK64 a w x) : MemNT s x w := by
   rcases hm with hm | hm
   · exact ⟨_, h.mem_read (AccessType.Read Data) x w hm.mmio_r hm.phys hm.ram, fun _ he => by cases he⟩
-  · obtain rfl := hm.w4
-    refine ⟨_, h.mem_read_htif hm, fun e he => ?_⟩
-    cases hr : RV64_Arch_Model.mmio_read a .Read x 4 with
+  · refine ⟨_, h.mem_read_dev hm, fun e he => ?_⟩
+    cases hr : RV64_Arch_Model.mem_read a .Read x w with
     | Ok v => rw [hr] at he; cases he
-    | Err e' => rw [hr] at he; cases he; rw [htif_read_err hm hr]; rfl
+    | Err e' => rw [hr] at he; cases he; rw [arch_read_err a x w hr]; rfl
 
 theorem Rel.wrNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : memOK64 a w x) : WrNT s x w := by
   rcases hm with hm | hm
   · exact fun d => ⟨_, _, h.mem_write_value x w d hm.mmio_w hm.phys, Or.inl rfl⟩
-  · obtain rfl := hm.w4
-    intro d
-    obtain ⟨s', e, -⟩ := h.mem_write_value_htif hm d
+  · intro d
+    obtain ⟨s', e, -⟩ := h.mem_write_value_dev hm d
     refine ⟨_, _, e, ?_⟩
-    rcases htif_write_res hm d with hr | hr <;> rw [hr] <;> simp [resultToSail, excToSail]
+    rcases arch_write_res a x w d with hr | hr <;> rw [hr] <;> simp [resultToSail, excToSail]
 
 theorem Rel.ramOK (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : AmoArch a x w) : RamOK s x w :=
   ⟨hm.lo, hm.hi, hm.al, by rw [h.within_mmio_readable, hm.mem.mmio_r], by rw [h.within_mmio_writable, hm.mem.mmio_w]⟩

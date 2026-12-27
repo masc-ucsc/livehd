@@ -17,7 +17,11 @@ translation, no per-step counter update and no per-step fuel test. Each instruct
   entry, and at the end of the page. An instruction that falls through (the code's `next`, `nextWrite`) does not end
   it. A jump (`jump`, `jumpWrite`) to a 4-aligned target goes straight into the target's block (block chaining): in
   the same virtual page, the same page array at the target's slot; in another page, the target's translation for
-  a fetch (`xlF`, below 2^32) and its page's array. The checks below cover the whole run of blocks.
+  a fetch (`xlF4`, below 2^32) and its page's array. The checks below cover the whole run of blocks.
+- **Blocks translate in the 4 KiB table only** (`xlF4`: Bare, or a hit of the 4 KiB table). A block keeps its
+  translation for the whole run, and the superpage's translation reads its PTEs from memory (`Fast_Engine/Tlb.lean`),
+  which a store in the run may change; the 4 KiB table's reads no memory and changes only with `k`. A pc in a
+  superpage enters no block: it runs on the cache dispatch's step (`stepC`), which translates it at every step.
 - **The fetch guard is the cache's.** An entry is made only by the cache's miss, after `stepC`'s guard
   `ramOK h ppc 3` held at its physical address; `k` (and so the translation) changes only on a slow step, and a
   slow step drops the whole cache. So a physical address with an entry is in RAM, aligned and outside HTIF: a block
@@ -214,7 +218,7 @@ instruction. -/
       if t &&& 3 == 0 then
         if t >>> 12 == pc >>> 12 then execBlock code k c p e he (slotIdx t.toUInt32) t x pages (b - 1)
         else
-          let pt := xlF k.hot t
+          let pt := xlF4 k.hot t
           if pt < 0x100000000 then
             withPage code c pt.toUInt32 (fun _ => ⟨t, x, pages, c, b - 1⟩)
               fun p e he => execBlock code k c p e he (slotIdx pt.toUInt32) t x pages (b - 1)
@@ -231,7 +235,7 @@ that page has an array. -/
 @[inline] def enterBlock (code : CodeKnob) (k : K) (c : DC code) (pc : UInt64) (x : Regs) (pages : Pages)
     (b : UInt64) : SR code :=
   if pc &&& 3 == 0 then
-    let ppc := xlF k.hot pc
+    let ppc := xlF4 k.hot pc
     if ppc < 0x100000000 then
       withPage code c ppc.toUInt32 (fun _ => ⟨pc, x, pages, c, b⟩) fun p e he =>
         execBlock code k c p e he (slotIdx ppc.toUInt32) pc x pages b
@@ -337,7 +341,7 @@ back together (`r + (lim - j)`) where the run ends or jumps. -/
           execBlockF code k c p e he (limOf e (slotIdx t.toUInt32) b').1 (limOf_le e _ b') (slotIdx t.toUInt32) t x
             pages (limOf e (slotIdx t.toUInt32) b').2
         else
-          let pt := xlF k.hot t
+          let pt := xlF4 k.hot t
           if pt < 0x100000000 then
             withPage code c pt.toUInt32 (fun _ => ⟨t, x, pages, c, b'⟩)
               fun p e he => execBlockF code k c p e he (limOf e (slotIdx pt.toUInt32) b').1 (limOf_le e _ b')
@@ -462,7 +466,7 @@ theorem execBlockF_eq (code : CodeKnob) (k : K) (c : DC code) : ∀ (n : Nat) (p
 @[inline] def enterBlockF (code : CodeKnob) (k : K) (c : DC code) (pc : UInt64) (x : Regs) (pages : Pages)
     (b : UInt64) : SR code :=
   if pc &&& 3 == 0 then
-    let ppc := xlF k.hot pc
+    let ppc := xlF4 k.hot pc
     if ppc < 0x100000000 then
       withPage code c ppc.toUInt32 (fun _ => ⟨pc, x, pages, c, b⟩) fun p e he =>
         execBlockF code k c p e he (limOf e (slotIdx ppc.toUInt32) b).1 (limOf_le e _ b) (slotIdx ppc.toUInt32) pc x

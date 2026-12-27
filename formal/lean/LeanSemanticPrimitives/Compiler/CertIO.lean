@@ -68,8 +68,9 @@ theorem clockName_utf8_inverse (s : String) :
 
 /-- Run a certificate that arrived at RUN time.
 
-The `compilesOk` test that a generated file discharges with `native_decide` at
-build time happens here instead, as an ordinary boolean evaluation.  It is the
+The `compilesOk` test that a generated file discharges at build time (a kernel
+decision, through `compilesOk_of_compileCheck`) happens here instead, as an
+ordinary boolean evaluation.  It is the
 same predicate and the same witness — only its timing moves. -/
 def runChecked (D : DesignCert) (e : ClockEdges) (inp : RuntimeInput)
     (st : RuntimeState) : Except String RuntimeResult :=

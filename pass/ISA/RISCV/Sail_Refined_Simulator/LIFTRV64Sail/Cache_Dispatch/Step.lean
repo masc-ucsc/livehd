@@ -162,7 +162,7 @@ result wrapped in `slow`. -/
     (minstret mcycle mtime mip : UInt64) (minc cnt : Bool) (k : K) : RC code :=
   let h := k.hot
   if noIrq mip h && pc &&& 3 == 0 then
-    let ppc := xlF h pc
+    let ppc := xlF h pages pc
     if ramOK h ppc 3 then
       execOf code (cget code c ppc.toUInt32) pc x pages k
         (finNext code pc x pages c minstret mcycle mtime mip cnt k)
@@ -200,7 +200,7 @@ translation flags and misa bits are literals. -/
     (minstret mcycle mtime mip : UInt64) (minc cnt : Bool) (k : K) : RC code :=
   let h := kd.hot
   if noIrq mip h && pc &&& 3 == 0 then
-    let ppc := xlF h pc
+    let ppc := xlF h pages pc
     if ramOK h ppc 3 then
       let a := ppc.toUInt32
       let i := pageIdx a
@@ -232,11 +232,11 @@ translation flags and misa bits are literals. -/
   simp only [stepC, stepCF, stepCFK, cget]
   by_cases hg : (noIrq mip k.hot && pc &&& 3 == 0) = true
   · simp only [hg, ↓reduceIte]
-    by_cases hr : ramOK k.hot (xlF k.hot pc) 3 = true
+    by_cases hr : ramOK k.hot (xlF k.hot pages pc) 3 = true
     · simp only [hr, ↓reduceIte]
-      by_cases h : pageIdx (xlF k.hot pc).toUInt32 < c.usize
+      by_cases h : pageIdx (xlF k.hot pages pc).toUInt32 < c.usize
       · simp only [h, ↓reduceDIte]
-        by_cases h2 : slotIdx (xlF k.hot pc).toUInt32 < (c.uget (pageIdx (xlF k.hot pc).toUInt32) (ar_lt h)).usize
+        by_cases h2 : slotIdx (xlF k.hot pages pc).toUInt32 < (c.uget (pageIdx (xlF k.hot pages pc).toUInt32) (ar_lt h)).usize
         · simp only [h2, ↓reduceDIte]
         · simp only [h2, ↓reduceDIte, execOf_unknown]
       · simp only [h, ↓reduceDIte, execOf_unknown]

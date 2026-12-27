@@ -3,6 +3,7 @@
 # lift_run64: LIFT's RV64 simulator (route 1, G5c)
 
     lift_run64 <elf> [engine:<name>] [max:N] [stats] [log:commits:<file>] [knob:<setting>]...
+    lift_run64 <elf> check:class [max:N]
 
 Runs an RV64 ELF on the RV64 `RV64_Arch_Model` (`LIFTRV64Sail`): RV64IMAC with Zicsr, Zicntr and Zifencei in Machine,
 Supervisor and User modes with Sv39, Sail RISC-V's RV64IMAC configuration (`Sail/intake/configs/rv64imac_lift.json`),
@@ -52,16 +53,29 @@ about Sail's settings.
 load error. `log:commits:<file>` writes the commit log (`formats/commit_log.md`, "RV64"), the same text on every
 engine; it runs one step at a time.
 
+`check:class` runs the class check instead of an engine (`Class_Check.classLoop`, `LIFTRV64Sail/Class_Check.lean`):
+the model's own loop, `Run.run` with the registers compacted after each step (the loop of `engine:arch`, which every
+engine's run is, by the contracts), and before each step until HTIF's end the check `stepFail` of the class
+`StepOK64` that the theorems about the whole machine assume. Its line is the result line, then `class=inside` when every
+step is in the class, or `class=outside first_step=<k> pc=<pc> priv=<U|S|M> why=<condition> <addresses>
+outside_steps=<n>`: the first step outside (counted from 0) and why (`Class_Check.Fail.text`), and how many steps are
+outside. When it says `class=inside` and the run ends with HTIF's `done`, Sail's start sequence and its own loop end
+with the same exit code, and so does every engine (`Sail_Bridge.check_class_eq_sail_to_end`,
+`Sail_Bridge.selectEngine_eq_sail_to_end_from_image64_class`, kernel-checked). Exit 0 on PASS with `class=inside`, 1
+otherwise. It takes `max:N` and no other option.
+
 Built by `.build-proj.sh` (its imports) and natively by `formal/lean/Futamura_Projection_Scripts/build-opt.sh`
 (with `NO_DEFAULT_ROOTS=1`, only its own modules).
 -/
 import HDLProof.Run.Image
 import LIFTRV64Sail.Engine
+import LIFTRV64Sail.Class_Check
 
 open LIFT LIFTRV64Sail
 
 def usage : String :=
   s!"usage: lift_run64 <elf> [engine:{"|".intercalate (engines.map (·.engine.name))}] [max:N] [stats] [log:commits:<file>] [knob:misa_ro|no_triggers]...
+       lift_run64 <elf> check:class [max:N]
   knobs: <code>[+<dispatch>], code fast|generated, dispatch step|cache|block (a later word overrides)"
 
 /-- The engine `b` that `selectEngine name` returned, loading with the core profile `prof` (Sail's settings: `b`
@@ -114,6 +128,27 @@ def runWith {σ : Type} (E : Engine σ) (path : String) (b : ByteArray) (img : H
   IO.println line
   return (if verdict == "PASS" then 0 else 1)
 
+/-- The class check's loop, as an `IO` action that is not inlined, so the timer brackets it. -/
+@[noinline] def classIO (pages : Std.HashMap Nat ByteArray) (m : RV64_Arch_Model.Machine) (n : Nat) :
+    IO ((RV64_Arch_Model.Machine × Nat × Run.Stop) × Option Class_Check.Outside × Nat) :=
+  pure (Class_Check.classLoop pages m 0 0 none 0 n)
+
+/-- `check:class`: the class check's loop from the image's start (`Class_Check.classStart`), and its line. -/
+def checkClass (path : String) (b : ByteArray) (img : HDLProof.Run.Image) (maxSteps : Nat) : IO UInt32 := do
+  let (pages, m0) := Class_Check.classStart img (HDLProof.Run.elfSymbol? b "tohost")
+  let t0 ← IO.monoNanosNow
+  let ((a, left, stop), first, out) ← classIO pages m0 maxSteps
+  let t1 ← IO.monoNanosNow
+  let steps := maxSteps - left
+  let secs := (t1 - t0).toFloat / 1e9
+  let minstret := a.csr.minstret.toNat
+  let verdict := match stop with
+    | .done => if a.htif.exit_code == 0 then "PASS" else s!"FAIL({a.htif.exit_code.toNat})"
+    | .fuel => "TIMEOUT"
+  let mips := if secs > 0 then minstret.toFloat / secs / 1e6 else 0
+  IO.println s!"{(path.splitOn "/").getLast!} {verdict} steps={steps} minstret={minstret} time_s={secs} mips={mips} {Class_Check.classText first out}"
+  return (if verdict == "PASS" && first.isNone then 0 else 1)
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | [] => IO.eprintln usage; return 2
@@ -123,17 +158,26 @@ def main (args : List String) : IO UInt32 := do
     let mut prof : RV64_Arch_Model.Profile64 := {}
     let mut engine := defaultEngine
     let mut stats := false
+    let mut check := false
+    let mut other := false
     for o in opts do
       match o.splitOn ":" with
-      | ["engine", e] => engine := e
-      | ["stats"] => stats := true
+      | ["engine", e] => engine := e; other := true
+      | ["stats"] => stats := true; other := true
+      | ["check", "class"] => check := true
       | ["max", n] => match n.toNat? with
         | some v => maxSteps := v
         | none => IO.eprintln usage; return 2
-      | "log" :: "commits" :: rest@(_ :: _) => logFile := some (":".intercalate rest)
-      | ["knob", "misa_ro"] => prof := { prof with misaWritable := false }
-      | ["knob", "no_triggers"] => prof := { prof with triggers := false }
+      | "log" :: "commits" :: rest@(_ :: _) => logFile := some (":".intercalate rest); other := true
+      | ["knob", "misa_ro"] => prof := { prof with misaWritable := false }; other := true
+      | ["knob", "no_triggers"] => prof := { prof with triggers := false }; other := true
       | _ => IO.eprintln s!"unknown option {o}\n{usage}"; return 2
+    if check then
+      if other then IO.eprintln s!"check:class takes max:N and no other option\n{usage}"; return 2
+      let b ← IO.FS.readBinFile path
+      match HDLProof.Run.parseElf b with
+      | .ok img => return (← checkClass path b img maxSteps)
+      | .error e => IO.eprintln s!"{path}: {e}"; return 2
     match selectEngine engine with
     | .error e => IO.eprintln s!"{e}\n{usage}"; return 2
     | .ok sel =>

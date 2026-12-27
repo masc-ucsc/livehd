@@ -22,6 +22,9 @@ import LIFTRV64Sail.Engine_Knobs
 import LIFTRV64Sail.Generated_Engine.Sound
 import LIFTRV64Sail.EngineLockstep
 import LIFTRV64Sail.Profile_Fold
+import LIFTRV64Sail.Class_Check
+import LIFTRV64Sail.Arch_Facts.Mmio
+import LIFTRV64Sail.EngineLog
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the control layer's entry points
@@ -443,7 +446,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.mie_off
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.irqOff_spec
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.noIrq_dispatch
--- Xlat: the fast path's translation (Bare, or a software TLB hit) is Sail's, with no TLB fill; the fetch's second parcel
+-- Xlat: the fast path's translation (Bare, a 4 KiB hit or the superpage's walk) is Sail's, with no TLB fill; the fetch's second parcel
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.u64_ext
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.ite1_bit
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.ite2_bit
@@ -490,12 +493,78 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.xlatFill_W
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.xlatPA_W
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.xlF_trans2
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sp_tag_bits
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sp_canon
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sp_vpn_bits
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.leafOK_parts
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.pte_is_invalid_ext0
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.leaf_valid
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.bit_cmask
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.bit_one64
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.bit_x20
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.bit_zero64
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rm_bit
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.re_bit
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.masked_bit
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.root_facts
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.walk_2M
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.walk_1G
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.vpn_clear
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.low_zero
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.vpn_part
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.hash_zero
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.ppn_clear
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.ppn_hit
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sp_pa
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.pte_read
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.tag_of_canon
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.small_nomatch
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.set_same
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.mask44_9
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.mask44_18
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.mask45_9
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.mask45_18
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.lm27_9
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.lm27_18
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.lm44_9
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.lm44_18
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.lm45_9
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.lm45_18
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sp_match
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sp1_translate
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sp2_translate
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.othersSmall_spec
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.miss_of_tag
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.lookSP_none
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.off1
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.off2
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sp1_trans
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sp2_trans
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sp_trans
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.look_cases
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.look_of_look4
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.baseOf_bits
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.look4_ok
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.look_ok
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.bit2_R
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.bit4_W
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.bit1_F
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.xlF_of_xlF4
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.or2_low
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.bit1_and3
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.bit1_and3'
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.bit_two
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.add2_or
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.lookSP_add2
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sameMem_view
 -- Map: the memory map on `ramOK` accesses, the accesses through the interface, the fetch
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.ramOK_parts
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.htif_out
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.clint_out
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.phys_in
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.mem_read_ram
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.htif_outA
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.mem_read_ramA
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.mem_write_ram
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.and_mask_mod
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.ramOK_al
@@ -509,6 +578,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- FastStep: a fast step from what its instruction does
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.pc4_toBitVec
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.fast_retire
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.sameMem_pre
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.reg_result
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.store_result
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.next_result
@@ -672,6 +742,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.jalr_arm
 -- Load: loads: the page offset kept, each load term's run, a load on the fast path
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.look_low
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.look4_low
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.lookSP_low
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.xlR_low
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.xlW_low
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.align_va
@@ -798,6 +870,23 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Generated_Engine.gen_DIVUW.eq
 #audit_axioms LIFTRV64Sail.Generated_Engine.gen_REMW.eq
 #audit_axioms LIFTRV64Sail.Generated_Engine.gen_REMUW.eq
+-- the loads without the fill's test (`@[csimp]`: the compiled engine runs `NoFillTest.gen_L*`) and their code's lemmas
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LB.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LH.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LW.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LD.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LBU.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LHU.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.NoFillTest.gen_LWU.eq
+#audit_axioms LIFTRV64Sail.Generated_Engine.ramOK_zero
+#audit_axioms LIFTRV64Sail.Generated_Engine.xlR_of_fill
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LB_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LH_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LW_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LD_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LBU_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LHU_nf
+#audit_axioms LIFTRV64Sail.Generated_Engine.gen_LWU_nf
 #audit_axioms LIFTRV64Sail.Generated_Engine.genRun
 #audit_axioms LIFTRV64Sail.Generated_Engine.genRunStats
 -- the engine `generated`: `Fast_Engine`'s state as the compiler's target, proved against `archIface`
@@ -808,6 +897,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Generated_Engine.regIdx_abs
 #audit_axioms LIFTRV64Sail.Generated_Engine.cview_sameXl
 #audit_axioms LIFTRV64Sail.Generated_Engine.cview_mem
+#audit_axioms LIFTRV64Sail.Generated_Engine.cview_sameMem
 #audit_axioms LIFTRV64Sail.Generated_Engine.rdMemF_none
 #audit_axioms LIFTRV64Sail.Generated_Engine.wrMemF_none
 #audit_axioms LIFTRV64Sail.Generated_Engine.rd_cview
@@ -992,14 +1082,14 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Block_Dispatch.mask_toNat
 #audit_axioms LIFTRV64Sail.Block_Dispatch.shr12_toNat
 #audit_axioms LIFTRV64Sail.Block_Dispatch.mask_eq_of_shr
-#audit_axioms LIFTRV64Sail.Block_Dispatch.look_same
-#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF_same
-#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF_off
-#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF_same_toNat
+#audit_axioms LIFTRV64Sail.Block_Dispatch.look4_same
+#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF4_same
+#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF4_off
+#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF4_same_toNat
 #audit_axioms LIFTRV64Sail.Block_Dispatch.shr12_eq
 #audit_axioms LIFTRV64Sail.Block_Dispatch.add4_toNat
-#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF_add4
-#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF_mod4
+#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF4_add4
+#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF4_mod4
 #audit_axioms LIFTRV64Sail.Block_Dispatch.finC_eq
 #audit_axioms LIFTRV64Sail.Block_Dispatch.or80_and
 #audit_axioms LIFTRV64Sail.Block_Dispatch.and7f_or
@@ -1097,3 +1187,28 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.selectEngine_run
 #audit_axioms LIFTRV64Sail.selectEngine_run_driver
 #audit_axioms LIFTRV64Sail.selectEngine_core_sound
+-- the class check (`Class_Check.lean`, `lift_run64 check:class`): the check of a step, of a run, the loop the driver
+-- runs (`Run.run` with the registers compacted) and, when it reports no step outside the class, the run's check
+#audit_axioms LIFTRV64Sail.Class_Check.stepFail
+#audit_axioms LIFTRV64Sail.Class_Check.classOKP
+#audit_axioms LIFTRV64Sail.Class_Check.classLoop
+#audit_axioms LIFTRV64Sail.Class_Check.classStart_eq
+#audit_axioms LIFTRV64Sail.Class_Check.compactX_id
+#audit_axioms LIFTRV64Sail.Class_Check.classLoop_run
+#audit_axioms LIFTRV64Sail.Class_Check.classLoop_first
+#audit_axioms LIFTRV64Sail.Class_Check.classLoop_image
+-- the logging run (`EngineLog.lean`, `lift_run64 log:commits:`): whatever engine the selector returns, whenever its
+-- logging run returns, it ends as its run, the driver loop and `Run.run` do
+#audit_axioms LIFTRV64Sail.selectEngine_logRun
+#audit_axioms LIFTRV64Sail.selectEngine_logRun_driver
+#audit_axioms LIFTRV64Sail.selectEngine_logRun_run
+-- a physical data access's results at every address and width (`Arch_Facts/Mmio.lean`)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.clint_load_err
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_load_err
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_read_err
+#audit_axioms LIFTRV64Sail.Sail_Bridge.clint_store_res
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_store_res
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_write_res
+#audit_axioms LIFTRV64Sail.Sail_Bridge.clint_store_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_store_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_write_npc

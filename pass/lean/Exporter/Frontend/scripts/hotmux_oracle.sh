@@ -79,6 +79,6 @@ for fixture in "${fixtures[@]}"; do
     exit 1
   fi
 done
-# native_decide still rests on ofReduceBool; report the dependency explicitly.
+# every fact is a kernel decision (decide +kernel): no compiled code is trusted.
 echo "[hotmux-oracle] PASS: all $cases case(s) decided"
-echo "[hotmux-oracle] note: native_decide facts depend on ofReduceBool by construction"
+echo "[hotmux-oracle] note: every fact is a kernel decision (decide +kernel)"

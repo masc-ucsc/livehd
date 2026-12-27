@@ -14,6 +14,11 @@
 # restating the rules. These controls pin BOTH halves of that: the path really
 # delegates, and the policy it delegates to is not weaker than the copy it
 # replaced.
+#
+# Usage: static_gate_policy_controls.sh [<artifact.lean> <Top>]...
+#   Each pair is a FRESH verified_compiler export (run_tier.sh full gives two):
+#   it must pass the gate, and fail it once a theorem naming <Top>_residual is
+#   appended. Section 5 reads retained source-only artifacts from D4_R2_RUN.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../../../.." && pwd)"
@@ -77,8 +82,8 @@ $srcs
 def probe_step : RuntimeInput → RuntimeState → RuntimeResult :=
   compileAndRun probe_designCert
 
-theorem probe_compiles : compilesOk probe_designCert = true := by
-  native_decide
+theorem probe_compiles : compilesOk probe_designCert = true :=
+  compilesOk_of_compileCheck probe_designCert (by decide +kernel)
 
 theorem probe_step_correct : ∀ inp st,
     probe_step inp st = interpretDesign probe_designCert inp st :=
@@ -89,10 +94,10 @@ EOF
 SRC_OK='      SourceDesc.const 8 ((Int.ofNat 7))
     , SourceDesc.input 0 8'
 
-run_gate() { python3 -B "$GATE" "$1" probe 2>&1; }
+run_gate() { python3 -B "$GATE" "$1" "${2:-probe}" 2>&1; }
 expect_pass() { local out; out="$(run_gate "$2")"; if [[ $? -ne 0 ]]; then bad "$1: REJECTED -- $(grep -m1 '^FAIL' <<<"$out")"; else ok "$1"; fi; }
-expect_fail() { # expect_fail <label> <file> <needle>
-  local out; out="$(run_gate "$2")"
+expect_fail() { # expect_fail <label> <file> <needle> [<Top>]
+  local out; out="$(run_gate "$2" "${4-}")"
   if [[ $? -eq 0 ]]; then bad "$1: ACCEPTED"
   elif ! grep -q "$3" <<<"$out"; then bad "$1: failed for another reason -- $(grep -m1 '^FAIL' <<<"$out")"
   else ok "$1"; fi
@@ -129,12 +134,45 @@ mk "$W/resid2.lean" "$SRC_OK" 'theorem probe_bad2 :
   rfl'
 expect_fail "a MULTI-LINE theorem naming a ResidualProgram FAILS" "$W/resid2.lean" "ResidualProgram"
 
+# The statement runs to the `:=` of its proof wherever that `:=` sits. The gate's
+# first multi-line rule ended a statement only at a line that BEGINS with `:=`,
+# so it caught the next shape and accepted the one above.
+mk "$W/resid3.lean" "$SRC_OK" 'theorem probe_bad3
+    (h : True) :
+    probe_residual = probe_residual
+  := rfl'
+expect_fail "a MULTI-LINE theorem whose \`:=\` opens its own line FAILS" "$W/resid3.lean" "ResidualProgram"
+
+# A `:=` in a comment or inside brackets does not end the statement.
+mk "$W/resid4.lean" "$SRC_OK" 'theorem probe_bad4 : -- the proof follows :=
+    probe_residual = probe_residual := rfl'
+expect_fail "a theorem with a \`:=\` in a comment of its statement FAILS" "$W/resid4.lean" "ResidualProgram"
+mk "$W/resid5.lean" "$SRC_OK" 'theorem probe_bad5 : ({ slot := 0, width := 8 } : OutputDesc).slot = 0 ∧
+    probe_residual = probe_residual :=
+  ⟨rfl, rfl⟩'
+expect_fail "a theorem with a \`:=\` inside brackets of its statement FAILS" "$W/resid5.lean" "ResidualProgram"
+mk "$W/resid8.lean" "$SRC_OK" 'theorem probe_bad8 :
+    let r := probe_residual
+    r = r := rfl'
+expect_fail "a theorem with a \`let ... :=\` in its statement FAILS" "$W/resid8.lean" "ResidualProgram"
+
+# A modifier or an attribute before the keyword does not hide the theorem.
+mk "$W/resid6.lean" "$SRC_OK" 'private theorem probe_bad6 : probe_residual = probe_residual := rfl'
+expect_fail "a \`private theorem\` naming a ResidualProgram FAILS" "$W/resid6.lean" "ResidualProgram"
+mk "$W/resid7.lean" "$SRC_OK" '@[simp] theorem probe_bad7 :
+    probe_residual = probe_residual := rfl'
+expect_fail "an \`@[simp] theorem\` naming a ResidualProgram FAILS" "$W/resid7.lean" "ResidualProgram"
+
 mk "$W/sorry.lean" "$SRC_OK" 'theorem probe_todo : True := by sorry'
 expect_fail "a \`sorry\` FAILS" "$W/sorry.lean" "sorry"
 
 # ...and the documented carve-out survives: a `def <Top>_residual` is emitted
-# deliberately for #eval and must NOT trip the theorem rule.
-mk "$W/defresid.lean" "$SRC_OK" 'def probe_residual : ResidualProgram :=
+# deliberately for #eval and must NOT trip the theorem rule, nor must the doc
+# comment the emitter writes above it, after the multi-line theorems.
+mk "$W/defresid.lean" "$SRC_OK" '
+/-- For evaluation only.  Deliberately NOT mentioned in any theorem
+statement -- see the comment above. -/
+def probe_residual : ResidualProgram :=
   match compileDesign probe_designCert with
   | _ => default'
 expect_pass "a \`def probe_residual\` (not a theorem) still PASSES" "$W/defresid.lean"
@@ -164,6 +202,24 @@ for m in null_vpu minion_dcache_texsend; do
     ok "$m: the real source-only artifact (sources=$n_src nodes=0) passes the canonical gate"
   fi
 done
+
+# ---- 6. FRESH exports given on the command line ---------------------------
+# Each passes the canonical gate as the emitter writes it, and fails it once a
+# multi-line theorem naming its `<Top>_residual` is appended.
+while [[ $# -ge 2 ]]; do
+  f="$1"; m="$2"; shift 2
+  if [[ ! -s "$f" ]]; then bad "$m: no fresh artifact at $f"; continue; fi
+  n_src="$(grep -c 'SourceDesc\.' "$f")"; n_nod="$(grep -c 'origin :=' "$f")"
+  if ! python3 -B "$GATE" "$f" "$m" --quiet >/dev/null 2>&1; then
+    bad "$m: the fresh artifact is rejected by the canonical gate -- $(python3 -B "$GATE" "$f" "$m" 2>&1 | grep -m1 '^FAIL')"
+  else
+    ok "$m: the fresh artifact (sources=$n_src nodes=$n_nod) passes the canonical gate"
+  fi
+  { cat "$f"; printf '\ntheorem %s_bad :\n    %s_residual = %s_residual :=\n  rfl\n' "$m" "$m" "$m"; } > "$W/fresh_$m.lean"
+  expect_fail "$m: the fresh artifact with a multi-line theorem naming ${m}_residual FAILS" \
+              "$W/fresh_$m.lean" "ResidualProgram" "$m"
+done
+[[ $# -eq 0 ]] || bad "an odd argument list: give <artifact.lean> <Top> pairs"
 
 [[ "$fails" -eq 0 ]] && { echo "ALL CONTROLS PASS"; exit 0; }
 echo "$fails CONTROL(S) FAILED"; exit 1

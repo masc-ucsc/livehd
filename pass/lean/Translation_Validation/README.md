@@ -247,8 +247,15 @@ way (legacy reifier, no proof):
 | running the simulator | **Trusted:** Lean's evaluator runs the `def`. |
 | Lean kernel (the toolchain in `formal/lean/lean-toolchain`), Mathlib | **Trusted.** |
 
-The certificate's own `<top>_step_correct` theorems use `native_decide`. The
-simulator's proof does not depend on them.
+The certificate's own `<top>_step_correct` theorems rest on two per-design checks,
+`<top>_compiles` (`compileCheck`, one pass over the nodes) and `<top>_clock_bounds`
+(`clockBoundsB`), each decided by the kernel (`decide +kernel`); until 2026-12-24 they
+were `native_decide`. Each check is one pass over its list; deciding `compilesOk` itself
+in the kernel is quadratic (83 to 90 s more at 1,000 nodes, against under 3 s for the
+check). On VX_core's certificate (about 51,000 nodes and 36,500 sources, one run) the
+theorem block adds 519 s of user CPU to the 2,065 s of elaborating the literal without
+code generation, its two decisions about 86 s of kernel type checking. The simulator's proof
+does not depend on them.
 
 **Where the proof stands today.** On current certificates the per-design proof
 completes on the fixture. It has not yet completed on a real block. On

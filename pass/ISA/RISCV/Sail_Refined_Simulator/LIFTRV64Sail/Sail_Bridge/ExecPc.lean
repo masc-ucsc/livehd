@@ -114,13 +114,6 @@ theorem sepc_even (m : RV64_Arch_Model.Machine) : (archRdCsr m 0x141#12).getLsbD
 theorem sepc_even' (m : RV64_Arch_Model.Machine) : (archRdCsr m 0x141#12)[0] = false := by
   simpa using sepc_even m
 
-theorem htif_store_npc (m : RV64_Arch_Model.Machine) (p : BitVec 64) (w : Nat) (d : BitVec (8 * w)) :
-    (RV64_Arch_Model.htif_store m p w d).2.nextPC = m.nextPC := by
-  unfold RV64_Arch_Model.htif_store
-  dsimp only
-  repeat' split
-  all_goals rfl
-
 /-- A write `memOKW64` accepts leaves `nextPC` alone. -/
 theorem wrMem_npc {m : RV64_Arch_Model.Machine} {n : Nat} {x : BitVec 64} (hm : memOKW64 m n x) (v : BitVec (8 * n)) :
     (archIface.wrMem m n x v).2.nextPC = m.nextPC := by
@@ -144,19 +137,9 @@ theorem wrMem_npc {m : RV64_Arch_Model.Machine} {n : Nat} {x : BitVec 64} (hm : 
     · subst hn; rfl
     · have hn' : (n == 0) = false := by simp [hn]
       simp only [hn', Bool.false_eq_true, ite_false]
-      rcases hpa pa rfl with h0 | hmo
-      · exact absurd h0 hn
-      have hmo' := hmo.congr_mhc (m := m) (m' := { m with tlb := t }) ⟨rfl, rfl, rfl⟩
-      rcases hmo' with hmo' | hmo'
-      · simp only [RV64_Arch_Model.mem_write_value, RV64_Arch_Model.checked_mem_write, hmo'.mmio_w, hmo'.phys,
-          RV64_Arch_Model.write_ram, Bool.false_eq_true, ite_false, ite_true]
-      · obtain rfl := hmo'.w4
-        have e : (RV64_Arch_Model.mem_write_value { m with tlb := t } pa 4 v).2.nextPC = m.nextPC := by
-          rw [arch_mem_write_htif hmo']
-          unfold RV64_Arch_Model.mmio_write
-          simp only [hmo'.clint, hmo'.htif, Bool.false_eq_true, ite_false, ite_true]
-          exact htif_store_npc _ _ _ _
-        split <;> simp_all
+      have e : (RV64_Arch_Model.mem_write_value { m with tlb := t } pa n v).2.nextPC = m.nextPC :=
+        arch_write_npc _ pa n v
+      split <;> simp_all
 
 /-- **`nextPC` through a run**: if every access of the run is covered and every `setpc` sets an even pc, an even
 `nextPC` stays even. -/

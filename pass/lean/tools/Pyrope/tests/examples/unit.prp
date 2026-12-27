@@ -1,0 +1,18 @@
+// The unit `unit` of lhd/tests/lhd_formal_contracts_units_test.sh (in child.prp), made `pub` to be exported as the top.
+pub mod unit(rv:Bool, rt:U2, rd:U8, take:Bool) -> (free:Bool@[], av:Bool@[], at:U2@[], ad:U8@[])
+  token op(req=(valid=rv, retry=!free, tag=rt, data=rd), resp=(valid=av, retry=!take, tag=at, data=ad), pair=tag)
+  ensures[op](ad == rd, "echo")
+{
+  reg busy:Bool = false
+  reg t:U2 = 0
+  reg d:U8 = 0
+  free = !busy
+  av = busy
+  at = t
+  ad = d
+  if busy and take { busy = false } elif rv and !busy {
+    busy = true
+    t = rt
+    d = rd
+  }
+}

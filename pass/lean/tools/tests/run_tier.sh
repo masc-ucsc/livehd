@@ -58,8 +58,14 @@
 #          ones by name, the emitted manifest theorem built by decide; abstraction_driver_test.sh:
 #          fixtures/abstraction_driver_test, the driver end to end on toy designs: the faithful
 #          search, the counterexample-driven repair, the rank search, the slot form of a bag, the
-#          protocol-respecting master, CEGAR on a chain and on a mixed system), reach_selftest,
-#          judge_selftest, and
+#          protocol-respecting master, CEGAR on a chain and on a mixed system), the spec link
+#          (speclink_selftest.sh: a toy spec's hand-written Lean model proved on three routes, four wrong
+#          models failing by the named item, names and shapes refused, a lying solver rejected, the F1
+#          file with its model guard, a theorem reading specOf's events off the model, a model text that
+#          fails the guard), reach_selftest, judge_selftest, the Pyrope library's worked examples
+#          (pyrope_examples: pass/lean/tools/Pyrope/tests/pyrope_examples_test.sh: units exported by lhd,
+#          their goals closed by proof files that cite the library and accepted by `formal.proofs=`, a
+#          wrong invariant refused, a `sorry` not counted), and
 #          one design under lhd sim and cert_run from the same inputs, compared cycle by cycle
 #          (sim_compare_test.sh: scripts/sim_compare.py's stimulus bridge and comparison, and their
 #          controls).
@@ -69,7 +75,16 @@
 #          under the axiom gate vc's compiler and optimizer against interpretDesign, CompileOpt, the
 #          Mathlib-side format theorems, CertIOAudit, and vc's engine as EngineSelector returns it
 #          against interpretDesign, HDLProof.Run.EngineInterp, which builds HDLProof.Run.Engine's
-#          closure under lake too), the census traces, the Verilog designs against Verilator on
+#          closure under lake too), the adversarial controls of the verified_compiler static gates
+#          and of the axiom audit on fresh exports (audit_controls_test.sh, with
+#          fixtures/audit_controls_test/; LHD exports two toys: static_gate_policy runs
+#          Lgraph_IR_Semantics_Simulator/tests/d4/static_gate_policy_controls.sh, every control refused
+#          for its reason, and both toys' verified exports, one with no nodes, passing vc_gates.py
+#          and failing it once a theorem naming <Top>_residual is appended; axiom_audit_controls
+#          runs scripts/axiom_audit_controls.sh on a toy's verified export and its legacy export with
+#          the bridge and the chunked well-formedness proof, both typechecked by lake: every control
+#          refused for its reason, none skipped, both exports accepted), the census traces, the
+#          Verilog designs against Verilator on
 #          every route (vref_test.sh, with TV and legacy), the legacy route on three signature
 #          benchmarks against route:ir (legacy_sig_test.sh: every Verilog operator, Pyrope's whole-array and two-clock
 #          memories, and VX_core from the census rows), the operator corpus natively on every
@@ -126,9 +141,13 @@
 #
 # Environment:
 #   OUT          results folder (default generated/run_tier/<tier>)
-#   LHD          an lhd that writes `memories` into _io.json (default bazel-bin/lhd/lhd)
+#   LHD          an lhd that writes `memories` into _io.json (default bazel-bin/lhd/lhd); the full
+#                tier's static_gate_policy and axiom_audit_controls export with it (without it, SKIP)
 #   BUILD=0      reuse formal/lean/.olean-dev instead of rebuilding it
 #   STRICT=1     a SKIP fails the run
+#   ONLY         test names separated by spaces (quick and full): only those run, and every other
+#                test is a SKIP with the note "not in ONLY", so a STRICT=1 run with ONLY fails. For
+#                running one or two tests through the tier
 #   CENSUS_ROWS  folder of census rows (<family>/rows/<design>/{lean/*.dcert,stim.txt}) and
 #   STAGE0       folder of their reference traces (out_<design>_<route>_32.txt), for the census
 #                traces (full); without them the test is a SKIP. legacy_sig reads VX_core's row
@@ -154,6 +173,7 @@
 set -uo pipefail
 TIER="${1:-}"
 [[ "$TIER" == quick || "$TIER" == full || "$TIER" == long ]] || { echo "usage: run_tier.sh quick|full|long" >&2; exit 2; }
+[[ "$TIER" != long || -z "${ONLY:-}" ]] || { echo "run_tier: ONLY is for quick and full; long has LONG_ITEMS" >&2; exit 2; }
 # a tier runs every route: ROUTES (which the sym and refmap self-tests read) would drop some
 [[ -z "${ROUTES:-}" ]] || { echo "run_tier: ROUTES is set ($ROUTES); a tier runs every route, unset it" >&2; exit 2; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -169,7 +189,11 @@ SUMMARY="$OUT/summary.tsv"
 printf 'test\tresult\tseconds\tnote\n' > "$SUMMARY"
 npass=0; nfail=0; nskip=0
 
-record() { # <test> <PASS|FAIL|SKIP> <seconds> <note>
+# selected <test>: the test is to run (ONLY unset, or it names the test)
+selected() { [[ -z "${ONLY:-}" || " $ONLY " == *" $1 "* ]]; }
+
+record() { # <test> <PASS|FAIL|SKIP> <seconds> <note>; a test ONLY does not name is a SKIP
+  selected "$1" || set -- "$1" SKIP 0 "not in ONLY"
   printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$SUMMARY"
   case "$2" in
     PASS) npass=$((npass + 1)); echo "PASS $1 ($3 s)" ;;
@@ -182,6 +206,7 @@ record() { # <test> <PASS|FAIL|SKIP> <seconds> <note>
 # pattern is `-`, its log has a line matching the pattern
 run_test() {
   local name=$1 pat=$2; shift 2
+  selected "$name" || { record "$name" SKIP 0 "not in ONLY"; return 0; }
   local log="$OUT/$name.log" t0=$SECONDS rc
   "$@" > "$log" 2>&1; rc=$?
   local dt=$((SECONDS - t0))
@@ -204,6 +229,7 @@ finish() { # the summary line; the exit status of the run
 }
 
 echo "run_tier $TIER at $(cd "$ROOT" && git rev-parse --short HEAD) ($(cd "$ROOT" && git status --porcelain | grep -vc '^??') files changed)"
+[[ -z "${ONLY:-}" ]] || echo "only: $ONLY (every other test is a SKIP)"
 
 # ---- long: L1 to L5 only (long_tier.sh, sourced: it reports each item through record)
 if [[ "$TIER" == long ]]; then
@@ -363,7 +389,7 @@ if [[ -x "$LHD" ]]; then
   SYM_NAT_RUN="${SYM_NAT:-}"
   if [[ -z "$SYM_NAT_RUN" ]]; then
     run_test sym_natives '^sym natives built under ' sym_natives
-    grep -q '^sym natives built under ' "$OUT/sym_natives.log" && SYM_NAT_RUN="$NATROOT/nat"
+    grep -qs '^sym natives built under ' "$OUT/sym_natives.log" && SYM_NAT_RUN="$NATROOT/nat"
   fi
   if [[ -n "$SYM_NAT_RUN" ]]; then
     run_test abstraction_driver_test '^PASS abstraction_driver_test' env LHD="$LHD" SYM_NAT="$SYM_NAT_RUN" \
@@ -371,12 +397,27 @@ if [[ -x "$LHD" ]]; then
   else
     record abstraction_driver_test FAIL 0 "the native sym_verify and sym_refmap did not build (sym_natives)"
   fi
+  # the spec link (sym_refmap speclink, Check.SpecLink): a hand-written Lean model is a spec certificate's
+  # spec; its negative controls (wrong next value, allowed bit, presented word), the F1 file and its guard
+  if [[ -n "$SYM_NAT_RUN" ]]; then
+    run_test speclink_selftest '^PASS speclink_selftest' env LHD="$LHD" SYM_NAT="$SYM_NAT_RUN" \
+      OUT="$OUT/out_speclink" bash "$SCRIPT_DIR/speclink_selftest.sh"
+  else
+    record speclink_selftest FAIL 0 "the native sym_refmap did not build (sym_natives)"
+  fi
   # lhd sim and cert_run on one design from the same inputs (sim/formats/vcd.md, trace.md)
   run_test sim_compare_test '^PASS sim_compare_test' env LHD="$LHD" OUT="$OUT/out_sim_compare" bash "$SCRIPT_DIR/sim_compare_test.sh"
+  # the Pyrope library's worked examples: units exported by `lhd formal verify --emit-dir lean:`, their
+  # goals closed by proof files that cite the library and accepted by `formal.proofs=`, the theorems
+  # about whole runs through the axiom gate, a wrong invariant refused and a `sorry` not counted
+  run_test pyrope_examples '^PASS pyrope_examples_test' env LHD="$LHD" \
+    bash "$ROOT/pass/lean/tools/Pyrope/tests/pyrope_examples_test.sh" "$OUT/out_pyrope_examples"
 else
   record reach_selftest SKIP 0 "no lhd at $LHD"
   record judge_selftest SKIP 0 "no lhd at $LHD"
+  record speclink_selftest SKIP 0 "no lhd at $LHD"
   record sim_compare_test SKIP 0 "no lhd at $LHD"
+  record pyrope_examples SKIP 0 "no lhd at $LHD"
 fi
 
 # ---- full
@@ -408,6 +449,18 @@ if [[ "$TIER" == full ]]; then
   # sorry or a native axiom (CompileOpt, CertIOAudit, HDLProof.Run.EngineInterp)
   run_test lake - bash -c "cd '$L' && lake build LeanSemanticPrimitives.Compiler.CompileOpt LgraphSim \
     LeanSemanticPrimitives.Compiler.CertIOAudit HDLProof.Run.EngineInterp"
+  # the adversarial controls of the verified_compiler static gates (vc_gates.py) and of the axiom audit
+  # (axiom_audit.py), on lhd's fresh exports of the toys in fixtures/audit_controls_test/: every control
+  # refused for its reason, every export accepted; the axiom audit's exports typechecked by lake
+  if [[ -x "$LHD" ]]; then
+    run_test static_gate_policy '^PASS audit_controls_test static_gate_policy: ' env LHD="$LHD" \
+      OUT="$OUT/out_static_gate_policy" bash "$SCRIPT_DIR/audit_controls_test.sh" static_gate_policy
+    run_test axiom_audit_controls '^PASS audit_controls_test axiom_audit_controls: ' env LHD="$LHD" \
+      OUT="$OUT/out_axiom_audit_controls" bash "$SCRIPT_DIR/audit_controls_test.sh" axiom_audit_controls
+  else
+    record static_gate_policy SKIP 0 "no lhd at $LHD"
+    record axiom_audit_controls SKIP 0 "no lhd at $LHD"
+  fi
   # LIFT route 1's reference: lean-sail fetched, Sail's Lean model and its axiom gate lines built by
   # lake, the oracle's self-test; the oracle on riscv-tests against its expected table; the model
   # regenerated byte for byte from Sail RISC-V
@@ -537,7 +590,9 @@ if [[ "$TIER" == full ]]; then
   # the legacy route on its three signature benchmarks; the script's last line says PASS, FAIL,
   # or SKIP when something it needs (the census row, verilator) is missing. The note of a PASS
   # is VX_core's build and run times (seconds)
-  if [[ ! -x "$LHD" ]]; then
+  if ! selected legacy_sig; then
+    record legacy_sig SKIP 0 "not in ONLY"
+  elif [[ ! -x "$LHD" ]]; then
     record legacy_sig SKIP 0 "no lhd at $LHD"
   else
     t0=$SECONDS
@@ -570,7 +625,9 @@ if [[ "$TIER" == full ]]; then
   fi
   # the exporter's oracles, one at a time (each builds what it loads; see oracle_lean.sh there): a
   # script passes when it exits 0 with its `PASS:` line; the note names every one that did not
-  if ! command -v iverilog > /dev/null || ! command -v vvp > /dev/null; then
+  if ! selected exporter_oracles; then
+    record exporter_oracles SKIP 0 "not in ONLY"
+  elif ! command -v iverilog > /dev/null || ! command -v vvp > /dev/null; then
     record exporter_oracles SKIP 0 "iverilog/vvp are not on PATH"
   elif [[ ! -x "$LHD" ]]; then
     record exporter_oracles SKIP 0 "no lhd at $LHD"

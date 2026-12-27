@@ -1,0 +1,121 @@
+# Pyrope: the Lean library of Pyrope's formal contracts
+
+`lhd formal verify --emit-dir lean:DIR` exports a Pyrope unit as a Lean model (`<Unit>_Lgraph.lean`)
+and one statement per goal (`<Unit>_Goals.lean`): "from reset on, the goal's bit is 1 on every run".
+A goal the solver leaves open, or one about every width, is proved in a Lean file that
+`--set formal.proofs=Proofs.lean` checks: Lean compiles it, the kernel replays it, and only the axioms
+`propext`, `Classical.choice` and `Quot.sound` count.
+
+Proofs about pipelines repeat the same steps. This library proves them once. A design proof
+chooses a theorem and supplies an invariant. The library builds on `HDLProof/Theory` (channel specs,
+runs refining a spec up to stuttering, ranks).
+
+## Layout
+
+| module | contents |
+|---|---|
+| `Model.lean` | the exported shape: `Model I S O` (a unit's `next` and `comb`), `after`, `out`, the goal statement `Model.Goal`; `goal_of_after` (a Goals file's statement from `Goal`); `goal_of_inv`, `goal_of_reset_inv` (a goal from an inductive invariant), `inv_of_reset` (the invariant at every cycle) |
+| `Window.lean` | a unit's run up to cycle `n` as HDLProof's run of a channel spec (`Model.window`, `window_refines`, `window_valid`), the cycles' events and what they present (`evsFrom`, `catFrom`, `annot_window`) |
+| `Token.lean` | what each token rule means. Specs `fifo` (`order`, `one`) and `tagged` (`tag`); the goals of each rule as the goals mode writes them (`orderOK`, `capOK`, `stageOK`, `tagOK`) and its ghost model's update (`fifoNext`, `stageNext`, `tagNext`); conservation (`conserve`, `gone_prefix`, `left_sublist`); for a unit: `order_run`, `stage_run`, `stage_here`, `tag_run` |
+| `Hops.lean` | two hops in a row (`chain_sublist`, `chain_conserve`, `two_run`) |
+| `Atomic.lean` | from token-atomic claims to "the pipeline is one token at a time": the reference `oneAtATime step`, the claim `AtomicOK`, `atomic_refines`, `atomic_run`, `pipe_run` |
+| `Arch.lean` | an architecture refined by a pipeline's retired tokens: `Isa` (a step and an end test), `isaSpec`, `ArchOK`, `arch_refines`, `arch_run` |
+| `ArchLIFT.lean` | LIFT's references (`LIFT.IsaRef`) as the architecture: `ofRef`, `runN_ofRef` (LIFT's loop and record are `Isa.state` and `Isa.trace`), `arch_run_ref` |
+| `Progress.lean` | progress from a decreasing measure: `within` (the measure falls on every waiting cycle) and `eventually` (it falls on helpful cycles, under justice); from HDLProof's `helpful_bound` and `channel_progress_p` |
+| `Bits.lean` | facts about the exported model's operators for one-cycle proofs (`bv1_cases`, `bv2_cases`, `bv_zext_self`, one-bit `|||`/`&&&` with a constant) |
+| `Audit.lean` | the axiom gate: `#audit_axioms` for every theorem |
+| `tests/` | `pyrope_examples_test.sh` and `examples/`: units from LiveHD's own contract tests, exported, and proof files that close their goals by citing the library |
+
+## A proof file
+
+For a unit `U` whose goal `g` is output `out_goal0` and whose reset is held 2 cycles:
+
+```lean
+import U_Goals
+import Pyrope.Model
+import Pyrope.Bits
+open U_Lgraph Pyrope.Bits
+
+def M : Pyrope.Model U_in U_state U_out := ⟨U_next, U_comb⟩
+def Inv (s : U_state) : Prop := ...        -- the invariant: the design's state against the ghost models
+
+theorem init ... : Inv (U_next x s)         -- one reset cycle establishes it
+theorem step ... : Inv (U_next x s)         -- a cycle after reset keeps it
+theorem bit  ... : (U_comb x s).out_goal0 = 1
+
+theorem «U».«ensures».«g» : Goals.«U».«ensures».«g» :=
+  M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
+    (M.goal_of_reset_inv (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1) Inv (by decide)
+      (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk) init step bit)
+```
+
+Take the length of the reset from the statement: `goal_of_reset_inv` gets `R` by unifying with the
+Goals file's definition, and a theorem about a whole run takes `R` with `reset_on`/`reset_off`
+(`Model.at_reset`, `Model.inv_from_reset`), so a change of the reset length leaves the proof valid.
+The one-cycle facts are closed by splitting the one- and two-bit values (`bv1_cases`, `bv2_cases`)
+and `simp (config := { decide := true }) [U_next, U_comb, flop_next, bool_to_bv1, bitvec_nonzero]`.
+Check it with
+
+```bash
+LEAN_PATH=<repo>/formal/lean/.olean-dev lhd formal verify U.prp --top U --set formal.proofs=Proofs.lean
+```
+
+with the Lean of `formal/lean/lean-toolchain` on the path. `formal.proofs` runs `lean` outside
+`formal/lean`, so under elan set `ELAN_TOOLCHAIN` to that toolchain.
+
+## The worked examples
+
+`tests/pyrope_examples_test.sh` exports each unit with `lhd formal verify --emit-dir lean:`, then
+checks its proof file with `--set formal.proofs=`: every goal must be listed as proven in Lean, with
+no compiled code, and the theorems below each must pass the axiom gate. The controls: a proof file
+with a wrong invariant must be refused, and one with `sorry` must not count the goal it claims.
+
+| unit (from) | rule | goals closed | library part shown |
+|---|---|---|---|
+| `slot` (`lhd_formal_token_test.sh`) | `one` | `token.tx.order`, `token.tx.one`, `ensures.last` | `Model` (`goal_of_reset_inv`) |
+| `ff` (`lhd_formal_contracts_test.sh`) | `order`, `max=2` | `token.items.order`, `token.items.capacity`, `ensures.order`, `ensures.avail` | `Token.order_run`: items leave in order |
+| `unit` (`lhd_formal_contracts_units_test.sh`, made `pub`) | `tag` | `token.op.tag.resp`, `ensures.echo` | `Token.tag_run`: on each tag, answers in order, one at a time |
+| `stg` (`lhd_formal_contracts_test.sh`) | `stage` twice, with a kill | the six goals | `Hops.two_run`, `Atomic.atomic_run`: the outputs are the inputs, one token at a time |
+| `ff` (again) | | | `Progress.eventually`: an item at the head leaves when the consumer takes infinitely often |
+| `two` (`lhd_formal_refines_test.sh`) | `order`, no `max` (counted) | `token.t.order`, `token.t.capacity` | `Model`: an invariant over the 32-bit counters; no claim, so `Tracker.queue_law` adds only the count |
+| `core` (written for this table: no unit of the contract tests fetches its own instructions) | `stage` | `token.i.stage.ex`, `token.i.overwritten.ex` | `Arch.arch_run`: the instructions retired, in order, are the steps of its architecture |
+
+## What is proved, and what is not
+
+Proved (kernel-checked, only `propext`, `Classical.choice`, `Quot.sound`; every theorem in
+`Audit.lean`):
+
+| theorem | statement |
+|---|---|
+| `Model.goal_of_after` | a proof of `Model.Goal` is a proof of a Goals file's statement |
+| `Model.goal_of_inv`, `goal_of_reset_inv`, `inv_of_reset`, `at_reset`, `inv_from_reset` | an inductive invariant gives the goal (and holds at every cycle from reset, for a reset of any length) |
+| `Model.window_refines`, `window_valid`, `annot_window` | a run up to `n` whose cycles take allowed events refines the spec (HDLProof's `Exec.Refines`), its events are a valid spec run, and what they present is the cycles' own |
+| `Token.conserve`, `gone_prefix`, `left_sublist`, `run_length` | along any valid run of `fifo`: in = over ++ inside; over is a prefix of in; moved on is a sublist of in; at most `cap` inside |
+| `Token.fifo_cycle`, `stage_cycle`, `tag_cycle` | a cycle that passes a rule's goals is a valid spec run ending in the ghost model's state |
+| `Token.order_run`, `stage_run`, `stage_here`, `tag_run` | the meaning of `order`/`one`, `stage` and `tag` for a unit, for any number of cycles and any capacity |
+| `Token.tag_proj` | on one tag, `tag` is `one` |
+| `Hops.chain_sublist`, `chain_conserve`, `two_run` | two hops in a row: moved on from the second is a sublist of in to the first; without a drop between them, one queue of both capacities |
+| `Atomic.atomic_refines`, `atomic_run`, `pipe_run` | token-atomic claims: the unit refines the one-token-at-a-time machine up to stuttering, retires its results on a sublist (a prefix without drops) of what it accepted |
+| `Arch.arch_refines`, `arch_run`, `ArchLIFT.arch_run_ref` | a pipeline whose retiring tokens are steps refines the architecture; what they show is the architecture's trace (LIFT's `IsaRef.trace` for a LIFT reference) |
+| `Progress.within`, `Progress.eventually` | a waiting token fires within the measure (falling every cycle), or eventually under justice (falling on helpful cycles) |
+
+Not covered:
+- The link between the ghost model `lhd` exports and the rule specs is per unit: a proof file reads the
+  ghost registers (`st_flop_<n>`) and shows their update is `fifoNext`/`stageNext`/`tagNext`. A
+  generated lemma per token declaration would remove that step; `lhd` does not emit one.
+- `Token.order_run` speaks of a hop whose ghost keeps every token: `order` with `max` up to 64, a
+  hop with a kill, or an `order` hop after a `tag` hop. An `order` hop without `max` (or with a
+  larger one) counts its tokens and follows one arbitrary token; its law is `Tracker.queue_law`
+  (`queue_eq` with the claim `head == x`), which a proof file cites instead. The worked example `two`
+  has such a hop but no claim per token; a FIFO with a claim (`lhd_formal_token_count_test.sh`, in
+  a memory) is not among the examples.
+- `tag`'s ghost keeps the values of one arbitrary tag; `tag_run` speaks of a model with every tag's
+  values (a design's own registers in the example), not of that ghost.
+- `kill` between points, `beats` (bursts), `stable`, `when`, `program_order` and fluid ports as
+  points: no theorem here.
+- Two hops are composed by their conservation laws; a chain of more hops is the same lemma applied
+  again, not a theorem of its own. HDLProof's wired product (`Spec.wire`) is not used.
+- `Progress.within`/`eventually` take the waiting predicate and the measure from the proof file; no
+  Pyrope syntax (`progress[op](within=N)` is reserved) generates them.
+- The one-cycle facts of the examples are closed by case splits and `simp`; a unit with wide control
+  state needs an invariant over fewer cases or another tactic.

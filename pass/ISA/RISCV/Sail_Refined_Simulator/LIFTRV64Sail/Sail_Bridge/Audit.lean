@@ -27,6 +27,7 @@ import LIFTRV64Sail.Sail_Bridge.Clock
 import LIFTRV64Sail.Sail_Bridge.Sim
 import LIFTRV64Sail.Sail_Bridge.Exec
 import LIFTRV64Sail.Sail_Bridge.Device
+import LIFTRV64Sail.Sail_Bridge.Mmio
 import LIFTRV64Sail.Sail_Bridge.ExecPc
 import LIFTRV64Sail.Sail_Bridge.Step
 import LIFTRV64Sail.Sail_Bridge.StepRun
@@ -38,6 +39,7 @@ import LIFTRV64Sail.Sail_Bridge.XlatIdem
 import LIFTRV64Sail.Sail_Bridge.Reset
 import LIFTRV64Sail.Sail_Bridge.OracleStart
 import LIFTRV64Sail.Sail_Bridge.EndToEnd
+import LIFTRV64Sail.Sail_Bridge.ClassCheck
 import LIFTRV64Sail.Sail_Bridge.EngineSail
 import LeanSemanticPrimitives.Projection.AxiomGate
 
@@ -792,7 +794,6 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.mret_even
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sepc_even
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sepc_even'
-#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_store_npc
 #audit_axioms LIFTRV64Sail.Sail_Bridge.wrMem_npc
 #audit_axioms LIFTRV64Sail.Sail_Bridge.exec_npc
 #audit_axioms LIFTRV64Sail.Sail_Bridge.exec_trapP
@@ -1199,3 +1200,73 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.knob_eq_sail_to_end_from_image64
 -- whatever engine `lift_run64 engine:<name>` selects runs as Sail to the program's end (EngineSail.lean)
 #audit_axioms LIFTRV64Sail.Sail_Bridge.selectEngine_eq_sail_to_end_from_image64
+-- the class check is sound (ClassCheck.lean): each check gives its predicate, a step's gives `StepOK64`, a run's
+-- `RunOKP` and `RunOK`, and Sail's end follows when it passes, for the runner's loop, every engine with the contract,
+-- the selected engine, `lift_run64 check:class`'s own loop and the logging run
+#audit_axioms LIFTRV64Sail.Sail_Bridge.memOK_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.devOK_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.fetchFault_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.amoArch_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.walkFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xlatFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.dataFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.amoFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.memSideFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.fetchFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.intrOK_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.stepInstr_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.stepFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.classOKP_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.classOKP_runOK
+#audit_axioms LIFTRV64Sail.Sail_Bridge.classOKP_image_runOK
+#audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64_class
+#audit_axioms LIFTRV64Sail.Sail_Bridge.engine_eq_sail_to_end_from_image64_class
+#audit_axioms LIFTRV64Sail.Sail_Bridge.selectEngine_eq_sail_to_end_from_image64_class
+#audit_axioms LIFTRV64Sail.Sail_Bridge.check_class_eq_sail_to_end
+#audit_axioms LIFTRV64Sail.Sail_Bridge.selectEngine_logRun_eq_sail_to_end_from_image64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.selectEngine_logRun_eq_sail_to_end_from_image64_class
+-- the CLINT, HTIF at every width and the access fault (Mmio.lean), and the fetch's access fault (Step.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.clint_consts
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setMtimecmp
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.dispatch_mip
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.dispatch_mtimecmp
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.dispatch_mtime
+#audit_axioms LIFTRV64Sail.Sail_Bridge.getElem!_bv
+#audit_axioms LIFTRV64Sail.Sail_Bridge.join1_access
+#audit_axioms LIFTRV64Sail.Sail_Bridge.beq_eight_eight
+#audit_axioms LIFTRV64Sail.Sail_Bridge.beq_eight_four
+#audit_axioms LIFTRV64Sail.Sail_Bridge.beq_1_8
+#audit_axioms LIFTRV64Sail.Sail_Bridge.beq_1_4
+#audit_axioms LIFTRV64Sail.Sail_Bridge.beq_2_8
+#audit_axioms LIFTRV64Sail.Sail_Bridge.beq_2_4
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_base
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_load1
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_load2
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_load4
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_load8
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_store1
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_store2
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_store4
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_store8
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.htif_load1
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.htif_load2
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.htif_load8
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.htif_store1
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.htif_store2
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.htif_store8
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mem_read_fault
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mem_fetch_fault
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mem_write_fault
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_load_w
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.htif_load_w
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_store_w
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.htif_store_w
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mmio_read_w
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mmio_write_w
+#audit_axioms LIFTRV64Sail.Sail_Bridge.mmio_wr_rd
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mem_read_dev
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mem_write_value_dev
+#audit_axioms LIFTRV64Sail.Sail_Bridge.DevOK.congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.mmio_r_congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.DevOK.congr_mhc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_fetch_fault

@@ -201,8 +201,8 @@ match selectEngine name with
 | name | engine | `σ` | its run | speed |
 |---|---|---|---|---|
 | `fast` (the default) | `fastEngine` | `Fast_Engine.M` | `Fast_Engine.run`, the tail-recursive loop, unchanged (compiled as `Profile_Fold.runFP`, the loop folded to the profile's `misa`, by a `@[csimp]` theorem) | 88 to 109 MIPS on M0's workloads (the server's census, `census/LIFT_speed.tsv`, 2026-12-14, with the speed passes of G4, of 2026-12-12 and of 2026-12-14) |
-| `arch` | `archEngine` | `ArchState` (the page table of the bytes written, the machine, the tick count) | `runByStep` on `archStep`: `RV32_Arch_Model.driverStep` on the view, then the step's store into the page table (`Arch_Engine.fold`) and the registers into an array (`compactX`) | 0.11 to 0.13 MIPS on M0's workloads at `max:1000000`, linear in the run's length (census, 2026-12-22; before the page-table fold, memcpy's first 20,000 steps took 152 s, quadratic) |
-| `generated` (G3) | `generatedEngine` | `Fast_Engine.M` | `Generated_Engine.genRun`: `Fast_Engine.loop` with `Generated_Engine.genStepF` (`Fast_Engine`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast_Engine`'s slow path) | 92 to 119 MIPS, 1.03 to 1.09 times `fast` (census, 2026-12-14) |
+| `arch` | `archEngine` | `ArchState` (the page table of the bytes written, the machine, the tick count) | `runByStep` on `archStep`: `RV32_Arch_Model.driverStep` on the view (`Arch_Engine.driverStepFP`, which also gives the bytes of the step's store), then those bytes into the page table (`Arch_Engine.fold`) and the registers into an array (`compactX`) | 0.13 to 0.18 MIPS on M0's workloads at `max:1000000`, 1.30 to 1.43 times its speed before the step gave the bytes of its store (census, 2026-12-25); whole runs 0.11 to 0.15 MIPS before that (7 rounds, census, 2026-12-24); linear in the run's length (before the page-table fold of 2026-12-22, memcpy's first 20,000 steps took 152 s, quadratic) |
+| `generated` (G3) | `generatedEngine` | `Fast_Engine.M` | `Generated_Engine.genRun`: `Fast_Engine.loop` with `Generated_Engine.genStepF` (`Fast_Engine`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast_Engine`'s slow path) | 92 to 118 MIPS, 1.03 to 1.08 times `fast` (census, 2026-12-14; runs re-kept under the timing tool's drop rule on 2026-12-25) |
 | `fast+cache` (M5b's `cached`) | `cachedEngine` = `knobEngine ⟨.hand, .cache⟩` | `Fast_Engine.M` | `Cache_Dispatch.run .hand` (`Cached_Engine.run`): `Fast_Engine`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | 107 to 155 MIPS, 1.22 to 1.43 times `fast` (census, 2026-12-14) |
 | `fast+block` (M5c's `block`) | `blockEngine` = `knobEngine ⟨.hand, .block⟩` | `Fast_Engine.M` | `Block_Dispatch.run .hand` (`Block_Engine.run`): runs of basic blocks over the decode cache (the guards, the interrupt test, the fuel test and the counters once per run of blocks), then the cache's step | 198 to 353 MIPS, 2.26 to 3.27 times `fast` (census, 2026-12-14) |
 | `generated+cache` (G4) | `generatedCacheEngine` = `knobEngine ⟨.generated, .cache⟩` | `Fast_Engine.M` | `Cache_Dispatch.run .generated`: the decode cache over the generated arms | 88 to 116 MIPS, 0.93 to 0.99 times `generated` (census, 2026-12-14) |
@@ -221,10 +221,14 @@ match selectEngine name with
   more layer). After each step it reads the 32 registers into an array (`compactX`); `compactX_eq` proves this
   changes nothing. Its state (`ArchState`) holds the bytes written so far in a page table (4 KiB pages in a
   hash map, `Arch_Engine/Pages.lean`) and a machine whose memory is the program image; its view is that
-  machine reading the table first and the image below it (`Arch_Engine.overlay`). After each step the bytes
-  of the step's store (`Fast_Engine.footprint`) go into the table (`Arch_Engine.fold`). The view needs no
-  invariant: the fold keeps the memory for every table and every step (`Arch_Engine.fold_mem`, from the
-  frame of a step, `Fast_Arch_Proof.driverStep_frame`). Its one counter is `arch`.
+  machine reading the table first and the image below it (`Arch_Engine.overlay`). Its step is
+  `Arch_Engine.driverStepFP`: `RV32_Arch_Model.driverStep` written in three parts, the first of which also gives
+  the bytes of the store of the instruction it decoded (since 2026-12-24; before, the fold fetched and decoded
+  the instruction a second time, `Fast_Engine.footprint`). After each step those bytes go into the table
+  (`Arch_Engine.fold`). The view needs no invariant: `driverStepFP`'s step is the driver step
+  (`Arch_Engine.driverStepFP_fst`), and the fold keeps the memory for every table and every step
+  (`Arch_Engine.fold_mem`, from the frame of the step, `Arch_Engine.driverStepFP_frame`). Its one counter is
+  `arch`.
 - `generated` (milestone G3) runs `Fast_Engine`'s state; its step's instruction semantics are the code of the
   `ISem` terms, compiled and specialized (`Generated_Engine/Funs.lean`), proved through the compiler's theorem. Its
   counters are `generated` (steps on the generated functions) and `slow`. Its commit line is

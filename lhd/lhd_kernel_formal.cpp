@@ -41,6 +41,8 @@
 #include "job_manager.hpp"
 #include "latch_contract.hpp"
 #include "lhd_formal_lean.hpp"
+#include "lhd_formal_refines.hpp"
+#include "lhd_formal_replay.hpp"
 #include "lhd_formal_signoff.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lhd_semdiff.hpp"
@@ -8639,7 +8641,8 @@ static std::string prop_undecided_why(const livehd::lec::Prop_result& p, const l
 // run's Top_outcome, the same one the headline and the exit ladder use.
 static void emit_formal_report(const std::string& path, const std::string& design_path, std::string_view top, const livehd::lec::Verify_result& r,
                                const livehd::lec::Lec_options& o, const absl::flat_hash_map<std::string, std::string>& artifacts,
-                               const Top_outcome& run_outcome, bool engine_forced, int slots) {
+                               const Top_outcome& run_outcome, bool engine_forced, int slots,
+                               const std::map<const livehd::lec::Prop_result*, Goal_replay>& replays) {
   auto prop_id = [](const livehd::lec::Prop_result& p) {
     std::string id = p.kind + "@" + (p.loc.empty() ? std::string{"?"} : p.loc);
     if (!p.block.empty()) {
@@ -8742,12 +8745,13 @@ static void emit_formal_report(const std::string& path, const std::string& desig
         "\"refuted_at\": {}, \"undecided_at\": {}, \"undecided_why\": {}, \"solve_work\": {}, "
         "\"in_budget_core\": {}, \"guarded\": {}, \"vacuous_guard\": {}, "
         "\"cone_nodes\": {}, \"cone_state\": {}, \"cone_digest\": \"{}\", \"cone_reused\": {}, \"reuse_by\": \"{}\", \"witness\": "
-        "{}}}{}\n",
+        "{}{}}}{}\n",
         json_esc(prop_id(p)), json_esc(p.kind), json_esc(file), line.empty() ? "0" : line, json_esc(p.msg), json_esc(p.block), json_esc(p.instance),
         json_esc(p.aclass), verdict, depth, p.unbounded ? "true" : "false", p.proven_to, p.refuted_at, p.undecided_at,
         why.empty() ? std::string{"null"} : "\"" + json_esc(why) + "\"", p.solve_work, in_core.contains(i) ? "true" : "false", p.guarded ? "true" : "false",
         p.vacuous_guard ? "true" : "false", p.cone_nodes, p.cone_state, p.cone_digest, p.cone_reused ? "true" : "false", json_esc(p.reuse_by),
-        p.witness.empty() ? std::string{"null"} : "\"" + json_esc(p.witness) + "\"", i + 1 < r.props.size() ? "," : "");
+        p.witness.empty() ? std::string{"null"} : "\"" + json_esc(p.witness) + "\"",
+        replays.contains(&p) ? ", \"replay\": " + goal_replay_json(replays.at(&p)) : std::string{}, i + 1 < r.props.size() ? "," : "");
   }
   j += "  ],\n  \"budget_core\": [";
   {
@@ -8980,6 +8984,40 @@ void formal_verify_command(Options& opts, Result& res) {
   }
 
   const auto label = formal_labels(opts);
+  // `formal.refines`: the run checks a product of the old and the new version
+  // of the top instead (lhd_formal_refines.hpp), with the contracts of both
+  // versions set aside: the product's own assertions are the relation.
+  static bool refines_product = false;
+  if (const auto old = label("refines", ""); !old.empty() && !refines_product) {
+    if (kind != "pyrope") {
+      throw Lhd_error{"usage", "formal.refines compares two versions of a Pyrope `mod`", "give the design as a .prp file"};
+    }
+    const auto& want = opts.impl_top.empty() ? opts.top : opts.impl_top;
+    if (want.empty()) {
+      throw Lhd_error{"usage", "formal.refines needs --top: the unit whose versions are compared", ""};
+    }
+    const auto product = write_refines_product(path, want.substr(want.rfind('.') + 1), old, workdir(opts) + "/refines");
+    std::print("formal refines: does '{}' refine '{}'? product {}\n  inputs: {}\n", want.substr(want.rfind('.') + 1), product.old_unit, product.file,
+               product.coupling);
+    Options v = opts;
+    v.files = {"verify", product.file};
+    v.top = product.top;
+    v.impl_top.clear();
+    v.impl_kind.clear();
+    v.impl_path.clear();
+    std::erase_if(v.sets, [](const auto& s) { return s.first == "formal.refines"; });
+    // The relation needs an invariant between the two versions, which plain
+    // induction rarely finds: PDR searches for one, unless the run says otherwise.
+    if (std::ranges::none_of(v.sets, [](const auto& s) { return s.first == "formal.pdr"; })) {
+      v.sets.emplace_back("formal.pdr", "true");
+    }
+    struct Product_run {
+      Product_run() { refines_product = true; }
+      ~Product_run() { refines_product = false; }
+    } product_run;
+    formal_verify_command(v, res);
+    return;
+  }
   const bool signoff = setting_enabled(label("signoff", "false"));
   if (signoff && !label("goal", "").empty()) {
     throw Lhd_error{"usage", "formal.signoff accounts for every goal: it does not go with formal.goal", "drop one of the two"};
@@ -9009,7 +9047,7 @@ void formal_verify_command(Options& opts, Result& res) {
     }
     // The clauses and tokens of a contract are goals here, and nowhere else.
     const auto& contract_top = opts.impl_top.empty() ? opts.top : opts.impl_top;
-    Prp2lnast::set_contract_goals(kind == "pyrope", contract_top, block_files, label("goal", ""), label("closed", "true") != "false");
+    Prp2lnast::set_contract_goals(kind == "pyrope" && !refines_product, contract_top, block_files, label("goal", ""), label("closed", "true") != "false");
     struct Reset_contract_goals {
       ~Reset_contract_goals() { Prp2lnast::set_contract_goals(false); }
     } reset_contract_goals;
@@ -10293,6 +10331,59 @@ void formal_verify_command(Options& opts, Result& res) {
     }
   }
 
+  // One model for proofs and simulation (lhd/README.md): each counterexample
+  // runs again on the unit as exported for Lean, through every route that reads
+  // it, and a sign-off may compare those routes on random inputs. On by default
+  // when the unit is exported for Lean (--emit-dir lean:, formal.proofs).
+  std::map<const livehd::lec::Prop_result*, Goal_replay> replays;
+  std::vector<std::string> consistency;
+  std::string consistency_summary;
+  const int consistency_traces = std::max(0, std::atoi(label("consistency", "0").c_str()));
+  {
+    const auto mode = label("replay", "auto");
+    if (mode != "auto" && !str_tools::parse_bool(mode).has_value()) {
+      throw Lhd_error{"usage", std::format("formal.replay expects auto|true|false, got '{}'", mode), ""};
+    }
+    const bool exported = find_slot(opts.emit_dirs, "lean") != nullptr || !label("proofs", "").empty();
+    const bool on = mode == "auto" ? exported : setting_enabled(mode);
+    const bool refuted = std::ranges::any_of(r.props, [](const auto& p) { return p.refuted_at >= 0 && !p.trace.empty() && p.kind != "assume"; });
+    const bool check = signoff && consistency_traces > 0;
+    if ((on && refuted) || check) {
+      std::vector<std::string> routes;
+      str_tools::append_csv_names(routes, label("replay_routes", "model,ir,vc,fp,sim"));
+      for (const auto& route : routes) {
+        if (route != "model" && route != "ir" && route != "vc" && route != "fp" && route != "sim") {
+          throw Lhd_error{"usage", std::format("formal.replay_routes: unknown route '{}'", route), "use model, ir, vc, fp and sim"};
+        }
+      }
+      const auto broken = label("replay_break", "");
+      if (!broken.empty() && broken != "model" && broken != "cert" && broken != "sim") {
+        throw Lhd_error{"usage", std::format("formal.replay_break: unknown copy '{}'", broken), "a test of the check: model, cert or sim"};
+      }
+      try {
+        std::string unit{g->get_name()};
+        unit = unit.substr(unit.rfind('.') + 1);
+        Formal_replay replay(opts, res, lower_lean_goals(g), unit, workdir(opts) + "/replay", routes, broken);
+        if (on && refuted) {
+          std::print("\nformal replay: each counterexample on the exported unit ({})\n", label("replay_routes", "model,ir,vc,fp,sim"));
+          for (auto& gr : replay_refuted(replay, r)) {
+            replays.emplace(gr.prop, std::move(gr));
+          }
+        }
+        if (check) {
+          const int cycles = std::max(1, std::atoi(label("consistency_cycles", "16").c_str()));
+          consistency = replay_consistency(replay, consistency_traces, cycles, std::max(1, r.reset_hold), std::strtoull(opts.seed.c_str(), nullptr, 10),
+                                           consistency_summary);
+        }
+      } catch (const Lhd_error& e) {
+        std::print("formal replay: not run ({})\n", e.msg);
+        if (check) {
+          consistency.push_back(std::format("the unit could not be replayed: {}", e.msg));
+        }
+      }
+    }
+  }
+
   // ── formal_report.json (P2): the agent-loop feedback channel ─────────────
   // Written on EVERY run — a TIMEOUT or REFUTED-<why> included (that is the
   // outcome the agent must act on) — BEFORE the exit-policy throws below, so a
@@ -10336,7 +10427,7 @@ void formal_verify_command(Options& opts, Result& res) {
           std::print("formal verify: wrote mined invariants {}\n", mpath);
         }
       }
-      emit_formal_report(rpath, path, g->get_name(), r, o, artifacts, run_outcome, engine_forced, single_edge_slots);
+      emit_formal_report(rpath, path, g->get_name(), r, o, artifacts, run_outcome, engine_forced, single_edge_slots, replays);
       if (fs::exists(rpath)) {
         res.outputs.push_back(rpath);
         std::print("formal verify: wrote report {}\n", rpath);
@@ -10410,7 +10501,9 @@ void formal_verify_command(Options& opts, Result& res) {
     const auto top = std::exchange(opts.top, name);
     emit_lean_outputs(opts, res, unit);
     opts.top = top;
-    res.outputs.push_back(write_lean_goals(goals, r, name, dir->path, o.reset_cycles, names));
+    // The runs the solver checked: its reset lasts `reset_hold` cycles, which a
+    // deep pipeline makes longer than formal.reset_cycles.
+    res.outputs.push_back(write_lean_goals(goals, r, name, dir->path, r.reset_hold > 0 ? r.reset_hold : o.reset_cycles, names));
     if (!proofs.empty()) {
       lean = check_lean_proofs(names, name, dir->path, proofs, workdir(opts) + "/lean_check");
       for (const auto& [prop, axioms] : lean) {
@@ -10420,7 +10513,8 @@ void formal_verify_command(Options& opts, Result& res) {
   }
 
   if (signoff) {
-    const auto left = sign_off(r, g->get_name(), label("waivers", ""), opts.workdir + "/signoff.json", lean);
+    const auto left = sign_off(r, g->get_name(), label("waivers", ""), opts.workdir + "/signoff.json", lean, consistency_traces > 0 ? &consistency : nullptr,
+                               consistency_summary);
     res.outputs.push_back(opts.workdir + "/signoff.json");
     if (run_outcome.kind != livehd::lec::Outcome::Refuted_cex) {
       if (!left.empty()) {

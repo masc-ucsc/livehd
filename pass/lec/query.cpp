@@ -16244,7 +16244,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               for (const auto& bn : bind_names) {
                 d += bn + ",";
               }
-              d += "|design:" + cone_digest_over(seeds);
+              d += "|design:" + cone_digest_over(seeds, &e.box_context);
               pr.cone_digest = std::to_string(std::hash<std::string>{}(d)) + "-" + dit->second.substr(0, 8);
             }
           }

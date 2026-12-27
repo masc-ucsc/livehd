@@ -15,7 +15,7 @@ per core. A core needs only an observation map from its RVFI port and one refine
 
 ## 1. The commit spec
 
-`LIFT.Commit.spec (P : Sem A il xl nb) ow` is a channel spec (`HDLProof.Theory.Spec`) with one channel
+`LIFT.Commit.spec (P : Sem A il xl nb nc) ow` is a channel spec (`HDLProof.Theory.Spec`) with one channel
 and three events per instruction. Its state is a commit state `St` (the phase `fetch`, `mem`, `wb`,
 `halt`; the architectural state `a : A`; the instruction word and the load data taken so far) and the
 order: the number of instructions retired so far, modulo `2 ^ ow` (RVFI's `rvfi_order` has 64 bits).
@@ -24,28 +24,39 @@ order: the number of instructions retired so far, modulo `2 ^ ow` (RVFI's `rvfi_
 |---|---|---|---|
 | fetch | `P.fetchOf a order`: the pc (`P.pc a`), the order, the mode (`P.mode a`), ixl (`P.ixl a`), intr (`P.intr a`) | the instruction word | mem |
 | mem | the access `P.acc a insn` (address, read mask, write mask, write data) and the registers read `P.src a insn` (rs1, its value, rs2, its value) | the load data | wb |
-| wb | the retirement `P.ret a insn ld`: rd, value, trap, next pc (halt is the trap) | nothing (0) | fetch, or halt on a trap; the order counts it |
+| wb | the retirement `P.ret a insn ld`: rd, value, trap, next pc (halt is the trap); the CSR reports `P.csr a insn ld` | nothing (0) | fetch, or halt on a trap; the order counts it |
 
 - At wb the architectural state becomes `P.next a insn ld`; on a trap it becomes `P.halted`.
 - In `halt` no event is allowed. A trap always halts, so no instruction is the first of a trap handler
   and RVFI's `rvfi_halt` is the trap.
 - A profile gives `Sem`: `pc`, `mode`, `ixl`, `intr`, `src` (the registers a word reads, `Src.none` for
-  none), `acc` (the access of a word, `Acc.none` for none), `ret`, `next`, `halted`. The load data is an
-  input of `ret` and `next`, so the spec holds no memory.
+  none), `acc` (the access of a word, `Acc.none` for none), `ret`, `csr` (one `Csr` per CSR the profile
+  reports, `Csr.none` for no access), `next`, `halted`. The load data is an input of `ret`, `csr` and
+  `next`, so the spec holds no memory.
+- `Csr`: one CSR's RVFI report, `rvfi_csr_<name>_rmask`, `_wmask`, `_rdata`, `_wdata`, each in 64 bits
+  (RVFI's counter CSRs have 64 bits on RV32 too; a narrower CSR is zero-extended). `nc`, the number of
+  CSRs a profile reports, is part of its types (`Sem A il xl nb nc`, `Obs xl nb ow nc`, `Rec il xl nb ow nc`);
+  a profile that reports none takes `nc = 0`.
 - `Rec`, `Sem.record`: one instruction's commit record (what fetch presents, word, access, registers
-  read, load data, retirement); `Rec.events` lists its three events.
+  read, load data, retirement, CSR reports); `Rec.events` lists its three events.
 - RVFI fields covered: `rvfi_order`, `rvfi_pc_rdata`, `rvfi_insn`, `rvfi_mode`, `rvfi_ixl`, `rvfi_intr`,
   `rvfi_rs1_addr`/`rdata`, `rvfi_rs2_addr`/`rdata`, `rvfi_mem_*`, `rvfi_rd_addr`/`wdata`, `rvfi_trap`,
-  `rvfi_halt`, `rvfi_pc_wdata`. Not covered: the CSR fields (`rvfi_csr_*`).
+  `rvfi_halt`, `rvfi_pc_wdata`, and `rvfi_csr_<name>_rmask`/`wmask`/`rdata`/`wdata` for each CSR the
+  profile reports.
 
-**The certificate's words** (`Obs.ints`): nine integers per event, `[tag, w1, ..., w8]`. w1..w4 are the
-first layout's; w5..w8 carry the RVFI fields added after it.
+**The certificate's words** (`Obs.ints`): `9 + 4 * nc` integers per event, `[tag, w1, ..., w8, c1, ...,
+c(4nc)]`. w1..w4 are the first layout's; w5..w8 carry the RVFI fields added after it; the CSR words
+follow, four per CSR (read mask, write mask, value read, value written), in the profile's order. With
+`nc = 0` the layout is the nine words alone.
 
-| event | tag | w1 | w2 | w3 | w4 | w5 | w6 | w7 | w8 |
-|---|---|---|---|---|---|---|---|---|---|
-| fetch | 0 | pc | 0 | 0 | 0 | order | mode | ixl | intr (0 or 1) |
-| mem | 1 | address | read mask | write mask | write data | rs1 | rs1 value | rs2 | rs2 value |
-| wb | 2 | rd | value | trap (0 or 1) | next pc | halt (the trap) | 0 | 0 | 0 |
+| event | tag | w1 | w2 | w3 | w4 | w5 | w6 | w7 | w8 | c1 .. c(4nc) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| fetch | 0 | pc | 0 | 0 | 0 | order | mode | ixl | intr (0 or 1) | 0 |
+| mem | 1 | address | read mask | write mask | write data | rs1 | rs1 value | rs2 | rs2 value | 0 |
+| wb | 2 | rd | value | trap (0 or 1) | next pc | halt (the trap) | 0 | 0 | 0 | the CSR reports |
+
+`Obs.ofInts` reads the words back and `ofInts_ints` proves it the inverse of `Obs.ints` on every event
+but the halted spec's.
 
 The response is one word: the instruction word at fetch, the load data at mem, 0 at wb.
 
@@ -75,11 +86,12 @@ Lean literal, the `.dcert` through `Compiler.CertIO.renderCert`, and `_io.json`)
 |---|---|
 | flops, in order | ph (2), pc, insn, ld, x1..x31 (32 each), ord (64) |
 | inputs | clk, rsp (32) |
-| outputs | ok (not halted), tag, o1..o8 |
+| outputs | ok (not halted), tag, o1..o8, and o9..o(8+4nc) for the CSR words |
 | literal | in the core's repository |
 
 `ph` codes the phase: fetch 0, mem 1, wb 2, halt 3; `ord` is the order. `o1..o8` are `Obs.ints`'s
-w1..w8; `Circ.commit_outputs` builds them from the words of the three phases. Building the order flop
+w1..w8 and `o9`.. the CSR words; `Circ.commit_outputs` builds them from the words of the three phases
+(the CSR words from the wb phase's, 0 in the others). Building the order flop
 and the nodes of o5..o8 after every other flop and node keeps the earlier nodes' numbering (their
 slots move by a constant), so a profile's proofs written for the first layout carry over.
 
@@ -107,10 +119,10 @@ A core's map is a refinement-map file (`sym_refmap refmap`, `../../lean/tools/pr
 The channel and its three slots read the RVFI record. Every cycle where `rvfi_valid` is 0 is a stutter.
 
 ```
-chan c allow:ok resp:rsp obs:tag,o1,o2,o3,o4,o5,o6,o7,o8 [rank:<rank>/<selector>]
-slot c out:rvfi_valid resp:out:c_insn  obs:out:k0,out:c_pc,out:z,out:z,out:z,out:c_order,out:c_mode,out:c_ixl,out:c_intr
-slot c out:rvfi_valid resp:out:c_rdata obs:out:k1,out:c_addr,out:c_rmask,out:c_wmask,out:c_wdata,out:c_rs1,out:c_rs1v,out:c_rs2,out:c_rs2v
-slot c out:rvfi_valid resp:out:z       obs:out:k2,out:c_rd,out:c_value,out:c_trap,out:c_pcnext,out:c_halt,out:z,out:z,out:z
+chan c allow:ok resp:rsp obs:tag,o1,o2,o3,o4,o5,o6,o7,o8[,o9,...] [rank:<rank>/<selector>]
+slot c out:rvfi_valid resp:out:c_insn  obs:out:k0,out:c_pc,out:z,out:z,out:z,out:c_order,out:c_mode,out:c_ixl,out:c_intr[,out:z,...]
+slot c out:rvfi_valid resp:out:c_rdata obs:out:k1,out:c_addr,out:c_rmask,out:c_wmask,out:c_wdata,out:c_rs1,out:c_rs1v,out:c_rs2,out:c_rs2v[,out:z,...]
+slot c out:rvfi_valid resp:out:z       obs:out:k2,out:c_rd,out:c_value,out:c_trap,out:c_pcnext,out:c_halt,out:z,out:z,out:z[,<csr words>]
 ```
 
 - `k0`, `k1`, `k2` are the constants 0, 1, 2; `z` is 0.
@@ -121,6 +133,8 @@ slot c out:rvfi_valid resp:out:z       obs:out:k2,out:c_rd,out:c_value,out:c_tra
 - `c_addr`, `c_rmask`, `c_wmask`, `c_wdata`, `c_rdata`: `rvfi_mem_*`, data masked by its byte mask.
 - `c_rd`, `c_value`: `rvfi_rd_addr`, `rvfi_rd_wdata` (0 for rd 0).
 - `c_trap`, `c_pcnext`: `rvfi_trap`, `rvfi_pc_wdata`.
+- the CSR words, for each CSR the profile reports: `rvfi_csr_<name>_rmask`, `_wmask`, `_rdata`, `_wdata` in
+  the wb slot (a constant 0 in the fetch and mem slots).
 - On a trap, rd, value and the access are 0 (the commit spec retires nothing on a trap).
 - `alpha` lines map the core's state to C_P's flops between instructions: phase fetch (halt after a
   trap's report), the pc of the next instruction to be reported, the registers before it, insn and

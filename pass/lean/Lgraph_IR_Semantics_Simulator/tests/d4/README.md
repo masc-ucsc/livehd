@@ -52,7 +52,10 @@ Recorded runs are kept here as `<run>_rows.tsv` (one row per block),
 ## Controls
 
 The `*_controls.sh` scripts in this directory are self-checks of the driver,
-the gates and the evidence tooling; run each with `bash`.  The
+the gates and the evidence tooling; run each with `bash`.
+`static_gate_policy_controls.sh` also runs in the full tier
+(`pass/lean/tools/tests/run_tier.sh full`, test `static_gate_policy`) on
+lhd's fresh exports of two toys.  The
 `emission_fanout_test` target is registered in `BUILD`:
 
     bazel test //pass/lean/Lgraph_IR_Semantics_Simulator/tests/d4:emission_fanout_test

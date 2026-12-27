@@ -106,6 +106,11 @@ TEST(LegacyModel, TwoClockDomainsGuardEachFlopByItsOwnEdge) {
   EXPECT_NE(text.find(":= if e.edge_clk_b then flop_next"), std::string::npos);
   EXPECT_NE(text.find(" else s.st_qb\n"), std::string::npos);
   EXPECT_EQ(text.find("by sorry"), std::string::npos);
+  // every decision (the WF checks and the bridge's graph facts) is the kernel's, and both are gated
+  EXPECT_EQ(text.find("native_decide"), std::string::npos);
+  EXPECT_NE(text.find("#audit_axioms twoclk_graphCert_wf\n"), std::string::npos);
+  EXPECT_NE(text.find("DenseSlots.depOrdered_of_slots twoclk_graphCert twoclk_nodesTree"), std::string::npos);
+  EXPECT_NE(text.find("DenseSlots.none_of_noneB twoclk_graphCert twoclk_nodesTree"), std::string::npos);
   if (const char* destination = std::getenv("LHD_LEAN_MULTICLOCK_OUTPUT")) {
     const auto path = std::filesystem::path(destination) / "twoclk_Lgraph.lean";
     write_atomic(path.string(), [&](std::ostream& stream) { stream << text; });
@@ -227,7 +232,10 @@ TEST(LegacyModel, WholeArrayMemoryUsesLoadAndToBus) {
       EXPECT_EQ(text.find("by sorry"), std::string::npos);
       // the graph facts are kernel decisions, and the theorems are gated
       EXPECT_EQ(text.find("native_decide"), std::string::npos);
-      EXPECT_NE(text.find("#audit_axioms wa_next_refines_fast\n"), std::string::npos);
+      // one gate, on the step theorem, whose proof rests on the comb and next theorems
+      EXPECT_NE(text.find("#audit_axioms wa_step_refines_fast\n"), std::string::npos);
+      EXPECT_NE(text.find("#print axioms wa_next_refines_fast\n"), std::string::npos);
+      EXPECT_NE(text.find("  rw [wa_next_refines_fast i s, wa_comb_refines_fast i s]\n"), std::string::npos);
     }
   }
 }
@@ -466,6 +474,9 @@ TEST(LegacyModel, NaryMixedWidthBridgeFixtures) {
     EXPECT_NE(out.str().find("import LeanSemanticPrimitives.Translation.NaryBridge"), std::string::npos);
     EXPECT_NE(out.str().find("_comb_refines_fast"), std::string::npos);
     EXPECT_EQ(out.str().find("by sorry"), std::string::npos);
+    // the WF chunks decide their dependencies through the index tree, in the kernel
+    EXPECT_NE(out.str().find("LegacyCertWF.deps_of_memSlotB " + d.name + "_graphCert " + d.name + "_wf_idx"), std::string::npos);
+    EXPECT_EQ(out.str().find("native_decide"), std::string::npos);
     if (destination) {
       const auto path = std::filesystem::path(destination) / (d.name + "_Lgraph.lean");
       write_atomic(path.string(), [&](std::ostream& stream) { stream << out.str(); });
@@ -506,8 +517,8 @@ TEST(LegacyModel, LargeOrBridgeFixtures) {
     EXPECT_NE(out.str().find("orn_nonempty_bv_bridge"), std::string::npos);
     EXPECT_EQ(out.str().find("BitVec.zero_or"), std::string::npos);
     out << "\nnamespace " << d.name << "_Lgraph\n"
-        << "example : (" << d.name << "_comb default).out_y = 0 := by native_decide\n"
-        << "example : (" << d.name << "_comb { (default : " << d.name << "_in) with in_x0 := 1 }).out_y = 1 := by native_decide\n"
+        << "example : (" << d.name << "_comb default).out_y = 0 := by decide +kernel\n"
+        << "example : (" << d.name << "_comb { (default : " << d.name << "_in) with in_x0 := 1 }).out_y = 1 := by decide +kernel\n"
         << "end " << d.name << "_Lgraph\n";
     if (const char* destination = std::getenv("LHD_LEAN_OR_BRIDGE_OUTPUT")) {
       const auto path = std::filesystem::path(destination) / (d.name + "_Lgraph.lean");
@@ -583,7 +594,7 @@ TEST(LegacyModel, MulBridgeFixtures) {
     EXPECT_EQ(out.str().find("by sorry"), std::string::npos);
     out << "\nnamespace " << d.name << "_Lgraph\n"
         << "example : (" << d.name << "_comb { (default : " << d.name << "_in) with in_x0 := " << shape.a << ", in_x1 := " << shape.b
-        << " }).out_y = " << shape.product << " := by native_decide\n"
+        << " }).out_y = " << shape.product << " := by decide +kernel\n"
         << "end " << d.name << "_Lgraph\n";
     if (const char* destination = std::getenv("LHD_LEAN_MUL_BRIDGE_OUTPUT")) {
       const auto path = std::filesystem::path(destination) / (d.name + "_Lgraph.lean");
@@ -628,7 +639,7 @@ TEST(LegacyModel, SextBridgeFixtures) {
     EXPECT_EQ(out.str().find("by sorry"), std::string::npos);
     out << "\nnamespace " << d.name << "_Lgraph\n"
         << "example : (" << d.name << "_comb { (default : " << d.name << "_in) with in_a := " << shape.a << ", in_b := " << shape.b
-        << " }).out_y = " << shape.result << " := by native_decide\n"
+        << " }).out_y = " << shape.result << " := by decide +kernel\n"
         << "end " << d.name << "_Lgraph\n";
     if (const char* destination = std::getenv("LHD_LEAN_SEXT_BRIDGE_OUTPUT")) {
       const auto path = std::filesystem::path(destination) / (d.name + "_Lgraph.lean");

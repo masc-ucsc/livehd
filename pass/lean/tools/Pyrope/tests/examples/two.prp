@@ -1,0 +1,22 @@
+// The unit `two` of lhd/tests/lhd_formal_refines_test.sh (in pipe.prp): two elastic stages, token `t` with rule `order` and no `max`.
+pub mod two(iv:Bool, id:U8, ordy:Bool) -> (irdy:Bool@[], ov:Bool@[], od:U8@[])
+  token t(i=(valid=iv, retry=!irdy, data=id), o=(valid=ov, retry=!ordy, data=od), pair=order)
+{
+  reg v1:Bool = false
+  reg d1:U8 = 0
+  reg v2:Bool = false
+  reg d2:U8 = 0
+  const r2 = !v2 or ordy
+  const r1 = !v1 or r2
+  irdy = r1
+  ov = v2
+  od = d2
+  if r2 {
+    v2 = v1
+    if v1 { d2 = d1 }
+  }
+  if r1 {
+    v1 = iv
+    if iv { d1 = id }
+  }
+}

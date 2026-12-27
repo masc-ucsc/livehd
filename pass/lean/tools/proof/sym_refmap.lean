@@ -11,6 +11,9 @@ stuttering, and the spec's own facts.
   sym_refmap moore <cert> held:<input>,... out:<output>,...|all [emit:f1:<file> [lit] [litI:<module>=<constant>]]
   sym_refmap prodref <file.prodref> [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc] [emit:f1:<file> [lit]]
                     [cache] [solver:<cadical>] [work:<dir>]
+  sym_refmap speclink <file.speclink> [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc]
+                    [emit:f1:<file> model:<module>=<constant> [lit] [litS:<module>=<constant>]]
+                    [cache] [solver:<cadical>] [work:<dir>]
   sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>]
                     [sim:fp|ir|vc] [check:<steps>] [classify:<K>] [horizon:<H>] [tries:<n>]
                     [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]]
@@ -111,6 +114,24 @@ natively (`runProdRefOf_sound`, `ProdRefFacts.toRef`, `prodRef_exec`); `emit:f1:
 `checked : ProdRefCheckedOn <route> DSs DE DG ps`. The format: `formats/refmap.md`, "The product
 check".
 
+`speclink` ties a spec model written by hand in Lean (`Check.SpecModel`: registers, and per channel
+the allowed bit, the presented words and each register's next value as exact integer expressions) to
+the spec certificate the other modes read (`Check.SpecLink`). The `.speclink` file is a `.specfacts`
+file (its `spec` and `chan` lines) with one more line, `model <file>`: the model as text
+(`SpecModel.render`, which the model's own Lean module produces). From a free state of the declared
+shape and free response words, per channel: `allow <chan>` (the certificate's allowed bit with the
+responses at 0 is the model's), `out <chan> <word>` (each observed word with the responses at 0 is
+the model's), `next <chan> <register>` (each register after the event is the model's next value,
+modulo its width). The model's register names, channel names and shape (widths, words, one next value
+per register) are checked first (exit 2 or 4 before any solver call). `RESULT: SPEC LINK PROVED`
+(exit 0): the verified check `runSpecLinkOf` (`runSpecLinkOf_sound`, `SpecLinkOK`: on every normalized
+state the certificate's spec and the model agree event by event); `SPEC LINK FAILS: [...]` (exit 1),
+each failing target with the state and response words of its counterexample in
+`<work>/cex_<target>.txt`. `emit:f1:<file>` needs `model:<module>=<constant>`, the hand-written model's
+Lean module and constant: the file imports it, includes the model text the check read and ties the two
+by the guard `SpecModel.parseIs` (the text denotes exactly the constant), and states
+`checked : SpecLinkChecked <sf> <wf> DS spec <constant>` (`SpecLinkCheckedOn <route>` off fp).
+
 `refmap` proves, in this order:
 - the implementation's invariant (the `inv` conj spec, as `sym_verify conj:`);
 - the base: from the all-zero state through `reset` cycles, the active output and the initial
@@ -181,6 +202,8 @@ import HDLProof.Check.RefMapCompose
 import HDLProof.Check.RefMapRef
 import HDLProof.Check.MooreOut
 import HDLProof.Check.ProdRef
+-- speclink: a spec model written by hand, tied to a spec certificate
+import HDLProof.Check.SpecLink
 import HDLProof.Kit.Driver
 import HDLProof.Kit.ConjRun
 -- the .refmap file: ports, Booleans, words, chan and slot lines, the judge's contract
@@ -888,6 +911,201 @@ def pfB : ByteArray := {leanBytes pfB}\ndef pfS : List (List ByteArray) := {lean
   else
     say "  RESULT: CHECK REJECTED (the verified checker did not accept the proofs)"
     return 6
+
+
+/-! ## The spec link: a hand-written model and a spec certificate -/
+
+def showLTarget (B : Built) (sp : RefMapSpec) (M : SpecModel) : LTarget → String
+  | .allow c => s!"allow {B.chanName.getD c s!"chan{c}"}"
+  | .out c j => s!"out {B.chanName.getD c s!"chan{c}"} #{j}{match sp.chans[c]? with
+      | some ch => match ch.obsOut[j]? with
+        | some o => s!" ({(B.specNames.outW.getD o ("?", 0)).1})"
+        | none => ""
+      | none => ""}"
+  | .next c k => s!"next {B.chanName.getD c s!"chan{c}"} {(M.regs.getD k (s!"reg{k}", 0)).1}"
+
+def speclinkMain (path : String) (rest : List String) : IO UInt32 := do
+  let opt (k : String) : Option String := rest.findSome? (fun t => (t.dropPrefix? (k ++ ":")).map (·.toString))
+  let sf := ((opt "sf").bind (·.toNat?)).getD 20000
+  let wf := ((opt "wf").bind (·.toNat?)).getD 200
+  let jobs := max 1 (((opt "jobs").bind (·.toNat?)).getD 8)
+  let cache := rest.contains "cache"
+  let solver ← match opt "solver" with
+    | some s => pure s
+    | none => do pure ((← IO.appDir) / "cadical").toString
+  let work := System.FilePath.mk ((opt "work").getD "speclink_work")
+  IO.FS.createDirAll work
+  let dir := (System.FilePath.mk path).parent.getD "."
+  let lines := parseRM (← IO.FS.readFile path)
+  let pathOf (k : String) : Option String :=
+    ((lines.find? (·.key == k)).bind (·.args.head?)).map fun p =>
+      if p.startsWith "/" then p else (dir / p).toString
+  let some specCert := pathOf "spec" | IO.eprintln "no spec <certificate>"; return 2
+  let some modelPath := pathOf "model" | IO.eprintln "no model <file>"; return 2
+  let emit := emitOpt rest
+  if let some (kind, _) := emit then
+    unless kind == "f1" do IO.eprintln "speclink: emit:f1:<file> only"; return 2
+  let modelName ← match opt "model", emit with
+    | some g, _ => match g.splitOn "=" with
+      | [m, c] =>
+        if isLeanName m && isLeanName c then pure (some (m, c))
+        else do IO.eprintln s!"model: `{g}` is not <module>=<constant> with Lean names"; return 2
+      | _ => do IO.eprintln s!"model: `{g}` is not <module>=<constant>"; return 2
+    | none, some _ => do IO.eprintln "emit:f1: needs model:<module>=<constant>, the hand-written model's Lean name"; return 2
+    | none, none => pure none
+  let litOn := rest.contains "lit" || (opt "litS").isSome
+  if litOn && emit.isNone then
+    IO.eprintln "lit, litS: name the certificate's Lean literal in an F1 file: give emit:f1:<file>"; return 2
+  let mut litN : Option (String × String) := none
+  if litOn then
+    match ← litNames specCert (opt "litS") with
+    | .ok mk => litN := some mk
+    | .error e => IO.eprintln e; return 2
+  -- the model
+  let modelText ← IO.FS.readFile modelPath
+  let M ← match SpecModel.parse modelText with
+    | .ok M => pure M
+    | .error e => do IO.eprintln s!"{modelPath}: {e}"; return 2
+  let DS ← Projection.CertLoadAny.admitFile specCert
+  say s!"spec {specCert}: flops {DS.flops.size} outputs {DS.outputs.size} memories {DS.memories.size}"
+  unless HwMem.admitsWB DS do say "  RESULT: REFUSED (the memory route does not admit the spec)"; return 4
+  let t0 ← IO.monoMsNow
+  let simS := defaultSim (opt "sim") emit.isSome
+  let (RS, fuelS, nameS) ← match ← symRouteOf simS DS sf wf with
+    | .ok x => pure x
+    | .error e => do say s!"  RESULT: REFUSED (spec: {e})"; return 4
+  say s!"  spec route sim:{simS}{simWhy (opt "sim") emit.isSome}: {nameS}"
+  let mut lits : List Lit := []
+  if let some (m, k) := litN then
+    unless Compiler.CertIO.renderCert DS == (← IO.FS.readBinFile specCert) do
+      IO.eprintln s!"lit: {specCert} is not the DCERT4 rendering (renderCert) of the certificate it describes"; return 2
+    let h := Compiler.Ckpt.designHash DS
+    lits := [{ tag := "S", module := m, const := k, hash := h }]
+    say s!"  literal S: {k} (module {m}), design hash {h}"
+  let B ← match ← buildRM lines specCert specCert none DS DS fuelS fuelS true with
+    | .ok b => pure b
+    | .error e => do IO.eprintln s!"{path}: {e}"; return 2
+  let sp := B.sp
+  -- the model's names are the certificate's and the table's (a mistake caught before any solver call)
+  let regNames := B.specNames.flopN.toList.map (·.1)
+  unless M.regs.map (·.1) == regNames do
+    IO.eprintln s!"{modelPath}: the model's registers {M.regs.map (·.1)} are not the certificate's flops in order {regNames}"; return 2
+  unless M.chans.map (·.name) == B.chanName.toList do
+    IO.eprintln s!"{modelPath}: the model's channels {M.chans.map (·.name)} are not the table's {B.chanName.toList}"; return 2
+  unless specSideOK DS sp && sp.LS.mds.isEmpty do say "  RESULT: REFUSED (spec side conditions)"; return 4
+  unless shapeSL sp M do
+    let why := (List.range sp.chans.length).filterMap fun c => match sp.chans[c]?, M.chans[c]? with
+      | some ch, some m =>
+        if m.rws != respWs sp.specInW ch then some s!"{m.name}: response widths {m.rws}, the table's {respWs sp.specInW ch}"
+        else if m.out.length != ch.obsOut.length then some s!"{m.name}: {m.out.length} presented words, the table observes {ch.obsOut.length}"
+        else if m.next.length != sp.LS.fws.length then some s!"{m.name}: {m.next.length} next values for {sp.LS.fws.length} registers"
+        else none
+      | _, _ => none
+    say s!"  RESULT: REFUSED (the model's shape: {if M.regs.map (·.2) != sp.LS.fws then s!"register widths {M.regs.map (·.2)}, the certificate's {sp.LS.fws}; " else ""}{why})"
+    return 4
+  let ts := targetsSL sp
+  say s!"  spec link: {sp.chans.length} channel(s), {sp.LS.fws.length} register(s), {ts.length} obligation(s)"
+  let t1 ← IO.monoMsNow
+  say s!"  [time] setup {t1 - t0}"
+  let table := work / "speclink_table.tsv"
+  IO.FS.writeFile table "target\tclauses\tbuild_ms\tsolve_ms\tverdict\n"
+  let row (t : String) (nc bb sat : Nat) (v : String) : IO Unit := do
+    let h ← IO.FS.Handle.mk table .append
+    h.putStrLn s!"{t}\t{nc}\t{bb}\t{sat}\t{v}"
+  let mut pfs : Array ByteArray := Array.replicate ts.length ByteArray.empty
+  let mut failing : List String := []
+  let L := layoutSize sp.LS
+  for batch in chunksOf (List.range ts.length) jobs do
+    let mut tasks := #[]
+    for i in batch do
+      let t := ts[i]!
+      tasks := tasks.push (← IO.asTask (prio := .dedicated) (do
+        let some φ := slObl DS RS sp M t | return (i, SatAnswer.failed "the obligation could not be built", 0, 0, 0, none)
+        let (ans, bb, sat, nc) ← solve solver work s!"sl_{i}" φ (cache := cache)
+        return (i, ans, bb, sat, nc, some φ)))
+    for task in tasks do
+      match ← IO.wait task with
+      | .error e => do say s!"  RESULT: SOLVER FAILED (task: {e})"; return 5
+      | .ok (i, ans, bb, sat, nc, φo) =>
+        let tag := showLTarget B sp M ts[i]!
+        match ans with
+        | .unsat p =>
+            pfs := pfs.set! i p
+            say s!"  [{tag}] {nc} clauses, solver {sat} ms: UNSAT"; row tag nc bb sat "UNSAT"
+        | .sat model =>
+            failing := failing ++ [tag]
+            say s!"  [{tag}] {nc} clauses, solver {sat} ms: SAT"; row tag nc bb sat "SAT"
+            -- the counterexample: the free state's registers and the event's response words
+            if let some φ := φo then
+              let entry := φ.bitblast
+              let nodes := atomNodes entry.aig
+              let mdl := parseModel model
+              let regsL := (sp.LS.fws.zipIdx.map fun (w, k) =>
+                s!"  {(M.regs.getD k (s!"reg{k}", 0)).1} = {modelValue nodes mdl k w}")
+              let c := match ts[i]! with | .allow c | .out c _ | .next c _ => c
+              let ws := match sp.chans[c]? with | some ch => respWs sp.specInW ch | none => []
+              let respL := (ws.zipIdx.map fun (w, j) => s!"  response {j} = {modelValue nodes mdl (L + j) w}")
+              let f := work / s!"cex_{safeName tag}.txt"
+              IO.FS.writeFile f s!"counterexample for {tag} (allow and out read the responses as 0)\nstate:\n{"\n".intercalate regsL}\nresponse words:\n{"\n".intercalate respL}\n"
+              say s!"  [{tag}] counterexample in {f}"
+        | .failed w => do say s!"  [{tag}] RESULT: SOLVER FAILED: {w}"; return 5
+  unless failing.isEmpty do
+    say s!"  RESULT: SPEC LINK FAILS: {failing}"
+    return 1
+  let ok ← IO.lazyPure (fun _ => runSpecLinkOf DS RS sp M pfs.toList)
+  let t2 ← IO.monoMsNow
+  say s!"  verified check (runSpecLinkOf; LRAT-check all) in {t2 - t1} ms"
+  unless ok do say "  RESULT: CHECK REJECTED (the verified checker did not accept the proofs)"; return 6
+  if let (some (_, out), some (mm, mc)) := (emit, modelName) then
+    let odir := out.parent.getD "."
+    IO.FS.createDirAll odir
+    let name := safeName (out.fileStem.getD "verdict")
+    let ns := s!"RefMapF1.{name}"
+    let d ← match lits.head? with
+      | some Lt => litDef "S" specCert odir Lt
+      | none => certDef "S" specCert odir
+    let simL : String := if simS == "ir" then ".ir" else if simS == "vc" then ".vc" else s!"(.fp {sf} {wf})"
+    let stmt := if simS == "fp" then s!"SpecLinkChecked {sf} {wf} DS spec {mc}" else s!"SpecLinkCheckedOn {simL} DS spec {mc}"
+    let pl := pfs.toList
+    let litImports := if lits.isEmpty then "" else
+      "import LeanSemanticPrimitives.Compiler.Ckpt\n" ++ String.join (lits.map (s!"import {·.module}\n"))
+    let mut prov := s!"\n  routes: sim:{simS}\n  certificate S: sha256 {← sha256 specCert}\n  model: {mc} (module {mm}), text sha256 {← sha256 modelPath}"
+    for Lt in lits do prov := prov ++ s!"\n  literal {Lt.tag}: {Lt.const} (module {Lt.module}), design hash {Lt.hash}"
+    prov := prov ++ s!"\n  proofs: {pl.length} LRAT proofs, {pl.foldl (· + ·.size) 0} bytes, sha256 {← proofsHash work pl}"
+    let what := s!"the spec `{specCert.splitOn "/" |>.getLast!}` is the hand-written model `{mc}`"
+    let certsAre := if lits.isEmpty then "The certificate is included as text." else "The certificate is a Lean literal (imported); build-time guards tie it to its
+certificate file, included as text, and to the certificate sym_refmap checked."
+    let src := s!"/- Generated by sym_refmap: {what} (sim:{simS}).
+{certsAre} The model is the hand-written Lean constant `{mc}`; a build-time guard ties it to the model
+text the check read. The verdict is a named axiom: sym_refmap evaluated the verified checker on the
+proofs natively (trust F1); the docstring records what it checked. -/
+import HDLProof.Check.SpecLink
+{litImports}import {mm}
+open Compiler Projection HDLProof HDLProof.Sym HDLProof.Check
+
+namespace {ns}
+
+{d}
+def spec : RefMapSpec :=
+  {leanRM sp}
+
+/-- The model text the check read (`SpecModel.render` of the hand-written model). -/
+def modelS : String := include_str {leanStr (← relPath odir modelPath)}
+
+-- the tie, checked when this file is built: the text denotes exactly the hand-written model
+#guard SpecModel.parseIs modelS {mc}
+
+/-- {what}: the proofs passed the check, natively evaluated by sym_refmap.{prov} -/
+axiom checked : {stmt}
+
+#print axioms checked
+
+end {ns}
+"
+    IO.FS.writeFile out src
+    say s!"  F1 theorem file: {out}"
+  say "  RESULT: SPEC LINK PROVED -- runSpecLinkOf_sound: on every normalized state of the declared shape the certificate's spec and the model agree, event by event"
+  return 0
 
 
 /-! ## The judge: one concrete run, every stuttering alignment -/
@@ -2277,6 +2495,7 @@ def main (args : List String) : IO UInt32 := do
   | "judge" :: path :: rest => judgeMain path rest
   | "moore" :: cert :: rest => mooreMain cert rest
   | "prodref" :: path :: rest => prodrefMain path rest
+  | "speclink" :: path :: rest => speclinkMain path rest
   | _ =>
-    IO.eprintln "usage: sym_refmap refmap|specfacts <file.refmap> [moore (specfacts)] [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file> [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]] [cache] [solver:<cadical>] [work:<dir>]\n       sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>] [sim:fp|ir|vc] [check:<n>] [classify:<K>] [horizon:<H>] [tries:<n>] [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]] [sf:<n>] [wf:<n>] [work:<dir>] [label:<name>]\n       sym_refmap moore <cert> held:<input>,... out:<output>,...|all [emit:f1:<file> [lit] [litI:<module>=<constant>]]\n       sym_refmap prodref <file.prodref> [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc] [emit:f1:<file> [lit]] [cache] [solver:<cadical>] [work:<dir>]"
+    IO.eprintln "usage: sym_refmap refmap|specfacts <file.refmap> [moore (specfacts)] [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file> [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]] [cache] [solver:<cadical>] [work:<dir>]\n       sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>] [sim:fp|ir|vc] [check:<n>] [classify:<K>] [horizon:<H>] [tries:<n>] [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]] [sf:<n>] [wf:<n>] [work:<dir>] [label:<name>]\n       sym_refmap moore <cert> held:<input>,... out:<output>,...|all [emit:f1:<file> [lit] [litI:<module>=<constant>]]\n       sym_refmap prodref <file.prodref> [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc] [emit:f1:<file> [lit]] [cache] [solver:<cadical>] [work:<dir>]\n       sym_refmap speclink <file.speclink> [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc] [emit:f1:<file> model:<module>=<constant> [lit] [litS:<module>=<constant>]] [cache] [solver:<cadical>] [work:<dir>]"
     return 2

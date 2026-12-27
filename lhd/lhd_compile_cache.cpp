@@ -53,6 +53,7 @@
 #include "rapidjson/writer.h"
 #include "semdiff.hpp"
 #include "sim_artifact_salt.hpp"
+#include "sim_events.hpp"
 #include "upass_runner.hpp"
 #include "upass_tolg.hpp"
 #include "woothash.hpp"
@@ -2993,6 +2994,7 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
 
   {
     Phase_timer phase(res, "inou.prp");
+    const bool trace_units = livehd::sim::event_path() != nullptr;
     for (auto& unit : units) {
       bool hit = false;
       if (unit.snapshot_unavailable) {
@@ -3023,6 +3025,9 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
         }
       }
       if (hit) {
+        if (trace_units) {
+          livehd::sim::sim_event("unit_hit", hash_bytes(unit.name), hash_bytes(unit.bytes), unit.semantic_hash);
+        }
         ++res.compile_cache.hits;
         continue;
       }
@@ -3048,6 +3053,9 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
       }
       const std::chrono::duration<double, std::milli> dt = std::chrono::steady_clock::now() - t0;
       res.compile_cache.redone_ms += dt.count();
+      if (trace_units) {
+        livehd::sim::sim_event("unit_parse", hash_bytes(unit.name), hash_bytes(unit.bytes), unit.semantic_hash);
+      }
       ++res.compile_cache.misses;
     }
   }

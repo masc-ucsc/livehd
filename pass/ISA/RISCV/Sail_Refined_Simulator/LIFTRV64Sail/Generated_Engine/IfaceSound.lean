@@ -58,6 +58,10 @@ theorem cview_sameXl (m : M) (s : CS) : SameXl m.k.a (cview m s) := ⟨rfl, rfl,
 theorem cview_mem (m : M) (s : CS) : (cview m s).mem = viewMem64 s.pages m.k.a.mem := by
   simp only [cview, afterExec, view, viewMem64_viewMem64]
 
+/-- The view's memory is `s`'s pages (what the superpage's walk reads). -/
+theorem cview_sameMem (m : M) (s : CS) (h : COk m s) : SameMem m.k.a (cview m s) s.pages :=
+  ⟨h.2.2, ⟨_, cview_mem m s⟩, rfl⟩
+
 theorem rdMemF_none (h : Hot) (pages : Pages) (n : Nat) (a : UInt64) (h1 : n ≠ 1) (h2 : n ≠ 2) (h4 : n ≠ 4)
     (h8 : n ≠ 8) : rdMemF h pages n a = none := by
   unfold rdMemF; split <;> simp_all
@@ -69,25 +73,25 @@ theorem wrMemF_none (h : Hot) (pages : Pages) (n : Nat) (a : UInt64) (v : Word (
 /-- A load `fastIface` makes, through `archRdMem` on the view: the bytes of `s`'s pages at the translation. -/
 theorem rd_cview (m : M) (s : CS) (h : COk m s) (a mask : UInt64) (n : Nat)
     (hw : (n = 1 ∧ mask = 0) ∨ (n = 2 ∧ mask = 1) ∨ (n = 4 ∧ mask = 3) ∨ (n = 8 ∧ mask = 7))
-    (hr : ramOK m.k.hot (xlR m.k.hot a) mask = true) :
+    (hr : ramOK m.k.hot (xlR m.k.hot s.pages a) mask = true) :
     archRdMem (cview m s) n a.toBitVec =
-      .ok (readBytes (viewMem64 s.pages m.k.a.mem) n (xlR m.k.hot a).toUInt32.toNat) := by
-  rw [archRdMem_fast m h.1 (cview m s) (cview_sameXl m s) rfl a mask n hw hr, cview_mem,
+      .ok (readBytes (viewMem64 s.pages m.k.a.mem) n (xlR m.k.hot s.pages a).toUInt32.toNat) := by
+  rw [archRdMem_fast m h.1 (cview m s) (cview_sameXl m s) s.pages (cview_sameMem m s h) a mask n hw hr, cview_mem,
     (ramOK_al _ _ _ n hw hr).2.2]
 
 /-- A store `fastIface` makes, through `archWrMem` on the view: no fault, and the view of `s` with the new pages,
 given the new pages' bytes. -/
 theorem wr_cview (m : M) (s : CS) (h : COk m s) (a mask : UInt64) (n : Nat)
     (hw : (n = 1 ∧ mask = 0) ∨ (n = 2 ∧ mask = 1) ∨ (n = 4 ∧ mask = 3) ∨ (n = 8 ∧ mask = 7))
-    (hr : ramOK m.k.hot (xlW m.k.hot a) mask = true) (d : BitVec (8 * n)) (pages' : Pages)
+    (hr : ramOK m.k.hot (xlW m.k.hot s.pages a) mask = true) (d : BitVec (8 * n)) (pages' : Pages)
     (hmem : viewMem64 pages' m.k.a.mem =
-      writeBytes (viewMem64 s.pages m.k.a.mem) (xlW m.k.hot a).toUInt32.toNat n d) :
+      writeBytes (viewMem64 s.pages m.k.a.mem) (xlW m.k.hot s.pages a).toUInt32.toNat n d) :
     archWrMem (cview m s) n a.toBitVec d = (none, cview m { s with pages := pages' }) := by
-  rw [archWrMem_fast m h.1 (cview m s) (cview_sameXl m s) rfl a mask n hw hr d]
+  rw [archWrMem_fast m h.1 (cview m s) (cview_sameXl m s) s.pages (cview_sameMem m s h) a mask n hw hr d]
   rw [(ramOK_al _ _ _ n hw hr).2.2] at hmem
-  have e : writeBytes (cview m s).mem (xlW m.k.hot a).toBitVec.toNat n d = (cview m { s with pages := pages' }).mem := by
+  have e : writeBytes (cview m s).mem (xlW m.k.hot s.pages a).toBitVec.toNat n d = (cview m { s with pages := pages' }).mem := by
     rw [cview_mem, cview_mem, UInt64.toNat_toBitVec, hmem]
-  show (none, { cview m s with mem := writeBytes (cview m s).mem (xlW m.k.hot a).toBitVec.toNat n d }) = _
+  show (none, { cview m s with mem := writeBytes (cview m s).mem (xlW m.k.hot s.pages a).toBitVec.toNat n d }) = _
   rw [e]
   rfl
 
@@ -102,16 +106,17 @@ theorem hw8 : (8 = 1 ∧ (7 : UInt64) = 0) ∨ (8 = 2 ∧ (7 : UInt64) = 1) ∨ 
 
 /-- The TLB fill's test (`wrCsrF`): data accesses not translated, or a hit of the software TLB for a read. Then the
 fill changes nothing: a Bare translation (`bareD_ok`), or a translation that is not a miss (`xlatFill_R`). -/
-theorem xlatFill_R_fill (m : M) (h : Inv m) (a' : RV64_Arch_Model.Machine) (hs : SameXl m.k.a a') (va : UInt64)
-    (hc : (m.k.hot.bareD || look m.k.hot.tags m.k.hot.pas 2 va != 0) = true) :
+theorem xlatFill_R_fill (m : M) (h : Inv m) (a' : RV64_Arch_Model.Machine) (hs : SameXl m.k.a a') (pages : Pages)
+    (hm : SameMem m.k.a a' pages) (va : UInt64)
+    (hc : (m.k.hot.bareD || look m.k.hot.tags m.k.hot.pas m.k.hot.sp pages 2 va != 0) = true) :
     RV64_Arch_Model.xlatFill a' va.toBitVec .Read = a' := by
   by_cases hb : m.k.hot.bareD = true
   · have hb' : bareDOf m.k.a = true := by rw [h.hot] at hb; exact hb
     unfold RV64_Arch_Model.xlatFill
     rw [bareD_ok m.k.a a' hs hb' _ _ (.inl rfl)]
-  · have hl : (look m.k.hot.tags m.k.hot.pas 2 va != 0) = true := by
+  · have hl : (look m.k.hot.tags m.k.hot.pas m.k.hot.sp pages 2 va != 0) = true := by
       simpa [hb] using hc
-    apply xlatFill_R m h a' hs va
+    apply xlatFill_R m h a' hs pages hm va
     unfold xlR
     simp only [hb, Bool.false_eq_true, ↓reduceIte]
     simpa using hl
@@ -146,49 +151,49 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
     rw [BitVec.setWidth_eq]
     by_cases h1 : n = 1
     · subst h1
-      change (if ramOK m.k.hot (xlR m.k.hot a) 0 then some ((rd8 s.pages (xlR m.k.hot a).toUInt32).toUInt32 : UInt32)
+      change (if ramOK m.k.hot (xlR m.k.hot s.pages a) 0 then some ((rd8 s.pages (xlR m.k.hot s.pages a).toUInt32).toUInt32 : UInt32)
         else none) = some v at hv
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
         rw [rd_cview m s h a 0 1 hw1 hr, ← rd8_view _ h.2.2]
-        show _ = Except.ok (((rd8 s.pages (xlR m.k.hot a).toUInt32).toUInt32).toBitVec.setWidth 8)
+        show _ = Except.ok (((rd8 s.pages (xlR m.k.hot s.pages a).toUInt32).toUInt32).toBitVec.setWidth 8)
         rw [UInt8.toBitVec_toUInt32, BitVec.setWidth_setWidth_of_le _ (by decide), BitVec.setWidth_eq]
       · simp at hv
     by_cases h2 : n = 2
     · subst h2
-      change (if ramOK m.k.hot (xlR m.k.hot a) 1 then some ((rd16 s.pages (xlR m.k.hot a).toUInt32).toUInt32 : UInt32)
+      change (if ramOK m.k.hot (xlR m.k.hot s.pages a) 1 then some ((rd16 s.pages (xlR m.k.hot s.pages a).toUInt32).toUInt32 : UInt32)
         else none) = some v at hv
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
         obtain ⟨hal, -, h32⟩ := ramOK_al _ _ _ 2 hw2 hr
         rw [rd_cview m s h a 1 2 hw2 hr, ← rd16_view _ h.2.2 _ _ (by rw [h32]; exact hal)]
-        show _ = Except.ok (((rd16 s.pages (xlR m.k.hot a).toUInt32).toUInt32).toBitVec.setWidth 16)
+        show _ = Except.ok (((rd16 s.pages (xlR m.k.hot s.pages a).toUInt32).toUInt32).toBitVec.setWidth 16)
         rw [UInt16.toBitVec_toUInt32, BitVec.setWidth_setWidth_of_le _ (by decide), BitVec.setWidth_eq]
       · simp at hv
     by_cases h4 : n = 4
     · subst h4
-      change (if ramOK m.k.hot (xlR m.k.hot a) 3 then some (rd32 s.pages (xlR m.k.hot a).toUInt32 : UInt32)
+      change (if ramOK m.k.hot (xlR m.k.hot s.pages a) 3 then some (rd32 s.pages (xlR m.k.hot s.pages a).toUInt32 : UInt32)
         else none) = some v at hv
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
         obtain ⟨hal, -, h32⟩ := ramOK_al _ _ _ 4 hw4 hr
         rw [rd_cview m s h a 3 4 hw4 hr, ← rd32_view _ h.2.2 _ _ (by rw [h32]; exact hal)]
-        show _ = Except.ok ((rd32 s.pages (xlR m.k.hot a).toUInt32).toBitVec.setWidth 32)
+        show _ = Except.ok ((rd32 s.pages (xlR m.k.hot s.pages a).toUInt32).toBitVec.setWidth 32)
         rw [BitVec.setWidth_eq]
       · simp at hv
     by_cases h8 : n = 8
     · subst h8
-      change (if ramOK m.k.hot (xlR m.k.hot a) 7 then some (rd64 s.pages (xlR m.k.hot a).toUInt32 : UInt64)
+      change (if ramOK m.k.hot (xlR m.k.hot s.pages a) 7 then some (rd64 s.pages (xlR m.k.hot s.pages a).toUInt32 : UInt64)
         else none) = some v at hv
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
         obtain ⟨hal, -, h32⟩ := ramOK_al _ _ _ 8 hw8 hr
         rw [rd_cview m s h a 7 8 hw8 hr, ← rd64_view _ h.2.2 _ _ (by rw [h32]; exact hal)]
-        show _ = Except.ok ((rd64 s.pages (xlR m.k.hot a).toUInt32).toBitVec.setWidth 64)
+        show _ = Except.ok ((rd64 s.pages (xlR m.k.hot s.pages a).toUInt32).toBitVec.setWidth 64)
         rw [BitVec.setWidth_eq]
       · simp at hv
     · rw [rdMemF_none _ _ _ _ h1 h2 h4 h8] at hv; simp at hv
@@ -198,37 +203,37 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
     rw [BitVec.setWidth_eq]
     by_cases h1 : n = 1
     · subst h1
-      change (if ramOK m.k.hot (xlW m.k.hot a) 0 then some (wr8 s.pages (xlW m.k.hot a).toUInt32 (v : UInt32).toUInt8)
+      change (if ramOK m.k.hot (xlW m.k.hot s.pages a) 0 then some (wr8 s.pages (xlW m.k.hot s.pages a).toUInt32 (v : UInt32).toUInt8)
         else none).map (fun p => { s with pages := p }) = some s' at hv
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
-        obtain ⟨hp, hm⟩ := wr8_view s.pages h.2.2 m.k.a.mem (xlW m.k.hot a).toUInt32 (v : UInt32).toUInt8
+        obtain ⟨hp, hm⟩ := wr8_view s.pages h.2.2 m.k.a.mem (xlW m.k.hot s.pages a).toUInt32 (v : UInt32).toUInt8
         refine ⟨⟨h.1, h.2.1, hp⟩, wr_cview m s h a 0 1 hw1 hr _ _ ?_⟩
         rw [hm]
         congr 1
       · simp at hv
     by_cases h2 : n = 2
     · subst h2
-      change (if ramOK m.k.hot (xlW m.k.hot a) 1 then some (wr16 s.pages (xlW m.k.hot a).toUInt32 (v : UInt32))
+      change (if ramOK m.k.hot (xlW m.k.hot s.pages a) 1 then some (wr16 s.pages (xlW m.k.hot s.pages a).toUInt32 (v : UInt32))
         else none).map (fun p => { s with pages := p }) = some s' at hv
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
         obtain ⟨hal, -, h32⟩ := ramOK_al _ _ _ 2 hw2 hr
-        obtain ⟨hp, hm⟩ := wr16_view s.pages h.2.2 m.k.a.mem (xlW m.k.hot a).toUInt32 (by rw [h32]; exact hal)
+        obtain ⟨hp, hm⟩ := wr16_view s.pages h.2.2 m.k.a.mem (xlW m.k.hot s.pages a).toUInt32 (by rw [h32]; exact hal)
           (v : UInt32)
         exact ⟨⟨h.1, h.2.1, hp⟩, wr_cview m s h a 1 2 hw2 hr _ _ hm⟩
       · simp at hv
     by_cases h4 : n = 4
     · subst h4
-      change (if ramOK m.k.hot (xlW m.k.hot a) 3 then some (wr32 s.pages (xlW m.k.hot a).toUInt32 (v : UInt32))
+      change (if ramOK m.k.hot (xlW m.k.hot s.pages a) 3 then some (wr32 s.pages (xlW m.k.hot s.pages a).toUInt32 (v : UInt32))
         else none).map (fun p => { s with pages := p }) = some s' at hv
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
         obtain ⟨hal, -, h32⟩ := ramOK_al _ _ _ 4 hw4 hr
-        obtain ⟨hp, hm⟩ := wr32_view s.pages h.2.2 m.k.a.mem (xlW m.k.hot a).toUInt32 (by rw [h32]; exact hal)
+        obtain ⟨hp, hm⟩ := wr32_view s.pages h.2.2 m.k.a.mem (xlW m.k.hot s.pages a).toUInt32 (by rw [h32]; exact hal)
           (v : UInt32)
         refine ⟨⟨h.1, h.2.1, hp⟩, wr_cview m s h a 3 4 hw4 hr _ _ ?_⟩
         rw [hm]
@@ -237,13 +242,13 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
       · simp at hv
     by_cases h8 : n = 8
     · subst h8
-      change (if ramOK m.k.hot (xlW m.k.hot a) 7 then some (wr64 s.pages (xlW m.k.hot a).toUInt32 (v : UInt64))
+      change (if ramOK m.k.hot (xlW m.k.hot s.pages a) 7 then some (wr64 s.pages (xlW m.k.hot s.pages a).toUInt32 (v : UInt64))
         else none).map (fun p => { s with pages := p }) = some s' at hv
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
         obtain ⟨hal, -, h32⟩ := ramOK_al _ _ _ 8 hw8 hr
-        obtain ⟨hp, hm⟩ := wr64_view s.pages h.2.2 m.k.a.mem (xlW m.k.hot a).toUInt32 (by rw [h32]; exact hal)
+        obtain ⟨hp, hm⟩ := wr64_view s.pages h.2.2 m.k.a.mem (xlW m.k.hot s.pages a).toUInt32 (by rw [h32]; exact hal)
           (v : UInt64)
         refine ⟨⟨h.1, h.2.1, hp⟩, wr_cview m s h a 7 8 hw8 hr _ _ ?_⟩
         rw [hm]
@@ -266,14 +271,14 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
     split at hf
     · rename_i hn; subst hn
       obtain rfl := Option.some.inj hf
-      change (if (m.k.hot.bareD || look m.k.hot.tags m.k.hot.pas 2 v != 0) = true then some s else none) = some s'
-        at hv
+      change (if (m.k.hot.bareD || look m.k.hot.tags m.k.hot.pas m.k.hot.sp s.pages 2 v != 0) = true then some s
+        else none) = some s' at hv
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
         refine ⟨h, ?_⟩
         show cview m s = xlatFill (cview m s) ((v : UInt64).toBitVec.setWidth 64) .Read
-        rw [BitVec.setWidth_eq, xlatFill_R_fill m h.1 (cview m s) (cview_sameXl m s) v hr]
+        rw [BitVec.setWidth_eq, xlatFill_R_fill m h.1 (cview m s) (cview_sameXl m s) s.pages (cview_sameMem m s h) v hr]
       · simp at hv
     · simp at hf
 

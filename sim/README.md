@@ -32,6 +32,45 @@ command, which writes the same descriptor (`kernel.dut.json`, through
 
 [`sim/formats`](formats/README.md) lists every simulation file format, native and Lean.
 
+## Developer event trace
+
+Set `LHD_SIM_EVENTS` before launching `lhd` to append diagnostics to an
+existing regular file by absolute path. Use a private file on a filesystem
+with atomic append and start with an empty file for each independent run.
+Leave the variable unset for normal simulation. Both the compiler and
+`lhd_simrt` inherit the setting. For example, with a prepared work directory
+and its matching inputs, prefix the usual command with the variable.
+
+```bash
+events=$(mktemp "$PWD/sim.events.XXXXXX")
+LHD_SIM_EVENTS="$events" bazel-bin/lhd/lhd sim "$@"
+```
+
+Each line contains an event name, process ID and three decimal fields.
+Unused fields are zero. The append order records what the processes reported.
+A child can start writing before its parent logs the child's PID.
+
+| Events | Fields in order |
+| --- | --- |
+| `fork_request`, `sync`, `writer`, `metadata`, `complete` | Cycle |
+| `forked` | Cycle, child PID |
+| `state.bin`, `frame.bin` | Cycle, 64-bit word count |
+| `remove`, `publish` | Cycle, filesystem error code |
+| `reap` | Child PID, successful exit flag |
+| `prune` | Removed cycle, retention limit, filesystem error code |
+| `restore` | Selected cycle (zero for cold start), target cycle |
+| `plan`, `observed` | Interval count, job limit for `plan` |
+| `start` | Interval index, first cycle, last cycle |
+| `finish`, `merge` | Interval index, first cycle, cycle count |
+| `unit_hit`, `unit_parse` | Unit name, source and semantic fingerprints |
+| `object_hit`, `object_invalid`, `object_miss`, `object_write` | Observation object flag, key and content fingerprints |
+
+This debug stream is best effort. Missing writes leave the simulation result
+unchanged. Consumers should check completeness and compare the external
+artifacts. Fingerprints are diagnostic identifiers and can collide. Cache
+validation still compares the original keys and contents. See
+`//lhd/tests:lhd_sim_events_test` for a complete restart example.
+
 ## Optional clock gates
 
 For a register with a whole-word unknown arm, compare the same stimulus

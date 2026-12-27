@@ -51,18 +51,18 @@ def tiny_sync_ram_step : RuntimeInput → RuntimeState → RuntimeResult :=
 
 /-- Compiler acceptance, independent of clock-bound well-formedness.
 
-`native_decide`, not `.get!`: a compile failure is a BUILD failure rather
-than a runtime panic with the hypothesis left undischarged.  (`decide` is
-not usable -- `Array.map` is not kernel-reducible.) -/
-theorem tiny_sync_ram_compiles : compilesOk tiny_sync_ram_designCert = true := by
-  native_decide
+The kernel decides `compileCheck` (`decide +kernel`, no compiled code): one pass
+over the nodes, asking what `compileDesign` asks. A compile failure is a BUILD
+failure rather than a runtime panic with the hypothesis left undischarged. -/
+theorem tiny_sync_ram_compiles : compilesOk tiny_sync_ram_designCert = true :=
+  compilesOk_of_compileCheck tiny_sync_ram_designCert (by decide +kernel)
 
 /-- Declared clock bounds, checked independently of compiler acceptance. -/
 theorem tiny_sync_ram_clock_bounds :
     (∀ f ∈ tiny_sync_ram_designCert.flops, f.clock < tiny_sync_ram_designCert.clocks.size) ∧
     (∀ m ∈ tiny_sync_ram_designCert.memories, m.clock < tiny_sync_ram_designCert.clocks.size) ∧
-    (∀ m ∈ tiny_sync_ram_designCert.memories, ∀ c ∈ m.commits, c.mask < 2 ^ tiny_sync_ram_designCert.clocks.size) := by
-  native_decide
+    (∀ m ∈ tiny_sync_ram_designCert.memories, ∀ c ∈ m.commits, c.mask < 2 ^ tiny_sync_ram_designCert.clocks.size) :=
+  clock_bounds_of_check tiny_sync_ram_designCert (by decide +kernel)
 
 /-- The all-fire instance of arbitrary-edge compiler correctness. -/
 theorem tiny_sync_ram_step_correct : ∀ inp st,

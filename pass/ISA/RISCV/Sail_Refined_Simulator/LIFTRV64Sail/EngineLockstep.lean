@@ -36,7 +36,8 @@ value, three CSRs, the privilege, a TLB entry, the reservation, the profile, HTI
 from step 40 of the `sv39` self-test on, must be reported in its field; each broken copy of `E₁` must be reported:
 its counters, its commit lines and its run one step short by the comparison of whole runs (`brokenPaths`), and the
 copies that break an RV64 detail (`brokenFast`, `brokenArch`: the ADDW arm's result zero-extended instead of
-sign-extended, the TLB kept across SFENCE.VMA) step by step, in the field they break.
+sign-extended, the TLB kept across SFENCE.VMA, and on `Fast_Engine`'s state the superpage's leaf PTE refreshed
+after a store changed it) step by step, in the field they break.
 
 **Whole runs** (`runs`): the paths a driver takes, for both engines: `run`, `runStats` (the same run, its counters
 adding up to the steps) and `logRun` (the same commit log on both engines).
@@ -531,7 +532,10 @@ it: a name, the start of the line that must report it, the program, the copy.
   destination's upper half cleared); `wops`' first check (0x7fffffff + 1 into x10) shows it in x10.
 - `software TLB`: the software TLB (`Hot.tags`, `Hot.pas`) of the state before an SFENCE.VMA kept after it, so the
   next accesses hit the flushed entries on the fast path; `sv39` shows it: the step after its SFENCE.VMA fetches and
-  loads through the old entries, where `arch` walks the page table again and refills Sail's TLB. -/
+  loads through the old entries, where `arch` walks the page table again and refills Sail's TLB.
+- `superpage`: the superpage's leaf PTE (`Sp.lv`) refreshed from memory after every step, so the superpage's lookup
+  keeps hitting with the old permission bits after a store changed the leaf; `superpage` shows it: its store through
+  the 2 MiB page made read-only succeeds on the fast path, where `arch` walks the table again and faults. -/
 def brokenFast (E : Engine Fast_Engine.M) : List (String × String × ByteArray × Engine Fast_Engine.M) := [
   ("addw", "  x10 ", Programs.wops,
     stepFix E (fun m => (m.pc, wordAt (Fast_Engine.view m).1)) fun (pc, w) m' =>
@@ -541,7 +545,12 @@ def brokenFast (E : Engine Fast_Engine.M) : List (String × String × ByteArray 
       else m'),
   ("software TLB", "  tlb[", Programs.sv39,
     stepFix E (fun m => (wordAt (Fast_Engine.view m).1, m.k.hot.tags, m.k.hot.pas)) fun (w, tags, pas) m' =>
-      if isSfence w then { m' with k := { m'.k with hot := { m'.k.hot with tags := tags, pas := pas } } } else m')]
+      if isSfence w then { m' with k := { m'.k with hot := { m'.k.hot with tags := tags, pas := pas } } } else m'),
+  ("superpage", "  pc ", Programs.superpage,
+    stepFix E (fun _ => ()) fun _ m' =>
+      let s := m'.k.hot.sp
+      { m' with k := { m'.k with hot := { m'.k.hot with
+          sp := { s with lv := Fast_Engine.rd64 m'.pages s.la.toUInt32 } } } })]
 
 /-- The same two breaks on `arch`'s state: the ADDW result zero-extended; Sail's TLB before an SFENCE.VMA kept after
 it. -/

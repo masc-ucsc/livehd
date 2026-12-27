@@ -158,11 +158,11 @@ def old_getmask_step : RuntimeInput → RuntimeState → RuntimeResult :=
 
 /-- The whole per-design obligation: ONE boolean check.
 
-`native_decide`, not `.get!`: a compile failure is a BUILD failure rather
-than a runtime panic with the hypothesis left undischarged.  (`decide` is
-not usable -- `Array.map` is not kernel-reducible.) -/
-theorem old_getmask_compiles : compilesOk old_getmask_designCert = true := by
-  native_decide
+The kernel decides `compileCheck` (`decide +kernel`, no compiled code): one pass
+over the nodes, asking what `compileDesign` asks. A compile failure is a BUILD
+failure rather than a runtime panic with the hypothesis left undischarged. -/
+theorem old_getmask_compiles : compilesOk old_getmask_designCert = true :=
+  compilesOk_of_compileCheck old_getmask_designCert (by decide +kernel)
 
 /-- The theorem, by direct instantiation.  No per-design proof script. -/
 theorem old_getmask_step_correct : ∀ inp st,
@@ -212,11 +212,11 @@ def new_getmask_step : RuntimeInput → RuntimeState → RuntimeResult :=
 
 /-- The whole per-design obligation: ONE boolean check.
 
-`native_decide`, not `.get!`: a compile failure is a BUILD failure rather
-than a runtime panic with the hypothesis left undischarged.  (`decide` is
-not usable -- `Array.map` is not kernel-reducible.) -/
-theorem new_getmask_compiles : compilesOk new_getmask_designCert = true := by
-  native_decide
+The kernel decides `compileCheck` (`decide +kernel`, no compiled code): one pass
+over the nodes, asking what `compileDesign` asks. A compile failure is a BUILD
+failure rather than a runtime panic with the hypothesis left undischarged. -/
+theorem new_getmask_compiles : compilesOk new_getmask_designCert = true :=
+  compilesOk_of_compileCheck new_getmask_designCert (by decide +kernel)
 
 /-- The theorem, by direct instantiation.  No per-design proof script. -/
 theorem new_getmask_step_correct : ∀ inp st,

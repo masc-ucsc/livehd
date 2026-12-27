@@ -86,7 +86,7 @@ theorem run_BGEU (s : RV64_Arch_Model.Machine) (imm : BitVec 13) (r2 r1 : BitVec
 
 /-- **A branch that is taken**: when `jumpOK` holds, the pc goes to the target; else the slow path. -/
 theorem br_taken (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 13, .bv 5, .bv 5]) (hdec : RV64_Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
     (hsem : semOf i = some ⟨_, t, .cons (bF (wordAt m)) (.cons (rs2F (wordAt m)) (.cons (rs1F (wordAt m)) .nil))⟩)
     (hA : i.isAMO = false) (cB : BitVec 64 → BitVec 64 → Bool)
@@ -111,7 +111,7 @@ theorem br_taken (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : 
 
 /-- **A branch that is not taken**: the pc goes on to pc + 4. -/
 theorem br_not (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 13, .bv 5, .bv 5]) (hdec : RV64_Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
     (hsem : semOf i = some ⟨_, t, .cons (bF (wordAt m)) (.cons (rs2F (wordAt m)) (.cons (rs1F (wordAt m)) .nil))⟩)
     (hA : i.isAMO = false) (cB : BitVec 64 → BitVec 64 → Bool)
@@ -150,7 +150,7 @@ theorem npc_pre (m : M) : (preExec m).nextPC = (m.pc + 4).toBitVec := by
 
 /-- **JAL**: the link register gets pc + 4, the pc the target; else (`jumpOK` fails) the slow path. -/
 theorem jal_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hop : opOf (wordAt m) = 0x6f) :
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hop : opOf (wordAt m) = 0x6f) :
     RSpec m (if jumpOK m.k.hot (m.pc + sx (immJ (wordAt m))) then
         fin (m.pc + sx (immJ (wordAt m))) (rset m.x (rdR (wordAt m)) (m.pc + 4)) m.pages m.minstret m.mcycle m.mtime
           m.mip m.cnt m.k
@@ -171,7 +171,7 @@ theorem jal_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m
 
 /-- **JALR**: the link register gets pc + 4, the pc the target with bit 0 cleared; else the slow path. -/
 theorem jalr_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hop : opOf (wordAt m) = 0x67) (h3 : f3Of (wordAt m) = 0) :
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pages m.pc) 3 = true) (hop : opOf (wordAt m) = 0x67) (h3 : f3Of (wordAt m) = 0) :
     RSpec m (if jumpOK m.k.hot ((rget m.x (rs1R (wordAt m)) + sx (immI (wordAt m))) &&& 0xFFFFFFFFFFFFFFFE) then
         fin ((rget m.x (rs1R (wordAt m)) + sx (immI (wordAt m))) &&& 0xFFFFFFFFFFFFFFFE)
           (rset m.x (rdR (wordAt m)) (m.pc + 4)) m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k

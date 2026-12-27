@@ -15,6 +15,7 @@ cc_library(
         "//core:file_utils",
         "//core:sim_llvm_object",
         "//core:sim_llvm_target",
+        "//sim/runtime:sim_events",
         "//sim/dut:descriptor",
         "@llvm-project//llvm:Core",
         "@llvm-project//llvm:Passes",

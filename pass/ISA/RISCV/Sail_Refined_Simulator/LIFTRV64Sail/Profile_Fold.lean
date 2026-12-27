@@ -59,7 +59,7 @@ open LIFT LIFTRV LIFTRV64Sail.Fast_Engine LIFTRV32Sail.Fast_Engine LIFTRV64Sail.
 
 /-- When `foldOK k`, the folded `k` is `k`. -/
 theorem foldK_eq {k : K} (hk : foldOK k = true) : foldK k = k := by
-  rcases k with ⟨a, ⟨mie, irqOff, mincB, mcycB, mtimecmp, misaC, misaM, misaA, hlo, hhi, done, bareF, bareD, tags, pas⟩⟩
+  rcases k with ⟨a, ⟨mie, irqOff, mincB, mcycB, mtimecmp, misaC, misaM, misaA, hlo, hhi, done, bareF, bareD, tags, pas, sp⟩⟩
   simp only [foldOK, Bool.and_eq_true] at hk
   obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hk
   subst h1 h2 h3 h4

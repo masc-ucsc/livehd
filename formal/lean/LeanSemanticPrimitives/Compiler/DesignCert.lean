@@ -6,7 +6,7 @@ Step 2 of the B1+B2 verified-compiler plan.
 The existing `GraphCert` carries `nodes : Nat → Option NodeCert` and a `topo`
 list of arbitrary LGraph ids.  That shape is fine for a *spec* but it makes the
 three structural facts every step-5 proof needs (`topo.Nodup`, `DepOrdered`,
-`isSome` on topo) into per-design `native_decide` obligations, and it makes a
+`isSome` on topo) into per-design decided obligations, and it makes a
 dependency lookup a list search.
 
 `DesignCert` uses **one flat, dense slot index space**:
