@@ -29,6 +29,7 @@ cc_library(
         "graph_library_singleton.cpp",
         "inherit_colors.cpp",
         "inline_sub.cpp",
+        "port_influence.cpp",
         "port_reach.cpp",
         "reduce_lower.cpp",
         "occurrence_materialize.cpp",
@@ -62,6 +63,7 @@ cc_library(
         "register_replica.hpp",
         "release_pair.hpp",
         "same_value.hpp",
+        "port_influence.hpp",
         "port_reach.hpp",
         "port_reach_step.hpp",
         "reduce_lower.hpp",
@@ -120,6 +122,7 @@ cc_library(
     "latch_contract_test",
     "latch_window_smoke",
     "occurrence_materialize_test",
+    "port_influence_test",
     "port_reach_test",
     "width_validation_test",
 ]]

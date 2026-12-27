@@ -719,6 +719,46 @@ sh_test(
     tags = ["no-sandbox"],  # unobservable flop bits leave the inductive obligation; live bits never false-PROVE
 )
 
+# The observability analysis of a wide child instance costs its body once, not
+# once per output: it must not spend the work budget the proofs need. A child
+# that is really different, or whose difference is visible, is still refuted.
+sh_test(
+    name = "lec_observe_budget_test",
+    srcs = ["tests/lec_observe_budget_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],  # runs the in-process cvc5 solver under a work budget
+)
+
+# The known-timeout ledger of a def below the top, which only gets half of the
+# remaining budget: a warm run must not solve it again, but must give the freed
+# budget to what had less, and a larger budget must retry it.
+sh_test(
+    name = "lec_ledger_share_test",
+    srcs = ["tests/lec_ledger_share_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],  # runs the in-process cvc5 solver under a work budget
+)
+
+# formal.retry=own: an edit inside a boxed child does not re-solve a parent that
+# timed out; an edit of the parent, a child that differs, or the confirmation of
+# a refuted child does.
+sh_test(
+    name = "lec_retry_own_test",
+    srcs = ["tests/lec_retry_own_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],  # runs the in-process cvc5 solver under a work budget
+)
+
+# A known timeout under tier-2 state pairs is skipped without running the
+# signature pass again; a larger budget, a real difference or a record with
+# other pairs is not skipped.
+sh_test(
+    name = "lec_pairing_replay_test",
+    srcs = ["tests/lec_pairing_replay_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],  # runs the in-process cvc5 solver under a work budget
+)
+
 sh_test(
     name = "lec_valid_qualified_test",
     srcs = ["tests/lec_valid_qualified_test.sh"],

@@ -57,7 +57,8 @@ struct Strategy_hint {
 // cause as a timeout would turn an exit-7 refusal into an exit-0 warning.
 // Salt-gated with the verdicts (a prover change justifies a retry) and
 // budget-aware (a larger formal.work_budget re-attempts). formal.retry=all forces a full
-// re-grind. On disk each record names its `cause`; a record without one (the
+// re-grind; formal.retry=own adds a second record ("own:" key) that an edit
+// inside a boxed child does not change. On disk each record names its `cause`; a record without one (the
 // pre-2026-10-14 "unknowns" ledger, which held every undecided cause) is
 // dropped on load.
 inline constexpr const char* kBudgetLedgerCause = "timeout-budget";
@@ -78,6 +79,19 @@ struct Budget_attempt {
 // can change either).
 struct Pair_hint {
   std::vector<std::pair<std::string, std::string>> pairs;  // {ref, impl} raw names
+};
+
+// What the tier-2 signature pass produced for a def, so a warm run can name the
+// verdict key a def was stored under (um=[...]) without running the pass again.
+// `key` holds the inputs of the pass; the pairs are only used to look a record
+// up, never to prove, so an unsettled def still runs the pass.
+struct State_pairing {
+  std::string                                      key;
+  bool                                             maybe_identical = true;  // the no-solver identity check was not ruled out
+  std::vector<std::pair<std::string, std::string>> pairs;      // validated {ref, impl} flops
+  std::vector<std::pair<std::string, std::string>> mem_pairs;  // {ref, impl} memories
+
+  bool operator==(const State_pairing&) const = default;
 };
 
 // Sixth record kind (lec.cones): PROVEN cone obligations, keyed by the cone's
@@ -108,6 +122,10 @@ public:
   // the design changed under the same entity name) — drop it so the next run
   // re-derives the pairing fresh instead of re-suppressing the signature pass.
   void                     clear_pair_hint(const std::string& entity);
+
+  // The pairing recorded for `entity`, only when it came from the same `key`.
+  std::optional<State_pairing> state_pairing(const std::string& entity, const std::string& key) const;
+  void                         set_state_pairing(const std::string& entity, State_pairing p);
 
   // Known-timeout ledger: skip_budget_exhausted() is true when a re-attempt at
   // `budget_units` cannot outspend the recorded attempt (records with timeout 0 =
@@ -141,6 +159,7 @@ private:
   absl::flat_hash_map<std::string, Cached_verdict>  verdicts_;
   absl::flat_hash_map<std::string, Strategy_hint>   hints_;
   absl::flat_hash_map<std::string, Pair_hint>       pair_hints_;
+  absl::flat_hash_map<std::string, State_pairing>   pairings_;
   absl::flat_hash_map<std::string, Budget_attempt>  budget_ledger_;
   absl::flat_hash_set<std::string>                  cones_;
   int                                               cone_hits_ = 0;  // digests loaded from disk

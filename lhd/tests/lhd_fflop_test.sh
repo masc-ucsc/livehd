@@ -43,6 +43,31 @@ grep -q '"proven-full"' "$W/lec.json" || fail "lec is not PROVEN-full: $(cat "$W
   --workdir "$W/lw" --stats >"$W/warm.log" 2>&1 || fail "warm lec refused: $(cat "$W/warm.log")"
 grep -Eq 'lec\[fflop-cache\]: [1-9][0-9]* hit\(s\), 0 stored' "$W/warm.log" || fail "missing fluid-flop proof reuse"
 
+# 2b. A stage whose check only ends in a bounded proof (its valid also needs two
+#     swapping bits to differ, which induction cannot show) is not collapsed, and
+#     a rerun must not repeat that check. The replayed certificate must stay
+#     bounded: read as a full proof it would collapse the stage and hide the bits.
+perl -0pe "s/qValid = priv_qValid;/qValid = priv_qValid & (ring_a ^ ring_b);/; s/  logic          priv_qValid;/  logic ring_a, ring_b;\n  always \@(posedge clk) begin\n    ring_a <= reset ? 1'b1 : ring_b;\n    ring_b <= reset ? 1'b0 : ring_a;\n  end\n  logic          priv_qValid;/" \
+  "$FF" >"$W/fflop_ring.v"
+sed -e "s/ring_b <= reset ? 1'b0/ring_b <= reset ? 1'b1/" "$W/fflop_ring.v" >"$W/fflop_dead.v"
+[ "$(grep -c ring_a "$W/fflop_ring.v")" = 4 ] && ! cmp -s "$W/fflop_ring.v" "$W/fflop_dead.v" || fail "the ring edits did not apply"
+for v in ring dead; do
+  "$LHD" compile "$W/fflop_$v.v" "$V" --top fflop_pipe --emit-dir lg:"$W/$v.lg" --workdir "$W/w$v" -q 2>/dev/null || fail "compile of fflop_$v failed"
+done
+ring_lec() {  # $1=impl; the log is $W/ring.log
+  "$LHD" lec --ref lg:"$W/v.lg" --impl lg:"$W/$1.lg" --top fflop_pipe --set formal.effort=proof --set formal.simfail_run=false --workdir "$W/lwr" --stats >"$W/ring.log" 2>&1
+}
+ring_lec ring || fail "lec of the ring stage failed: $(cat "$W/ring.log")"
+grep -Eq "lec: 'fflop_pipe' PROVEN-bounded" "$W/ring.log" || fail "the ring stage is not a bounded proof: $(cat "$W/ring.log")"
+grep -Eq 'lec\[fflop-cache\]: 0 hit\(s\), 2 stored' "$W/ring.log" || fail "the bounded stage check was not stored: $(cat "$W/ring.log")"
+rm -f "$W/lwr/formal_cache.json"  # only the stage certificates replay
+ring_lec ring || fail "warm lec of the ring stage failed: $(cat "$W/ring.log")"
+grep -Eq 'lec\[fflop-cache\]: 2 hit\(s\), 0 stored' "$W/ring.log" || fail "the bounded stage check was repeated: $(cat "$W/ring.log")"
+grep -Eq "lec: 'fflop_pipe' PROVEN-bounded" "$W/ring.log" || fail "a replayed bounded certificate changed the verdict: $(cat "$W/ring.log")"
+ring_lec dead
+rc=$?
+[ "$rc" = 10 ] || fail "a stage that never turns valid was not refuted (exit $rc): $(cat "$W/ring.log")"
+
 # 3. lhd pass fflop: the collapsed library is proved equal to its input (the
 #    expansion is fflop.v), and it compiles to Verilog through the expansion.
 "$LHD" pass fflop --top fflop_pipe lg:"$W/v.lg" --emit-dir lg:"$W/vc.lg" >"$W/pf.log" 2>&1 \

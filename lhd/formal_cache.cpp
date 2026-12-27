@@ -22,6 +22,26 @@ constexpr int kSchema = 1;
 
 std::string esc(std::string_view text) { return json_util::escape(text); }
 
+using Name_pairs = std::vector<std::pair<std::string, std::string>>;
+
+Name_pairs load_pairs(const rapidjson::Value& list) {
+  Name_pairs pairs;
+  for (const auto& p : list.GetArray()) {
+    if (p.IsArray() && p.Size() == 2 && p[0].IsString() && p[1].IsString()) {
+      pairs.emplace_back(p[0].GetString(), p[1].GetString());
+    }
+  }
+  return pairs;
+}
+
+std::string save_pairs(const Name_pairs& pairs) {
+  std::string text;
+  for (const auto& [a, b] : pairs) {
+    text += std::format("{}[\"{}\", \"{}\"]", text.empty() ? "" : ", ", esc(a), esc(b));
+  }
+  return text;
+}
+
 }  // namespace
 
 Verdict_cache::Verdict_cache(std::string workdir, uint64_t salt) : workdir_(std::move(workdir)), salt_(salt) {
@@ -65,11 +85,7 @@ Verdict_cache::Verdict_cache(std::string workdir, uint64_t salt) : workdir_(std:
         continue;
       }
       Pair_hint h;
-      for (const auto& p : it->value["pairs"].GetArray()) {
-        if (p.IsArray() && p.Size() == 2 && p[0].IsString() && p[1].IsString()) {
-          h.pairs.emplace_back(p[0].GetString(), p[1].GetString());
-        }
-      }
+      h.pairs = load_pairs(it->value["pairs"]);
       if (!h.pairs.empty()) {
         pair_hints_.emplace(it->name.GetString(), std::move(h));
       }
@@ -101,6 +117,16 @@ Verdict_cache::Verdict_cache(std::string workdir, uint64_t salt) : workdir_(std:
         a.spent_work = it->value["spent_work_ticks"].GetInt64();
       }
       budget_ledger_.emplace(it->name.GetString(), a);
+    }
+  }
+  if (doc.HasMember("state_pairings") && doc["state_pairings"].IsObject()) {
+    for (auto it = doc["state_pairings"].MemberBegin(); it != doc["state_pairings"].MemberEnd(); ++it) {
+      const auto& v = it->value;
+      if (v.IsObject() && v.HasMember("key") && v["key"].IsString() && v.HasMember("pairs") && v["pairs"].IsArray() && v.HasMember("mem_pairs")
+          && v["mem_pairs"].IsArray() && v.HasMember("maybe_identical") && v["maybe_identical"].IsBool()) {
+        pairings_.emplace(it->name.GetString(),
+                          State_pairing{v["key"].GetString(), v["maybe_identical"].GetBool(), load_pairs(v["pairs"]), load_pairs(v["mem_pairs"])});
+      }
     }
   }
   // Cone verdicts: a bare digest list (the digest IS the whole claim), inside
@@ -196,6 +222,24 @@ void Verdict_cache::set_pair_hint(const std::string& entity, Pair_hint h) {
 void Verdict_cache::clear_pair_hint(const std::string& entity) {
   std::lock_guard lock(mutex_);
   if (pair_hints_.erase(entity) > 0) {
+    dirty_ = true;
+  }
+}
+
+std::optional<State_pairing> Verdict_cache::state_pairing(const std::string& entity, const std::string& key) const {
+  std::lock_guard lock(mutex_);
+  const auto it = pairings_.find(entity);
+  return it == pairings_.end() || it->second.key != key ? std::nullopt : std::optional{it->second};
+}
+
+void Verdict_cache::set_state_pairing(const std::string& entity, State_pairing p) {
+  std::lock_guard lock(mutex_);
+  auto& record = pairings_[entity];
+  if (record.key == p.key) {
+    p.maybe_identical = p.maybe_identical && record.maybe_identical;  // one run ruling it out is enough
+  }
+  if (record != p) {
+    record = std::move(p);
     dirty_ = true;
   }
 }
@@ -306,11 +350,22 @@ void Verdict_cache::save() const {
       // re-runs emit byte-identical files (the section's stated contract).
       auto pairs = pair_hints_.at(pkeys[i]).pairs;
       std::sort(pairs.begin(), pairs.end());
-      std::string ps;
-      for (size_t j = 0; j < pairs.size(); ++j) {
-        ps += std::format("[\"{}\", \"{}\"]{}", esc(pairs[j].first), esc(pairs[j].second), j + 1 < pairs.size() ? ", " : "");
-      }
-      out += std::format("    \"{}\": {{\"pairs\": [{}]}}{}\n", esc(pkeys[i]), ps, i + 1 < pkeys.size() ? "," : "");
+      out += std::format("    \"{}\": {{\"pairs\": [{}]}}{}\n", esc(pkeys[i]), save_pairs(pairs), i + 1 < pkeys.size() ? "," : "");
+    }
+  }
+  out += "  },\n";
+  out += "  \"state_pairings\": {\n";
+  {
+    std::vector<std::string> pkeys;
+    pkeys.reserve(pairings_.size());
+    for (const auto& [k, _] : pairings_) {
+      pkeys.push_back(k);
+    }
+    std::sort(pkeys.begin(), pkeys.end());
+    for (size_t i = 0; i < pkeys.size(); ++i) {
+      const auto& p = pairings_.at(pkeys[i]);
+      out += std::format("    \"{}\": {{\"key\": \"{}\", \"maybe_identical\": {}, \"pairs\": [{}], \"mem_pairs\": [{}]}}{}\n", esc(pkeys[i]), esc(p.key),
+                         p.maybe_identical, save_pairs(p.pairs), save_pairs(p.mem_pairs), i + 1 < pkeys.size() ? "," : "");
     }
   }
   out += "  },\n";

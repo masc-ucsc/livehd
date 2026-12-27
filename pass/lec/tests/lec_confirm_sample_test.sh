@@ -133,14 +133,22 @@ lec ind absorbed 10 --set formal.engine=ind --set formal.lec.confirm_work=5
 hasnt ind "sampled from reset"
 has ind "BLOCK REFUTATION 'child' stands"
 
-# 7) A sample is no answer a later run may skip. The cached proof of the absorbed
-# block is bounded, so a warm run samples the top again before it accepts it.
+# 7) A silent sample is remembered for the same top and allowance, and for nothing
+# else: a changed top is sampled again, although the cached proof of the absorbed
+# block still holds. That proof is bounded, so it cannot stand in for the sample.
 lec absorbed absorbed 0
 has absorbed "(cache)"
+has absorbed "'top' already sampled from reset without a counterexample"
+has absorbed "^lec: 'top' PROVEN-bounded"
+lec absorbed absorbed 0 --set formal.retry=all
+has absorbed "'top' sampled from reset: no counterexample"
+for s in ref impl; do sed 's/^module top(/&input e, output f, /; $s/^/  assign f = ~e;\n/' "$W/absorbed_$s.v" > "$W/edited_$s.v"; done
+lec absorbed edited 0
+has absorbed "'mid' PROVEN-bounded.*(cache)"
 has absorbed "'top' sampled from reset: no counterexample"
 has absorbed "^lec: 'top' PROVEN-bounded"
 
-# 8) The same with a difference below the bound of that block (8 cycles) and
+# 8) A difference below the bound of the cached block (8 cycles) and
 # within the window of the top, which a longer pipeline beside it extends. A run
 # without the sample leaves the bounded proof in the cache; the next run may not
 # repeat it.
@@ -171,9 +179,9 @@ has deep "'mid' PROVEN-bounded.*(cache)"
 has deep "^lec: 'top' REFUTED-cex (not equivalent; counterexample found by sampling the top from reset"
 
 # 9) Two parents share the block: `hard` cannot be confirmed (a distributed
-# product), `easy` shows the difference. When a warm run answers `hard` from its
-# known timeout, the sampled trace of the top is still the answer, not the block's
-# boundary witness.
+# product), `easy` shows the difference. The known timeout of `hard` in the cache
+# does not replace the sample, and the sampled trace of the top is the answer, not
+# the block's boundary witness.
 pair two "$XOR" "$OR" <<'EOF'
 module hard(input a, input b, input [31:0] x, input [31:0] y, input [31:0] z, output [31:0] o);
   wire t; child u(.a(a), .b(b), .y(t));
@@ -193,7 +201,7 @@ TWO=(--set formal.lec.confirm_work=1 --set formal.simfail_run=false)
 lec two two 10 "${TWO[@]}" --set formal.lec.confirm_sample=false
 has two "'hard' TIMEOUT"
 lec two two 10 "${TWO[@]}"
-has two "'hard' TIMEOUT-budget (skipped: known timeout"
+hasnt two "'hard' TIMEOUT"
 has two "'top' sampled from reset: a counterexample of the top"
 hasnt two "BLOCK REFUTATION"
 has two "^lec: 'top' REFUTED-cex (not equivalent; counterexample found by sampling the top from reset"

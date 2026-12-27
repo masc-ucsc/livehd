@@ -54,6 +54,7 @@
 #include "pass_aegraph.hpp"
 #include "pass_single_edge.hpp"
 #include "phase_sched.hpp"
+#include "port_influence.hpp"
 #include "proof_prep.hpp"
 #include "prp2lnast.hpp"
 #include "query.hpp"
@@ -362,6 +363,26 @@ static void adopt_cause(livehd::lec::Query_result& dst, const livehd::lec::Query
   dst.cause_detail = src.cause_detail.empty() ? src.detail : src.cause_detail;
 }
 
+// formal.retry: which known timeouts a run attempts again.
+enum class Retry_policy : uint8_t {
+  changed,  // a def whose digest, options or budget changed (the default)
+  own,      // same, but a change inside a child its proof only sees as a box does not count
+  all,
+};
+static Retry_policy parse_retry(const std::string& word) {
+  if (word == "all") {
+    return Retry_policy::all;
+  }
+  if (word == "own") {
+    return Retry_policy::own;
+  }
+  if (word != "changed") {
+    throw Lhd_error{"usage", std::format("--set formal.retry expects changed|own|all, got '{}'", word),
+                    "changed (default; an unchanged known timeout is skipped) | own (also when only its boxed children changed) | all"};
+  }
+  return Retry_policy::changed;
+}
+
 // A TIMEOUT-budget result, and nothing else, goes into the known-timeout ledger.
 [[nodiscard]] static bool is_time_limit(const livehd::lec::Query_result& r) {
   if (r.verdict != livehd::lec::Verdict::Undecided || !r.witness.empty() || r.unsupported || r.nothing_compared || r.tested) {
@@ -462,11 +483,10 @@ public:
   // its outputs that `out_observed` accepts; `on_sub_out` sees every bodied
   // instance output on such a path (the instance outputs whose value can reach
   // something observed). One walk of this body; an instance output steps
-  // through ins_of_output, memoized per (def, output), so each child output's
-  // cone is walked once however many instances reach it. The per-instance
-  // forward cones it replaces (one walk per instance output pin) were quadratic
-  // on a wide parent (xs_exu's ExuBlock, ~400 instances: the whole 120 s
-  // budget, every run).
+  // through its definition's influence table, computed in one pass per
+  // definition. Neither a walk per instance output (xs_exu's ExuBlock, ~400
+  // instances) nor one per definition output (xs CtrlBlock) is affordable: each
+  // spent the whole run budget before the first proof, every run.
   // false when the deadline passed (budget_spent()).
   [[nodiscard]] bool observed_instance_outputs(hhds::Graph* g, const std::function<bool(std::string_view)>& out_observed, const Sub_out_fn& on_sub_out) {
     try {
@@ -488,7 +508,6 @@ public:
       return true;
     } catch (const Abort&) {
       budget_spent_ = true;
-      back_busy_.clear();
       cmp_busy_.clear();
       return false;
     }
@@ -516,15 +535,17 @@ private:
   static constexpr int64_t kObservabilityUnitsPerStep = 1;
   using Key = std::pair<const hhds::Graph*, hhds::Port_id>;
   struct Abort {};
-  void tick(bool forward) {
+  void tick(bool forward, uint64_t n = 1) {
     if (forward && !unbounded_ && ++forward_steps_ > forward_budget_) {
       throw Abort{};
     }
     // Each observability step is counted work (livehd::work_clock), checked
     // against the run allowance every 4096 steps: deterministic, unlike the
     // wall deadline it replaced.
-    livehd::work_clock::charge(kObservabilityUnitsPerStep);
-    if ((++steps_ & 4095) == 1 && deadline_ != livehd::work_clock::time_point{} && livehd::work_clock::now() >= deadline_) {
+    livehd::work_clock::charge(kObservabilityUnitsPerStep * static_cast<int64_t>(n));
+    const bool check = (steps_ & 4095) == 0 || (steps_ & 4095) + n > 4096;
+    steps_ += n;
+    if (check && deadline_ != livehd::work_clock::time_point{} && livehd::work_clock::now() >= deadline_) {
       budget_spent_ = true;
       throw Abort{};
     }
@@ -683,7 +704,7 @@ private:
 
   // Backward reachability inside one body: the graph INPUT ports the seeds'
   // cones reach. A bodied instance output steps to the instance inputs its
-  // definition carries there (ins_of_output); a blackbox output and a property
+  // definition carries there (influence_); a blackbox output and a property
   // marker end a path (the forward walk's rules, reversed).
   // `on_sub_out`, when given, sees every bodied instance output the walk steps
   // through (the instance and its output port): those are the instance outputs
@@ -752,44 +773,15 @@ private:
           si->second[pid] = sink;
         }
       }
-      const auto& by_port = si->second;  // ins_of_output walks with its own map: no insert here
-      for (const auto pid : ins_of_output(cg, d.get_port_id())) {
-        if (pid < by_port.size()) {
+      auto& by_port = si->second;
+      for (const auto pid : influence_.of(cg).inputs_of(d.get_port_id())) {
+        if (pid < by_port.size() && !by_port[pid].is_invalid()) {
           push_sink(by_port[pid]);
+          by_port[pid] = {};  // its drivers are queued: the instance's other outputs need not repeat them
         }
       }
     }
     return found;
-  }
-
-  // The input ports of `g` whose cone reaches output `opid` (memoized). Exact
-  // per output: the observed sets, unobserved_outputs and the interface check
-  // depend on per-output precision (a union answer turns an unread port's
-  // difference into a block refutation). Cost is the reached outputs' cones,
-  // once per (def, output).
-  std::vector<hhds::Port_id> ins_of_output(const std::shared_ptr<hhds::Graph>& g, hhds::Port_id opid) {
-    const Key key{g.get(), opid};
-    if (auto it = back_memo_.find(key); it != back_memo_.end()) {
-      return it->second;
-    }
-    std::vector<hhds::Port_id> r;
-    if (!back_busy_.insert(key).second) {
-      for (const auto& [pid, name] : inputs_of(g.get())) {
-        r.push_back(pid);  // re-entered through itself: every input, conservatively
-      }
-      return r;
-    }
-    std::vector<hhds::Pin_class> seeds;
-    {
-      const auto& outs = outputs_of(g.get());
-      if (const auto f = outs.find(opid); f != outs.end()) {
-        output_drivers(g.get(), f->second, seeds);
-      }
-    }
-    r = back_walk(seeds);
-    back_busy_.erase(key);
-    back_memo_.emplace(key, r);
-    return r;
   }
 
   // The input ports of `g` that reach a compared point inside it (memoized).
@@ -816,8 +808,10 @@ private:
   bool unbounded_ = false;  // of_pin: no forward budget
   absl::flat_hash_map<Key, Reach> memo_;
   absl::flat_hash_set<Key> busy_;
-  absl::flat_hash_map<Key, std::vector<hhds::Port_id>> back_memo_;
-  absl::flat_hash_set<Key> back_busy_;
+  // The inputs behind each output of a definition. Exact per output: the
+  // observed sets, unobserved_outputs and the interface check depend on it (a
+  // union answer turns an unread port's difference into a block refutation).
+  livehd::port_influence::Cache influence_{[this](uint64_t n) { tick(false, n); }};
   absl::flat_hash_map<const hhds::Graph*, std::vector<hhds::Port_id>> cmp_memo_;
   absl::flat_hash_set<const hhds::Graph*> cmp_busy_;
   absl::flat_hash_map<const hhds::Graph*, absl::flat_hash_map<hhds::Port_id, std::string>> inputs_;
@@ -1392,14 +1386,22 @@ static livehd::lec::Query_result prove_fluid_flop(std::optional<livehd::formal::
     certificates.emplace(dir, livehd::fold_salt_mix(livehd::kFormalSrcSalt));
   }
   const auto key = lec_pair_cache_key(ref_digest, impl_digest, options, "");
-  if (const auto hit = certificates->lookup(key); hit && !hit->bounded) {
+  if (const auto hit = certificates->lookup(key); hit) {
     livehd::lec::Query_result result;
     result.verdict = livehd::lec::Verdict::Proven;
+    result.bounded = hit->bounded;
+    result.checked_steps = hit->bounded ? hit->depth : 0;
+    result.engine = hit->engine;
+    result.detail = hit->detail;
     return result;
   }
   auto result = livehd::lec::prove_equal(ref, impl, options);
-  if (result.verdict == livehd::lec::Verdict::Proven && !result.bounded && !result.unsupported && !result.nothing_compared) {
-    certificates->insert(key, {.engine = result.engine, .detail = result.detail});
+  // A bounded proof is stored as one: the stage stays uncollapsed, and the
+  // check has a fixed work budget, so a rerun could not get further (boom: 12
+  // such stages cost every warm run 20 s).
+  if (result.verdict == livehd::lec::Verdict::Proven && !result.unsupported && !result.nothing_compared) {
+    const int depth = result.checked_steps > 0 ? result.checked_steps : std::max(1, options.bound);
+    certificates->insert(key, {.engine = result.engine, .detail = result.detail, .bounded = result.bounded, .depth = result.bounded ? depth : 0});
   }
   return result;
 }
@@ -1888,7 +1890,7 @@ static const std::string& assume_stamps(hhds::Graph* g, const livehd::semdiff::D
 static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& res, Eprp_var& ref_var, Eprp_var& impl_var, const std::string& top_name,
                                                   hhds::Graph* ref_top_g, hhds::Graph* impl_top_g, const livehd::lec::Lec_options& base,
                                                   const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, livehd::formal::Verdict_cache* vcache,
-                                                  bool retry_all, bool fail_fast_refute, bool top_down, int edge_slots,
+                                                  Retry_policy retry_policy, bool fail_fast_refute, bool top_down, int edge_slots,
                                                   std::vector<std::pair<std::string, int64_t>>* cvc5_hot = nullptr) {
   using livehd::lec::Verdict;
   namespace gu = livehd::graph_util;
@@ -3010,6 +3012,16 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     if (allowance <= livehd::work_clock::duration::zero()) {
       return std::nullopt;
     }
+    // The same sample of an unchanged top finds nothing again: the known-timeout ledger remembers it.
+    const auto units = [&](auto round) { return static_cast<int>(round(std::chrono::duration<double>(allowance).count())); };
+    std::string silent_key;
+    if (const auto top_ix = order_ix.at(top_key); vcache != nullptr && ref_digest[top_ix].valid && impl_digest[top_ix].valid) {
+      silent_key = "sample:" + lec_pair_cache_key(ref_digest[top_ix], impl_digest[top_ix], o, key_context(top_ix));
+      if (retry_policy != Retry_policy::all && vcache->skip_budget_exhausted(silent_key, units([](double u) { return std::max(1.0, std::ceil(u)); }))) {
+        std::print("lec[hier]: '{}' already sampled from reset without a counterexample\n", top_key);
+        return std::nullopt;
+      }
+    }
     // Skip a design whose first checked cycles cannot even be encoded within the allowance: the engine makes the
     // same test after one period, but preparing a large design for it costs seconds.
     int64_t nodes = 0;
@@ -3055,6 +3067,9 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       }
     }
     if (!found) {
+      if (const int had = units([](double u) { return std::floor(u); }); !silent_key.empty() && had > 0 && (s.tested || is_time_limit(s))) {
+        vcache->note_budget_exhausted(silent_key, {had, s.elapsed_work});
+      }
       return std::nullopt;
     }
     s.sampling = {};  // the run's effort is still a proof effort
@@ -3469,6 +3484,39 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     const auto flat_cut_short = ";cut_short" + budget_mark;
     const auto flat_retried = ";retried" + budget_mark;
     std::string ckey;
+    // formal.retry=own: the def's obligation with each boxed child reduced to
+    // its name, ports and connections ("" when that is not a different key).
+    // What a proof reads through a box (its state, its dead inputs, its clocks)
+    // is NOT in it, so this key may replay a timeout and never a proof.
+    std::string own_key;
+    auto own_digest = [&](const auto& by_name, const livehd::semdiff::Digest_resolver& resolve) {
+      absl::flat_hash_map<const hhds::Graph*, uint64_t> boxed;
+      for (const auto& c : o.collapse) {
+        if (const auto it = by_name.find(c); it != by_name.end() && it->second != nullptr) {
+          std::string ports;
+          for (const auto* decls : {&it->second->get_io()->get_input_pin_decls(), &it->second->get_io()->get_output_pin_decls()}) {
+            for (const auto& d : *decls) {
+              ports += std::format("{}:{}:{}:{},", d.name, d.port_id, d.bits, d.unsign ? 1 : 0);
+            }
+            ports += ';';
+          }
+          boxed.emplace(it->second, livehd::hash_util::fnv1a64(ports));
+        }
+      }
+      uint64_t ports = 0;  // of the boxes met, in no particular order
+      const auto graph = by_name.at(name);
+      auto digest = livehd::semdiff::canonical_digest(graph, [&](hhds::Gid gid) -> hhds::Graph* {
+        auto* child = resolve(gid);
+        if (const auto it = boxed.find(child); it != boxed.end()) {
+          ports += std::exchange(it->second, 0);
+          return nullptr;
+        }
+        return child;
+      });
+      digest.h0 = livehd::hash_util::fnv1a64_u64(ports, digest.h0);
+      digest.h1 = livehd::hash_util::fnv1a64_u64(~ports, digest.h1);
+      return with_release_pairs(digest, *graph);
+    };
     auto cache_settles = [&]() -> bool {
       if (vcache == nullptr) {
         return false;
@@ -3558,24 +3606,46 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       // once the cache frees the budget, while one that already had all the
       // time this run has left (a top behind fixed load/inline overhead,
       // xs_rob's Rob: ~95 of 120 s) is skipped instead of re-ground. 10% of
-      // slack absorbs dispatch jitter (the 119-vs-120 case above).
+      // slack absorbs dispatch jitter (the 119-vs-120 case above). The def's own
+      // deadline, not the run's: a def below the top gets half of what is left,
+      // so asking with all of it re-ground on every run each child that had
+      // stopped at its half.
       int ask_s = ledger_budget_s;
-      if (ask_s > 0 && base._work_end != livehd::work_clock::time_point{}) {
-        const auto left = base._work_end - livehd::work_clock::now();
+      if (ask_s > 0 && o._work_end != livehd::work_clock::time_point{}) {
+        const auto left = o._work_end - livehd::work_clock::now();
         const auto tolerated = std::chrono::ceil<std::chrono::seconds>((left / 11) * 10).count();
         ask_s = static_cast<int>(std::clamp<long long>(tolerated, 1, ask_s));
       }
-      if (!retry_all && vcache->skip_budget_exhausted(ckey, ask_s)) {
+      own_key.clear();
+      // Never for a def that absorbs a refuted child: its flat confirmation read
+      // the boxed children too, and "the confirmation did not settle" makes the
+      // design REFUTED, so an old timeout may not answer it for new children.
+      if (retry_policy == Retry_policy::own && !coll.empty() && !absorbing) {
+        const auto own_ref = own_digest(ref_by_name, ref_dres);
+        const auto own_impl = own_digest(impl_by_name, impl_dres);
+        if (own_ref.valid && own_impl.valid) {
+          own_key = "own:" + lec_pair_cache_key(own_ref, own_impl, o, context);
+        }
+      }
+      if (cache_round && absorbing) {
+        return false;  // a known timeout answers nothing: the sample goes first
+      }
+      const bool same_design = retry_policy != Retry_policy::all && vcache->skip_budget_exhausted(ckey, ask_s);
+      if (same_design || (!own_key.empty() && vcache->skip_budget_exhausted(own_key, ask_s))) {
         livehd::lec::Query_result ur;
         ur.verdict = Verdict::Undecided;
         ur.engine = "cache-skip";
         ur.elapsed_work = 0;
-        ur.detail = std::format("known timeout at formal.work_budget<={}s with unchanged digest/options; --set formal.retry=all re-attempts", o.work_budget);
+        ur.detail
+            = same_design
+                  ? std::format("known timeout at formal.work_budget<={}s with unchanged digest/options; --set formal.retry=all re-attempts", o.work_budget)
+                  : std::format("known timeout at formal.work_budget<={}s, only its boxed children changed; --set formal.retry=changed re-attempts",
+                                o.work_budget);
         std::lock_guard report_lock(report_mutex);
         confirm_failed[def_ix] = force_flat_refuted[def_ix].empty() ? 0 : 1;  // same meaning as a fresh undecided confirmation
         emit_lec_block_progress(name, ur, o, 0);
-        std::print("lec[hier]: '{}' {} (skipped: known timeout; formal.retry=all re-attempts)\n", name,
-                   livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_budget));
+        std::print("lec[hier]: '{}' {} (skipped: known timeout{})\n", name, livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_budget),
+                   same_design ? "; formal.retry=all re-attempts" : ", only its boxed children changed; formal.retry=changed re-attempts");
         if ((name == top_key)) {
           top_result = ur;
           have_top = true;
@@ -3586,6 +3656,33 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     };
     if (cache_settles()) {
       return;
+    }
+    // A def stored under the pairs the tier-2 signature pass below found is
+    // looked up with the recorded pairs before that pass runs again: on BoomTile
+    // it is 50 s per closure of a warm run that then only reports the known
+    // timeout. The key is the def's own, without the closure the pass never reads.
+    // Not when the no-solver identity check that follows the pass could take the
+    // def now that its children are proven: a recorded timeout would hide that.
+    const bool identity_check = o.semdiff != "none" && kids_proven;
+    std::string pairing_key;
+    if (o.state_pairing && !pairs_from_hint && !ckey.empty()) {
+      auto pass_inputs = o;
+      pass_inputs.collapse.clear();
+      pairing_key = lec_pair_cache_key(ref_digest[def_ix], impl_digest[def_ix], pass_inputs, "");
+      if (auto known = vcache->state_pairing(name, pairing_key); known.has_value() && !(identity_check && known->maybe_identical)) {
+        const auto first_key = ckey;
+        const auto first_own_key = own_key;
+        auto mem_match = o.mem_match;
+        o.uncertain_match = std::move(known->pairs);
+        o.mem_match.insert(o.mem_match.end(), known->mem_pairs.begin(), known->mem_pairs.end());
+        if (cache_settles()) {
+          return;
+        }
+        o.uncertain_match.clear();
+        o.mem_match = std::move(mem_match);
+        ckey = first_key;
+        own_key = first_own_key;
+      }
     }
 
     if (cache_round) {
@@ -3808,6 +3905,19 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         return;  // skip the solver for this def
       }
       adopt_state_pairs(o, name, m);
+      if (want_pairing && !pairing_key.empty() && !o.uncertain_match.empty()) {
+        std::vector<std::pair<std::string, std::string>> mem_fresh;
+        for (const auto& p : m.state_pairs) {
+          if (p.is_mem) {
+            mem_fresh.emplace_back(p.a_name, p.b_name);
+          }
+        }
+        // Ruled out by the checks above when they ran, or by something they
+        // need that does not depend on which children are proven yet.
+        const bool not_identical = identity_check || o.design_assumes
+                                   || (!mixed_loop_repr && (!same_interface || (!signature_identity && (m.cut_unknown == 0 || m.cut_violated != 0))));
+        vcache->set_state_pairing(name, {pairing_key, !not_identical, o.uncertain_match, std::move(mem_fresh)});
+      }
       if (want_pairing && (!o.uncertain_match.empty() || !m.a_state_unpaired.empty() || !m.b_state_unpaired.empty())) {
         auto capped = [](const std::vector<std::string>& v, size_t cap = 8) {
           std::string s;
@@ -4289,6 +4399,9 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         }
         if (had_s > 0 || ledger_budget_s == 0) {
           vcache->note_budget_exhausted(ckey, {had_s, ms});
+          if (!own_key.empty()) {
+            vcache->note_budget_exhausted(own_key, {had_s, ms});
+          }
         }
       }
       if (pairs_from_hint && vcache != nullptr) {
@@ -4351,7 +4464,9 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       std::print("lec[hier]: '{}' {} ({} child collapse{})\n", name,
                  r.verdict == Verdict::Proven    ? "PROVEN"
                  : r.verdict == Verdict::Refuted ? "REFUTED"
-                                                 : livehd::lec::undecided_cause(r.detail, r.unsupported).word,
+                 : livehd::lec::undecided_outcome(r.detail, r.unsupported, false) == livehd::lec::Outcome::Timeout_memory
+                     ? livehd::lec::outcome_info(livehd::lec::Outcome::Timeout_memory).word
+                     : livehd::lec::undecided_cause(r.detail, r.unsupported).word,
                  coll.size(), coll.size() == 1 ? "" : "s");
     }
     if ((name == top_key)) {
@@ -6471,10 +6586,18 @@ void lec_command(Options& opts, Result& res) {
   expand_fflop_cells(ref_var);
   expand_fflop_cells(impl_var);
   opts.sets.resize(assume_sets);
+  // Each definition once: a library lists them all, and walking the subtree of
+  // each one checked a shared definition again under every ancestor.
+  absl::flat_hash_set<const hhds::Graph*> sized;
   for (const auto* design : {&ref_var, &impl_var}) {
     for (const auto& graph : design->graphs) {
-      if (graph) {
-        livehd::graph_util::require_sized_design(*graph, "pass.lec");
+      if (!graph) {
+        continue;
+      }
+      for (const auto& definition : graph->definitions().graphs()) {
+        if (sized.insert(definition.get()).second) {
+          livehd::graph_util::require_sized_definition(*definition, "pass.lec");
+        }
       }
     }
   }
@@ -7169,7 +7292,7 @@ void lec_command(Options& opts, Result& res) {
     // Bottom-up: LEC every def leaves-first under `auto`, collapsing proven
     // children. The driver emits a per-def progress line itself; the TOP def's
     // verdict drives the exit policy below (like the single-design path).
-    const bool retry_all = label("retry", "changed") == "all";
+    const auto retry = parse_retry(label("retry", "changed"));
     // DEFAULT: escalate. A module boundary is NOT part of the specification --
     // functionality legitimately moves ACROSS it between the two front-ends --
     // so an intermediate def that refutes is not a disproof of the design. The
@@ -7224,7 +7347,7 @@ void lec_command(Options& opts, Result& res) {
     if (hier_order == "top_down" && hier_refute == "fail") {
       std::print("lec[hier]: formal.lec.hier_refute=fail forces the legacy bottom_up order\n");
     }
-    r = lec_hierarchical(opts, res, ref_var, impl_var, std::string(ref_g->get_name()), ref_g.get(), impl_g.get(), o, sub_lib_ptr, vcache.get(), retry_all,
+    r = lec_hierarchical(opts, res, ref_var, impl_var, std::string(ref_g->get_name()), ref_g.get(), impl_g.get(), o, sub_lib_ptr, vcache.get(), retry,
                          /*fail_fast_refute=*/hier_refute == "fail",
                          /*top_down=*/top_down_hier, lec_single_edge_slots, o.stats ? &cvc5_hot : nullptr);
     if (vcache) {
@@ -7320,7 +7443,7 @@ void lec_command(Options& opts, Result& res) {
     // encode+solve entirely; an Unknown-ledger hit skips a re-grind that cannot
     // outspend the prior budget. Anonymous-state (undigestable) defs stay
     // uncacheable, exactly as in the hier path.
-    const bool flat_retry_all = label("retry", "changed") == "all";
+    const bool flat_retry_all = parse_retry(label("retry", "changed")) == Retry_policy::all;
     livehd::semdiff::Canonical_digest dref_flat, dimpl_flat;
     std::string flat_ckey;
     bool flat_cacheable = false;

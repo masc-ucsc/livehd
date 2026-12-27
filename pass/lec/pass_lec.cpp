@@ -289,7 +289,8 @@ void Pass_lec::setup() {
   m.add_label_optional("retry",
                        "verdict-cache TIMEOUT policy: changed (default; an unchanged def that already came back "
                        "TIMEOUT-budget at this budget skips the re-attempt, reported \"TIMEOUT-budget (skipped: known "
-                       "timeout)\") | all (re-attempt every known timeout)",
+                       "timeout)\") | own (lhd lec: also skip one when only children its proof saw as boxes changed) | "
+                       "all (re-attempt every known timeout)",
                        "changed");
   m.add_label_optional("cross", "also run lgcheck and assert agreement (bring-up only)", "false");
   m.add_label_optional("decompose",

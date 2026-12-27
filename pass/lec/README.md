@@ -34,7 +34,7 @@ answers differently from machine to machine and under load. Every LEC and
 | `formal.lec.confirm_work` (30) | work units | `formal.lec.confirm_timeout` |
 | `formal.spec_mining_work` (0 = off) | work units | `formal.spec_mining_timeout` |
 | `formal.pdr_conflicts` (1,000,000), `formal.sec_conflicts` (150,000), `formal.abc_conflicts` (1,000,000) | ABC SAT conflicts (PDR total, dsec global, bmc3 per call) | `formal.pdr_timeout`, `formal.sec_timeout`, `formal.abc_budget` (seconds) |
-| ABC cone pre-pass | `formal.lec.conelimit` conflicts + Ivy's total inspection limit per cone | the 250 ms per-cone stall kill and the batch wall deadline |
+| ABC cone pre-pass | `formal.lec.conelimit` conflicts + Ivy's total inspection limit per cone; no cone starts once the batch used what its definition has left | the 250 ms per-cone stall kill and the batch wall deadline |
 | forked racers (portfolio, case split, verify strategies, ABC arithmetic engines) | each racer's own work budget; results REVEALED in index order, the LOWEST-index trusted result wins, results after it are discarded; a deferred racer starts only after the earlier ones finished | first-to-finish winner, the race wall deadline (`race_deadline_ms`), `hard_timeout_mult`, the time-deferred int-blast leg |
 | the hierarchical soft total | each round's defs start from the work count left when the round began; the round's work is charged to the run at the barrier | elapsed wall time since the DAG started |
 | job admission | a counted wait (no deadline) | `acquire(deadline)` |
@@ -114,7 +114,11 @@ armed before it: the clock census it needs is taken per DEFINITION
 instances, with an order-free occurrence walk), only when a one-sided input
 needs it, and the one-sided-input observability walks share one step budget
 before a single backward pass from every compared point answers the rest. A
-deadline reached there is TIMEOUT-budget.
+deadline reached there is TIMEOUT-budget. The same analysis tells the
+hierarchical driver which outputs of each definition can reach the top; it
+crosses an instance through its definition's input/output influence table
+(graph/port_influence.hpp), computed in one pass over the body however many
+outputs the definition has.
 
 `lec.verdict` is `tested-sampled` and `lec.sampling.effort_reached` names the level.
 The reached level can be LOWER than requested when the timeout or repeated
@@ -715,7 +719,11 @@ REQUESTED TOP, once per run, before the first confirmation that needs a solver:
   cannot model: the confirmation runs exactly as without the sample, so an absorbed
   block still ends PROVEN and an undecided one still ends as BLOCK REFUTATION.
 - Confirmations already in the verdict cache are used first; the sample is for
-  those that need the solver.
+  those that need the solver. A cached confirmation that is only bounded says
+  nothing about a deeper difference, and a known timeout says nothing at all, so
+  neither replaces the sample.
+- The known-timeout ledger remembers a silent sample of the same top with the same
+  allowance (`formal.retry=all` samples again).
 - It may use half of `confirm_work` (15 units), and never work that the later
   confirmations are entitled to. Counterexamples show after few cycles, so 32
   traces are simulated at 4, 8, 16, ... checked steps while the unrolling grows;
@@ -1011,7 +1019,10 @@ small as boxing can make it.
 A cone's key is `cone_digest(term)` — the canonical structure of the obligation
 itself, so it survives renaming, reordering, and any edit elsewhere in the def.
 That is what makes *partial* hits per module possible, which the def-pair verdict
-cache can never do. A cut proven only after a rewrite (memory reads replaced by
+cache can never do. The two designs can each have a symbol of one name (a read of
+the same memory): `Cone_digests` numbers those once over all cuts, so equal keys
+still mean the same formula and the cuts of a definition cost one walk. An edit
+that changes which one comes first costs hits. A cut proven only after a rewrite (memory reads replaced by
 their definitions, a merged read port, an entry proof) is not stored: its digest
 holds the free read symbols and not the addresses the proof used.
 
@@ -1077,7 +1088,34 @@ Two properties carry the weight:
 - **The cone cache must stay verdict-independent.** Gating it on the def's
   verdict would throw away exactly the partial progress it exists to keep.
 
-### 8.5 Two bugs this area had
+### 8.5 What a warm run solves again
+
+A PROVEN definition replays while its digest (which folds every definition
+below it) and options are unchanged. A TIMEOUT-budget one is skipped
+(`skipped: known timeout`) unless this run can give it more budget than the
+recorded attempt had: a definition below the top gets half of what is left of
+`formal.work_budget`, and that half is what the ledger is asked about. Solved
+again on every run, by design: a REFUTED or unsupported block and the
+in-context attempts it causes, and a TIMEOUT-memory result.
+
+The key of a definition with renamed registers holds the pairs the tier-2
+signature pass found. That pass can cost more than the rest of a warm run, so
+`state_pairings` in `formal_cache.json` records its pairs under the
+definition's own key. They only name the record to look up: a definition that
+is not settled by it runs the pass again.
+
+An edit changes the digest of every ancestor of the edited definition, so an
+undecided top is solved again after any edit. `formal.retry=own` also skips it
+when the edit is inside a child that the timed-out proof had boxed. That is a
+choice between time and coverage, not a proof: what a proof reads through a box
+(its state, dead inputs and clocks), and the flat retry that reads the child
+itself, can change with the edit, so this key is used for known timeouts only
+and never for a PROVEN result. It is not used either for a parent that absorbs a
+refuted child: "that confirmation did not settle" is part of the BLOCK
+REFUTATION verdict, so a timeout with other children could refute an equivalent
+design.
+
+### 8.6 Two bugs this area had
 
 - **The workdir was never created.** `Verdict_cache::save()` treats an unopenable
   path as "the cache is only ever a speedup" and returns silently, and no command
