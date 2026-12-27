@@ -513,6 +513,32 @@ cc_test(
 )
 
 cc_test(
+    name = "input_support_test",
+    size = "small",
+    srcs = ["input_support_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":lnet",
+        ":synth",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "region_driver_test",
+    size = "small",
+    srcs = ["region_driver_test.cpp"],
+    copts = COPTS,
+    data = ["//inou/prp:abc_tests"],
+    deps = [
+        ":synth",
+        "//graph",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
     name = "loop_cleanup_test",
     size = "small",
     srcs = ["loop_cleanup_test.cpp"],

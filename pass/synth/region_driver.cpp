@@ -41,6 +41,7 @@
 #include "hhds/attrs/name.hpp"
 #include "hhds/attrs/srcid.hpp"
 #include "host_mem.hpp"
+#include "input_support.hpp"
 #include "lnet_blif.hpp"
 #include "node_util.hpp"
 #include "predict_abc_size.hpp"
@@ -2111,6 +2112,29 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   }
   if (q.publish) {
     std::exchange(q.publish, {})(q);
+  }
+  {
+    // A register ends a combinational path: what one drives or reads is no part of a loop.
+    const auto state = [&](size_t box) { return blast.bboxes[box].op == Ntype_op::Flop; };
+    std::vector<uint8_t> after_state(blast.all_pi_order.size()), into_state(cells->outputs.size());
+    for (size_t i = 0; i < blast.all_pi_order.size(); ++i) {
+      const auto origin = blast.all_pi_order[i];
+      after_state[i] = origin.kind == Pi_kind::bbox_output && state(static_cast<size_t>(std::get<0>(blast.bbox_pi[origin.index])));
+    }
+    for (size_t k = 0; k < blast.bbox_po.size() && blast.po_order.size() + k < into_state.size(); ++k) {
+      into_state[blast.po_order.size() + k] = std::ranges::all_of(blast.bbox_po[k], [&](const auto& to) { return state(static_cast<size_t>(to.bx)); });
+    }
+    const auto support = restore_input_support(blast.lnet, backend_->cells(), *cells, Cell_indices::keep, after_state, into_state);
+    q.gates += static_cast<int>(support.added) - static_cast<int>(support.removed);
+    q.area += support.area;
+    if (support.outputs != 0 && livehd::diag::stat_enabled("pass.synth", "input-support")) {
+      livehd::diag::stat("pass.synth", "input-support", "progress")
+          .msg(
+              "region {}: {} of {} outputs had a path from an input that their logic does not read ({} pairs): {} cells added, {} removed, area {:+.3f} of "
+              "{:.3f}, {} left",
+              rb.module_name, support.outputs, cells->outputs.size(), support.pairs, support.added, support.removed, support.area, q.area, support.unrepaired)
+          .emit();
+    }
   }
   if (!opts_.virtual_data && opts_.post_fanout >= 2) {
     std::vector<uint8_t> exempt(cells->sources.size());

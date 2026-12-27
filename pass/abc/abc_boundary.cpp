@@ -42,6 +42,7 @@
 #include "hhds/attrs/name.hpp"
 #include "hhds/graph.hpp"
 #include "host_mem.hpp"
+#include "input_support.hpp"
 #include "node_util.hpp"
 #include "pass/partition/flatten.hpp"
 #include "pin_tracker.hpp"
@@ -2472,6 +2473,25 @@ bool write_io_body(hhds::Graph& source, const Imp_def& imported, const synth::Ce
 }
 }  // namespace
 
+// The paths of a combinational logic network. What its gates compute does not matter here.
+static synth::Lnet network_paths(Abc_Ntk_t* ntk) {
+  synth::Lnet paths;
+  std::vector<synth::Lid> node(static_cast<size_t>(Abc_NtkObjNumMax(ntk)), synth::Lnet::kConst0);
+  const auto at = [&](Abc_Obj_t* obj) -> auto& { return node[static_cast<size_t>(Abc_ObjId(obj))]; };
+  Abc_Obj_t* obj = nullptr;
+  int i = 0;
+  Abc_NtkForEachPi(ntk, obj, i) { at(obj) = paths.add_input({}); }
+  auto* order = Abc_NtkDfs(ntk, 1);
+  Vec_PtrForEachEntry(Abc_Obj_t*, order, obj, i) {
+    Abc_Obj_t* fanin = nullptr;
+    int k = 0;
+    Abc_ObjForEachFanin(obj, fanin, k) { at(obj) = k == 0 ? at(fanin) : paths.add_lut({at(obj), at(fanin)}, synth::Lnet::kOr2); }
+  }
+  Vec_PtrFree(order);
+  Abc_NtkForEachPo(ntk, obj, i) { paths.add_output(at(Abc_ObjFanin0(obj)), {}); }
+  return paths;
+}
+
 synth::Io_decision Abc_backend::io_region(hhds::Graph& graph, const synth::Io_environment& env, const synth::Io_environment& used, double period,
                                           double percent, bool apply, bool bindings_only) {
   synth::Io_decision result;
@@ -2711,6 +2731,7 @@ synth::Io_decision Abc_backend::io_region(hhds::Graph& graph, const synth::Io_en
         if (!cells) {
           result.decision = "readback unavailable";
         } else {
+          synth::restore_input_support(network_paths(before.get()), cell_library_, *cells);
           if (!write_io_body(graph, d, *cells, cell_library_,
                              base_.io_feedback ? base_.io_feedback->admit_physical_rewrite : synth::Io_store::Rewrite_admission{})) {
             result.decision = "physical growth budget exceeded";

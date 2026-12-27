@@ -132,6 +132,8 @@ public:
   // The cheapest cell computing the complement of `id` over the same pins in
   // the same order (AND2 -> NAND2, AOI21 -> AO21), or nullopt.
   [[nodiscard]] std::optional<uint32_t> inverting_twin(uint32_t id) const;
+  // The cheapest cell of a function of its first `pins` (at most six) pins, by replicated truth table, or nullopt.
+  [[nodiscard]] std::optional<uint32_t> cheapest(size_t pins, uint64_t truth) const;
   // The decl of `id` in `outlib`, cached per type.
   const Cell_decl& decl(hhds::GraphLibrary& outlib, uint32_t id) const;
 
