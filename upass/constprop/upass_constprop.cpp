@@ -5088,16 +5088,23 @@ void uPass_constprop::process_tuple_get() {
         }
         wrapper = top;
       }
+      // Only a read of the field `W` itself can be the error: skip the rest (quadratic in the outputs) for every other
+      // field, it was 5% of minion's compile.
+      const bool reads_wrapper = !wrapper.empty() && fseg == wrapper;
+      const std::string prefix = reads_wrapper ? wrapper + "." : std::string{};
       // An undotted entry is the runner's unwrapped alias of `W.<entry>` only when
       // that leaf exists; otherwise it is a real output (several outputs).
       for (const auto& o : on->second) {
+        if (!reads_wrapper || !one) {
+          break;
+        }
         const auto uo = unquote(o);
         if (uo.find('.') != std::string_view::npos) {
           continue;
         }
-        const bool alias = !wrapper.empty() && std::any_of(on->second.begin(), on->second.end(), [&](const std::string& o2) {
+        const bool alias = std::any_of(on->second.begin(), on->second.end(), [&](const std::string& o2) {
           const auto u2 = unquote(o2);
-          return u2.size() > wrapper.size() + 1 && u2.starts_with(wrapper + ".") && u2.substr(wrapper.size() + 1) == uo;
+          return u2.size() == prefix.size() + uo.size() && u2.starts_with(prefix) && u2.ends_with(uo);
         });
         if (alias) {
           unwrapped = true;
@@ -5105,8 +5112,9 @@ void uPass_constprop::process_tuple_get() {
           one = false;
         }
       }
-      const bool wrapper_is_field = std::any_of(on->second.begin(), on->second.end(), [&](const std::string& o) { return unquote(o) == wrapper; });
-      if (one && unwrapped && !wrapper.empty() && fseg == wrapper && !wrapper_is_field) {
+      const bool wrapper_is_field
+          = reads_wrapper && std::any_of(on->second.begin(), on->second.end(), [&](const std::string& o) { return unquote(o) == wrapper; });
+      if (one && unwrapped && reads_wrapper && !wrapper_is_field) {
         const std::string& shown = src_raw.empty() ? src : src_raw;
         livehd::diag::sink().emit(livehd::diag::Diagnostic{
             .severity = livehd::diag::Severity::error,
