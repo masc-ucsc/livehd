@@ -2,6 +2,7 @@
 // Standalone graph-pass command plumbing, including semdiff.
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -10,6 +11,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <tuple>
 
@@ -22,6 +24,7 @@
 #include "file_utils.hpp"
 #include "graph_library_singleton.hpp"
 #include "hhds/graph.hpp"
+#include "inline_sub.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lhd_semdiff.hpp"
 #include "lnast_llvm.hpp"
@@ -32,7 +35,10 @@
 #include "proof_prep.hpp"
 #include "query.hpp"
 #include "rapidjson/document.h"
+#include "rapidjson/stringbuffer.h"
+#include "rapidjson/writer.h"
 #include "semdiff.hpp"
+#include "split_selfref.hpp"
 #include "str_tools.hpp"
 #include "synth_policy.hpp"
 
@@ -175,6 +181,7 @@ Variant_pairing pair_variants(const Options& opts, const Eprp_var& ref_var, cons
   const auto visit = [&](hhds::Graph* a, hhds::Graph* b) {
     if (a != nullptr && b != nullptr && seen.emplace(a, b).second) {
       pending.emplace_back(a, b);
+      out.one_path.emplace_back(a, b);
     }
   };
   std::vector<Family*> open;
@@ -281,6 +288,82 @@ Variant_pairing pair_variants(const Options& opts, const Eprp_var& ref_var, cons
   return out;
 }
 
+namespace {
+// One side has two variants of a module where the other has one: the variant
+// without a partner is dissolved into its caller, but the instance the other
+// side has at that path is of the variant that did pair, and would keep its
+// state out of the caller it is compared in. Splice the two together. Returns
+// the splices per side and adds the variants without a partner to `absorbed`.
+std::array<size_t, 2> dissolve_crossed_variants(const Variant_pairing& variants, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>& sub_lib,
+                                                absl::flat_hash_set<std::string>& absorbed) {
+  namespace gu = livehd::graph_util;
+  std::array<size_t, 2> done{};
+  const auto lost = [&](size_t side, std::string_view name) {
+    const auto it = variants.paired[side].find(name);
+    return it != variants.paired[side].end() && !it->second;
+  };
+  for (const auto& [ref, impl] : variants.one_path) {
+    if (const auto it = variants.impl_of.find(ref); it != variants.impl_of.end() && it->second != impl) {
+      continue;  // not compared with each other
+    }
+    const std::array<hhds::Graph*, 2> host{ref, impl};
+    std::array<std::optional<gu::Host_inliner>, 2> inliner;
+    std::array<std::vector<hhds::Node_class>, 2> level;  // the instances to look at: of the caller, then of what was spliced
+    for (const size_t side : {0, 1}) {
+      for (const auto node : host[side]->body().nodes()) {
+        if (gu::type_op_of(node) == Ntype_op::Sub) {
+          level[side].push_back(node);
+        }
+      }
+    }
+    while (!level[0].empty() && !level[1].empty()) {
+      absl::flat_hash_map<std::string, hhds::Node_class> by_name;
+      const auto each = [&](size_t side, auto&& fn) {
+        for (const auto& node : level[side]) {
+          if (const auto def = node.get_subnode_graph(); def && !node.is_loop_subnode() && !sub_lib.contains(def->get_gid())) {
+            fn(gu::logical_hier_name(gu::default_instance_name(node)), node, std::string{def->get_name()});
+          }
+        }
+      };
+      each(0, [&](std::string path, const hhds::Node_class& node, const std::string&) { by_name.emplace(std::move(path), node); });
+      std::array<std::vector<hhds::Node_class>, 2> spliced;
+      each(1, [&](const std::string& path, const hhds::Node_class& node, const std::string& impl_def) {
+        const auto it = by_name.find(path);
+        if (it == by_name.end()) {
+          return;
+        }
+        const std::string ref_def{it->second.get_subnode_graph()->get_name()};
+        if ((!lost(0, ref_def) && !lost(1, impl_def)) || variant_name(ref_def).base != variant_name(impl_def).base) {
+          return;
+        }
+        const std::array<hhds::Node_class, 2> instance{it->second, node};
+        by_name.erase(it);
+        for (const size_t side : {0, 1}) {
+          if (!inliner[side]) {
+            inliner[side].emplace(host[side], "pass.semdiff");
+          }
+          if (inliner[side]->splice(instance[side], &spliced[side])) {
+            ++done[side];
+            const auto& def = side == 0 ? ref_def : impl_def;
+            if (lost(side, def)) {
+              absorbed.insert(def);
+            }
+          }
+        }
+      });
+      level = std::move(spliced);
+    }
+    for (const size_t side : {0, 1}) {
+      if (inliner[side]) {
+        inliner[side].reset();
+        (void)gu::split_packed_cycle_slices(host[side]);  // as the splice of a missing definition does
+      }
+    }
+  }
+  return done;
+}
+}  // namespace
+
 absl::flat_hash_set<std::string> dissolve_missing_instances(const Options& opts, Eprp_var& ref_var, Eprp_var& impl_var, const Variant_pairing& variants) {
   absl::flat_hash_set<std::string> absorbed;
   // A top the sweep below would refuse is refused here too, BEFORE any
@@ -344,13 +427,14 @@ absl::flat_hash_set<std::string> dissolve_missing_instances(const Options& opts,
       }
     }
   }
+  const auto crossed = dissolve_crossed_variants(variants, sub_lib, absorbed);
   const auto ref_flat = livehd::single_edge::inline_instances_missing_from_other_side(sub_lib, ref_var.graphs, impl_var.graphs, ref_top, &absorbed, {}, nullptr,
                                                                                       /*keep_clock_gates=*/false, &variants.paired[0]);
   const auto impl_flat
       = livehd::single_edge::inline_instances_missing_from_other_side(sub_lib, impl_var.graphs, ref_var.graphs, impl_top, &absorbed, {}, nullptr,
                                                                       /*keep_clock_gates=*/false, &variants.paired[1]);
-  if (ref_flat + impl_flat > 0 && !opts.quiet) {
-    std::print("semdiff: inlined {} ref and {} impl instance(s) absent from the other hierarchy\n", ref_flat, impl_flat);
+  if (ref_flat + impl_flat + crossed[0] + crossed[1] > 0 && !opts.quiet) {
+    std::print("semdiff: inlined {} ref and {} impl instance(s) absent from the other hierarchy\n", ref_flat + crossed[0], impl_flat + crossed[1]);
   }
   // The stateful cell models are spliced where their instances now stand (the regions above are dissolved), so
   // each mapped flop or latch is real body state named after its instance -- what lec does before it cuts state.
@@ -501,6 +585,13 @@ Semdiff_pairing pair_semdiff_definitions(const Options& opts, const Eprp_var& re
     out.definitions.push_back({name, rit->second, impl});
   }
   return out;
+}
+
+// Unpaired state that is neither storage of a memory the other side keeps nor a
+// clock gate synthesis inserted: the state whose name was lost, or that has no
+// counterpart.
+static uint64_t unexplained_state(uint64_t unpaired, uint64_t bank_bits, uint64_t gates) {
+  return unpaired > bank_bits + gates ? unpaired - bank_bits - gates : 0;
 }
 
 // `lhd pass semdiff --ref lg:A --impl lg:B [--top m]`: structural LEC. Mirrors
@@ -704,8 +795,8 @@ void semdiff_command(Options& opts, Result& res) {
       if (bank_bits == 0 && gates == 0) {
         return;
       }
-      const uint64_t rest = unpaired > bank_bits + gates ? unpaired - bank_bits - gates : 0;
-      std::print("semdiff[stats]: {} unpaired state: {} lowered-memory bit(s) in banks, {} inserted clock gate(s), {} other\n", side, bank_bits, gates, rest);
+      std::print("semdiff[stats]: {} unpaired state: {} lowered-memory bit(s) in banks, {} inserted clock gate(s), {} other\n", side, bank_bits, gates,
+                 unexplained_state(unpaired, bank_bits, gates));
     };
     explain("ref ", st.a_unpaired, st.a_bank_bits, st.a_clock_gates);
     explain("impl", st.b_unpaired, st.b_bank_bits, st.b_clock_gates);
@@ -713,6 +804,58 @@ void semdiff_command(Options& opts, Result& res) {
                        && st.projection_candidates == 0 && st.memory_projection_candidates == 0 && st.memory_partial_candidates == 0 && ref_only == 0;
     std::print("semdiff[stats]: => {}\n",
                clean ? "designs fully correspond" : "DIFFERENCES present (grep the `match=0` nodes: `lhd tool grep match=0 lg:<impl>`)");
+  };
+
+  // The same totals as the envelope's "qor" member (kind "semdiff"), so a caller never reads them from the log.
+  auto record_stats = [&res](uint32_t def_pairs, uint32_t ref_only, uint64_t a_matched, uint64_t a_total, uint64_t b_matched, uint64_t b_total,
+                             const livehd::semdiff::State_stats& st) {
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
+    const auto side = [&w](std::string_view name, uint64_t matched, uint64_t total) {
+      w.Key(name.data(), static_cast<rapidjson::SizeType>(name.size()));
+      w.StartObject();
+      w.Key("matched");
+      w.Uint64(matched);
+      w.Key("total");
+      w.Uint64(total);
+      w.EndObject();
+    };
+    const auto pair = [&](const char* name, uint64_t a_done, uint64_t a_all, uint64_t b_done, uint64_t b_all) {
+      w.Key(name);
+      w.StartObject();
+      side("ref", a_done, a_all);
+      side("impl", b_done, b_all);
+      w.EndObject();
+    };
+    const auto unpaired = [&w](const char* name, uint32_t total, uint64_t bank_bits, uint32_t gates, uint32_t ambiguous) {
+      w.Key(name);
+      w.StartObject();
+      w.Key("total");
+      w.Uint(total);
+      w.Key("lowered_memory_bits");
+      w.Uint64(bank_bits);
+      w.Key("inserted_clock_gates");
+      w.Uint(gates);
+      w.Key("other");
+      w.Uint64(unexplained_state(total, bank_bits, gates));
+      w.Key("ambiguous");
+      w.Uint(ambiguous);
+      w.EndObject();
+    };
+    w.StartObject();
+    w.Key("kind");
+    w.String("semdiff");
+    pair("defs", def_pairs, def_pairs + ref_only, def_pairs, def_pairs);
+    pair("nodes", a_matched, a_total, b_matched, b_total);
+    pair("registers", st.a_paired - st.a_paired_mems, st.a_total - st.a_mems, st.b_paired - st.b_paired_mems, st.b_total - st.b_mems);
+    pair("memories", st.a_paired_mems, st.a_mems, st.b_paired_mems, st.b_mems);
+    w.Key("unpaired");
+    w.StartObject();
+    unpaired("ref", st.a_unpaired, st.a_bank_bits, st.a_clock_gates, st.a_ambiguous);
+    unpaired("impl", st.b_unpaired, st.b_bank_bits, st.b_clock_gates, st.b_ambiguous);
+    w.EndObject();
+    w.EndObject();
+    res.qor_json = buffer.GetString();
   };
 
   // State the match left unpaired on either side, beyond the storage of a
@@ -811,6 +954,9 @@ void semdiff_command(Options& opts, Result& res) {
       }
       print_hint();
     }
+    if (stats) {
+      record_stats(def_pairs, ref_only, agg_a_matched, agg_a_total, agg_b_matched, agg_b_total, agg);
+    }
     res.recipe_steps.emplace_back(
         std::format("pass.semdiff hier defs:{} state:{}/{} name:{} full:{} unpaired:{}/{}{}", def_pairs, agg.a_total, agg.b_total, agg.name_pairs,
                     agg.full_pairs, agg.a_unpaired, agg.b_unpaired,
@@ -832,6 +978,9 @@ void semdiff_command(Options& opts, Result& res) {
   auto ref_g = pick_top_graph(ref_var, opts.ref_top, opts.top, "ref", "pass semdiff", "pass.semdiff");
   auto impl_g = pick_top_graph(impl_var, opts.impl_top, opts.top, "impl", "pass semdiff", "pass.semdiff");
   auto r = livehd::semdiff::structural_match(ref_g.get(), impl_g.get(), o);
+  if (stats) {
+    record_stats(1, 0, r.a_matched, r.a_matched + r.a_unmatched, r.b_matched, r.b_matched + r.b_unmatched, r.state);
+  }
 
   if (!opts.quiet) {
     std::print("semdiff: ref '{}' {}/{} matched, impl '{}' {}/{} matched, {} regions, similarity {:.3f}\n", ref_g->get_name(), r.a_matched,

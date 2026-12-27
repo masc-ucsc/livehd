@@ -2,6 +2,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -24,12 +25,15 @@ int collapse_side_fluid_flops(const Options& opts, Eprp_var& ref_var, Eprp_var& 
 struct Variant_pairing {
   absl::flat_hash_map<const hhds::Graph*, hhds::Graph*> impl_of;  // null: --impl has none
   absl::flat_hash_map<std::string, bool> paired[2];               // by definition name, of --ref and --impl
+  std::vector<std::pair<hhds::Graph*, hhds::Graph*>> one_path;    // the definitions the two sides instantiate at one path
 };
 // Reads the hierarchy as loaded: call it before dissolve_missing_instances.
 Variant_pairing pair_variants(const Options& opts, const Eprp_var& ref_var, const Eprp_var& impl_var);
 
 // Dissolves the instances whose definition the other side lacks, and the
-// stateful cell models of --lib, into their callers. Edits the loaded graphs:
+// stateful cell models of --lib, into their callers. The instance the other side
+// has at the path of a dissolved variant goes too, whatever its definition pairs
+// with: the state of both is then in the callers. Edits the loaded graphs:
 // never save them afterwards. Returns the dissolved definitions.
 absl::flat_hash_set<std::string> dissolve_missing_instances(const Options& opts, Eprp_var& ref_var, Eprp_var& impl_var, const Variant_pairing& variants);
 
