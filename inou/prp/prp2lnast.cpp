@@ -9166,6 +9166,15 @@ void Prp2lnast::expand_type_applications(prpparse::Ast* node) {
       node->kids[i] = repl;
       continue;
     }
+    // Give a literal record the same field-memory layout as an alias
+    // expanding to that record. An array port keeps its inline ABI.
+    if (local_record_element(node, k)) {
+      auto* repl = hoist_type_alias(node, k, std::string(source_bytes(k->start_byte, k->end_byte)));
+      repl->field = k->field;
+      repl->parent = node;
+      node->kids[i] = repl;
+      continue;
+    }
     if (k->kind == prpparse::Kind::expression_type && !k->kids.empty()) {
       // A bare name (`r:Req`, `r:types.Req`) of a template whose generics all
       // have defaults is the application with no arguments.
