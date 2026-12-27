@@ -10,8 +10,9 @@ give for every run, however many tokens are in flight. They are generic: no desi
 |---|---|
 | `Tracker.lean` | a hop that counts: `Cycle`, `entered`/`left`, the goals `OrderOK` and `Follow R k`; `queue_law`, `queue_eq` (accepted = delivered ++ queue), `in_order` (by identities, from "for every i < j, j leaves after i"), `len_exact` (the 32-bit counters while fewer than 2^32 tokens are in flight) |
 | `IdMap.lean` | identities by allocation number: lanes (`Lanes`, `queue_law_lanes`: any number of tokens per cycle, in lane order) and fork/join (`Step`, `JoinOK`, `join_law`, the identity map `status`, `joined_owes_none`) |
+| `Rollback.lean` | state written early and rolled back: `Run` (writes, commits, the early state, the committed map, each identity's state), the goals `StatusOK`, `OwnerOK`, `CommitOK`; `committed_delivered`, `killed_unreachable`, `last_commit_wins`, `status_final` |
 
-Each module ends with its `#audit_axioms` lines; `.build-proj.sh` builds them.
+Each module ends with its `#audit_axioms` lines; `.build-proj.sh` builds the three of them.
 
 ## What is proved, and what is not
 
@@ -24,9 +25,14 @@ Each module ends with its `#audit_axioms` lines; `.build-proj.sh` builds them.
 | `IdMap.queue_law_lanes` | `queue_law` when a cycle enters and leaves lists of tokens (lanes), with `Follow` judged at the lane the k-th token leaves from | propext, Quot.sound |
 | `IdMap.join_law` | `JoinOK s k` for every `k`: every parent number below the joins before cycle `n` is below each child kind's completions before `n` | propext, Quot.sound |
 | `IdMap.joined_owes_none` | with the join law, `status s n k = .joined` gives every child of `k` completed | propext, Quot.sound |
+| `Rollback.committed_delivered` | `StatusOK`, `OwnerOK`, `CommitOK`: the last writer of every cell the committed map names is none or a delivered token | propext, Classical.choice, Quot.sound |
+| `Rollback.killed_unreachable` | the same: a cell a cancelled token wrote last is not named by the committed map | propext, Classical.choice, Quot.sound |
+| `Rollback.last_commit_wins` | `OwnerOK`, `CommitOK`: the cell named for `b` was last written by the token whose commit last changed `b` | propext, Classical.choice, Quot.sound |
+| `Rollback.status_final` | a delivered identity stays delivered and a cancelled one stays cancelled | none |
 
 Not covered:
 - The link from an exported unit (`<Unit>_Goals.lean`) to these runs: a proof file states how the unit's
-  cycles give `Cycle`/`Lanes`/`Step` and discharges the goals' hypotheses from the solver's goals
+  cycles give `Cycle`/`Lanes`/`Step`/`Run` and discharges the goals' hypotheses from the solver's goals
   (or proves them itself). The solver's goals are checked by the solver, not replayed here.
 - `kill` and an `order` hop after a `tag` hop keep a bounded queue in the solver; no unbounded law here.
+- Several writes of the early state by one token, and a committed map that is not one array.

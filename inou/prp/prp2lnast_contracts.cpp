@@ -53,13 +53,13 @@ Ast* kid(const Ast* n, Kind kind) {
 // The fields of a point (docs "Declared tokens").
 bool is_point_field(std::string_view f) {
   return f == "valid" || f == "retry" || f == "drop" || f == "data" || f == "pair" || f == "tag" || f == "when" || f == "stable" || f == "beats"
-         || f == "port" || f == "lanes" || f == "fork" || f == "join";
+         || f == "port" || f == "lanes" || f == "fork" || f == "join" || f == "early" || f == "commit";
 }
 
 bool is_pair_rule(std::string_view r) { return r == "stage" || r == "order" || r == "one" || r == "tag"; }
 
 constexpr std::string_view k_point_fields
-    = "a point has `valid`, `retry`, `drop`, `data`, `pair`, `tag`, `when`, `stable`, `beats`, `port`, `lanes`, `fork` and `join`";
+    = "a point has `valid`, `retry`, `drop`, `data`, `pair`, `tag`, `when`, `stable`, `beats`, `port`, `lanes`, `fork`, `join`, `early` and `commit`";
 constexpr std::string_view k_pair_rules = "write `pair=stage`, `pair=order`, `pair=one` or `pair=tag`";
 
 }  // namespace

@@ -26,6 +26,9 @@
 //                that starts at its point `q` with the parent's number;
 //                `join=(c, ..)` at the next point of `p`: the parent waits there
 //                for those children
+//   early        `early=s[i]` where a token writes the cell `i` of the array `s`
+//                before it commits, `commit=m` where it commits through the map
+//                `m`: one token, one cell and one map index are followed
 //
 // Everything is read at the end of the scope that declares the token, when each
 // wire and variable has its final value. A register means the value the cycle
@@ -721,6 +724,7 @@ private:
   std::vector<std::pair<std::string, std::string>> ports_;  // `name:type`, value
   std::set<std::string> pipe_delays_;
   std::map<const Tok*, std::vector<std::pair<std::string, std::string>>> held_;  // `stable` payloads: register, value
+  std::map<const Tok*, std::vector<std::string>> early_next_;                    // what the followed token of `early` state keeps
   std::vector<std::pair<std::string, const Tok*>> owners_;                       // what a claim declares, and its token
   std::map<const Ast*, const Ast*> loops_;                                       // body of a `for` -> the statement
   std::set<std::string> followed_;
@@ -754,6 +758,7 @@ private:
   void collect_ports(const Ast* sig);
   void resolve_forks();
   void lower_joins();
+  void lower_early(Tok& t);
   void collect_values(const Ast* scope);
   void collect_scope(const Ast* scope, const Ast* parent);
   void collect_stmt(const Ast* s, const Ast* scope);
@@ -3109,6 +3114,114 @@ void Contract_goals::lower_token(Tok& t) {
             label((pair == "one" ? "one" : "capacity") + suffix), at);
     }
   }
+  lower_early(t);
+}
+
+// State written early, rolled back (`early=s[i]` at the point where a token
+// writes the cell `i` of the array `s` before it commits, `commit=m` at the point
+// where it commits, `m` the committed map: the committed view is `s[m[a]]`). One
+// token, by its age, one cell of `s` and one index of `m` are followed, all three
+// arbitrary:
+//   status    a token is unborn, live, delivered (it committed) or cancelled
+//             (killed or dropped), and only moves forward
+//   owner     every change of `s` is a write of the token at `early`; no token
+//             writes a cell the committed map names, nor a cell a live token
+//             wrote last
+//   commit    the map changes only when a token commits, to a cell it wrote last
+//   rollback  the map never names a cell a cancelled token wrote last
+void Contract_goals::lower_early(Tok& t) {
+  const auto& pts = t.t.points;
+  std::optional<size_t> e;
+  std::optional<size_t> c;
+  for (size_t i = 0; i < pts.size(); ++i) {
+    for (auto [key, slot] : {std::pair{"early", &e}, std::pair{"commit", &c}}) {
+      if (pts[i].fields.contains(key)) {
+        *slot = slot->has_value() ? pts.size() : i;  // two of them: not supported
+      }
+    }
+  }
+  if (!e && !c) {
+    return;
+  }
+  const Ast* at = t.t.decl;
+  const auto label = [&](std::string_view rule) { return std::format("token.{}.{}", t.label.empty() ? t.t.name : t.label, rule); };
+  const auto size_edits = edits_.size();
+  try {
+    if (!e || !c || *e >= pts.size() || *c >= pts.size() || *c < *e) {
+      throw Open{"a token writes early at one point with `early`, and commits at one point with `commit`, not before"};
+    }
+    for (size_t i = 1; i < pts.size(); ++i) {
+      if (pts[i].pair != "stage") {
+        throw Open{std::format("state written early needs `stage` hops, and `{}` is reached by `{}`", pts[i].name, pts[i].pair)};
+      }
+    }
+    const auto array = [&](std::string_view key, const Ast* f) {
+      const auto path = dotted(f);
+      const auto* d = path ? lookup(*path, t.scope) : nullptr;
+      const auto& type = d == nullptr ? std::string{} : d->type;
+      const auto end = type.find(']');
+      const auto n = type.starts_with("[") && end != std::string::npos ? type.substr(1, end - 1) : std::string{};
+      if (d == nullptr || !d->is_reg || n.empty() || !std::all_of(n.begin(), n.end(), [](char ch) { return ch >= '0' && ch <= '9'; }) || n.size() > 4) {
+        throw Open{std::format("`{}` names a register array declared `[N]T`: `early=s[i]`, `commit=m`", key)};
+      }
+      return std::pair{*path, std::max(1, static_cast<int>(std::bit_width(static_cast<unsigned>(std::stoi(n) - 1))))};
+    };
+    // `early=s[i]`: the token at that point writes the cell `i` of `s`.
+    const Ast* write = pts[*e].fields.at("early");
+    const Ast* index = write->kind == Kind::member_selection && write->kids.size() == 2 ? kid(write->kids[1], Field::f_index) : nullptr;
+    if (index == nullptr) {
+      throw Open{"`early` names the cell the token writes: `early=s[i]`"};
+    }
+    const auto [s, sbits] = array("early", write->kids[0]);
+    const auto [m, mbits] = array("commit", pts[*c].fields.at("commit"));
+    Read ri{.tok = &t, .point = *e, .scope = t.scope};
+    const auto cell = render(index, ri);
+    const auto x = pre(t) + "_e";
+    const auto v = value_index(t, age(t), 0, "U8");
+    const auto say = [&](const std::string& text) { add(t.scope, text, at); };
+    ghost_reg(t, x + "_fa", "U8", "nil", at, false);  // never written: the followed token's age
+    ghost_reg(t, x + "_st", "U2", "0", at, false);    // 0 unborn, 1 live, 2 delivered, 3 cancelled
+    ghost_reg(t, x + "_c", std::format("Unsigned(bits={})", sbits), "nil", at, false);  // never written: the followed cell
+    ghost_reg(t, x + "_b", std::format("Unsigned(bits={})", mbits), "nil", at, false);  // never written: the followed index
+    ghost_reg(t, x + "_own", "Bool", "false", at, false);  // the followed token wrote the followed cell last
+    std::vector<std::string> later;
+    std::vector<std::string> cancel;
+    for (size_t q = 0; q < pts.size(); ++q) {
+      const auto n = pre(t, q);
+      say(std::format("const {}_age{} = {}", x, q, value_at(t, v, q)));
+      say(std::format("const {0}_at{1} = {2}_valid and {0}_age{1} == {0}_fa", x, q, n));
+      if (q > 0) {
+        later.push_back(std::format("{}_at{}", x, q));
+        cancel.push_back(std::format("({}_at{} and {}_drop)", x, q, n));
+      }
+    }
+    say(std::format("const {0}_alloc = {1}_leaves and {0}_age0 == {0}_fa", x, pre(t, 0)));
+    say(std::format("const {}_cancel = {}", x, cancel.empty() ? std::string{"false"} : join_with(cancel, " or ")));
+    say(std::format("const {0}_deliver = {1}_takes and {0}_age{2} == {0}_fa", x, pre(t, *c), *c));
+    say(std::format("const {0}_old = {1}[{0}_c]", x, current(s, t.scope)));
+    say(std::format("const {0}_new = {1}[{0}_c]", x, s));
+    say(std::format("const {0}_w = {0}_new != {0}_old", x));
+    say(std::format("const {0}_wc = {1}_valid and ({2}) == {0}_c", x, pre(t, *e), cell));  // the token at `early` writes the cell
+    say(std::format("const {0}_mine = {0}_wc and {0}_age{1} == {0}_fa", x, *e));
+    say(std::format("const {0}_own2 = if {0}_wc {{ {0}_mine }} else {{ {0}_own }}", x));
+    say(std::format("const {0}_mold = {1}[{0}_b]", x, current(m, t.scope)));
+    say(std::format("const {0}_mnew = {1}[{0}_b]", x, m));
+    check(t.scope, "assert", std::format("!(({1}) and {0}_st != 1) and !({0}_alloc and {0}_st == 1)", x, later.empty() ? "false" : join_with(later, " or ")),
+          label("status"), at);
+    check(t.scope, "assert", std::format("!({0}_w and !{0}_wc) and !({0}_wc and ({0}_mold == {0}_c or ({0}_own and {0}_st == 1 and !{0}_mine)))", x),
+          label("owner"), at);
+    check(t.scope, "assert",
+          std::format("!({0}_mnew != {0}_mold and !{1}_takes) and !({0}_mnew != {0}_mold and {0}_deliver and {0}_mnew == {0}_c and !{0}_own2)", x,
+                      pre(t, *c)),
+          label("commit"), at);
+    check(t.scope, "assert", std::format("!({0}_st == 3 and {0}_own and {0}_mold == {0}_c)", x), label("rollback"), at);
+    auto& next = early_next_[&t];
+    next.push_back(std::format("{0}_own = if {0}_alloc {{ false }} else {{ {0}_own2 }}", x));
+    next.push_back(std::format("{0}_st = if {0}_alloc {{ 1 }} elif {0}_st == 1 and {0}_cancel {{ 3 }} elif {0}_st == 1 and {0}_deliver {{ 2 }} else {{ {0}_st }}", x));
+  } catch (const Open& o) {
+    edits_.resize(size_edits);
+    open(at, label("early"), o.why);
+  }
 }
 
 // The state each hop starts the next cycle with. Last: the goals read this cycle.
@@ -3328,7 +3441,8 @@ void Contract_goals::build() {
     }
     const auto indexes = [&](const std::string& text) { return std::ranges::any_of(names, [&](const auto& n) { return n.size() > 1 && text.contains(n); }); };
     for (size_t i = 0; i < t.t.points.size(); ++i) {
-      t.aged = t.aged || t.t.kill != nullptr || sorted(t, i);
+      const auto& f = t.t.points[i].fields;
+      t.aged = t.aged || t.t.kill != nullptr || sorted(t, i) || f.contains("early") || f.contains("commit");  // tokens by age
     }
     t.assumed = t.aged;  // which tags die, or are older, depends on the values of each
     t.indexed = std::ranges::any_of(claims_, [&](const Claim& c) { return indexes(raw(c.cond)); });
@@ -3460,6 +3574,9 @@ void Contract_goals::build() {
     const auto& pts = t.t.points;
     for (const auto& [was, now] : held_[&t]) {
       add(t.scope, std::format("{} = {}", was, now), t.t.decl);
+    }
+    for (const auto& text : early_next_[&t]) {
+      add(t.scope, text, t.t.decl);
     }
     for (size_t i = 0; i < pts.size(); ++i) {
       const auto n = pre(t, i);

@@ -620,6 +620,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# State written early and rolled back: a renamed register file with a branch
+# kill, and copies that leak a killed write, share a register or let a killed
+# instruction go on.
+sh_test(
+    name = "lhd_formal_token_early_test",
+    size = "large",
+    srcs = ["lhd_formal_token_early_test.sh"],
+    data = ["//lhd"],
+)
 
 # Second part: claims that read state, `kill`, clauses of a `pipe`, fluid ports
 # as points, and the home check.
