@@ -62,7 +62,10 @@
 #          (speclink_selftest.sh: a toy spec's hand-written Lean model proved on three routes, four wrong
 #          models failing by the named item, names and shapes refused, a lying solver rejected, the F1
 #          file with its model guard, a theorem reading specOf's events off the model, a model text that
-#          fails the guard), reach_selftest, judge_selftest, and
+#          fails the guard), reach_selftest, judge_selftest, the Pyrope library's worked examples
+#          (pyrope_examples: pass/lean/tools/Pyrope/tests/pyrope_examples_test.sh: units exported by lhd,
+#          their goals closed by proof files that cite the library and accepted by `formal.proofs=`, a
+#          wrong invariant refused, a `sorry` not counted), and
 #          one design under lhd sim and cert_run from the same inputs, compared cycle by cycle
 #          (sim_compare_test.sh: scripts/sim_compare.py's stimulus bridge and comparison, and their
 #          controls).
@@ -404,11 +407,17 @@ if [[ -x "$LHD" ]]; then
   fi
   # lhd sim and cert_run on one design from the same inputs (sim/formats/vcd.md, trace.md)
   run_test sim_compare_test '^PASS sim_compare_test' env LHD="$LHD" OUT="$OUT/out_sim_compare" bash "$SCRIPT_DIR/sim_compare_test.sh"
+  # the Pyrope library's worked examples: units exported by `lhd formal verify --emit-dir lean:`, their
+  # goals closed by proof files that cite the library and accepted by `formal.proofs=`, the theorems
+  # about whole runs through the axiom gate, a wrong invariant refused and a `sorry` not counted
+  run_test pyrope_examples '^PASS pyrope_examples_test' env LHD="$LHD" \
+    bash "$ROOT/pass/lean/tools/Pyrope/tests/pyrope_examples_test.sh" "$OUT/out_pyrope_examples"
 else
   record reach_selftest SKIP 0 "no lhd at $LHD"
   record judge_selftest SKIP 0 "no lhd at $LHD"
   record speclink_selftest SKIP 0 "no lhd at $LHD"
   record sim_compare_test SKIP 0 "no lhd at $LHD"
+  record pyrope_examples SKIP 0 "no lhd at $LHD"
 fi
 
 # ---- full

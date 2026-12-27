@@ -124,6 +124,11 @@ ROOTS=(
   HDLProof.Run.Trace
   # the tools' audit: fails the build on a non-standard axiom
   HDLProof.Check.Audit
+  # the library's root module, which every model `lhd formal verify --emit-dir lean:` exports imports
+  # (so a `formal.proofs` file compiles against this build), and the Lean library of Pyrope's formal
+  # contracts with its axiom gate (pass/lean/tools/Pyrope)
+  LeanSemanticPrimitives
+  Pyrope.Audit
   # LIFT, the ISA simulators (pass/ISA, one folder per ISA): each prefix's axiom gate, which imports its modules
   LIFT.Audit
   LIFTRV.Audit

@@ -1,0 +1,23 @@
+// A toy core written for the library's architecture example (no unit of the contract tests fetches
+// its own instructions): the instruction at pc adds pc + 1 to the accumulator; it retires at `ex`.
+pub mod core(hold:Bool) -> (sum:U8@[], done:Bool@[]) {
+  reg pc:U3 = 0
+  reg v:Bool = false
+  token i(
+    fe = (valid=true, retry=hold and v, data=pc),
+    ex = (valid=v,    retry=hold,       data=sum),
+    pair = stage,
+  )
+  reg ipc:U3@[i.ex] = 0
+  reg acc:U8 = 0
+  mut nxt:U8 = 0
+  wrap nxt = acc + ipc + 1
+  sum  = nxt
+  done = v and not hold
+  if v and not hold { acc = nxt }
+  if not (hold and v) {
+    v = true
+    ipc = pc
+    wrap pc = pc + 1
+  }
+}

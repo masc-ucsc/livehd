@@ -6,6 +6,7 @@
 # (its runtime), in pass/ISA/RISCV/Sail_Refined_Simulator/Sail; their lake libraries name their roots.
 LeanSemanticPrimitives	formal/lean
 HDLProof	pass/lean/tools
+Pyrope	pass/lean/tools
 LIFT	pass/ISA/Shared
 LIFTRV	pass/ISA/RISCV/Shared
 LIFTRV32Sail	pass/ISA/RISCV/Sail_Refined_Simulator

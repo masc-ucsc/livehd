@@ -19,6 +19,14 @@ name = "LeanSemanticPrimitives"
 name = "HDLProof"
 srcDir = "../../pass/lean/tools"
 
+# The Lean library of Pyrope's formal contracts (pass/lean/tools/Pyrope/README.md): the shape of a unit
+# `lhd formal verify --emit-dir lean:` exports, and the theorems a `formal.proofs` file cites. Same
+# source root as HDLProof, which it builds on; Mathlib-free, built by `.build-proj.sh`; not in
+# `defaultTargets`.
+[[lean_lib]]
+name = "Pyrope"
+srcDir = "../../pass/lean/tools"
+
 # LIFT, the ISA simulators (pass/ISA/README.md): the ISA-independent modules (`LIFT`), and per ISA
 # its shared modules and one library per route (RISC-V: `LIFTRV`, `LIFTRV32Sail`, `LIFTRVIla`), and the
 # designs other than CPUs (`LIFTTxn`). Their Mathlib-free modules are built by `.build-proj.sh`; lake

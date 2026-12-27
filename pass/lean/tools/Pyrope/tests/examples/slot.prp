@@ -1,0 +1,16 @@
+// The unit `slot` of lhd/tests/lhd_formal_token_test.sh, unchanged.
+pub mod slot(push:Bool, x:U4) -> (o:U4@[], v:Bool@[])
+  token tx(
+    req=(valid=push, data=x),
+    resp=(valid=v, data=o),
+    pair=one,
+  )
+  ensures(!v or tx[tx.len() - 1] == o, "last")
+{
+  reg q:U4 = 0
+  reg full:Bool = false
+  v = full
+  o = q
+  q = x
+  full = push
+}
