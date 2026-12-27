@@ -528,6 +528,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   std::string reset_input_name;
   std::optional<Dlop> init_const;
   int64_t mem_bits = 0;
+  int64_t mem_size = 0;
   int64_t mask_width = 0;
   std::vector<std::pair<hhds::Port_id, hhds::Pin_class>> word_enables;
   // Lazy over `mem`'s own pins: every mutation in this loop lands in the CHILD
@@ -540,6 +541,9 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     const bool config = off == 1 || off == 5 || off == 6 || off == 7 || off == 8 || off == 9 || off == 10 || off == 15 || (off == 11 && in_drv.is_const());
     if (off == 1 && in_drv.is_const()) {
       mem_bits = gu::const_of(in_drv).to_just_i64();
+    }
+    if (off == 9 && in_drv.is_const()) {
+      mem_size = gu::const_of(in_drv).to_just_i64();
     }
     if (pid == 8 && in_drv.is_const() && gu::const_of(in_drv).is_just_i64()) {
       mask_width = gu::const_of(in_drv).to_just_i64();
@@ -752,8 +756,8 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     if (!result || !result->get_graph()) {
       diag::err("pass.abc", "memory-lowering", "internal").msg("memory RTL lowering did not produce '{}'", name).fatal();
     }
-    // A byte-enabled write leaves one partial-range flop per lane; fold each
-    // entry back into the whole-word flop the rename below expects.
+    // Fold any remaining partial-range flops into whole entries. The
+    // importer may already have split a write lane into scalar flops.
     merge_entry_lanes(*result->get_graph(), mem_bits);
     for (const auto node : result->get_graph()->body().nodes()) {
       // The parent instance carries the source memory name. An entry's local
@@ -764,9 +768,20 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // pairing (pass/lec find_mem_entry_bank).
       if (gu::type_op_of(node) == Ntype_op::Flop) {
         const auto old_name = gu::node_name_of(node);
-        std::string index;
+        std::string local_name;
         if (old_name.starts_with(kEntryPrefix) && old_name.ends_with("]")) {
-          index = old_name.substr(kEntryPrefix.size(), old_name.size() - kEntryPrefix.size() - 1);
+          constexpr auto storage = kEntryPrefix.substr(0, kEntryPrefix.size() - 1);
+          if (const auto last = livehd::bus_name::parse_bus_piece(old_name)) {
+            if (last->base == storage) {
+              local_name = livehd::bus_name::entry(kStorageBus, last->index);
+            } else if (last->index < mem_bits && gu::bits_of(node.get_driver_pin(0)) == 1) {
+              // data[N][b] is already a physical bit. Keep its exact
+              // address and bit index without changing its write enable.
+              if (const auto entry = livehd::bus_name::parse_bus_piece(last->base); entry && entry->base == storage && entry->index < mem_size) {
+                local_name = livehd::bus_name::entry_bit(kStorageBus, entry->index, last->index);
+              }
+            }
+          }
         } else {
           // read_all uses cgen's packed inline array. Yosys splits its Q bus
           // into entry-width slices; retain that exact offset instead of
@@ -780,13 +795,12 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
               const auto hi = std::stoll(std::string(range.substr(0, colon)));
               const auto lo = std::stoll(std::string(range.substr(colon + 1)));
               if (hi - lo + 1 == mem_bits && lo % mem_bits == 0) {
-                index = std::to_string(lo / mem_bits);
+                local_name = livehd::bus_name::entry(kStorageBus, lo / mem_bits);
               }
             }
           }
         }
-        if (!index.empty() && std::ranges::all_of(index, [](char c) { return c >= '0' && c <= '9'; })) {
-          const auto local_name = livehd::bus_name::entry(kStorageBus, std::stoll(index));
+        if (!local_name.empty()) {
           node.attr(hhds::attrs::name).set(local_name);
           gu::set_pin_name(node.create_driver_pin(0), local_name);
         }

@@ -4169,7 +4169,7 @@ void Lnast_prp_writer::collect_folded_attrs(Lnast_nid stmts_nid) {
     // The pyrope-origin decl-class attr (`attr_set x type mut/reg/…`) is handled
     // by write_attr_set/pending_decl_, not folded — leave it alone.
     auto key = std::string(lnast->get_name(key_nid));
-    if (key == "type" || key == "comptime") {
+    if (key == "type" || key == "comptime" || key == "__packed_lsb") {
       continue;
     }
     auto val_nid = lnast->get_sibling_next(key_nid);
@@ -6726,6 +6726,11 @@ void Lnast_prp_writer::write_attr_set() {
   auto var_name = strip_prefix(current_text());
 
   if (!move_to_sibling()) {
+    move_to_parent();
+    return;
+  }
+
+  if (current_text() == "__packed_lsb") {  // Verilog bit names only
     move_to_parent();
     return;
   }

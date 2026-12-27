@@ -29,8 +29,8 @@
 //   it was: no negative slack is created or made worse, and nothing moves into the window. Then a buffer there whose
 //   loads fit on the net in front of it under the fanout cap hands them all to that net and goes, by the same rule and
 //   without losing worst slack (a tree planned before any required time was known keeps only the
-//   cells timing needs). For a single setup relation, the final BSYN speed sweep can also shrink late cells outside
-//   the relative window. Passing endpoints stay passing, affected late endpoints stay outside the window or keep
+//   cells timing needs). The final BSYN speed sweep can also shrink late cells outside each setup relation's
+//   relative window. Passing endpoints stay passing, affected late endpoints stay outside the window or keep
 //   their slack, and the sweep protects worst slack and the original total negative slack.
 //
 // A move may not put a pin it loads or drives over an electrical limit of the library. The occurrences of one
@@ -87,6 +87,7 @@ struct Design_size_options {
   // Direct BSYN delay objective after tree realization. A design that already passes with the guard band to spare recovers
   // area instead.
   bool size_passing_path = false;
+  bool size_output_buffers = false;  // final BSYN pass: minimize loaded delay even on a passing output
   void recover_area() {
     size_passing_path = false;
     area_priority = true;
@@ -122,8 +123,8 @@ struct Design_size_stats {
   float wns_before_ps = 0, tns_before_ps = 0, wns_after_ps = 0, tns_after_ps = 0;
   double area_before = 0, area_after = 0;
   timing::fast::Clock_reaches clocks;  // measure_clocks: of the sized design. Empty when it meets its clocks or was reverted
-  bool stopped = false;   // the admission refused
-  bool reverted = false;  // the final evaluation was worse than the first: every cell is back to its start
+  bool stopped = false;                // the admission refused
+  bool reverted = false;               // the final evaluation was worse than the first: every cell is back to its start
   std::string_view lost;  // what was worse then: setup, hold or electrical
 };
 

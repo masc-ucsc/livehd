@@ -363,6 +363,9 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
       return;
     }
     const auto& choice = *request_of;
+    if (choice.budget > 0) {
+      o.delay = std::format("{}", std::max(1.0, choice.budget));  // as options.delay, which is part of the recipe
+    }
     o.settled_form = choice.form;
     o.spare_outputs = choice.spare;
     if (choice.price > 0) {

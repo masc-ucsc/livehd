@@ -1915,6 +1915,20 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_gate_lanes",
+    size = "small",
+    srcs = ["clock_gate_lanes.py"],
+    data = [
+        "clock_gate_lanes.prp",
+        "clock_gate_lanes.sv",
+        "clock_gate_paths.sv",
+        "//inou/yosys:inou_yosys_scripts",
+        "//lhd",
+        "//tech/lhdfake2n:sized",
+    ],
+)
+
+sh_test(
     name = "memory_word_enable",
     size = "small",
     srcs = ["memory_word_enable.py"],
@@ -4335,6 +4349,17 @@ py_test(
     srcs = ["sram_pin_layout_smoke.py"],
     legacy_create_init = 0,
     data = ["//lhd", "//tech/lhdfake2n:base"],
+)
+
+py_test(
+    name = "sram_path_timing_smoke",
+    size = "small",
+    srcs = ["sram_path_timing_smoke.py"],
+    legacy_create_init = 0,
+    data = [
+        "//lhd",
+        "//tech/lhdfake2n:base",
+    ],
 )
 
 sh_test(

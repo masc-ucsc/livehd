@@ -17,7 +17,8 @@ namespace livehd::bsyn {
 // at both ends of the load range its reader can present, in output slew and in area. The path is chosen at its last
 // stage, where the load is known.
 struct Path_leaf {
-  float arrival = 0, slew = 0, wire = 0;  // at its driver and on the wire to the window, at the present load
+  Edges arrival{}, slew{};                // at its driver, at the present load
+  float wire = 0;                         // ps to the window
   float load = 0;                         // fF on its net now
   float own = 0;                          // fF of that load on the pins of cells the window retires
   float slope = 0;                        // ps its driver loses per fF added
@@ -61,10 +62,17 @@ struct Path_selection {
 // design from reading them again.
 class Path_arcs;
 std::shared_ptr<Path_arcs> path_arcs(const tmap::Match_library& cells);
+// What area and delay are worth to the design: the change of area x delay^exponent, in area. A path stands for the design.
+struct Path_price {
+  double area = 0, delay = 0, exponent = 0;
+  explicit operator bool() const { return area > 0 && delay > 0 && exponent > 0; }
+  // The cost of `more` area and of a path that arrives `later`. Negative where the change pays.
+  double operator()(double more, double later) const;
+};
 // Stages are numbered from zero without gaps and every stage is the last one of a window with `kept`.
-// At most `limit` plans. None is slower or larger than the present cells unless `exchange` is positive: then a plan may
-// add that much area for each ps the path gains, or lose a ps for that much area returned. A path with time to `spare`
-// may lose that much for nothing, and pays nothing to be faster. So only forms smaller than what they replace take part.
+// At most `limit` plans. None is slower or larger than the present cells unless `exchange` has a price: then a plan may be
+// slower or larger where the whole step it makes pays. A path with time to `spare` may lose that much for nothing, and
+// pays nothing to be faster. So only forms smaller than what they replace take part.
 Path_selection select_path(std::span<const Path_window> windows, const tmap::Match_library& cells, xag::Budget& work, size_t limit = 4,
-                           Path_arcs* arcs = nullptr, double exchange = 0, float spare = 0);
+                           Path_arcs* arcs = nullptr, const Path_price& exchange = {}, float spare = 0);
 }  // namespace livehd::bsyn

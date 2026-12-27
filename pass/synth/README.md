@@ -177,6 +177,12 @@ compared with z, until physical tri-state cells are supported (`todo/livehd/2z-b
    Without an ICG it disables inference because gated flops would stay native and uncounted.
    `synth.clock.gate_min_bits` defaults to 4 bits across the group, so two 2-bit registers can share a gate.
    `synth.clock.gate_depth` defaults to 1. The minimum is a size threshold. Check timing and area on the mapped design.
+   A shared wider read of Q can still be a hold when the assignment keeps exactly the original low bits.
+   Synthesis follows slices and concatenations through the D muxes and splits a word when its lanes have
+   different holds. Only feedback from the same bit qualifies. The split keeps reset and outer write conditions,
+   and the gate minimum applies to the combined bits of matching registers and slices. For one-dimensional
+   packed registers with nonnegative bounds, the Slang and Yosys readers preserve source indices in mapped flop names.
+   For example, the low bit of `reg [8:6] myreg` maps to `myreg[6]`, and the low bit of `reg [6:8] rev` maps to `rev[8]`.
    Within each clock and synchronous reset domain, single-level inference first groups registers with the same complete
    write condition. Smaller groups can join a gate for one of their terms or share a common factor with each other.
    With multiple levels, inference starts with the term covering the most bits and repeats inside each group.
@@ -267,12 +273,36 @@ compared with z, until physical tri-state cells are supported (`todo/livehd/2z-b
    chains (`Reassoc_trees::guarded`: every link ORs/XORs/ANDs in a guard
    `Mux(c, x, identity)`) and keeps every other chain: its order can carry
    arrival times the merge cannot see, and balanced plain loop chains measured
-   neutral to worse there. Loop-free designs are untouched, since only cells
-   minted by the expansion are in scope. `--stats` reports what merged on the
+   neutral to worse there. Chain merging is scoped to cells created by the
+   expansion. `--stats` reports what merged on the
    `pass.abc loops:` line. Two alternatives were measured and dropped: an
    arrival-aware n-ary reduction in the blaster (RAW levels see only the
    region's own logic), and re-running the source's `pass.color` on the copy
    once carried loops are expanded, which loses as often as it wins.
+
+   BSYN also checks private arithmetic before extracting ware modules.
+   A conditional zero on either arm of a two-way mux can hide a common
+   multiplier or adder operand. When both operators have a single use and
+   matching carriers, the mux selects the varying operand. The zero
+   condition can gate an early common factor in parallel with that mux.
+   Otherwise it gates the result. Sharing saves area but can add delay at
+   the carry inputs, so a late outer select keeps the two operators.
+   For a subtraction with a gated subtrahend,
+   BSYN estimates the local logic depth of the two operands and the guard.
+   When the guard is more than one level later than either input, the
+   subtraction runs in parallel with the guard and the result mux selects
+   the difference or the unchanged minuend. The estimate stops at registers,
+   unknown operators and the bounded look-back. Use `-d arithmetic-order`
+   to see how many pairs and guards changed.
+
+   Wide standalone Brent-Kung comparisons use the carry up-sweep with
+   OR propagates, avoiding the sum XORs. A local subtraction can supply the carry
+   logic even through same-width signed casts. When the same two words have
+   both signed and unsigned order checks, they can reuse a local equality
+   test’s XORs unless those XORs also drive a data result.
+   Equality and multi-bit control reductions use balanced trees, exposing
+   wider cuts to the mapper.
+
    `bit_facts.cpp` answers "which bits of this value are provably 0" for the
    module boundary of a lowered memory, which would otherwise hide the answer
    from the mapper. The lowering clears at the memory's output
@@ -302,9 +332,11 @@ compared with z, until physical tri-state cells are supported (`todo/livehd/2z-b
    (2048, the smallest macro) or one no macro can realize -- forwarding between ports, power-on contents, a
    whole-array update/reset/read, a loader image, an unknown size -- and keeps every other native, so the
    over-3-port arrays `auto` bit-blasts (register files, rename tables) are macros too; `synth.memory=flops`
-   and `macro` still win. After mapping, each kept memory is enclosed in its `memory_module` (the pins
+   and `macro` still win. After each mapping, each kept memory is enclosed in its `memory_module` (the pins
    `clk`, `rd_addr_k`, `rd_enable_k`, `rd_dout_k`, `wr_addr_k`, `wr_enable_k` (one bit per `wensize` lane),
-   `wr_din_k`), that module loses its body, and `<workdir>/synth/sram.lib` and `sram.lef` describe it: a
+   `wr_din_k`). The module keeps its body until the end, and every step that times the netlist binds the Liberty view
+   of the macro in its place (`memory_views`). Then the module loses its body, and `<workdir>/synth/sram.lib` and
+   `sram.lef` describe it: a
    clocked read for a synchronous read port, a combinational address-to-data arc for an asynchronous one
    (the register the source puts after it stays a flop), setup/hold against `clk` for everything else. The
    files join the timers' extra libraries and the placement LEFs, so the macro is placed fixed like an
@@ -618,7 +650,10 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   later steps remove those that do not pay. An output that nothing else reads
   gets none here, since its buffer would only add a stage. If its driver
   is too weak for the load, the last realization puts a buffer behind it.
-  Clock and reset outputs keep their trees.
+  Clock and reset outputs keep their trees. An input port behind a driving cell
+  (`set_driving_cell`) is different. No step can resize that cell, so whatever
+  the option says, an output port on such an input gets its buffer after the
+  first mapping when the input misses setup and switches earlier without the load.
 
 - **Nets that cross regions.** Count local pins separately. One remote
   color contributes one input load, even if several cells read that bit.

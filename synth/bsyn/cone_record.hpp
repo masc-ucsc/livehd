@@ -38,7 +38,7 @@ public:
   bool move(Clock_aim& aim, std::string_view stage, const timing::fast::Clock_reaches& reached, double fraction, bool enlist);
 
   // What to ask for in the mapping `name`, given what the design measures now. `window` is the share of the target that a
-  // boundary time may move by, and `inverter_ps` the unit of these times.
+  // boundary time may move by, and `inverter_ps` the unit of these times. Of several calls for one mapping the last one counts.
   std::shared_ptr<const synth::Cone_plan> settle(std::string_view name, std::shared_ptr<const synth::Cone_plan> plan, double window, double inverter_ps);
 
   // The regions that the last run joined in the mapping `name`, by group: along slow paths, and to save area. Then the regions

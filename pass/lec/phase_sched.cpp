@@ -703,8 +703,15 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
     if (op != Ntype_op::Flop && op != Ntype_op::Fflop && op != Ntype_op::Latch && op != Ntype_op::Memory) {
       continue;
     }
-    if (!node.has_out_edges()) {
-      continue;  // unobservable: the encoder skips it too
+    // Match the encoder's state cuts. A mapped lane may have no Q readers
+    // but still participate in a packed next-state comparison. Omitting its
+    // clock guard here makes it appear to write on every rising edge.
+    if (op == Ntype_op::Flop || op == Ntype_op::Latch) {
+      if (node.get_driver_pin(0).is_invalid()) {
+        continue;
+      }
+    } else if (!node.has_out_edges()) {
+      continue;
     }
     Phase_endpoint e;
     const bool is_latch = op == Ntype_op::Latch;

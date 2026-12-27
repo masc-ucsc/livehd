@@ -91,6 +91,9 @@ Bound_graph bind_graph(const hhds::Graph& flat, const Cell_types& types);
 // driver across instance boundaries by the occurrence connectivity. Names are the dotted instance paths a flattened copy
 // would carry, so constraints and reports see the same design.
 Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types);
+// Whether `module` holds a memory and `types` has a cell with its name: the Liberty view of the macro that will replace it. The
+// binding takes the cell and does not look inside.
+bool has_memory_view(const hhds::Graph& module, const Cell_types& types);
 // Optional synthesis provenance. Port and memory bits are both modeled as input cells. Retain their actual
 // graph pins and collect control roles from all aliases traversed while resolving a driver, including region inputs.
 struct Fanout_binding {

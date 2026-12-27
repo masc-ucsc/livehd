@@ -1033,13 +1033,19 @@ AEG_NATIVE_BIT_RULE(counter_toggle, alt, 25, Ntype_op::Get_mask) {
       return false;
     }
     auto x = ops[0].cls, up = ops[1].cls;
-    const auto down = ops[2].cls;
+    auto down = ops[2].cls;
     if (!ctx.bool01(up)) {
       std::swap(x, up);
     }
     if (!ctx.bool01(up) || !ctx.bool01(down) || ctx.known(up) || ctx.known(down)) {
       return false;
     }
+    // The enables are Boolean by value. A gated arithmetic expression or
+    // padded slice can still have a wider carrier when bitwidth runs again.
+    // Keep that width out of the one-bit XOR and carry/borrow lanes.
+    const auto enable = [&](Class_id step) { return storage_unsigned_bits(ctx.eg(), step) == 1 ? step : make_get_mask(ctx, step, 0, 1); };
+    up = enable(up);
+    down = enable(down);
 
     const auto binary = [&](Ntype_op op, Class_id a, Class_id b) {
       return ctx.make(op, {

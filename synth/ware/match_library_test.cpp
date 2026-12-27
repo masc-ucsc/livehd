@@ -155,6 +155,35 @@ TEST(MatchLibrary, UsesCharacterizedDelayToBreakMinimumAreaTies) {
   EXPECT_EQ(lib.gate(found.front().gate).name, "NANDfast");
 }
 
+TEST(MatchLibrary, TablesKnowTheEdgesTheyTime) {
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'), test::timed_cell("NOR2", 2, 1, {"A", "B"}, {10, 10}, 1, "!(A|B)", 20, "negative_unate")
+                                   + test::timed_cell("OR2", 2, 1, {"A", "B"}, {10, 10}, 1, "A|B", 20, "positive_unate")
+                                   + test::timed_cell("XOR2", 2, 1, {"A", "B"}, {10, 10}, 1, "A^B", 20, "non_unate"));
+  const auto lib = test::timed_library_of(text);
+  unsigned seen = 0;
+  for (uint32_t id = 0; id < lib.size(); ++id) {
+    const auto& gate = lib.gate(id);
+    if (gate.name != "NOR2" && gate.name != "OR2" && gate.name != "XOR2") {
+      continue;
+    }
+    ++seen;
+    for (unsigned pin = 0; pin < 2; ++pin) {
+      const auto& arc = gate.arcs[pin];
+      ASSERT_EQ(arc.delay.size(), 2U);
+      ASSERT_EQ(arc.delay_kind.size(), 2U);
+      ASSERT_EQ(arc.slew_kind.size(), arc.slew.size());
+      for (size_t i = 0; i < 2; ++i) {
+        const auto& kind = arc.delay_kind[i];
+        EXPECT_NEAR(arc.delay[i].lookup({.input_slew_ps = 5, .output_load_ff = 0}), kind.edge ? 30 : 10, 1e-6) << gate.name;
+        EXPECT_EQ(kind.same, gate.name != "NOR2");
+        EXPECT_EQ(kind.opposite, gate.name != "OR2");
+      }
+    }
+  }
+  EXPECT_EQ(seen, 3U);
+}
+
 TEST(MatchLibrary, ReadsPinDelaysFromTheTables) {
   std::string why;
   const auto lib = shared_match_library("inou/prp/tests/abc/timing.lib", why);

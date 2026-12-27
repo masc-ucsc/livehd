@@ -1,8 +1,9 @@
 # Synthesis quality-of-result checks
 
 Each test here asks synthesis to match or beat a known result. A failure is a
-quality gap to close, not a functional bug, so these tests may fail until the
-tool improves. They carry the `qor` tag: no default selection runs them
+hint at a weakness of the algorithm, not a functional bug, so these tests may
+fail. A change made for one of them has to pay on whole designs too. They
+carry the `qor` tag: no default selection runs them
 (plain, `--config=frontend`, `--config=backend` or `--config=all`).
 
 ```sh
@@ -20,27 +21,30 @@ picks it up from the file name, as the `inou/prp/tests/equiv` pairs do.
 | --- | --- |
 | `<case>.v` | Reference mapping in `//tech/lhdfake2n:base` cells. The header records the reference and the default synthesis result when the case was made. |
 | `<case>.prp` | The same logic in Pyrope, one `const` per reference net. |
-| `<case>.sdc` | A virtual clock, usually with the reference delay as its period, port delays and optionally `set_load`, `set_driving_cell` or `set_input_transition`. |
+| `<case>.sdc` | A virtual clock, port delays and optionally `set_load`, `set_driving_cell` or `set_input_transition`. The check replaces the period. |
 
 [`revmap_check.py`](revmap_check.py) proves that the `.prp` matches the `.v`
 with `lhd lec`. It times the `.v` unchanged with `synth.input_mapped=true` and
-synthesizes the `.prp` with the default flow. The test fails when synthesis has
-a larger area × delay² than the reference, beyond the tolerance. Delay is the
-period minus the worst setup slack, so port delays count. Both sides use the
-same fast timer and Liberty wire load.
+synthesizes the `.prp` for a clock as fast as that. A fixed period would go stale
+with each change of the wire estimate. The flow is the default one except for
+`synth.fanout.output_buffers=false`, since the references connect their ports
+directly. The test fails when synthesis is slower than the reference, beyond the
+tolerance. More area is fine: the check prints it, and area × delay², next to the
+delay. Delay is the period minus the worst setup slack, so port delays count.
+Both sides use the same fast timer and Liberty wire load.
 
 The optional leading comment of the `.prp` takes these tags:
 
 | Tag | Default | Meaning |
 | --- | --- | --- |
 | `:name:` | none | Informational. |
-| `:tolerance:` | `0.01` | Allowed relative excess of area × delay². |
+| `:tolerance:` | `0.01` | Allowed relative excess of the delay. |
 | `:top:` | `top` | Top module of both files. |
 | `:set:` | none | An extra `--set key=value` for the Pyrope synthesis (repeatable). |
 
 The current names give the failure mode against the reference when the case
-was made, followed by up to three reference cells (`inv` and `buf` stand for
-any inverter or buffer):
+was made, by area × delay², followed by up to three reference cells (`inv` and
+`buf` stand for any inverter or buffer):
 
 * `both`: synthesis is larger and slower.
 * `slower`: synthesis is slower, at the same or smaller area.

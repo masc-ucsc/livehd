@@ -2,13 +2,108 @@
 #include "report.hpp"
 
 #include <cmath>
+#include <format>
 #include <memory>
 #include <vector>
 
+#include "cell.hpp"
 #include "gtest/gtest.h"
+#include "node_util.hpp"
 #include "test_library.hpp"
 
 using namespace livehd::timing::fast;
+
+TEST(TimingReport, APortOnlyRemapKeepsAnExistingPortTarget) {
+  hhds::GraphLibrary graphs;
+  auto io = graphs.create_io("top");
+  io->add_input("clk", 1);
+  io->add_input("in", 2);
+  io->add_output("out", 3);
+  auto ff = graphs.create_io("FF");
+  ff->add_input("CLK", 1);
+  ff->add_input("D", 2);
+  ff->add_output("Q", 3);
+  const auto g = io->create_graph();
+  auto node = livehd::graph_util::create_typed_node(*g, Ntype_op::Sub);
+  node.set_subnode(ff);
+  node.set_name("a");
+  g->get_input_pin("clk").connect_sink(node.create_sink_pin("CLK"));
+  g->get_input_pin("in").connect_sink(node.create_sink_pin("D"));
+  node.create_driver_pin("Q").connect_sink(g->get_output_pin("out"));
+  Report_inputs inputs;
+  inputs.liberty_text = test::library_text(1);
+  inputs.sdc_text = "create_clock -period 100 [get_ports clk]\nset_input_delay 188 -clock clk [get_ports in]\nset_output_delay 0 -clock clk [get_ports out]\n";
+  inputs.setup_periods["clk"] = 720;
+  Synth_timing timer(*g, inputs);
+  const auto ordinary = timer.clock_reach().at("clk");
+  EXPECT_EQ(ordinary.paths.registers, 0);
+  EXPECT_FLOAT_EQ(ordinary.paths.ports, 200);
+  EXPECT_TRUE(ordinary.port_key.empty());
+  const auto key = port_period_key("clk", timer.engine().constraints().clocks);
+  inputs.setup_periods[key] = 270;
+  timer.rebind(*g, inputs);
+  const auto remapped = timer.clock_reach().at("clk");
+  ASSERT_EQ(remapped.port_key, key);
+  EXPECT_FLOAT_EQ(timer.engine().report().wns_ps, 70);
+  inputs.setup_periods[remapped.port_key] = 180;
+  timer.rebind(*g, inputs);
+  EXPECT_FLOAT_EQ(timer.engine().report().wns_ps, -20);
+}
+
+TEST(TimingReport, AShorterPathGroupCanBorrowAtItsOwnClockPeriod) {
+  Report_inputs inputs;
+  inputs.liberty_text = test::library_text(1);
+  inputs.liberty_text.insert(inputs.liberty_text.rfind('}'), R"(
+cell(LOW) {
+  latch(IQ,IQN) { enable : "!G"; data_in : "D"; }
+  pin(G) { direction : input; }
+  pin(D) { direction : input;
+    timing() { related_pin : G; timing_type : setup_rising;
+      rise_constraint(scalar) { values("2"); } fall_constraint(scalar) { values("2"); } } }
+  pin(Q) { direction : output; function : "IQ";
+    timing() { related_pin : D; timing_type : combinational; timing_sense : positive_unate;
+      cell_rise(scalar) { values("8"); } cell_fall(scalar) { values("8"); } }
+    timing() { related_pin : G; timing_type : falling_edge; timing_sense : positive_unate;
+      cell_rise(scalar) { values("5"); } cell_fall(scalar) { values("5"); } } }
+}
+)");
+  for (bool to_port : {false, true}) {
+    hhds::GraphLibrary graphs;
+    auto io = graphs.create_io("top");
+    io->add_input("clk", 1);
+    io->add_input("in", 2);
+    io->add_output("out", 3);
+    const auto g = io->create_graph();
+    const auto ff = graphs.create_io("FF"), low = graphs.create_io("LOW");
+    for (const auto& cell : {ff, low}) {
+      cell->add_input(cell == ff ? "CLK" : "G", 1);
+      cell->add_input("D", 2);
+      cell->add_output("Q", 3);
+    }
+    const auto instance = [&](const auto& cell, const char* name) {
+      auto node = livehd::graph_util::create_typed_node(*g, Ntype_op::Sub);
+      node.set_subnode(cell);
+      node.set_name(name);
+      g->get_input_pin("clk").connect_sink(node.create_sink_pin(cell == ff ? "CLK" : "G"));
+      return node;
+    };
+    const auto a = instance(ff, "a"), b = instance(ff, "b"), latch = instance(low, "latch");
+    g->get_input_pin("in").connect_sink(a.create_sink_pin("D"));
+    const auto launch = a.create_driver_pin("Q"), through = latch.create_driver_pin("Q");
+    launch.connect_sink(latch.create_sink_pin("D"));
+    (to_port ? launch : through).connect_sink(b.create_sink_pin("D"));
+    (to_port ? through : b.create_driver_pin("Q")).connect_sink(g->get_output_pin("out"));
+    inputs.sdc_text = std::format("create_clock -period 100 [get_ports clk]\nset_output_delay {} -clock clk [get_ports out]\n", to_port ? 0 : 60);
+    Synth_timing timer(*g, inputs);
+    const auto reach = timer.clock_reach().at("clk");
+    // The latch opens halfway through the cycle. Q is max(5, 40 + 8 - T/2).
+    // Capturing it needs 48 ps at the port, or 60 ps with 12 ps of FF setup.
+    EXPECT_NEAR(reach.paths.ports, to_port ? 48 : 100, .2);
+    EXPECT_NEAR(reach.paths.registers, to_port ? 52 : 60, .2);
+    EXPECT_NEAR(reach.shortest_ps, to_port ? 52 : 100, .2);
+    EXPECT_FLOAT_EQ(timer.engine().constraints().clocks.front().period_ps, 100);
+  }
+}
 
 namespace {
 using livehd::physical::color_wire_length;

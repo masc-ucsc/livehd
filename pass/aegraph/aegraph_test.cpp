@@ -427,6 +427,37 @@ TEST(Aegraph, CounterToggleRequiresUnitStepsAndLowWindow) {
   }
 }
 
+TEST(Aegraph, CounterToggleKeepsPaddedEnablesInOneBitLanes) {
+  hhds::GraphLibrary lib;
+  auto g = io_graph(lib, "toggle_padded", 3, 1);
+  const auto bit = [&](const char* port) { return gu::create_get_mask(*g, g->get_input_pin(port), 0, 1).create_driver_pin(0); };
+  auto pack = gu::create_typed_node(*g, Ntype_op::Concat);
+  konst(g, 0).connect_sink(pack.create_sink_pin(0));
+  konst(g, 2).connect_sink(pack.create_sink_pin(1));
+  bit("i1").connect_sink(pack.create_sink_pin(2));
+  konst(g, 1).connect_sink(pack.create_sink_pin(3));
+  const auto up = pack.create_driver_pin(0);
+  gu::set_ubits(up, 3);
+  auto sum = gu::create_typed_node(*g, Ntype_op::Sum);
+  g->get_input_pin("i0").connect_sink(gu::setup_sink_by_name(sum, "as"));
+  up.connect_sink(gu::setup_sink_by_name(sum, "as"));
+  bit("i2").connect_sink(gu::setup_sink_by_name(sum, "bs"));
+  gu::create_get_mask(*g, sum.create_driver_pin(0), 0, 8).create_driver_pin(0).connect_sink(g->get_output_pin("o0"));
+  auto options = checked();
+  options.cost = livehd::aegraph::Options::Cost::synth;
+  options.rules_only = "counter_toggle+getmask_fits";
+  livehd::aegraph::optimize(g, {}, options);
+  ASSERT_EQ(count_op(g, Ntype_op::Sum), 0u);
+  // A three-bit pack with two leading zeros is a unit step. Its only
+  // reader must enforce the one-bit window before the Boolean operations.
+  const auto readers = up.out_edges();
+  ASSERT_EQ(readers.size(), 1u);
+  const auto reader = (*readers.begin()).sink.get_master_node();
+  ASSERT_EQ(gu::type_op_of(reader), Ntype_op::Get_mask);
+  ASSERT_TRUE(gu::bit_range(reader));
+  EXPECT_EQ(gu::bit_range(reader)->second, 1);
+}
+
 // The br_credit_counter shape: t = (v + inc) & 31 is read by a compare and by two subtractions. Merging the windowed
 // sum into each subtraction (getmask_sum_chain) would build two more adders over the same v and inc, so a window other
 // cells read keeps its sum: one adder for v + inc, one per subtraction.

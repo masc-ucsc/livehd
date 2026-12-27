@@ -850,6 +850,14 @@ used to compute slack. Rising and falling edges share one limit. Related
 clocks retain their configured edge relationships. Changing their ratios
 requires another timing run. Check hold and fixed delay constraints separately.
 
+`--stats` also shows the setup limit of each clock's `reg_to_reg` and
+`port` paths. The port group includes paths starting at a primary input
+or ending at a primary output, including feedthroughs. The slower group
+limits the clock. Each clock row contains these two entries in `path_groups`.
+If timing is incomplete, `--stats` shows `timed_subset_period` in ps
+(`timed_subset_period_ps` in JSON) for the checks the timer could measure.
+The frequency remains unavailable.
+
 `W/synth/timing.json` stores the same rows by clock name under
 `designs[0].setup_summary.clock_frequencies`. The result JSON puts them
 under `qor.sta` at the same path. Incomplete timing or a clock with no

@@ -714,12 +714,13 @@ private:
       any.hold.push_back(given != any_to_.end() && given->second == inf ? inf : edge - period);
     }
 
-    // The input ports: the delays (the last one given for each analysis), transitions and driving cells.
+    // Each analysis and data transition keeps its last matching input delay.
     struct Input {
-      std::optional<float> late, early, slew;
+      std::array<float, 2> late{-inf, -inf}, early{inf, inf};
+      std::optional<float> slew;
       std::string clock;
       const Sdc::Drive* drive = nullptr;
-      bool two_clocks = false;
+      bool delayed = false, two_clocks = false;
     };
     std::map<std::string, Input> inputs;
     for (const auto& d : sdc_.delays) {
@@ -735,15 +736,18 @@ private:
         continue;  // [all_inputs] of another direction: nothing to launch
       }
       auto& in = inputs[d.port.name];
-      if ((in.late || in.early) && in.clock != d.clock) {
+      if (in.delayed && in.clock != d.clock) {
         in.two_clocks = true;
       }
       in.clock = d.clock;
-      if (d.max) {
-        in.late = d.delay_ps;
-      }
-      if (d.min) {
-        in.early = d.delay_ps;
+      in.delayed = true;
+      for (unsigned t = 0; t < 2; ++t) {
+        if (d.transitions[t] && d.max) {
+          in.late[t] = d.delay_ps;
+        }
+        if (d.transitions[t] && d.min) {
+          in.early[t] = d.delay_ps;
+        }
       }
     }
     for (const auto& t : sdc_.transitions) {
@@ -814,12 +818,16 @@ private:
       Input_delay entry;
       entry.port = name;
       entry.clock = in.clock;
-      if (in.late || in.early) {
-        entry.late = in.late.has_value();
-        entry.early = in.early.has_value();
-        entry.delay_ps = in.late.value_or(in.early.value_or(0.f));
-        entry.early_delay_ps = in.early.value_or(0.f);
-        entry.early_set = in.early.has_value() && in.late.has_value() && *in.early != *in.late;
+      if (in.delayed && !clock_source) {
+        const float late = std::ranges::max(in.late), early = std::ranges::min(in.early);
+        entry.late = late != -inf;
+        entry.early = early != inf;
+        entry.delay_ps = entry.late ? late : early;
+        entry.early_delay_ps = entry.early ? early : 0.f;
+        entry.early_set = entry.early && entry.late && early != late;
+        if (in.late[0] != in.late[1] || in.early[0] != in.early[1]) {
+          entry.edge_delays_ps = {in.early[0], in.early[1], in.late[0], in.late[1]};
+        }
       }
       entry.slew_ps = in.slew.value_or(out_.default_input_slew_ps);
       if (in.drive != nullptr) {
@@ -852,7 +860,7 @@ private:
         continue;
       }
       // The launch group: the port's clock, less what its own exceptions remove.
-      const auto clock = in.clock.empty() ? ((in.late || in.early) && n != 0 ? 0u : no_index) : clock_of(in.clock);
+      const auto clock = in.clock.empty() ? (in.delayed && n != 0 ? 0u : no_index) : clock_of(in.clock);
       Launch launch = clock == no_index ? any : of_clock(clock);
       entry.group = id_of(apply_start(pin, std::move(launch)), clock == no_index ? 0 : out_.clocks[clock].group);
       out_.inputs.push_back(std::move(entry));
@@ -1137,17 +1145,126 @@ Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* 
   return resolve_phases(sdc, netlist, names);
 }
 
+void separate_port_paths(Constraints& constraints, const Netlist& netlist) {
+  complete_clock_phases(constraints, netlist);
+  const size_t n = constraints.clocks.size();
+  if (!n || constraints.port_groups) {
+    return;
+  }
+  // Resolution merges starts with identical exception rows. Duplicate only
+  // those rows shared by input ports and state, preserving every exception.
+  std::set<uint32_t> state, inputs;
+  std::unordered_set<uint32_t> sources;
+  for (const auto& clock : constraints.clocks) {
+    sources.insert(clock.source_pins.begin(), clock.source_pins.end());
+    if (!clock.source_pins.empty() || !clock.port.empty() || !constraints.falling_clocks.empty()) {
+      state.insert(clock.group);
+    }
+  }
+  for (const auto& [pin, groups] : constraints.register_groups) {
+    state.insert(groups.begin(), groups.end());
+  }
+  std::unordered_map<std::string_view, uint32_t> given;
+  for (const auto& in : constraints.inputs) {
+    given.emplace(in.port, in.group);
+  }
+  std::unordered_set<std::string_view> internal;
+  std::vector<std::string_view> plain;
+  for (const auto& port : netlist.ports()) {
+    if (port.input && !sources.contains(netlist.pin(port.cell, 0))) {
+      const auto it = given.find(port.name);
+      const auto group = it == given.end() ? constraints.default_input_group : it->second;
+      if (port.internal) {
+        state.insert(group);
+        internal.insert(port.name);
+      } else {
+        inputs.insert(group);
+        if (it == given.end()) {
+          plain.push_back(port.name);
+        }
+      }
+    }
+  }
+  for (auto group : inputs) {
+    if (state.contains(group)) {
+      if (constraints.groups == 32) {
+        constraints.unsupported.emplace_back("more than 32 launch groups separating input and register paths");
+        return;
+      }
+      const auto copy = constraints.groups++;
+      const auto duplicate = [=](auto& rows) {
+        if (!rows.empty()) {
+          rows.resize((copy + 1) * n);
+          std::copy_n(rows.begin() + group * n, n, rows.begin() + copy * n);
+        }
+      };
+      duplicate(constraints.setup_relation_ps);
+      duplicate(constraints.fixed_setup);
+      duplicate(constraints.hold_relation_ps);
+      duplicate(constraints.nominal_edges_ps);
+      const auto count = constraints.endpoint_relations.size();
+      for (size_t i = 0; i < count; ++i) {
+        auto relation = constraints.endpoint_relations[i];
+        if (relation.group == group) {
+          relation.group = copy;
+          constraints.endpoint_relations.push_back(relation);
+        }
+      }
+      if (constraints.default_input_group == group) {
+        if (internal.empty()) {
+          constraints.default_input_group = copy;
+        } else {
+          // An internal memory read keeps its state launch even when it shares
+          // the default delay row with primary inputs.
+          for (auto name : plain) {
+            constraints.inputs.push_back({std::string(name), {}, 0, constraints.default_input_slew_ps, copy});
+          }
+        }
+      }
+      for (auto& input : constraints.inputs) {
+        if (input.group == group && !internal.contains(input.port)) {
+          input.group = copy;
+        }
+      }
+      group = copy;
+    }
+    constraints.port_groups |= 1u << group;
+  }
+}
+
+// The generated key is never the name of another clock, even for an escaped identifier.
+std::string port_period_key(std::string_view name, const std::vector<Clock>& clocks) {
+  auto key = std::format("{} [ports]", name);
+  while (std::ranges::contains(clocks, key, &Clock::name)) {
+    key += '+';
+  }
+  return key;
+}
+
 void set_setup_periods(Constraints& constraints, const Clock_periods& periods) {
+  if (periods.empty()) {
+    return;
+  }
   const auto n = constraints.clocks.size();
-  std::vector<float> factor(n, 1);
+  std::vector<float> factor(n, 1), ports(n);
+  bool split = false;
   for (size_t c = 0; c < n; ++c) {
     const auto& clock = constraints.clocks[c];
     if (const auto it = periods.find(clock.name); it != periods.end() && clock.period_ps > 0) {
       factor[c] = it->second / clock.period_ps;
     }
+    ports[c] = clock.period_ps * factor[c];
+    if (auto at = periods.find(port_period_key(clock.name, constraints.clocks)); at != periods.end()) {
+      split |= ports[c] != at->second;
+      ports[c] = at->second;
+    }
   }
   for (size_t c = 0; c < constraints.falling_clocks.size(); ++c) {
     factor[constraints.falling_clocks[c]] = factor[c];  // both edges of a clock move together
+    ports[constraints.falling_clocks[c]] = ports[c];
+  }
+  if (split) {
+    constraints.port_period_ps = std::move(ports);
   }
   for (size_t c = 0; c < n; ++c) {
     constraints.clocks[c].period_ps *= factor[c];

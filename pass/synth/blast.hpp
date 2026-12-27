@@ -210,10 +210,93 @@ struct Region_view {
   // The bits the region builds of a node, and whether a pin is seen beyond the readers in the graph.
   std::function<int(const hhds::Node_class&)> width;
   std::function<bool(const hhds::Pin_class&)> observed;
+  // A subtraction or equality test can share its bitwise XORs with a comparison.
+  using Operands = std::pair<hhds::Pin_class, hhds::Pin_class>;
+  absl::flat_hash_set<Operands> xor_pairs;
   // Products kept as two rows up to the only sum that reads them, which then needs no adder for the product itself. By the
   // output of the product.
   absl::flat_hash_map<hhds::Pin_class, std::array<std::vector<Bit>, 2>> rows;
   bool word_select = false;  // Muxes pick a word by its number: Blast_options::decoded_muxes makes a difference
+
+  // Ignore bit-preserving signed casts only for sharing. The comparison
+  // still reads the original signed operands and handles the sign bits.
+  static hhds::Pin_class word(hhds::Pin_class pin) {
+    if (pin.is_const() || blast_gu::type_op_of(pin.get_master_node()) != Ntype_op::Sext) {
+      return pin;
+    }
+    const auto input = blast_gu::get_driver_of_sink_name(pin.get_master_node(), "a");
+    const auto keep = blast_gu::get_driver_of_sink_name(pin.get_master_node(), "b");
+    const auto bits = blast_gu::bits_of(pin);
+    if (bits > 0 && !input.is_invalid() && !input.is_const() && blast_gu::bits_of(input) == bits && keep.is_const() && blast_gu::const_of(keep).is_just_i64()
+        && !blast_gu::const_of(keep).has_unknowns() && blast_gu::const_of(keep).to_just_i64() == bits) {
+      return input;
+    }
+    return pin;
+  }
+
+  void index_propagates(std::span<const hhds::Node_class> order) {
+    struct Users {
+      bool equality = false, data_xor = false;
+      bool signed_order = false, unsigned_order = false;
+    };
+    absl::flat_hash_map<Operands, Users> users;
+    for (const auto& node : order) {
+      const auto op = blast_gu::type_op_of(node);
+      if (op != Ntype_op::Sum && op != Ntype_op::EQ && op != Ntype_op::Xor && op != Ntype_op::LT && op != Ntype_op::GT) {
+        continue;
+      }
+      hhds::Pin_class inputs[2];
+      unsigned count = 0;
+      for (auto pin : node.inp_sorted_pins()) {
+        if (++count > 2) {
+          break;
+        }
+        inputs[op == Ntype_op::Sum ? Ntype::sink_bank(op, pin.get_port_id()) : count - 1] = pin.get_driver_pin();
+      }
+      auto [a, b] = inputs;
+      if (count != 2 || a.is_invalid() || b.is_invalid()) {
+        continue;
+      }
+      if (op == Ntype_op::Sum) {
+        xor_pairs.emplace(a, b);  // one input from each bank
+        continue;
+      }
+      if (a.is_const() || b.is_const()) {
+        continue;
+      }
+      const auto x = word(a), y = word(b);
+      const auto reversed = users.find({y, x});
+      auto& use = reversed != users.end() ? reversed->second : users[{x, y}];
+      if (op == Ntype_op::EQ) {
+        use.equality = true;
+      } else if (op == Ntype_op::Xor) {
+        use.data_xor = true;
+      } else if (blast_gu::is_unsign(a) && blast_gu::is_unsign(b)) {
+        use.unsigned_order = true;
+      } else {
+        use.signed_order = true;
+      }
+    }
+    // Signed and unsigned comparisons can reuse the low carry tree and
+    // equality's XORs. Avoid loading those XORs when they also drive data.
+    for (const auto& [pair, use] : users) {
+      if (use.equality && use.signed_order && use.unsigned_order && !use.data_xor) {
+        xor_pairs.insert(pair);
+      }
+    }
+  }
+
+  [[nodiscard]] bool shares_propagates(hhds::Pin_class a, hhds::Pin_class b) const {
+    if (xor_pairs.empty()) {
+      return false;
+    }
+    const auto matches = [&](hhds::Pin_class x, hhds::Pin_class y) { return xor_pairs.contains({x, y}) || xor_pairs.contains({y, x}); };
+    if (matches(a, b)) {
+      return true;
+    }
+    const auto x = word(a), y = word(b);
+    return (x != a || y != b) && matches(x, y);
+  }
 
   // The product behind `pin`, through slices that start at bit zero. Null when it has its own adder.
   auto find(hhds::Pin_class pin) {
@@ -284,6 +367,9 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
   const auto abc_const_bit = [&](bool v) { return v ? ops.one() : ops.zero(); };
   const auto abc_not = [&](Bit a) { return ops.inv(a); };
   const auto abc_bin = [&](Bit a, Bit b, char kind) { return kind == '&' ? ops.and_(a, b) : kind == '|' ? ops.or_(a, b) : ops.xor_(a, b); };
+  const auto reduce = [&](std::vector<Bit>& level, char kind) {
+    return level.empty() ? abc_const_bit(kind == '&') : arith::balanced_reduce(level, [&](Bit x, Bit y) { return abc_bin(x, y, kind); });
+  };
   const auto abc_mux = [&](Bit sel, Bit t, Bit f) { return ops.or_(ops.and_(sel, t), ops.and_(ops.inv(sel), f)); };
   const auto real_width = [](const hhds::Pin_class& p) { return std::max(1, gu::real_width(p)); };
   const auto eff_width
@@ -350,18 +436,9 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         level.push_back(abc_eff_bit(in_drv, b));
       }
     }
-    // A balanced tree keeps a wide predicate from acquiring an artificial
-    // serial dependency before mapping. The result is an unsigned bit.
-    while (level.size() > 1) {
-      std::vector<Bit> next;
-      next.reserve((level.size() + 1) / 2);
-      for (size_t i = 0; i < level.size(); i += 2) {
-        next.push_back(i + 1 < level.size() ? abc_bin(level[i], level[i + 1], '|') : level[i]);
-      }
-      level = std::move(next);
-    }
-    for (int b = 0; b < out_bits; ++b) {
-      slots[b] = b == 0 && !level.empty() ? level.front() : abc_const_bit(false);
+    slots[0] = reduce(level, '|');
+    for (int b = 1; b < out_bits; ++b) {
+      slots[b] = abc_const_bit(false);
     }
   } else if (op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor) {
     char kind = op == Ntype_op::And ? '&' : (op == Ntype_op::Or ? '|' : '^');
@@ -376,30 +453,18 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       for (const auto& d : ins) {
         level.push_back(abc_bit(d, b));
       }
-      // Preserve the associativity already expressed by the n-ary LGraph
-      // cell. A left fold turns N parallel arbiter predicates into an
-      // artificial N-deep critical path before ABC sees the network; a
-      // pairwise reduction exposes the intended logarithmic structure.
-      while (level.size() > 1) {
-        std::vector<Bit> next;
-        next.reserve((level.size() + 1) / 2);
-        for (size_t i = 0; i < level.size(); i += 2) {
-          next.push_back(i + 1 < level.size() ? abc_bin(level[i], level[i + 1], kind) : level[i]);
-        }
-        level = std::move(next);
-      }
-      slots[b] = level.empty() ? abc_const_bit(false) : level.front();
+      slots[b] = level.empty() ? abc_const_bit(false) : reduce(level, kind);
     }
   } else if (op == Ntype_op::Hotmux) {
     const auto inputs = gu::hotmux_inputs(n);
     std::vector<Bit> controls;
     controls.reserve(inputs.arms.size());
     for (const auto& [control, value] : inputs.arms) {
-      auto predicate = abc_const0();
+      std::vector<Bit> predicate;
       for (int bit = 0; bit < eff_width(control); ++bit) {
-        predicate = abc_bin(predicate, abc_bit(control, bit), '|');
+        predicate.push_back(abc_bit(control, bit));
       }
-      controls.push_back(predicate);
+      controls.push_back(reduce(predicate, '|'));
     }
     auto none = abc_const1();
     if (!inputs.fallback.is_invalid()) {
@@ -408,14 +473,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       for (auto control : controls) {
         level.push_back(abc_not(control));
       }
-      while (level.size() > 1) {
-        std::vector<Bit> next;
-        for (size_t i = 0; i < level.size(); i += 2) {
-          next.push_back(i + 1 < level.size() ? abc_bin(level[i], level[i + 1], '&') : level[i]);
-        }
-        level = std::move(next);
-      }
-      none = level.empty() ? abc_const1() : level.front();
+      none = reduce(level, '&');
     }
     for (int b = 0; b < out_bits; ++b) {
       std::vector<Bit> products;
@@ -427,14 +485,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       if (!inputs.fallback.is_invalid() && none != abc_const0()) {
         products.push_back(abc_bin(none, abc_bit(inputs.fallback, b), '&'));
       }
-      while (products.size() > 1) {
-        std::vector<Bit> next;
-        for (size_t i = 0; i < products.size(); i += 2) {
-          next.push_back(i + 1 < products.size() ? abc_bin(products[i], products[i + 1], '|') : products[i]);
-        }
-        products = std::move(next);
-      }
-      slots[b] = products.empty() ? abc_const0() : products.front();
+      slots[b] = reduce(products, '|');
     }
   } else if (op == Ntype_op::Mux) {
     struct Inputs {
@@ -453,18 +504,6 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       }
       return in;
     };
-    // The AND or OR of all bits, balanced: a serial chain would make selection logic as deep as the mux has arms.
-    const auto reduce = [&](std::vector<Bit> level, char kind) {
-      while (level.size() > 1) {
-        std::vector<Bit> next;
-        next.reserve((level.size() + 1) / 2);
-        for (size_t i = 0; i < level.size(); i += 2) {
-          next.push_back(i + 1 < level.size() ? abc_bin(level[i], level[i + 1], kind) : level[i]);
-        }
-        level = std::move(next);
-      }
-      return level.empty() ? abc_const_bit(kind == '&') : level.front();
-    };
     // A two-arm Mux is a condition, as in cgen's `if (sel)`: a wide
     // predicate such as `a & 0x80` selects the true arm when ANY bit is set.
     // Comparing that selector to the integer 1 drops both arms for 0x80.
@@ -476,7 +515,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       for (int sb = 0; sb < std::max(1, static_cast<int>(gu::bits_of(sel))); ++sb) {
         bits.push_back(abc_bit(sel, sb));
       }
-      return reduce(std::move(bits), '|');
+      return reduce(bits, '|');
     };
     // What the Mux selects while each of these bits has the value beside it. An arm that no selector value reaches is not
     // listed: it may be a syntactic self-hold or an invalid one that refers to itself, so its data must not be demanded.
@@ -574,14 +613,14 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
           for (const auto& [bit, value] : arms[i].second) {
             literals.push_back(value ? bit : abc_not(bit));
           }
-          hits[i] = reduce(std::move(literals), '&');
+          hits[i] = reduce(literals, '&');
         }
         if (*hits[i] != abc_const0()) {
           const auto term = abc_bit(arms[i].first, b);
           products.push_back(abc_bin(term, *hits[i], '&'));
         }
       }
-      slots[b] = reduce(std::move(products), '|');
+      slots[b] = reduce(products, '|');
     }
   } else if (op == Ntype_op::Get_mask) {
     // out[j] = a[positions[j]] where positions = mask-selected source bits.
@@ -669,14 +708,13 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       return;
     }
     const auto unsigned_value = [&](const hhds::Pin_class& pin) { return pin.is_const() ? !gu::const_of(pin).is_negative() : gu::is_unsign(pin); };
-    Bit result = abc_const1();
+    std::vector<Bit> predicates;
     for (auto a : lhs) {
       for (auto b : rhs) {
         const bool a_unsigned = unsigned_value(a), b_unsigned = unsigned_value(b);
         const bool uns = a_unsigned && b_unsigned;
-        // The signed builder reads the subtraction's sign bit. First make
-        // unsigned magnitudes positive signed values, then reserve a guard
-        // bit for subtraction: s2(-2) - u2(3) needs four signed bits, not three.
+        // In mixed comparisons extend unsigned magnitudes with a zero
+        // before the signed builder flips both sign bits.
         const int w = uns ? std::max(eff_width(a), eff_width(b)) : std::max(eff_width(a) + int(a_unsigned), eff_width(b) + int(b_unsigned)) + 1;
         const int bs = opts_.block_size > 0 ? opts_.block_size : arith::default_block_size(w);
         std::vector<Bit> av(w), bv(w);
@@ -685,11 +723,14 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
           bv[i] = abc_eff_bit(b, i);
         }
         const auto kind = w >= opts_.comparator_adder_min_width ? comparator_adder : opts_.adder;
-        auto pair = op == Ntype_op::LT ? arith::build_lt(kind, bs, ops, av, bv, uns) : arith::build_lt(kind, bs, ops, bv, av, uns);
-        result = ops.and_(result, pair);
+        const bool standalone = view && !view->shares_propagates(a, b);
+        if (op == Ntype_op::GT) {
+          av.swap(bv);
+        }
+        predicates.push_back(arith::build_lt(kind, bs, ops, std::move(av), std::move(bv), uns, standalone));
       }
     }
-    slots[0] = result;
+    slots[0] = reduce(predicates, '&');
     for (int b = 1; b < out_bits; ++b) {
       slots[b] = abc_const0();
     }

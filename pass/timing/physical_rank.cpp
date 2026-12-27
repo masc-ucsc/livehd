@@ -1122,7 +1122,23 @@ public:
     // Missing graph cells cannot be rediscovered from the frozen numeric netlist.
     // Append coverage after the existing optional fields so older checkpoints still load.
     const auto& fixed_setup = engine().constraints().fixed_setup;
-    const bool write_coverage = !o_.bound_->mapping_complete() || !fixed_setup.empty();
+    std::vector<std::pair<uint32_t, std::array<float, 4>>> edge_delays;
+    const auto& inputs = engine().constraints().inputs;
+    for (uint32_t i = 0; i < inputs.size(); ++i) {
+      if (inputs[i].edge_delays_ps) {
+        edge_delays.emplace_back(i, *inputs[i].edge_delays_ps);
+      }
+    }
+    // A memory boundary also uses port cells. Preserve that distinction when
+    // rebuilding the endpoint families from the frozen numeric netlist.
+    std::map<uint32_t, uint32_t> internal_ports;
+    for (const auto& port : net.ports()) {
+      if (port.internal) {
+        internal_ports.emplace(port.cell, port.clock);
+      }
+    }
+    const bool write_ports = !edge_delays.empty() || !internal_ports.empty();
+    const bool write_coverage = !o_.bound_->mapping_complete() || !fixed_setup.empty() || write_ports;
     const bool write_edges = write_coverage || !engine().constraints().nominal_edges_ps.empty();
     const bool write_groups = write_edges || !register_groups.empty();
     const bool write_phases = !falling_clocks.empty() || write_groups;
@@ -1166,8 +1182,11 @@ public:
           const auto& bound = *o_.bound_;
           binary_message::put(a, bound.unsupported, bound.memory_nodes, bound.undriven_sinks, bound.unmapped_nodes, bound.opaque_cells);
         }
-        if (!fixed_setup.empty()) {
+        if (!fixed_setup.empty() || write_ports) {
           binary_message::put(a, fixed_setup);
+        }
+        if (write_ports) {
+          binary_message::put(a, edge_delays, internal_ports);
         }
       }
     }
@@ -1610,6 +1629,14 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   if (!reader.bytes.empty()) {
     binary_message::fields(reader, owner->constraints_.fixed_setup);
   }
+  std::map<uint32_t, uint32_t> internal_ports;
+  if (!reader.bytes.empty()) {
+    std::vector<std::pair<uint32_t, std::array<float, 4>>> edge_delays;
+    binary_message::fields(reader, edge_delays, internal_ports);
+    for (const auto& [index, delays] : edge_delays) {
+      owner->constraints_.inputs.at(index).edge_delays_ps = delays;
+    }
+  }
   owner->mapping_.layout = std::move(layout);
   if (!reader.bytes.empty() || types.size() != owner->frozen_names_.size()) {
     throw std::runtime_error("invalid frozen timer checkpoint");
@@ -1621,7 +1648,10 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   for (uint32_t c = 0; c < types.size(); ++c) {
     const auto& name = owner->frozen_names_[c];
     if (types[c] == Cell_types::input_port_type || types[c] == Cell_types::output_port_type) {
-      const auto id = types[c] == Cell_types::input_port_type ? net.add_input_port(name) : net.add_output_port(name);
+      const auto port = internal_ports.find(c);
+      const bool internal = port != internal_ports.end();
+      const auto id = types[c] == Cell_types::input_port_type ? net.add_input_port(name, internal)
+                                                              : net.add_output_port(name, internal, internal ? port->second : no_index);
       owner->port_index_.emplace(name, net.first_pin(id));
     } else {
       net.add_cell(types[c]);

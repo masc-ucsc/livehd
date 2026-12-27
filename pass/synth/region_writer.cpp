@@ -1409,6 +1409,11 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       int k = static_cast<int>(idx.size());
       auto F = gu::create_typed_node(*body, Ntype_op::Flop);
       F.attr(hhds::attrs::name).set(name);
+      if (!idx.empty() && !latch_owner.empty() && k == latch_owner[idx.front()]->bits) {
+        if (auto lsb = latch_owner[idx.front()]->node.attr(attrs::packed_lsb); lsb.has()) {
+          F.attr(attrs::packed_lsb).set(lsb.get());
+        }
+      }
       auto Fq = F.create_driver_pin(0);
       gu::set_bits(Fq, k);
       gu::set_unsign(Fq);
@@ -1659,6 +1664,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
             // init-less or sync-reset register -> per-bit DFF cells; a mixed
             // register (should not occur: init is stamped per register)
             // degrades to per-bit handling, never to a dropped init
+            const auto lsb = sp.f->node.attr(attrs::packed_lsb).get_or(0);
             for (int b = 0; b < sp.f->bits; ++b) {
               int k = sp.start + b;
               // Per-bit name under the source register (core/bus_name.hpp): a
@@ -1667,11 +1673,11 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
               // bridge regroup into the source register.
               if (needs_native(k)) {
                 native_single(k);
-              } else if (sp.f->bits == 1) {
+              } else if (sp.f->bits == 1 && lsb == 0) {
                 map_dff_cell(k, sp.f->root);  // pairs by name; nothing was blasted
               } else {
                 const Blast_lane lane{&sp.f->root, b, sp.f->bits, blast_source_index};
-                map_dff_cell(k, livehd::bus_name::bit(sp.f->root, b), &lane);
+                map_dff_cell(k, livehd::bus_name::bit(sp.f->root, livehd::bus_name::declared_index(lsb, b)), &lane);
               }
             }
           }

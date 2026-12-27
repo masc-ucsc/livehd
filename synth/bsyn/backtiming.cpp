@@ -41,7 +41,7 @@ bool less_timed(const Score& next, const Score& ref) {
 
 // `trade`: a design that meets setup gives slack away for area. It has to keep meeting setup and may otherwise get slower.
 bool protects(const Score& ref, const Score& stretched, const Score& next, const Options& options, std::string* reason = nullptr, float allowance = 0,
-              bool trade = false) {
+              bool trade = false, std::optional<std::string_view>* late_pin = nullptr, const Score* current = nullptr) {
   const bool yields = !options.strict && ref.worst < 0 && next.total > ref.total + eps;
   const auto worst_floor = std::min(trade ? std::min(ref.worst, 0.f) : ref.worst, yields ? options.least_worst : ref.worst) - allowance;
   const auto tns_floor = allowance > 0 ? ref.total * (1 + options.critical_band) : ref.total;
@@ -116,11 +116,25 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
     if (!options.strict && e.budget_ps > 0 && std::isfinite(e.budget_ps)) {
       floor -= static_cast<float>(options.wire_drift * e.budget_ps);
     }
-    if (std::isfinite(e.setup) && (!std::isfinite(n.setup) || n.setup + eps < floor)) {
-      if (reason) {
-        *reason = std::format("setup {} {:.3f} -> {:.3f} floor {:.3f}", name, e.setup, n.setup, floor);
+    // A later edit need not repair the cover's deferred pin in one step.
+    // Keep all progress on that pin, even when the wire estimate changes.
+    if (current && !options.strict && options.covers && options.covers->winner && options.covers->winner->deferred_pin == name) {
+      if (const auto pin = current->endpoints.find(name); pin != current->endpoints.end() && std::isfinite(pin->second.setup)) {
+        floor = std::min(0.f, pin->second.setup);
       }
-      return false;
+    }
+    if (std::isfinite(e.setup) && (!std::isfinite(n.setup) || n.setup + eps < floor)) {
+      // A cover can trade a single already failing pin inside the band. Keep it
+      // within one band of its old slack. All hold and coverage checks still run.
+      if (late_pin && (!*late_pin || **late_pin == name) && e.setup < 0 && e.budget_ps > 0 && std::isfinite(e.budget_ps) && std::isfinite(n.setup)
+          && n.setup + eps >= e.setup - options.critical_band * e.budget_ps) {
+        *late_pin = name;
+      } else {
+        if (reason) {
+          *reason = std::format("setup {} {:.3f} -> {:.3f} floor {:.3f}", name, e.setup, n.setup, floor);
+        }
+        return false;
+      }
     }
     if (std::isfinite(e.hold) && (!std::isfinite(n.hold) || n.hold + eps < std::min(0.f, e.hold))
         && (options.strict || !std::isfinite(n.hold) || n.hold + eps < hold_envelope())) {
@@ -205,7 +219,38 @@ float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next,
   return held;
 }
 
+bool improves_cover(const Score& base, const Score& incumbent, const Score& next, const Options& options, std::optional<std::string>* deferred) {
+  if (options.strict || options.mode == Mode::cells || !(options.critical_band > 0) || !std::isfinite(next.worst) || !std::isfinite(next.total)
+      || (options.max_area > 0 && next.area > options.max_area)) {
+    return false;
+  }
+  std::optional<std::string_view> late_pin;
+  const auto improves = [&](const Score& ref) {
+    return next.worst > ref.worst + eps && next.total > ref.total + eps && next.priced_area() < ref.priced_area() - 1e-6 && next.violations <= ref.violations
+           && protects(ref, ref, next, options, nullptr, 0, false, &late_pin);
+  };
+  if (!improves(base) || (&base != &incumbent && !improves(incumbent))) {
+    return false;
+  }
+  if (deferred) {
+    *deferred = late_pin;
+  }
+  return true;
+}
+
 bool better(const Score& a, const Score& b) { return std::tuple{a.worst, a.total, -a.area} > std::tuple{b.worst, b.total, -b.area}; }
+
+float Score::limiting_budget() const {
+  float budget = 0;
+  if (worst < 0 && std::isfinite(worst)) {
+    for (const auto& [name, check] : endpoints) {
+      if (check.setup == worst && std::isfinite(check.budget_ps)) {
+        budget = std::max(budget, check.budget_ps);
+      }
+    }
+  }
+  return budget;
+}
 
 // Compare already timed designs. A local arc saving is not a saving on the
 // critical path. Ratios also keep the decision independent of Liberty units.
@@ -217,6 +262,11 @@ bool prefer_cover(const Score& a, const Score& b, double period, const Options& 
   // Slack past the constraint buys nothing. Once both covers close timing, area decides.
   if (exponent == 0 || (std::isfinite(exponent) && a.worst >= 0)) {
     return a.priced_area() != b.priced_area() ? a.priced_area() < b.priced_area() : better(a, b);
+  }
+  // A split target still has a price for one ps. Use the incumbent's
+  // limiting check so changing the worst endpoint cannot change the price.
+  if (period == 0) {
+    period = b.limiting_budget();
   }
   const double da = period - a.worst, db = period - b.worst;
   if (options.strict || !std::isfinite(exponent) || !(period > 0 && da > 0 && db > 0 && a.area > 0 && b.area > 0)) {
@@ -274,7 +324,7 @@ bool accept(const Score& seed, const Score& current, const Score& next, const Sc
   if (!std::isfinite(next.worst) || !std::isfinite(next.total) || (options.max_area > 0 && next.area > options.max_area)) {
     return false;
   }
-  if (!protects(seed, seed_stretched, next, options, reason, 0, trade)
+  if (!protects(seed, seed_stretched, next, options, reason, 0, trade, nullptr, &current)
       || ((&seed != &current || &seed_stretched != &current_stretched) && !protects(current, current_stretched, next, options, reason, 0, trade))) {
     return false;
   }
@@ -290,9 +340,7 @@ bool accept(const Score& seed, const Score& current, const Score& next, const Sc
   return next.priced_area() < current.priced_area() - 1e-6 || (next.priced_area() <= current.priced_area() + 1e-6 && next.total > current.total + eps);
 }
 
-Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Match_library& lib, const Options& limits, Stats& counts)
-    : in(inputs), cells(lib), options(limits), stats(counts), timing(top, inputs, &fanout) {
-  ++stats.calls;
+void Timer::index_gates() {
   const auto& types = timing.bound().netlist->types();
   gate.assign(types.types(), fast::no_index);
   for (uint32_t g = 0; g < cells.size(); ++g) {
@@ -301,6 +349,12 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
       gate[t] = g;
     }
   }
+}
+
+Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Match_library& lib, const Options& limits, Stats& counts)
+    : in(inputs), cells(lib), options(limits), stats(counts), timing(top, inputs, &fanout) {
+  ++stats.calls;
+  index_gates();
   double smallest = std::numeric_limits<double>::infinity();
   for (uint32_t g = 0; g < cells.size(); ++g) {
     if (cells.cells().is_identity(g)) {
@@ -778,7 +832,11 @@ Score Timer::measure(hhds::Graph& top, double scale_area, Loads loads) {
         scale = geometry ? 1 : spread(scale_area > 0 ? scale_area : standard_area(b) + reference_buffer_area);
         adjust(b, wires);
       },
-      &fanout);
+      &fanout, reload_models);
+  if (reload_models) {
+    index_gates();
+    reload_models = false;
+  }
   // One correction for a different buffer budget. Evaluate from fresh
   // unscaled wires both times.
   if (in.virtual_data_limits && !geometry && scale_area <= 0) {
@@ -816,6 +874,36 @@ std::shared_ptr<synth::Cone_plan> Cover_search::critical_cones(const synth::Cone
     return {};
   }
   return failing_cones(*baseline, initial().worst, available, cleanup, {}, limits.match_window_percent);
+}
+
+std::set<std::pair<std::string, int>> Cover_search::arithmetic_colors(const synth::Cone_plan& paths, const synth::Backsynth_seeds& seeds) {
+  std::set<std::pair<std::string, int>> colors;
+  for (const auto& [name, choice] : paths.regions) {
+    const auto at = seeds.places.find(name);
+    if (!choice.prefix || at == seeds.places.end()) {
+      continue;
+    }
+    const auto& place = at->second;
+    colors.emplace(place.definition, place.color);
+    if (paths.rest) {
+      for (const auto& group : paths.rest->groups) {
+        if (group.definition == place.definition && std::ranges::contains(group.colors, place.color)) {
+          for (const int color : group.colors) {
+            colors.emplace(place.definition, color);
+          }
+        }
+      }
+    }
+  }
+  return colors;
+}
+
+std::shared_ptr<const synth::Cone_plan> Cover_search::arithmetic_paths(const synth::Cone_plan& available) {
+  if (!winner || !bound || !(winner->worst < 0) || !can_try(Wires::nominal, 1)) {
+    return {};
+  }
+  timer.measure(*bound->find_io(top)->get_graph(), 0, Timer::Loads::defer);
+  return failing_cones(*bound, winner->worst, available, false, {}, limits.match_window_percent);
 }
 
 std::shared_ptr<const synth::Cone_plan> Cover_search::follow_up(const synth::Cone_plan& available, const synth::Cone_plan& applied) {
@@ -1100,6 +1188,11 @@ Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& avai
 
 float Cover_search::longest_period() {
   float period = 0;
+  for (const auto port : timer.timing.engine().constraints().port_period_ps) {
+    if (std::isfinite(port)) {
+      period = std::max(period, port);
+    }
+  }
   for (const auto& clock : timer.timing.engine().constraints().clocks) {
     if (std::isfinite(clock.period_ps)) {
       period = std::max(period, clock.period_ps);
@@ -1110,6 +1203,11 @@ float Cover_search::longest_period() {
 
 float Timer::shortest_period() {
   float period = std::numeric_limits<float>::infinity();
+  for (const auto port : timing.engine().constraints().port_period_ps) {
+    if (port > 0) {
+      period = std::min(period, port);
+    }
+  }
   for (const auto& clock : timing.engine().constraints().clocks) {
     if (clock.period_ps > 0) {
       period = std::min(period, clock.period_ps);
@@ -1167,7 +1265,9 @@ void Cover_search::work_towards(fast::Clock_periods periods) {
   timer.initial = timer.measure(*baseline->find_io(top)->get_graph());
   retired.reset();
   if (winner) {
+    auto pin = std::move(winner->deferred_pin);
     winner = timer.measure(*bound->find_io(top)->get_graph());
+    winner->deferred_pin = std::move(pin);
   }
   stats.calls = calls;
 }
@@ -1203,10 +1303,10 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::whole_design(const synth::
   return plan;
 }
 
-std::map<std::string, float, std::less<>> Cover_search::worst_slacks(const synth::Backsynth_seeds& mapped) {
+std::map<std::string, float, std::less<>> Cover_search::worst_slacks(const synth::Backsynth_seeds& mapped, const Library& library) {
   std::map<hhds::Gid, std::string> names;
-  for (const auto gid : baseline->all_gids()) {
-    if (const auto graph = baseline->get_graph(gid); graph && mapped.regions.contains(std::string(graph->get_name()))) {
+  for (const auto gid : library.all_gids()) {
+    if (const auto graph = library.get_graph(gid); graph && mapped.regions.contains(std::string(graph->get_name()))) {
       names.emplace(gid, graph->get_name());
     }
   }
@@ -1243,7 +1343,7 @@ std::vector<std::vector<std::string>> Cover_search::join_spare(const synth::Back
   if (limit == 0) {
     return {};
   }
-  const auto worst = worst_slacks(mapped);
+  const auto worst = worst_slacks(mapped, *baseline);
   const float window = static_cast<float>(limits.match_window_percent / 100);
   const float period = longest_period(), slowest = std::max(period, period - initial().worst);
   const bool met = initial().worst >= 0;
@@ -1662,7 +1762,90 @@ void Cover_search::join(const synth::Backsynth_seeds& mapped, const std::vector<
   }
 }
 
-Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other) {
+void Cover_search::include_macro(std::string_view name, std::string_view liberty) {
+  if (timer.timing.bound().netlist->types().find(name) == fast::no_index) {
+    inputs.include_macro(name, liberty);
+    timer.reload_models = true;
+  }
+}
+
+std::set<std::string, std::less<>> Cover_search::late_regions(const synth::Backsynth_seeds& seeds, const fast::Clock_reaches& before) {
+  auto aims = inputs.setup_periods;
+  for (const auto& [name, clock] : before) {
+    const auto slowest = std::max(clock.shortest_ps, clock.requested_ps);
+    inputs.setup_periods[name] = slowest;
+    if (!clock.port_key.empty()) {
+      inputs.setup_periods[clock.port_key] = slowest;
+    }
+  }
+  timer.measure(*retired->find_io(top)->get_graph(), 0, Timer::Loads::defer);
+  std::set<std::string, std::less<>> late;
+  for (const auto& [region, slack] : worst_slacks(seeds, *retired)) {
+    if (slack < 0) {
+      late.insert(region);
+    }
+  }
+  inputs.setup_periods = std::move(aims);
+  return late;
+}
+
+std::shared_ptr<const synth::Cone_plan> Cover_search::keep_lead(const synth::Cone_plan& plan, const synth::Backsynth_seeds& lead,
+                                                                const synth::Backsynth_seeds& seeds, const std::set<std::string, std::less<>>& late,
+                                                                double budget) {
+  if (!plan.rest) {
+    return {};
+  }
+  auto rest = std::make_shared<synth::Cone_plan>(*plan.rest);
+  const auto* was = lead.available.rest.get();
+  const auto keep = [&](const std::string& region) {
+    if (const auto* request = was ? was->find(region) : nullptr) {
+      rest->regions.insert_or_assign(region, *request);
+    } else if (budget > 0) {
+      rest->regions.insert_or_assign(region, synth::Cone_choice{.budget = budget});
+    } else {
+      rest->regions.erase(region);
+    }
+  };
+  const auto holds = [](const synth::Cone_group& group, const synth::Backsynth_seeds::Place& place) {
+    return group.definition == place.definition && std::ranges::contains(group.colors, place.color);
+  };
+  for (const auto& region : late) {
+    const auto place = seeds.places.find(region);
+    if (place == seeds.places.end()) {
+      continue;
+    }
+    const auto group = std::ranges::find_if(rest->groups, [&](const auto& g) { return holds(g, place->second); });
+    if (group == rest->groups.end()) {
+      if (lead.places.contains(region)) {
+        keep(region);
+      }
+      continue;
+    }
+    // The colors that were joined for this mapping go back to the regions they had.
+    const auto joined = std::move(*group);
+    rest->groups.erase(group);
+    for (const auto& [name, at] : lead.places) {
+      if (!holds(joined, at)) {
+        continue;
+      }
+      if (was) {
+        if (const auto old = std::ranges::find_if(was->groups, [&](const auto& g) { return holds(g, at); }); old != was->groups.end()) {
+          rest->groups.push_back(*old);
+          continue;
+        }
+      }
+      keep(name);
+    }
+  }
+  if (rest->regions == plan.rest->regions && rest->groups.size() == plan.rest->groups.size()) {
+    return {};
+  }
+  auto next = std::make_shared<synth::Cone_plan>(plan);
+  next->rest = std::move(rest);
+  return next;
+}
+
+Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other, const synth::Backsynth_seeds* seeds) {
   const auto calls = stats.calls;
   const auto trace_paths = [&](const char* which) {
     const char* wanted = debug::env<"LHD_TMP_PATH">();
@@ -1729,19 +1912,37 @@ Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other) {
   const auto after = timer.clock_reach();
   // Measure the baseline last. A rejected rival must not supply paths or arrivals to the next cone trial.
   const auto before = clock_reach();
-  retired.reset();
   trace_paths("baseline");
   Rival rival;
   rival.period = period_ratio(before, after);
+  if (seeds && rival.period > 1) {
+    rival.late = late_regions(*seeds, before);
+    timer.measure(*(winner ? bound : baseline)->find_io(top)->get_graph(), 0, Timer::Loads::defer);
+  }
+  retired.reset();
   stats.calls = calls;
   rival.area = score.priced_area() / initial().priced_area();
   // An endpoint whose logic became constant is gone, and that is no loss. The loops of another netlist are cut elsewhere.
-  if (!(rival.period > 0 && rival.area > 0) || less_timed(score, initial()) || (limits.max_area > 0 && score.area > limits.max_area)) {
+  if (!(rival.period > 0 && rival.area > 0)) {
+    rival.refusal = "no comparable period or area";
+    return rival;
+  }
+  if (less_timed(score, initial())) {
+    const auto& base = initial();
+    rival.refusal = std::format("timing coverage, unresolved {} -> {}, unsupported {} -> {}, unclocked {} -> {}", base.unresolved, score.unresolved,
+                                base.unsupported, score.unsupported, base.unclocked, score.unclocked);
+    return rival;
+  }
+  if (limits.max_area > 0 && score.area > limits.max_area) {
+    rival.refusal = std::format("area {:.4f} exceeds {:.4f}", score.area, limits.max_area);
     return rival;
   }
   const bool passes = std::ranges::all_of(before, [](const auto& clock) { return clock.second.shortest_ps <= clock.second.requested_ps; });
   if (!passes) {
     rival.wins = worth(rival.area, rival.period, limits.delay_exponent < 0 ? 2. : limits.delay_exponent);
+    if (!rival.wins) {
+      rival.refusal = "area and delay cost";
+    }
     return rival;
   }
   // The search and the last sizing gain more than this, so a design that is a little late still ends in time.
@@ -1751,6 +1952,9 @@ Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other) {
     late = std::max(late, double{clock.shortest_ps} / clock.requested_ps);
   }
   rival.wins = late <= 1 + kLate && rival.area * late * late < 1;
+  if (!rival.wins) {
+    rival.refusal = late > 1 + kLate ? "misses a met clock" : "area and delay cost";
+  }
   return rival;
 }
 
@@ -2009,6 +2213,7 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
                        && prefer_cover(ranked, base, period, limits) && ranked.violations <= base.violations;
     const auto& reference = met ? *passing : base;
     if (accept(reference, reference, ranked, control, control, limits, &trial.reason)
+        || (!met && improves_cover(base, incumbent, ranked, limits, &score.deferred_pin))
         || (trade && std::isfinite(ranked.worst) && std::isfinite(ranked.total)
             && protects(base, control, ranked, limits, &trial.reason, (period - base.worst) * limits.critical_band))) {
       trial.keep = true;

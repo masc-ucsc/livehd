@@ -344,6 +344,9 @@ private:
       if (made->io) {
         made->body = made->io->get_graph();
       }
+      if (made->body && has_memory_view(*made->body, types_)) {
+        made->body.reset();
+      }
       if (made->io && !made->body) {
         made->type = types_.find(made->io->get_name());
       }
@@ -890,6 +893,10 @@ std::vector<bool> Bound_graph::cells_of(const Design_part& part, std::string_vie
     result[pin.cell] = module_of(pin.memory).whole;
   }
   return result;
+}
+
+bool has_memory_view(const hhds::Graph& module, const Cell_types& types) {
+  return module.get_input_node().attr(attrs::memory_module).has() && types.find(module.get_name()) != no_index;
 }
 
 Bound_graph bind_graph(const hhds::Graph& flat, const Cell_types& types) {

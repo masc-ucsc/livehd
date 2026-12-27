@@ -86,8 +86,8 @@ gen mem_prp '  reg m:[4]U4:[reset_pin=false] = 0ub10%%
 gen rom_prp '  const m:[4]U4 = (1, 0ub10%%, 3, 0ub1100)
   z = m[a#[0..=1]]'
 # An undriven net and an open child input are unknown without spelling it.
-for v in 0 1; do sed -i "s/wire \[3:0\] n;/wire [3:0] n = 4'b$v$v$v$v;/" "$WORK/net/$v/top.v"; done
-sed -i "s/\.b(4'bxxxx)/.b()/" "$WORK/port/x/top.v"
+for v in 0 1; do sed -i.bak "s/wire \[3:0\] n;/wire [3:0] n = 4'b$v$v$v$v;/" "$WORK/net/$v/top.v"; done
+sed -i.bak "s/\.b(4'bxxxx)/.b()/" "$WORK/port/x/top.v"
 for v in 0 1 x; do
   echo 'module kid(input [3:0] b, input [3:0] c, input e, output [3:0] y); assign y = e ? c : b; endmodule' >> "$WORK/port/$v/top.v"
 done

@@ -21,6 +21,17 @@ constexpr size_t max_steps = 9;
 constexpr size_t all_strengths = 24;  // combinations of strengths up to which a form is priced with each of them
 using Gates = std::array<uint32_t, max_steps>;
 
+struct Output {
+  Edges arrival{-inf, -inf}, slew{};
+  [[nodiscard]] float late() const { return std::max(arrival[0], arrival[1]); }
+  [[nodiscard]] Output after(float ps) const {
+    return {
+        {arrival[0] + ps, arrival[1] + ps},
+        slew
+    };
+  }
+};
+
 struct Solution {
   int before = -1;  // the solution in front of the window
   uint32_t window = 0;
@@ -28,11 +39,8 @@ struct Solution {
   Gates gates{};
   double area = 0;
   // The root, whose delay waits for the load of the next window: its output at both ends of the load range.
-  float low = 0, high = 0, low_slew = 0, high_slew = 0;
-};
-
-struct Output {
-  float arrival = -inf, slew = 0;
+  Output low, high;
+  [[nodiscard]] bool timed() const { return std::isfinite(low.late()) && std::isfinite(high.late()); }
 };
 
 // A capacitance or a transition rounded to one part in sixty-four, far below what the tables resolve, so that the
@@ -40,23 +48,25 @@ struct Output {
 float rounded(float value) { return std::bit_cast<float>(std::bit_cast<uint32_t>(value) & ~uint32_t{0x1FFFF}); }
 }  // namespace
 
-// One arc at one input transition and load: the worst edge of its tables. A selection asks for millions of them at
-// points that seldom repeat, so the tables of a pin (each edge, each `when`) are folded once into one grid on their
-// own axes, the worst value at every point, and a query is one interpolation in it. Between grid points this is at or
-// above the worst of the tables, never below.
+// One arc at one load. An edge of the output waits for the edge of the input that causes it: the slow edges of two inverting
+// stages in a row are not on the same path. A selection asks for millions of arcs at points that seldom repeat, so the tables
+// of a pin (each `when`) are folded once into one grid on their own axes, the worst value at every point, and a query is one
+// interpolation in it. Between grid points this is at or above the worst of the tables, never below.
 class Path_arcs {
   const tmap::Match_library& cells;
 
 public:
+  using Lanes = std::array<float, 4>;  // of an output: the delays of its rise and fall, and their transitions
   struct Arc {
-    float arrival = 0, slew = 0;  // the delay and the output transition
+    std::array<Lanes, 2> behind;  // the same edge of the input, and the opposite one
+    std::array<bool, 2> has{};
   };
   using Groups = Pin_groups;
 
 private:
   struct Grid {
-    std::vector<float> slews, loads;  // the axes
-    std::vector<float> delay, slew;   // row-major by input transition
+    std::vector<float> slews, loads;           // the axes
+    std::array<std::vector<Lanes>, 2> values;  // row-major by input transition, empty where there is no such arc
     bool built = false;
   };
   std::vector<Grid> grids;  // per cell and pin
@@ -73,8 +83,9 @@ private:
     }
     g.built = true;
     const auto& gate = cells.gate(id);
+    const auto& arc = gate.arcs[pin];
     using liberty::timing::Variable;
-    for (const auto* tables : {&gate.arcs[pin].delay, &gate.arcs[pin].slew}) {
+    for (const auto* tables : {&arc.delay, &arc.slew}) {
       for (const auto& table : *tables) {
         for (const auto& [variable, axis] : {
                  std::pair{table.x_variable, &table.x},
@@ -94,17 +105,35 @@ private:
         axis->push_back(0);
       }
     }
-    for (const auto slew : g.slews) {
-      for (const auto load : g.loads) {
-        liberty::timing::Query query;
-        query.input_slew_ps = slew;
-        query.output_load_ff = load;
-        double out = 0;
-        for (const auto& table : gate.arcs[pin].slew) {
-          out = std::max(out, table.lookup(query));
+    for (unsigned opposite = 0; opposite < 2; ++opposite) {
+      const auto times = [&](const tmap::Gate::Arc::Kind& kind) { return opposite ? kind.opposite : kind.same; };
+      if (!arc.delay.empty() && std::ranges::none_of(arc.delay_kind, times)) {
+        continue;
+      }
+      for (const auto slew : g.slews) {
+        for (const auto load : g.loads) {
+          liberty::timing::Query query;
+          query.input_slew_ps = slew;
+          query.output_load_ff = load;
+          Lanes at{-inf, -inf, 0, 0};
+          for (size_t i = 0; i < arc.delay.size(); ++i) {
+            if (const auto kind = arc.delay_kind[i]; times(kind)) {
+              at[kind.edge] = std::max(at[kind.edge], static_cast<float>(arc.delay[i].lookup(query)));
+            }
+          }
+          for (size_t i = 0; i < arc.slew.size(); ++i) {
+            if (const auto kind = arc.slew_kind[i]; times(kind)) {
+              at[2 + kind.edge] = std::max(at[2 + kind.edge], static_cast<float>(arc.slew[i].lookup(query)));
+            }
+          }
+          for (unsigned edge = 0; edge < 2; ++edge) {
+            if (!std::isfinite(at[edge])) {  // no table of its own
+              at[edge] = gate.loaded_delay(pin, slew, load);
+              at[2 + edge] = std::max(at[2], at[3]);
+            }
+          }
+          g.values[opposite].push_back(at);
         }
-        g.delay.push_back(gate.loaded_delay(pin, slew, load));
-        g.slew.push_back(static_cast<float>(out));
       }
     }
     return g;
@@ -136,35 +165,65 @@ public:
     }
     return grouped[id];
   }
-  Arc operator()(uint32_t id, unsigned pin, float slew, float load) {
+  Arc operator()(uint32_t id, unsigned pin, const Edges& slew, float load) {
     const auto& g = grid(id, pin);
-    const auto [row, s] = segment(g.slews, slew);
     const auto [column, l] = segment(g.loads, load);
-    const size_t width = g.loads.size();
-    const bool more_rows = g.slews.size() > 1, more_columns = width > 1;
-    const auto at = [&](const std::vector<float>& values) {
-      const float* p = values.data() + row * width + column;
-      const float low = more_columns ? p[0] + (p[1] - p[0]) * l : p[0];
-      if (!more_rows) {
-        return low;
+    const auto rise = segment(g.slews, slew[0]), fall = slew[0] == slew[1] ? rise : segment(g.slews, slew[1]);
+    const size_t width = g.loads.size(), right = width > 1, down = g.slews.size() > 1 ? width : 0;
+    Arc arc;
+    for (unsigned opposite = 0; opposite < 2; ++opposite) {
+      if (g.values[opposite].empty()) {
+        continue;
       }
-      const float high = more_columns ? p[width] + (p[width + 1] - p[width]) * l : p[width];
-      return low + (high - low) * s;
-    };
-    const float out = at(g.slew);
-    return {at(g.delay), out > 0 ? out : slew};
+      const auto* row = g.values[opposite].data() + column;
+      const auto at = [&, across = l](const std::pair<size_t, float>& in) {
+        const auto* p = row + in.first * width;
+        Lanes out;
+        for (unsigned k = 0; k < 4; ++k) {
+          const float low = p[0][k] + (p[right][k] - p[0][k]) * across, high = p[down][k] + (p[down + right][k] - p[down][k]) * across;
+          out[k] = low + (high - low) * in.second;
+        }
+        return out;
+      };
+      // Behind the opposite edge the rise of the output sees the transition of the fall.
+      const auto first = at(opposite ? fall : rise);
+      const auto second = slew[0] == slew[1] ? first : at(opposite ? rise : fall);
+      arc.has[opposite] = true;
+      arc.behind[opposite] = {first[0], second[1], first[2], second[3]};
+    }
+    return arc;
   }
 };
 std::shared_ptr<Path_arcs> path_arcs(const tmap::Match_library& cells) { return std::make_shared<Path_arcs>(cells); }
 
 namespace {
+// One more input of a cell: an edge of its output is as late as the latest edge behind it.
+void join(Output& out, const Output& in, const Path_arcs::Arc& arc) {
+  for (unsigned opposite = 0; opposite < 2; ++opposite) {
+    for (unsigned edge = 0; edge < 2 && arc.has[opposite]; ++edge) {
+      const auto from = edge ^ opposite;
+      if (in.arrival[from] == -inf) {
+        continue;
+      }
+      const float slew = arc.behind[opposite][2 + edge];
+      out.arrival[edge] = std::max(out.arrival[edge], in.arrival[from] + arc.behind[opposite][edge]);
+      out.slew[edge] = std::max(out.slew[edge], slew > 0 ? slew : in.slew[from]);
+    }
+  }
+}
+bool within(const Edges& a, const Edges& b, float more) { return a[0] <= b[0] + more && a[1] <= b[1] + more; }
 bool beats(const Solution& a, const Solution& b, float time, double area) {
-  return a.area <= b.area + area && a.low <= b.low + time && a.high <= b.high + time && a.high_slew <= b.high_slew + 8 * time;
+  return a.area <= b.area + area && within(a.low.arrival, b.low.arrival, time) && within(a.high.arrival, b.high.arrival, time)
+         && within(a.low.slew, b.low.slew, 8 * time) && within(a.high.slew, b.high.slew, 8 * time);
 }
 }  // namespace
 
+double Path_price::operator()(double more, double later) const {
+  return std::max(0., area + more) * std::pow(std::max(0., 1 + later / delay), exponent) - area;
+}
+
 Path_selection select_path(std::span<const Path_window> windows, const tmap::Match_library& cells, xag::Budget& work, size_t limit, Path_arcs* shared,
-                           double exchange, float spare) {
+                           const Path_price& exchange, float spare) {
   Path_selection result;
   unsigned stages = 0;
   for (const auto& w : windows) {
@@ -219,10 +278,19 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
   const auto output_at = [&](const Solution& s, unsigned stage, float load) {
     const auto [low, high] = range(stage);
     if (!(high > low)) {
-      return Output{s.high, s.high_slew};
+      return s.high;
     }
     const float t = (load - low) / (high - low);
-    return Output{s.low + (s.high - s.low) * t, std::max(0.f, s.low_slew + (s.high_slew - s.low_slew) * t)};
+    Output out;
+    for (unsigned edge = 0; edge < 2; ++edge) {
+      // An unlaunched data edge is absent at both load bounds.
+      if (s.low.arrival[edge] == -inf) {
+        continue;
+      }
+      out.arrival[edge] = s.low.arrival[edge] + (s.high.arrival[edge] - s.low.arrival[edge]) * t;
+      out.slew[edge] = std::max(0.f, s.low.slew[edge] + (s.high.slew[edge] - s.low.slew[edge]) * t);
+    }
+    return out;
   };
   for (unsigned stage = 0; stage < stages; ++stage) {
     const auto [low, high] = range(stage);
@@ -236,7 +304,7 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
         result.thinned += first;
         merge_time = std::max(0.02f, merge_time * 2);
         merge_area = std::max(1e-4, merge_area * 2);
-        std::ranges::sort(kept, [](const Solution& a, const Solution& b) { return std::tuple{a.high, a.area} < std::tuple{b.high, b.area}; });
+        std::ranges::sort(kept, [](const Solution& a, const Solution& b) { return std::tuple{a.high.late(), a.area} < std::tuple{b.high.late(), b.area}; });
         std::vector<Solution> fewer;
         for (auto& s : kept) {
           if (std::ranges::none_of(fewer, [&](const Solution& other) { return beats(other, s, merge_time, merge_area * std::max(1.0, std::abs(s.area))); })) {
@@ -275,9 +343,9 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
       // The solutions in front, at the load a candidate puts on the path input: the same few capacitances recur.
       // Cheapest first, and none that a cheaper one beats in arrival and transition.
       struct Before {
-        int id;
-        float arrival, slew;
-        double area;
+        int id = -1;
+        Output out{};
+        double area = 0;
       };
       std::map<float, std::vector<Before>> before;
       const auto sources = [&](float cap) -> const std::vector<Before>& {
@@ -287,19 +355,20 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
           return list;
         }
         if (!w.first) {
-          list.push_back({-1, 0, 0, 0});
+          list.emplace_back();
           return list;
         }
         const auto& leaf = w.leaves[w.from];
         const float load = std::max(0.f, leaf.load - leaf.own + cap);
         std::vector<Before> all;
         for (const auto id : front[w.first - 1]) {
-          const auto out = output_at(arena[id], w.first - 1, load);
-          all.push_back({id, out.arrival, out.slew, arena[id].area});
+          all.push_back({id, output_at(arena[id], w.first - 1, load), arena[id].area});
         }
-        std::ranges::sort(all, [](const Before& x, const Before& y) { return std::tuple{x.area, x.arrival, x.id} < std::tuple{y.area, y.arrival, y.id}; });
+        std::ranges::sort(all,
+                          [](const Before& x, const Before& y) { return std::tuple{x.area, x.out.late(), x.id} < std::tuple{y.area, y.out.late(), y.id}; });
         for (const auto& b : all) {
-          if (std::ranges::none_of(list, [&](const Before& other) { return other.arrival <= b.arrival + 1e-4f && other.slew <= b.slew + 1e-3f; })) {
+          if (std::ranges::none_of(
+                  list, [&](const Before& other) { return within(other.out.arrival, b.out.arrival, 1e-4f) && within(other.out.slew, b.out.slew, 1e-3f); })) {
             list.push_back(b);
           }
         }
@@ -307,16 +376,15 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
       };
       // The arc from the path input of a root, for every solution in front at one capacitance.
       struct Term {
-        float low, high, low_slew, slew;
+        Path_arcs::Arc low, high;
       };
       std::map<std::tuple<uint32_t, unsigned, float>, std::vector<Term>> terms;
       const auto path_terms = [&](uint32_t id, unsigned pin, float cap) -> const std::vector<Term>& {
         auto [it, fresh] = terms.try_emplace(std::tuple{id, pin, cap});
         if (fresh) {
           for (const auto& b : sources(cap)) {
-            const auto slow = arcs(id, pin, b.slew, high);
-            const auto fast = low == high ? slow : arcs(id, pin, b.slew, low);
-            it->second.push_back({fast.arrival, slow.arrival, fast.slew, slow.slew});
+            const auto slow = arcs(id, pin, b.out.slew, high);
+            it->second.push_back({low == high ? slow : arcs(id, pin, b.out.slew, low), slow});
           }
         }
         return it->second;
@@ -327,22 +395,21 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
         std::pair<std::array<Before, 3>, unsigned> met{};
         auto& [fronts, count] = met;
         if (!w.first) {
-          fronts[count++] = {-1, 0, 0, 0};
+          fronts[count++] = {};
           return met;
         }
         const auto& list = sources(cap);
         if (list.empty()) {
           return met;
         }
-        const auto [early, late] = std::ranges::minmax_element(list, {}, &Before::arrival);
+        const auto [early, late] = std::ranges::minmax_element(list, {}, [](const Before& b) { return b.out.late(); });
         fronts[count++] = *late;
         if (early != late) {
           fronts[count++] = *early;
         }
         const auto& leaf = w.leaves[w.from];
         const auto id = present[w.first - 1];
-        const auto out = output_at(arena[id], w.first - 1, std::max(0.f, leaf.load - leaf.own + cap));
-        fronts[count++] = {id, out.arrival, out.slew, 0};
+        fronts[count++] = {id, output_at(arena[id], w.first - 1, std::max(0.f, leaf.load - leaf.own + cap)), 0};
         return met;
       };
       // One sized form behind each solution in front that it can follow. `chain` is the present cell behind the
@@ -384,7 +451,7 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
         const auto on_path = [&](unsigned ref) { return w.first && static_cast<int>(ref) == w.from; };
         const auto side = [&](unsigned ref) {
           const auto& leaf = w.leaves[ref];
-          return Output{leaf.arrival + leaf.wire + leaf.slope * (cap[ref] - leaf.own), leaf.slew};
+          return Output{leaf.arrival, leaf.slew}.after(leaf.wire + leaf.slope * (cap[ref] - leaf.own));
         };
         // What does not depend on the solution in front: the inputs off the path, and the steps only they reach.
         // A step `moves` when the path reaches it, through its own pins or through a step in front.
@@ -399,16 +466,14 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
               continue;
             }
             const auto in = ref >= leaves ? inner[ref - leaves] : side(ref);
-            const auto arc = arcs(gates[i], k, in.slew, inner_load[i]);
-            inner[i].arrival = std::max(inner[i].arrival, in.arrival + arc.arrival);
-            inner[i].slew = std::max(inner[i].slew, arc.slew);
+            join(inner[i], in, arcs(gates[i], k, in.slew, inner_load[i]));
           }
         }
         Solution s;
         s.window = static_cast<uint32_t>(index);
         s.form = &form;
         s.gates = gates;
-        float side_low = -inf, side_high = -inf, side_slew = 0, side_low_slew = 0;
+        Output side_low, side_high;
         std::array<uint8_t, tmap::kMaxGatePins> moving{};
         unsigned movers = 0;
         for (unsigned k = 0; k < root.pins; ++k) {
@@ -419,18 +484,15 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
           }
           const auto in = ref >= leaves ? inner[ref - leaves] : side(ref);
           const auto slow = arcs(root_id, k, in.slew, high);
-          const auto fast = low == high ? slow : arcs(root_id, k, in.slew, low);
-          side_high = std::max(side_high, in.arrival + slow.arrival);
-          side_slew = std::max(side_slew, slow.slew);
-          side_low = std::max(side_low, in.arrival + fast.arrival);
-          side_low_slew = std::max(side_low_slew, fast.slew);
+          join(side_high, in, slow);
+          join(side_low, in, low == high ? slow : arcs(root_id, k, in.slew, low));
         }
         const float path_cap = w.first ? cap[w.from] : 0.f;
         std::array<const std::vector<Term>*, tmap::kMaxGatePins> direct{};
         const auto behind = [&](const Before& b, size_t at = ~size_t{0}) {
           s.before = b.id;
           s.area = b.area + area;
-          const Output path{b.arrival + (w.first ? w.leaves[w.from].wire : 0.f), b.slew};
+          const auto path = b.out.after(w.first ? w.leaves[w.from].wire : 0.f);
           auto out = inner;
           for (size_t i = 0; i + 1 < steps; ++i) {
             if (!moves[i]) {
@@ -441,63 +503,52 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
               const auto ref = form[i].inputs[k];
               if (ref >= leaves ? moves[ref - leaves] : on_path(ref)) {
                 const auto in = ref >= leaves ? out[ref - leaves] : path;
-                const auto arc = arcs(gates[i], k, in.slew, inner_load[i]);
-                out[i].arrival = std::max(out[i].arrival, in.arrival + arc.arrival);
-                out[i].slew = std::max(out[i].slew, arc.slew);
+                join(out[i], in, arcs(gates[i], k, in.slew, inner_load[i]));
               }
             }
           }
           s.low = side_low;
           s.high = side_high;
-          s.high_slew = side_slew;
-          s.low_slew = side_low_slew;
           for (unsigned m = 0; m < movers; ++m) {
             const auto k = moving[m];
             const auto ref = form.back().inputs[k];
             const auto in = ref >= leaves ? out[ref - leaves] : path;
             if (direct[m] && at < direct[m]->size()) {
               const auto& term = (*direct[m])[at];
-              s.high = std::max(s.high, in.arrival + term.high);
-              s.high_slew = std::max(s.high_slew, term.slew);
-              s.low = std::max(s.low, in.arrival + term.low);
-              s.low_slew = std::max(s.low_slew, term.low_slew);
+              join(s.high, in, term.high);
+              join(s.low, in, term.low);
               continue;
             }
             const auto slow = arcs(root_id, k, in.slew, high);
-            const auto fast = low == high ? slow : arcs(root_id, k, in.slew, low);
-            s.high = std::max(s.high, in.arrival + slow.arrival);
-            s.high_slew = std::max(s.high_slew, slow.slew);
-            s.low = std::max(s.low, in.arrival + fast.arrival);
-            s.low_slew = std::max(s.low_slew, fast.slew);
+            join(s.high, in, slow);
+            join(s.low, in, low == high ? slow : arcs(root_id, k, in.slew, low));
           }
         };
         if (chain) {
-          Before own{-1, 0, 0, 0};
+          Before own;
           if (w.first) {
             const auto id = present[w.first - 1];
-            const auto out = output_at(arena[id], w.first - 1, w.leaves[w.from].load);
-            own = {id, out.arrival, out.slew, arena[id].area};
+            own = {id, output_at(arena[id], w.first - 1, w.leaves[w.from].load), arena[id].area};
           }
           behind(own);
           present[stage] = static_cast<int>(arena.size());
           arena.push_back(s);
-          if (std::isfinite(s.high) && std::isfinite(s.low)) {
+          if (s.timed()) {
             offer(s);
           }
           return;
         }
         // Behind the present cells alone, at the load of the moment: what the timer is asked when a whole plan fails.
-        if (present[stage] >= 0 && (area <= 1e-9 || exchange > 0)) {
-          Before own{-1, 0, 0, 0};
+        if (present[stage] >= 0 && (area <= 1e-9 || exchange)) {
+          Before own;
           if (w.first) {
             const auto id = present[w.first - 1];
             const auto& leaf = w.leaves[w.from];
-            const auto out = output_at(arena[id], w.first - 1, std::max(0.f, leaf.load - leaf.own + cap[w.from]));
-            own = {id, out.arrival, out.slew, arena[id].area};
+            own = {id, output_at(arena[id], w.first - 1, std::max(0.f, leaf.load - leaf.own + cap[w.from])), arena[id].area};
           }
           behind(own);
           // Between the two ends of the load range the delay of a cell is close to a line.
-          const auto at = output_at(s, stage, w.load).arrival;
+          const auto at = output_at(s, stage, w.load).late();
           auto& list = alone[index];
           const auto pos = std::ranges::upper_bound(list, std::pair{at, area}, {}, [](const Alone& a) { return std::pair{a.arrival, a.area}; });
           if (std::isfinite(at) && (list.size() < alone_limit || pos != list.end())) {
@@ -510,8 +561,6 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
             }
           }
         }
-        // A dearer solution in front is worth keeping only where it makes this output better.
-        float best_low = inf, best_high = inf, best_slew = inf;
         const auto& list = sources(path_cap);
         for (unsigned m = 0; w.first && m < movers; ++m) {
           if (form.back().inputs[moving[m]] < leaves) {
@@ -521,16 +570,14 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
         for (size_t at = 0; at < list.size(); ++at) {
           const auto& b = list[at];
           behind(b, at);
-          if (std::isfinite(s.high)) {
-            reached = std::min(reached, s.high);
+          if (std::isfinite(s.high.late())) {
+            reached = std::min(reached, s.high.late());
           }
-          if (!std::isfinite(s.high) || !std::isfinite(s.low)
-              || (s.low >= best_low - 1e-4f && s.high >= best_high - 1e-4f && s.high_slew >= best_slew - 1e-3f)) {
+          if (!s.timed()) {
             continue;
           }
-          best_low = std::min(best_low, s.low);
-          best_high = std::min(best_high, s.high);
-          best_slew = std::min(best_slew, s.high_slew);
+          // Only a single competing solution can dominate both edges. The
+          // fastest rise and fall may come from different cells.
           offer(s);
           if (!movers) {
             break;  // nothing of the path reaches the root: the cheapest solution in front is the only one
@@ -592,10 +639,10 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
               if (ref >= leaves) {
                 in = out[ref - leaves];
               } else if (w.first && static_cast<int>(ref) == w.from) {
-                in = {fronts[f].arrival + w.leaves[ref].wire, fronts[f].slew};
+                in = fronts[f].out.after(w.leaves[ref].wire);
               } else {
                 const auto& leaf = w.leaves[ref];
-                in = {leaf.arrival + leaf.wire + leaf.slope * (cap[ref] - gate.cap[j] + gate.cap[pin] - leaf.own), leaf.slew};
+                in = Output{leaf.arrival, leaf.slew}.after(leaf.wire + leaf.slope * (cap[ref] - gate.cap[j] + gate.cap[pin] - leaf.own));
                 fixed = true;
               }
               Path_arcs::Arc arc;
@@ -608,7 +655,9 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
                   side_known[i][j] |= static_cast<uint16_t>(1u << pin);
                 }
               }
-              return Output{in.arrival + arc.arrival, arc.slew};
+              Output output;
+              join(output, in, arc);
+              return output;
             };
             for (unsigned k = 0; k < gate.pins; ++k) {
               order[i][k] = static_cast<uint8_t>(k);
@@ -627,7 +676,7 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
               std::array<std::array<float, tmap::kMaxGatePins>, tmap::kMaxGatePins> cost{};  // signal a on pin b of the group
               for (unsigned a = 0; a < n; ++a) {
                 for (unsigned d = 0; d < n; ++d) {
-                  cost[a][d] = through(pins[a], pins[d]).arrival;
+                  cost[a][d] = through(pins[a], pins[d]).late();
                 }
               }
               // The latest contribution as early as it can be, then the next latest, and so on down.
@@ -679,8 +728,10 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
             }
             for (unsigned k = 0; i + 1 < steps && k < gate.pins; ++k) {
               const auto at = through(order[i][k], k);
-              out[i].arrival = std::max(out[i].arrival, at.arrival);
-              out[i].slew = std::max(out[i].slew, at.slew);
+              for (unsigned edge = 0; edge < 2; ++edge) {
+                out[i].arrival[edge] = std::max(out[i].arrival[edge], at.arrival[edge]);
+                out[i].slew[edge] = std::max(out[i].slew[edge], at.slew[edge]);
+              }
             }
             for (unsigned k = 0; k < gate.pins; ++k) {
               codes[f] = (codes[f] ^ (order[i][k] + 1u)) * 0x100000001B3ULL;
@@ -794,17 +845,17 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
       arena.push_back(std::move(s));
     }
   }
-  result.arrival = arena[present[stages - 1]].high;  // the last stage has one load
+  result.arrival = arena[present[stages - 1]].high.late();  // the last stage has one load
   struct Final {
     float arrival;
     double area;
     int id;
   };
-  const auto cost = [&](double area, float later) { return area + exchange * (spare > 0 ? std::max(0.F, later - spare) : later); };
+  const auto cost = [&](double area, float later) { return exchange(area, spare > 0 ? std::max(0.F, later - spare) : later); };
   std::vector<Final> finals;
   for (const auto id : front[stages - 1]) {
-    const Final f{arena[id].high, arena[id].area, id};
-    const bool pays = exchange > 0 && cost(f.area, f.arrival - result.arrival) < -1e-6;
+    const Final f{arena[id].high.late(), arena[id].area, id};
+    const bool pays = exchange ? cost(f.area, f.arrival - result.arrival) < -1e-6 : spare > 0 && f.area < -1e-9 && f.arrival <= result.arrival + spare;
     if (pays || (f.area <= 1e-9 && f.arrival <= result.arrival + 1e-4f && (f.arrival < result.arrival - 1e-3f || f.area < -1e-9))) {
       finals.push_back(f);
     }
@@ -845,10 +896,10 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
     if (list.empty()) {
       continue;
     }
-    const float now = output_at(arena[present[w.last]], w.last, w.load).arrival;
-    const float span = now - (w.first ? output_at(arena[present[w.first - 1]], w.first - 1, w.leaves[w.from].load).arrival : now - 20);
+    const float now = output_at(arena[present[w.last]], w.last, w.load).late();
+    const float span = now - (w.first ? output_at(arena[present[w.first - 1]], w.first - 1, w.leaves[w.from].load).late() : now - 20);
     std::erase_if(list, [&](const Alone& a) {
-      const bool pays = exchange > 0 && cost(a.area, a.arrival - now) < 0;
+      const bool pays = exchange && cost(a.area, a.arrival - now) < 0;
       return !pays && (a.area > 1e-9 || a.arrival > now + 0.1f * std::max(span, 1.f));
     });
     // By arrival, then area: one that is no smaller than an earlier one of its window gains nothing over it.

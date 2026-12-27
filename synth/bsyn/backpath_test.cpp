@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "backpath.hpp"
 
+#include <limits>
+
 #include "gtest/gtest.h"
 #include "test_library.hpp"
 
@@ -27,8 +29,8 @@ TEST(Backpath, StrengthMovesAlongThePathAtEqualArea) {
   const auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
   const auto x1 = named(lib, "INVx1"), x2 = named(lib, "INVx2"), x4 = named(lib, "INVx4");
   std::vector<Path_window> windows(2);
-  windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.arrival = 0, .slew = 5, .load = 4, .own = 4}}, .kept = {{x4, {0}}}, .retired = 4, .load = 1};
-  windows[1] = {.first = 1, .last = 1, .from = 0, .leaves = {{.slew = 5, .load = 1, .own = 1}}, .kept = {{x1, {0}}}, .retired = 1, .load = 40};
+  windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = {5, 5}, .load = 4, .own = 4}}, .kept = {{x4, {0}}}, .retired = 4, .load = 1};
+  windows[1] = {.first = 1, .last = 1, .from = 0, .leaves = {{.slew = {5, 5}, .load = 1, .own = 1}}, .kept = {{x1, {0}}}, .retired = 1, .load = 40};
   xag::Budget work{1000};
   const auto found = select_path(windows, lib, work);
   ASSERT_TRUE(found.complete);
@@ -50,14 +52,56 @@ TEST(Backpath, StrengthMovesAlongThePathAtEqualArea) {
   static_cast<void>(x2);
 }
 
+TEST(Backpath, OnlyLaunchedTransitionsContributeToTheNextStageSlew) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), timed_cell("Merge", 1, 1, {"A", "B"}, {10, 10}, 0, "A|B", 0, "positive_unate")
+                                   + timed_cell("Sink", 1, 1, {"A"}, {1}, 0, "A", 0, "positive_unate"));
+  auto timing = liberty::timing::parse(text);
+  // One port only rises, the other only falls. Their unlaunched edges
+  // would have had 60 ps slew. The sink's delay equals its input slew.
+  for (auto& arc : timing.cells.at("Merge").pins.at("Y").arcs) {
+    arc.slew[arc.related_pin == "A" ? 1 : 0]->values = {60, 60, 60, 60};
+  }
+  for (auto& table : timing.cells.at("Sink").pins.at("Y").arcs.front().delay) {
+    table->values = {1, 1, 100, 100};
+  }
+  std::string why;
+  const auto cells = tmap::Match_library::build(liberty::scan_comb_cells_text(text, tmap::kMaxGatePins), &timing, why);
+  ASSERT_TRUE(cells) << why;
+  constexpr float absent = -std::numeric_limits<float>::infinity();
+  const Path_leaf a{
+      .arrival = {0, absent},
+        .load = 1, .own = 1
+  };
+  const Path_leaf b{
+      .arrival = {absent, 0},
+        .load = 1, .own = 1
+  };
+  const std::vector<Path_window> windows{
+      {.leaves = {a, b}, .kept = {{named(*cells, "Merge"), {0, 1}}}, .retired = 1, .load = 1},
+      {.first = 1, .last = 1, .from = 0, .leaves = {a}, .kept = {{named(*cells, "Sink"), {0}}}, .retired = 1, .load = 1}
+  };
+  xag::Budget work{1000};
+  const auto found = select_path(windows, *cells, work);
+  ASSERT_TRUE(found.complete);
+  EXPECT_NEAR(found.arrival, 15, 0.01);
+}
+
 // Behind INVx4, INVx2 returns 2 area units for 10 ps and INVx1 3 units for 30 ps. At one unit per ps that pays only for a path
 // with time to spare.
 TEST(Backpath, TimeToSpareIsLostForNothing) {
   const auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
   const auto x1 = named(lib, "INVx1"), x4 = named(lib, "INVx4");
-  const auto areas = [&](uint32_t kept, double exchange, float spare) {
+  const auto areas = [&](uint32_t kept, const Path_price& exchange, float spare) {
     const std::vector<Path_window> windows{
-        {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = 5, .load = 4, .own = 4}}, .kept = {{kept, {0}}}, .retired = lib.gate(kept).area, .load = 10}
+        {.first = 0,
+         .last = 0,
+         .from = -1,
+         .leaves = {{.slew = {5, 5}, .load = 4, .own = 4}},
+         .kept = {{kept, {0}}},
+         .retired = lib.gate(kept).area,
+         .load = 10}
     };
     xag::Budget work{1000};
     std::vector<double> found;
@@ -66,19 +110,138 @@ TEST(Backpath, TimeToSpareIsLostForNothing) {
     }
     return found;
   };
-  EXPECT_TRUE(areas(x4, 1, 0).empty());
-  EXPECT_EQ(areas(x4, 1, 20), std::vector<double>{-2});
-  EXPECT_EQ(areas(x4, 1, 29), (std::vector<double>{-2, -3}));
-  EXPECT_FALSE(areas(x1, 1, 0).empty());  // faster for its area
-  EXPECT_TRUE(areas(x1, 1, 1).empty());   // which gains nothing here
+  const Path_price one{1e6, 2e6, 2};  // of a design so large that no step changes it: one unit of area for each ps
+  EXPECT_TRUE(areas(x4, one, 0).empty());
+  EXPECT_EQ(areas(x4, one, 20), std::vector<double>{-2});
+  EXPECT_EQ(areas(x4, one, 29), (std::vector<double>{-2, -3}));
+  EXPECT_FALSE(areas(x1, one, 0).empty());  // faster for its area
+  EXPECT_TRUE(areas(x1, one, 1).empty());   // which gains nothing here
+}
+
+// Area x delay^2 of 100 units and 100 ps. The first ps saved is worth two units and the tenth more, the first one lost two and
+// the tenth less.
+TEST(Backpath, ALargeStepHasItsOwnPrice) {
+  const Path_price price{100, 100, 2};
+  EXPECT_TRUE(price);
+  EXPECT_FALSE(Path_price{});
+  EXPECT_NEAR(price(0, 0), 0, 1e-9);
+  EXPECT_LT(price(22, -10), 0);
+  EXPECT_GT(price(24, -10), 0);
+  EXPECT_LT(price(-18, 10), 0);
+  EXPECT_GT(price(-17, 10), 0);
+  EXPECT_NEAR(price(0, -200), -100, 1e-9);  // no delay left to save
+}
+
+// The output of these cells rises in 10 ps and falls in 30. Behind the slow edge of one, the next one switches with its fast
+// one: two in a row take 40 ps, not 60.
+TEST(Backpath, TheSlowEdgesOfTwoInvertingCellsAreNotOnOnePath) {
+  using tmap::test::timed_cell;
+  for (const double other : {50., 35.}) {
+    SCOPED_TRACE(other);
+    auto text = tmap::test::sized_library();
+    text.insert(text.rfind('}'), timed_cell("NOR2", 1, 1, {"A", "B"}, {10, 10}, 0, "!(A|B)", 20, "negative_unate")
+                                     + timed_cell("OA21N", 1, 1, {"A", "B", "C"}, {other, other, other}, 0, "(A|B)&!C"));
+    const auto lib = tmap::test::timed_library_of(text);
+    const auto nor2 = named(lib, "NOR2"), single = named(lib, "OA21N");
+    const std::vector<std::vector<Step>> forms{{Step{single, {0, 1, 2}}}};
+    const std::vector<std::vector<Step>> present{{Step{nor2, {0, 1}}}};
+    Path_leaf now;
+    now.slew = {5, 5};
+    now.load = now.own = 1;
+    auto early = now;
+    early.arrival = {-100, -100};
+    std::vector<Path_window> windows(3);
+    for (unsigned stage = 0; stage < 2; ++stage) {
+      auto& w = windows[stage];
+      w.first = w.last = stage;
+      w.from = static_cast<int>(stage) - 1;
+      w.leaves = {now, early};
+      w.kept = present[0];
+      w.retired = w.load = 1;
+    }
+    auto& both = windows[2];  // one cell in place of the two
+    both.last = 1;
+    both.leaves = {now, early, early};
+    both.forms = forms;
+    both.retired = 2;
+    both.load = 1;
+    xag::Budget work{1000};
+    const auto found = select_path(windows, lib, work);
+    ASSERT_TRUE(found.complete);
+    EXPECT_NEAR(found.arrival, 40, 0.01);
+    // One cell instead of the two is smaller. It only takes part when it is no slower either.
+    ASSERT_EQ(found.plans.empty(), other > 40);
+    if (!found.plans.empty()) {
+      EXPECT_NEAR(found.plans.front().arrival, other, 0.01);
+      EXPECT_NEAR(found.plans.front().area, -1, 1e-9);
+    }
+  }
+}
+
+Path_selection two_stage_path(const tmap::Match_library& lib) {
+  const Path_leaf input{
+      .slew = {5, 5},
+      .load = 1,
+      .own = 1,
+  };
+  const std::vector<Path_window> windows{
+      {.leaves = {input, input}, .kept = {{named(lib, "Original"), {0, 1}}}, .retired = 4, .load = 1},
+      {.first = 1, .last = 1, .from = 0, .leaves = {input, input}, .kept = {{named(lib, "Reader"), {0, 1}}}, .retired = 1, .load = 1}
+  };
+  xag::Budget work{1000};
+  return select_path(windows, lib, work);
+}
+
+TEST(Backpath, OppositeEdgeWinsDoNotDominateABalancedCell) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), timed_cell("FastRise", 1, 1, {"A", "B"}, {10, 10}, 0, "A|B", 30, "positive_unate")
+                                   + timed_cell("FastFall", 2, 1, {"A", "B"}, {40, 40}, 0, "A|B", -30, "positive_unate")
+                                   + timed_cell("Balanced", 3, 1, {"A", "B"}, {20, 20}, 0, "A|B", 0, "positive_unate")
+                                   + timed_cell("Original", 4, 1, {"A", "B"}, {50, 50}, 0, "A|B", 0, "positive_unate")
+                                   + timed_cell("Reader", 1, 1, {"A", "B"}, {5, 5}, 0, "A&B", 0, "positive_unate"));
+  const auto lib = tmap::test::timed_library_of(text);
+  const auto found = two_stage_path(lib);
+  ASSERT_FALSE(found.plans.empty());
+  // No single cheaper cell has both the 10 ps rise and the 10 ps fall.
+  EXPECT_EQ(found.plans.front().arrival, 25);
+  EXPECT_EQ(found.plans.front().choices.front().steps.front().gate, named(lib, "Balanced"));
+}
+
+TEST(Backpath, LowLoadSlewReachesTheNextStage) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), timed_cell("Constant", 1, 1, {"A", "B"}, {10, 10}, 0, "A|B") + timed_cell("Light", 2, 1, {"A", "B"}, {10, 10}, 0, "A|B")
+                                   + timed_cell("Original", 4, 1, {"A", "B"}, {40, 40}, 0, "A|B") + timed_cell("Reader", 1, 1, {"A", "B"}, {1, 1}, 0, "A&B"));
+  auto timing = liberty::timing::parse(text);
+  // At 4 fF, Light has 9 ps slew versus Constant's 5 ps. At the reader's
+  // actual 1 fF, Light has 3 ps slew. The reader delay equals its input slew.
+  for (auto& arc : timing.cells.at("Light").pins.at("Y").arcs) {
+    for (auto& table : arc.slew) {
+      table.value().values = {1, 201, 1, 201};
+    }
+  }
+  for (auto& arc : timing.cells.at("Reader").pins.at("Y").arcs) {
+    for (auto& table : arc.delay) {
+      table.value().values = {1, 1, 100, 100};
+    }
+  }
+  std::string why;
+  const auto built = tmap::Match_library::build(liberty::scan_comb_cells_text(text, tmap::kMaxGatePins), &timing, why);
+  ASSERT_TRUE(built) << why;
+  const auto& lib = *built;
+  const auto found = two_stage_path(lib);
+  ASSERT_FALSE(found.plans.empty());
+  EXPECT_EQ(found.plans.front().arrival, 13);
+  EXPECT_EQ(found.plans.front().choices.front().steps.front().gate, named(lib, "Light"));
 }
 
 TEST(Backpath, ReportsAnInterruptedSelectionWithoutAPartialPlan) {
   const auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
   const auto x1 = named(lib, "INVx1"), x4 = named(lib, "INVx4");
   std::vector<Path_window> windows(2);
-  windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = 5, .load = 4, .own = 4}}, .kept = {{x4, {0}}}, .retired = 4, .load = 1};
-  windows[1] = {.first = 1, .last = 1, .from = 0, .leaves = {{.slew = 5, .load = 1, .own = 1}}, .kept = {{x1, {0}}}, .retired = 1, .load = 40};
+  windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = {5, 5}, .load = 4, .own = 4}}, .kept = {{x4, {0}}}, .retired = 4, .load = 1};
+  windows[1] = {.first = 1, .last = 1, .from = 0, .leaves = {{.slew = {5, 5}, .load = 1, .own = 1}}, .kept = {{x1, {0}}}, .retired = 1, .load = 40};
   xag::Budget work{1};  // one credit a window
   const auto found = select_path(windows, lib, work);
   EXPECT_FALSE(found.complete);
@@ -93,13 +256,13 @@ TEST(Backpath, FormsCompeteWithThePresentCell) {
   const auto forms = choices.forms(~(tmap::kVar[0] & tmap::kVar[1]), 2);
   ASSERT_FALSE(forms.empty());
   std::vector<Path_window> windows(2);
-  windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = 5, .load = 1, .own = 1}}, .kept = {{inv, {0}}}, .retired = 1, .load = 1};
+  windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = {5, 5}, .load = 1, .own = 1}}, .kept = {{inv, {0}}}, .retired = 1, .load = 1};
   // Leaf 0 is early and off the path. Leaf 1 comes from the inverter and reads pin B, 20 ps slower than pin A.
   windows[1] = {
       .first = 1,
       .last = 1,
       .from = 1,
-      .leaves = {{.arrival = -100, .slew = 5, .load = 1, .own = 1}, {.slew = 5, .load = 1, .own = 1}},
+      .leaves = {{.arrival = {-100, -100}, .slew = {5, 5}, .load = 1, .own = 1}, {.slew = {5, 5}, .load = 1, .own = 1}},
       .forms = forms,
       .kept = {{nand, {0, 1}}},
       .retired = 2,
@@ -138,7 +301,7 @@ TEST(Backpath, OverlappingCellsCompeteWithNativeXorAtActualLoad) {
         .first = 0,
         .last = 0,
         .from = -1,
-        .leaves = {{.slew = 1, .load = 1, .own = 1}, {.slew = 1, .load = 1, .own = 1}},
+        .leaves = {{.slew = {1, 1}, .load = 1, .own = 1}, {.slew = {1, 1}, .load = 1, .own = 1}},
         .forms = forms,
         .kept = {{native, {0, 1}}},
         .retired = 2,
@@ -226,8 +389,9 @@ TEST(Backpath, TheLateSignalTakesTheFastPin) {
       .first = 0,
       .last = 0,
       .from = -1,
-      .leaves
-      = {{.arrival = 0, .slew = 5, .load = 1, .own = 1}, {.arrival = 100, .slew = 5, .load = 1, .own = 1}, {.arrival = 50, .slew = 5, .load = 1, .own = 1}},
+      .leaves = {{.slew = {5, 5}, .load = 1, .own = 1},
+                 {.arrival = {100, 100}, .slew = {5, 5}, .load = 1, .own = 1},
+                 {.arrival = {50, 50}, .slew = {5, 5}, .load = 1, .own = 1}},
       .forms = forms,
       .kept = {{nand3, {0, 2, 1}}},
       .retired = 3,
@@ -258,7 +422,7 @@ TEST(Backpath, AWindowWithItsSideCellTakesTheWideCell) {
       .first = 0,
       .last = 0,
       .from = -1,
-      .leaves = {{.slew = 5, .load = 1, .own = 1}, {.slew = 5, .load = 1, .own = 1}},
+      .leaves = {{.slew = {5, 5}, .load = 1, .own = 1}, {.slew = {5, 5}, .load = 1, .own = 1}},
       .kept = {{and2, {0, 1}}},
       .retired = 2,
       .load = 1
@@ -268,7 +432,7 @@ TEST(Backpath, AWindowWithItsSideCellTakesTheWideCell) {
       .first = 1,
       .last = 1,
       .from = 0,
-      .leaves = {{.slew = 5, .load = 1, .own = 1}, {.arrival = 24, .slew = 5, .load = 1, .own = 1}},
+      .leaves = {{.slew = {5, 5}, .load = 1, .own = 1}, {.arrival = {24, 24}, .slew = {5, 5}, .load = 1, .own = 1}},
       .kept = {{or2, {0, 1}}},
       .retired = 2,
       .load = 1
@@ -277,7 +441,10 @@ TEST(Backpath, AWindowWithItsSideCellTakesTheWideCell) {
       .first = 0,
       .last = 1,
       .from = -1,
-      .leaves = {{.slew = 5, .load = 1, .own = 1}, {.slew = 5, .load = 1, .own = 1}, {.slew = 5, .load = 1, .own = 1}, {.slew = 5, .load = 1, .own = 1}},
+      .leaves = {{.slew = {5, 5}, .load = 1, .own = 1},
+                 {.slew = {5, 5}, .load = 1, .own = 1},
+                 {.slew = {5, 5}, .load = 1, .own = 1},
+                 {.slew = {5, 5}, .load = 1, .own = 1}},
       .forms = choices.forms((kVar[0] & kVar[1]) | (kVar[2] & kVar[3]), 4),
       .retired = 6,
       .load = 1

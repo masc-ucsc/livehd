@@ -84,6 +84,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::aggregate_lane_ordinal).set(uint32_t{4});
   src.attr(la::aggregate_bit_offset).set(uint32_t{8});
   src.attr(la::aggregate_bit_width).set(uint32_t{16});
+  src.attr(la::packed_lsb).set(-8);
   src.attr(la::aggregate_extent).set(uint32_t{32});
   src.attr(la::lut).set(std::string{"1010"});
   src.attr(la::legalize_inlined).set(std::string{"callee.split"});
@@ -92,7 +93,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::held_outputs).set(std::string{"3:h 4:s "});
   src.attr(la::physical_open_inputs).set(std::vector<std::string>{"A", "B2"});
   gu::set_match(src, 9);  // the NODE overload of the dual-role `match`
-  static_assert(kNodeTagsStamped == 48, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  static_assert(kNodeTagsStamped == 49, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_node_attrs(src, dst);
 
@@ -138,6 +139,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   EXPECT_EQ(dst.attr(la::aggregate_lane_ordinal).get(), 4u);
   EXPECT_EQ(dst.attr(la::aggregate_bit_offset).get(), 8u);
   EXPECT_EQ(dst.attr(la::aggregate_bit_width).get(), 16u);
+  EXPECT_EQ(dst.attr(la::packed_lsb).get(), -8);
   EXPECT_EQ(dst.attr(la::aggregate_extent).get(), 32u);
   EXPECT_EQ(dst.attr(la::lut).get(), "1010");
   EXPECT_EQ(dst.attr(la::legalize_inlined).get(), "callee.split");

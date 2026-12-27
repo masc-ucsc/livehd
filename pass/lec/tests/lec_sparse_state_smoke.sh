@@ -96,6 +96,14 @@ sed 's/<= d\[3\]/<= ~d[3]/' "$WORK/renamed_good.v" > "$WORK/renamed_bad.v"
 check renamed renamed_ref renamed_good auto proven-full
 check renamed_transition renamed_ref renamed_bad auto refuted-cex
 check renamed_initialization init_ref renamed_good auto refuted-cex
+# The retained bits in an ascending declaration are numbered from the right.
+# A rename still needs both a reachable base and an inductive transition.
+sed 's/reg \[3:0\] state/reg [6:9] state/; s/state\[3\]/state[6]/g; s/state\[1\]/state[8]/g' "$WORK/renamed_ref.v" > "$WORK/range_ref.v"
+for variant in good bad; do
+  sed 's/mapped\[3\]/mapped[6]/g; s/mapped\[1\]/mapped[8]/g' "$WORK/renamed_$variant.v" > "$WORK/range_$variant.v"
+done
+check range range_ref range_good auto proven-full
+check range_transition range_ref range_bad auto refuted-cex
 # A register narrowed because its upper bits only ever hold zero (synth.state_sweep
 # narrows a register whose D is a zero-extended narrow value) keeps fewer bit cells
 # than the reference, which still READS those bits. LEC holds them at zero and

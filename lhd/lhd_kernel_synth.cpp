@@ -3029,14 +3029,19 @@ void report_synth_timing(const Options& opts, Result& res, const rapidjson::Valu
     if (!setup.HasMember("clock_frequencies") || !setup["clock_frequencies"].IsObject()) {
       continue;
     }
+    const auto frequency = [](const rapidjson::Value& row) {
+      if (row["frequency_mhz"].IsNumber()) {
+        return std::format("fmax={:.2f} MHz min_period={:.3f} ps", row["frequency_mhz"].GetDouble(), row["min_period_ps"].GetDouble());
+      }
+      auto text = std::format("fmax=n/a ({})", row["frequency_status"].GetString());
+      if (row.HasMember("timed_subset_period_ps")) {
+        text += std::format(" timed_subset_period={:.3f} ps", row["timed_subset_period_ps"].GetDouble());
+      }
+      return text;
+    };
     for (const auto& clock : setup["clock_frequencies"].GetObject()) {
       const auto& row = clock.value;
-      auto line = std::format("synth[stats]: clock='{}' setup ", clock.name.GetString());
-      if (row["frequency_mhz"].IsNumber()) {
-        line += std::format("fmax={:.2f} MHz min_period={:.3f} ps", row["frequency_mhz"].GetDouble(), row["min_period_ps"].GetDouble());
-      } else {
-        line += std::format("fmax=n/a ({})", row["frequency_status"].GetString());
-      }
+      auto line = std::format("synth[stats]: clock='{}' setup {}", clock.name.GetString(), frequency(row));
       if (row["period_ps"].GetDouble() > 0) {
         line += std::format(" {}={:.2f} MHz", reference, 1e6 / row["period_ps"].GetDouble());
       }
@@ -3044,6 +3049,11 @@ void report_synth_timing(const Options& opts, Result& res, const rapidjson::Valu
         line += std::format(" WNS={:.3f} ps TNS={:.3f} ps", row["wns_ps"].GetDouble(), row["tns_ps"].GetDouble());
       }
       std::print("{}\n", line);
+      if (row.HasMember("path_groups")) {
+        for (const auto& group : row["path_groups"].GetObject()) {
+          std::print("synth[stats]: group={} clock='{}' setup {}\n", group.name.GetString(), clock.name.GetString(), frequency(group.value));
+        }
+      }
     }
   }
 }
@@ -5342,12 +5352,12 @@ std::unique_ptr<livehd::synth::Clock_trial> input_clock_trial(const Options& opt
   }
   std::set<std::pair<uint64_t, uint32_t>> selected;
   for (const auto name : absl::StrSplit(bits, ',')) {
-    const auto piece = livehd::bus_name::parse_bus_piece(name);
+    const auto piece = livehd::bus_name::parse_register_piece(name);
     const auto found = piece ? names.find(piece->base) : names.end();
     const auto* source = found == names.end() ? nullptr : found->second;
-    if (!source || source->role != livehd::synth::State_role::register_candidate || source->name.empty() || source->bits > 1024 || piece->index < 0
-        || piece->index >= source->bits || livehd::bus_name::bit(source->name, piece->index) != name
-        || !selected.emplace(source->node, static_cast<uint32_t>(piece->index)).second) {
+    const auto ordinal = source ? livehd::bus_name::ordinal_of(source->packed_lsb, piece->index) : -1;
+    if (!source || source->role != livehd::synth::State_role::register_candidate || source->name.empty() || source->bits > 1024 || ordinal < 0
+        || ordinal >= source->bits || !selected.emplace(source->node, static_cast<uint32_t>(ordinal)).second) {
       throw Lhd_error{"usage", std::format("invalid or repeated source bit '{}' in synth.clock.parent_bits", name), "select distinct bits of named registers"};
     }
   }
@@ -5386,6 +5396,9 @@ std::string clock_sources_json(const livehd::synth::Clock_trial& trial) {
   for (const auto& bit : trial.bits) {
     const auto& control = trial.controls.at(bit.control);
     rows += std::format(R"({}{{{},"stage":{},"bit":{},"restored":{})", rows.empty() ? "" : ",", identity(control.source), bit.stage, bit.bit, control.restored);
+    if (auto lsb = trial.origin->states().sources.at(control.source).packed_lsb) {
+      rows += std::format(R"(,"declared_bit":{})", livehd::bus_name::declared_index(lsb, bit.bit));
+    }
     if (!control.aliases.empty()) {
       rows += std::format(R"(,"width":{},"aliases":[)", trial.origin->states().sources.at(control.source).bits);
       for (const auto alias : control.aliases) {
@@ -7124,7 +7137,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
 
   // ---- 3. ABC tech-map --------------------------------------------------------
   const std::string qor_path = root + "/qor.json";
+  std::mutex sram_model_lock;  // concurrent covers ask for it
+  std::optional<livehd::synth::Sram_tech> sram_model;
   const auto sram_tech = [&](bool publish) {
+    const std::lock_guard guard(sram_model_lock);
+    if (sram_model && !publish) {
+      return *sram_model;
+    }
     livehd::synth::Sram_tech tech;
     // Area, timing, pin loads and voltage scale with the mapped Liberty's smallest NOT
     // (liberty::tech_proxy); an explicit number overrides one quantity.
@@ -7246,14 +7265,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       std::fprintf(stderr, "lhd synth: synth.memory=sram: model from %s (%.4g um2, FO4 %.3g ps): %.3g um2/bit, access %.3g ns\n", proxy->not_cell.c_str(),
                    proxy->not_area, proxy->not_fo4_ps, tech.um2_per_bit, tech.clk_to_q_ns);
     }
+    sram_model = tech;
     return tech;
   };
-  const auto generate_srams = [&](const auto& graphs, bool publish) {
+  const auto with_sram_model = [&](bool publish, const auto& make) {
     try {
-      return livehd::synth::macro_memories(graphs, sram_tech(publish));
+      return make(sram_tech(publish));
     } catch (const std::invalid_argument& error) {
       throw Lhd_error{"config", error.what(), "check synth.lef routing layers, manufacturing grid and terminal spacing"};
     }
+  };
+  const auto generate_srams = [&](const auto& graphs, bool publish) {
+    return with_sram_model(publish, [&](const auto& tech) { return livehd::synth::macro_memories(graphs, tech); });
   };
   var.synthesis_feedback = io_store;
   std::map<std::string, std::string> io_mapper_options;
@@ -7487,8 +7510,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       if (opts.stats) {
         for (const auto& [clock, now] : reached) {
-          if (const auto at = aim.periods().find(clock); at != aim.periods().end()) {
-            std::print("synth[stats]: aim after {}: {} reaches {:.1f} ps, works towards {:.1f} ps\n", stage, clock, now.shortest_ps, at->second);
+          const auto show = [&](const auto& key, float shortest, std::string_view label) {
+            if (const auto at = aim.periods().find(key); at != aim.periods().end()) {
+              std::print("synth[stats]: aim after {}: {} reaches {:.1f} ps, works towards {:.1f} ps\n", stage, label, shortest, at->second);
+            }
+          };
+          // Preserve the aggregate line for the limiting path, then detail both independent aims.
+          show(!now.port_key.empty() && now.paths.ports > now.paths.registers ? now.port_key : clock, now.shortest_ps, clock);
+          if (!now.port_key.empty()) {
+            show(clock, now.paths.registers, clock + " [reg_to_reg]");
+            show(now.port_key, now.paths.ports, now.port_key);
           }
         }
       }
@@ -7529,6 +7560,28 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       in.time_unit_ps = liberty_sdc_units(liberty).time_ps;
       in.wire = wire_estimate();
       add_virtual_inputs(in);
+      return in;
+    };
+    const auto graphs_of = [](hhds::GraphLibrary& lib) {
+      std::vector<std::shared_ptr<hhds::Graph>> graphs;
+      for (const auto gid : lib.all_gids()) {
+        if (auto graph = lib.get_graph(gid)) {
+          graphs.push_back(std::move(graph));
+        }
+      }
+      return graphs;
+    };
+    const auto memory_mode = effective_memory_mode(opts);
+    const bool generated_memories = memory_mode == "sram" || memory_mode == "sram_fit";
+    // The inputs to time a netlist of `lib`. Its memories keep their bodies to the end: the views of the macros that replace
+    // them go along, or the paths through a memory are missing.
+    const auto timing_inputs = [&](hhds::GraphLibrary& lib, std::string_view what) {
+      auto in = design_inputs(what);
+      if (generated_memories) {
+        for (const auto& [name, text] : with_sram_model(false, [&](const auto& tech) { return livehd::synth::memory_views(graphs_of(lib), tech); })) {
+          in.include_macro(name, text);
+        }
+      }
       return in;
     };
     const auto design_cells = [&](std::string_view what) {
@@ -7584,7 +7637,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (repair_fanout && !result.finished) {
         check_cover_memory(result.worker);
         Mapping_phase phase(res, result.worker, "pass.tmap.fanout");
-        auto in = design_inputs("design fanout");
+        auto in = timing_inputs(livehd::Hhds_graph_library::instance(dir), "design fanout");
         if (result.worker) {
           in.threads = 1;  // concurrent covers share the job budget
         }
@@ -7596,7 +7649,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                      .timing = run_sta,
                                                      .virtual_inputs = !realize_input_trees && !trees_built,
                                                      .color_edges = true,
-                                                     .output_buffers = output_buffers});
+                                                     .output_buffers = output_buffers,
+                                                     .weak_inputs = true});
           // The final trees settle the same way. A cover would otherwise lose to its reference on nets that step repairs.
           settle_design_fanout(livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
                                {.reset_max = reset_max,
@@ -7633,7 +7687,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (!result.sized) {
         check_cover_memory(result.worker);
         Mapping_phase phase(res, result.worker, "pass.tmap.size");
-        auto in = design_inputs("design sizing");
+        auto in = timing_inputs(livehd::Hhds_graph_library::instance(dir), "design sizing");
         if (result.worker) {
           in.threads = 1;
         }
@@ -7726,6 +7780,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     std::shared_ptr<hhds::GraphLibrary> mapped_netlists;
     const auto tidy_mapping = [&](const std::string& dir, Refinement& result) {
       if (!std::exchange(result.tidy, true)) {
+        if (generated_memories) {
+          auto graphs = graphs_of(livehd::Hhds_graph_library::instance(dir));
+          static_cast<void>(livehd::synth::enclose_memories(graphs, memory_max_bits(opts)));
+        }
         result.regions = apply_region_nesting(dir);  // a nested color becomes a submodule of its parent color
         result.dead = drop_dead_gates(livehd::Hhds_graph_library::instance(dir));
         if (bsyn && user_workdir && opts.incremental) {
@@ -7763,7 +7821,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (pack_pairs && !result.finished) {
         auto& sized = result.sized;
         Phase_timer phase(res, "pass.tmap.pairs");
-        const auto in = design_inputs("design pairs");
+        const auto in = timing_inputs(livehd::Hhds_graph_library::instance(dir), "design pairs");
         const auto cells = design_cells("design pairs");
         livehd::tmap::Pair_options packing{.timing = run_sta, .buffers = !placer_trees && !virtual_data, .max_fanout = design_fanout};
         if (run_place) {
@@ -7820,19 +7878,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     };
     // SRAM modeling consumes the memory bodies of `lib`: apply it after anything that reads them (the fanout audit).
     const auto add_memory_macros = [&](hhds::GraphLibrary& lib, auto& in) {
-      if (const auto mode = effective_memory_mode(opts); mode == "sram" || mode == "sram_fit") {
-        std::vector<std::shared_ptr<hhds::Graph>> graphs;
-        for (const auto gid : lib.all_gids()) {
-          if (auto graph = lib.get_graph(gid)) {
-            graphs.push_back(std::move(graph));
-          }
-        }
-        const auto macros = generate_srams(graphs, false);
+      if (generated_memories) {
+        const auto macros = generate_srams(graphs_of(lib), false);
         for (const auto& [name, text] : macros.liberties) {
-          in.liberty_text += text + "\n";
-          if (!in.hold_liberty_text.empty()) {
-            in.hold_liberty_text += text + "\n";
-          }
+          in.include_macro(name, text);
         }
       }
     };
@@ -8222,16 +8271,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // The limits of the search with the journal of this design.
     const auto search_options = [&] {
       auto config = backward_limits();
-      if (const auto mode = effective_memory_mode(opts); mode == "sram" || mode == "sram_fit") {
-        config.prepare_timing = [&](hhds::GraphLibrary& candidate) {
-          std::vector<std::shared_ptr<hhds::Graph>> graphs;
-          for (const auto gid : candidate.all_gids()) {
-            if (auto graph = candidate.get_graph(gid)) {
-              graphs.push_back(std::move(graph));
-            }
-          }
-          static_cast<void>(generate_srams(graphs, false));
-        };
+      if (generated_memories) {
+        config.prepare_timing = [&](hhds::GraphLibrary& candidate) { static_cast<void>(generate_srams(graphs_of(candidate), false)); };
       }
       if (user_workdir && opts.incremental) {
         config.cache_directory = (fs::path(opts.workdir) / mapper->cache_dir / "backsynth").string();
@@ -8323,7 +8364,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       trees_built = again;
       Phase_timer phase(res, "pass.tmap.realize");
       livehd::tmap::Design_size_stats sized;
-      const auto in = design_inputs("fanout trees");
+      const auto in = timing_inputs(design, "fanout trees");
       const auto cells = design_cells("fanout trees");
       const bool resize = size_trees();
       const bool speed = bsyn && backseed == "balanced" && resize && !area_priority && target_policy.window_percent > 0 && target_policy.max_cell_percent > 0;
@@ -8359,7 +8400,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // A hierarchy can force a different branch count or load distribution from the virtual plan.
       // Let the sizer see the actual tree before publishing the netlist.
       if (resize && (built.buffers || again || area_priority || (speed && (built.data_chain || built.estimated_wns_ps >= 0)))) {
-        auto actual = design_inputs("realized fanout");
+        auto actual = timing_inputs(design, "realized fanout");
         actual.critical_targets = target_policy;
         livehd::tmap::Design_size_options sizing;
         sizing.work = timing_budget;
@@ -8368,6 +8409,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         sizing.cross_boundary = true;
         sizing.realized = true;
         sizing.realized_cells = built.realized_cells;
+        sizing.size_output_buffers = bsyn && size_design;
         sizing.settled = &settled;
         sizing.register_ladders = register_ladders;
         if (area_priority) {
@@ -8431,9 +8473,23 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // A stage that shields a slow driver can gain its path more than the window that the step looks at. The design then
       // meets its aim, and paths that had no turn yet set the delay. Go on with those while it pays.
       const auto exponent = backward_limits().delay_exponent;
-      const auto missed = [](const auto& clock) { return clock.second.shortest_ps > clock.second.requested_ps; };
+      const auto next_paths = [&](const auto& entry) {
+        const auto& [name, clock] = entry;
+        if (clock.shortest_ps <= clock.requested_ps) {
+          return false;
+        }
+        if (sized.wns_after_ps >= 0) {
+          return true;
+        }
+        // A tree can meet one group's aim while the other group still misses.
+        const auto reached = [&](const auto& key, float period) {
+          const auto at = aim.periods().find(key);
+          return at != aim.periods().end() && period > clock.requested_ps && period <= at->second;
+        };
+        return !clock.port_key.empty() && (reached(name, clock.paths.registers) || reached(clock.port_key, clock.paths.ports));
+      };
       unsigned rounds = 0;
-      while (!generated && sized.wns_after_ps >= 0 && std::ranges::any_of(sized.clocks, missed) && aim_at("the fanout trees", sized.clocks, ahead, true)) {
+      while (!generated && std::ranges::any_of(sized.clocks, next_paths) && aim_at("the fanout trees", sized.clocks, ahead, true)) {
         hhds::GraphLibrary before;
         if (!livehd::copy_with_callees(before, library, top)) {
           throw Lhd_error{"internal", "cannot copy the design before the next fanout trees", top};
@@ -8474,7 +8530,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (fanout.virtual_all) {
         return std::string{};
       }
-      const auto in = design_inputs("final fanout");
+      const auto in = timing_inputs(design, "final fanout");
       const auto cells = design_cells("final fanout");
       // The entries it adds sit on real paths by now. With the slacks, the urgent loads stay in front of the buffers.
       fanout.timing = run_sta && trees_built;
@@ -8494,6 +8550,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           sizing.delay_sweeps = area_priority ? 0 : 4;
           sizing.area_sweeps = area_priority ? 1 : 0;
           sizing.area_priority = area_priority;
+          sizing.size_output_buffers = bsyn && size_design;
           sizing.settled = &settled;
           sizing.measure_clocks = ahead > 0 ? livehd::tmap::Design_size_options::Reach::always : livehd::tmap::Design_size_options::Reach::none;
           const auto sized = livehd::tmap::size_design(design, top, actual, *cells, sizing);
@@ -8799,36 +8856,49 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               fs::remove_all(with["cache_dir"], copy_error);
             }
           }
-          request = settle(name, std::move(request));
-          if (opts.stats) {
-            for (const auto& group : request->rest->groups) {
-              std::string colors;
-              for (const auto color : group.colors) {
-                colors += std::format("{}{}", colors.empty() ? "" : "+", color);
+          // Regions without measured times have the budget of the run, which can be another one for the new mapping.
+          const auto was = labels.find("delay"), is = with.find("delay");
+          const double budget = was == labels.end() || (is != with.end() && was->second == is->second) ? 0 : std::strtod(was->second.c_str(), nullptr);
+          constexpr int kRetries = 2;
+          std::string change;
+          for (int retry = 0;; ++retry) {
+            request = settle(name, std::move(request));
+            if (opts.stats && retry == 0) {
+              for (const auto& group : request->rest->groups) {
+                std::string colors;
+                for (const auto color : group.colors) {
+                  colors += std::format("{}{}", colors.empty() ? "" : "+", color);
+                }
+                std::print("synth[stats]: mapping {} joins colors {} of {}\n", mappings, colors, group.definition);
               }
-              std::print("synth[stats]: mapping {} joins colors {} of {}\n", mappings, colors, group.definition);
             }
+            auto rival = map_aside(name, with, request, false);
+            if (!rival) {
+              return false;
+            }
+            livehd::bsyn::Cover_search::Rival score;
+            {
+              Phase_timer phase(res, "pass.tmap.backcover");
+              auto copy = timing_copy(rival->path + "/net");
+              add_memory_macros(*copy, *search);
+              score = search->compare(std::move(copy), retry < kRetries ? rival->seeds.get() : nullptr);
+            }
+            if (opts.stats) {
+              std::print("synth[stats]: mapping {}{}: area x{:.3f}, clock x{:.3f}, {}\n", mappings, change, score.area, score.period,
+                         score.wins ? "kept" : "refused (" + score.refusal + ")");
+            }
+            if (score.wins) {
+              lead_with(std::move(rival), name, std::move(with));
+              return true;
+            }
+            // One path that got slower than all before it must not cost what the mapping gains elsewhere. With the earlier
+            // request for the regions on that path it is as it was.
+            request = score.late.empty() ? nullptr : livehd::bsyn::Cover_search::keep_lead(*request, *var.backsynth_seeds, *rival->seeds, score.late, budget);
+            if (!request) {
+              return false;
+            }
+            change = std::format(" with {} of {} regions as before", score.late.size(), rival->seeds->regions.size());
           }
-          auto rival = map_aside(name, with, std::move(request), false);
-          if (!rival) {
-            return false;
-          }
-          livehd::bsyn::Cover_search::Rival score;
-          {
-            Phase_timer phase(res, "pass.tmap.backcover");
-            auto copy = timing_copy(rival->path + "/net");
-            livehd::timing::fast::Report_inputs macros;
-            add_memory_macros(*copy, macros);
-            score = search->compare(std::move(copy));
-          }
-          if (opts.stats) {
-            std::print("synth[stats]: mapping {}: area x{:.3f}, clock x{:.3f}, {}\n", mappings, score.area, score.period, score.wins ? "kept" : "refused");
-          }
-          if (!score.wins) {
-            return false;
-          }
-          lead_with(std::move(rival), name, std::move(with));
-          return true;
         };
         std::optional<livehd::bsyn::Cone_record::Lead> lead;
         std::unique_ptr<Candidate> lead_cover;  // what the last run published, mapped ahead of the search
@@ -9056,6 +9126,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // Few of many regions hold the failing paths. A cover of the whole design then maps all the others again to change
         // those few, which the cone covers already do one by one.
         bool few_critical = false;
+        std::shared_ptr<const livehd::synth::Cone_plan> ware_paths;
         // A multi-region direct seed already supplies a legal, sized area
         // baseline. Join choices along the critical paths and time the join
         // once. Keep whole recipes for an indivisible or unattributable cone.
@@ -9079,6 +9150,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           } else if (trials.critical) {
             localized = true;
             few_critical = available.regions.size() >= kManyRegions && trials.critical->regions.size() * 10 < available.regions.size();
+            if (few_critical && has_operators) {
+              ware_paths = trials.critical;
+            }
             std::erase_if(recipes, [&](const Cover_recipe& recipe) { return !recipe.ware || (!has_operators && (!has_memory || !available.register_file)); });
             if (!trials.critical->regions.empty() && cone_target > 0) {
               recipes.insert(recipes.begin(), measured);
@@ -9140,7 +9214,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           unsigned ware_rounds = 1;
           std::optional<float> last_ware;  // the worst slack of the last generated cover
           Ware_search::Blocks kept_blocks;       // the generated blocks of the leading cover
-          std::optional<std::string> bank_plan;  // the plan that tries other forms of its late register files
+          std::optional<std::string> selective_plan;  // only the late register files or arithmetic
+          bool selective_arithmetic = false;
           // What every plan of the search shares: the cover it starts from, and the generator over the kinds it set.
           std::vector<std::pair<std::string, std::string>> ware_base;
           std::shared_ptr<const livehd::synth::Cone_plan> ware_cones;
@@ -9251,9 +9326,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             const bool skippable
                 = few_critical && !explicit_ware && !recipes[i].cones && (kept == kNone ? measured_leads : recipes[kept].cones && !recipes[kept].ware);
             if (skippable && recipes[i].ware && large_banks) {
-              bank_plan = blocks.banks(kept_blocks);
+              selective_plan = blocks.banks(kept_blocks);
             }
-            if (skippable && !bank_plan) {
+            // With only a few critical regions a global ripple trial would undo the
+            // measured mapping. Try the fastest circuit in those regions alone.
+            if (skippable && recipes[i].ware && !selective_plan && ware_paths && tried[best].wns < 0) {
+              const auto& path_seeds = leading ? *leading->seeds : *var.backsynth_seeds;
+              const auto colors = livehd::bsyn::Cover_search::arithmetic_colors(*ware_paths, path_seeds);
+              if (!colors.empty()) {
+                selective_arithmetic = true;
+                selective_plan = "*=logic,large_memory=auto";
+                for (const auto& [definition, color] : colors) {
+                  *selective_plan += "," + livehd::ware::Plan::region_key(definition, color) + "=fastest";
+                }
+                if (opts.stats) {
+                  std::print("synth[stats]: fastest ware trial in {} critical color(s)\n", colors.size());
+                }
+              }
+            }
+            if (skippable && !selective_plan) {
               if (opts.stats) {
                 std::print("synth[stats]: covers: {} skipped, few regions are critical\n", recipes[i].name);
               }
@@ -9296,9 +9387,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               ware_base.emplace_back("ware_direct", "true");
               recipes[i].labels = ware_base;
               recipes[i].cones = ware_cones;
-              recipes[i].labels.emplace_back("ware_plan", bank_plan ? *bank_plan
-                                                          : search  ? blocks.first(has_operators)
-                                                                    : std::string(recover_area ? "*=auto,memory=logic,large_memory=auto" : "*=auto"));
+              recipes[i].labels.emplace_back("ware_plan", selective_plan ? *selective_plan
+                                                          : search       ? blocks.first(has_operators)
+                                                                         : std::string(recover_area ? "*=auto,memory=logic,large_memory=auto" : "*=auto"));
             }
             if (recipes[i].cones && !recipes[i].ware) {
               recipes[i].cones = settle(recipes[i].name, std::move(recipes[i].cones));
@@ -9381,10 +9472,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               if (search) {
                 Phase_timer phase(res, "pass.tmap.backcover");
                 auto copy = timing_copy(candidate->path + "/net");
-                // SRAM modeling consumes memory bodies. The timing session
-                // already holds the baseline's macro libraries and corners.
-                livehd::timing::fast::Report_inputs macros;
-                add_memory_macros(*copy, macros);
+                add_memory_macros(*copy, *search);
                 try {
                   priced = search->consider(std::move(copy), cover_wires(recipes[i]), first_ware(i) ? &native_score : nullptr);
                 } catch (const std::runtime_error&) {  // a cover the backward timer cannot bind is no cover
@@ -9416,7 +9504,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                : trial.wns > incumbent.wns + 0.01F * std::abs(incumbent.wns);
             bool more_ware = false;
             if (priced && recipes[i].ware) {
-              if (better) {
+              if (better && !selective_arithmetic) {
                 blocks.save(priced->blocks);
               }
               if (livehd::diag::enabled("synth", "ware-window")) {
@@ -9438,7 +9526,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             // Give that block its faster trial before switching to area alone.
             const bool critical_block = priced && recipes[i].ware && std::ranges::any_of(priced->blocks, [](const auto& b) { return b.second.critical; });
             const auto allowed_rounds = tried[best].wns >= 0 && !critical_block ? kPassingWareRounds : kWareRounds;
-            if (priced && recipes[i].ware && ware_rounds < allowed_rounds && !stuck
+            if (priced && recipes[i].ware && !selective_arithmetic && ware_rounds < allowed_rounds && !stuck
                 && (priced->coverage || critical_block || !(better && memo.holds(delay_of(priced->wns))))) {
               // A refused endpoint set can only change under a plan without the generated register file.
               if (auto plan = priced->coverage ? blocks.without_bank() : blocks.next(priced->blocks, area_priority, already_fastest)) {
@@ -9484,6 +9572,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 search->work_towards(aim.periods());
                 tried[best].wns = search->leading().worst;
                 tried[best].tns = search->leading().total;
+              }
+              if (ware_paths && !recipes[i].ware && recipes[i].cones && search) {
+                ware_paths = search->arithmetic_paths(var.backsynth_seeds->available);
               }
               // The rounds after the cover of the last run lost there.
               if (measured_round && measured_rounds < kMeasuredRounds && gained && !(repeated && memo.holds(delay_of(tried[best].wns)))) {
@@ -9916,9 +10007,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (report && !user_workdir) {
         throw Lhd_error{"usage", "synth.fanout.audit needs a named workdir", "use --workdir DIR"};
       }
-      const auto in = design_inputs("fanout check");
-      const auto cells = design_cells("fanout check");
       auto& library = livehd::Hhds_graph_library::instance(net_dir);
+      const auto in = timing_inputs(library, "fanout check");
+      const auto cells = design_cells("fanout check");
       auto policy = fanout_policy();
       auto final_step = carried ? std::string{} : finalize(library, policy);
       if (generated) {

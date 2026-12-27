@@ -37,6 +37,7 @@ struct Source_state {
   diag::Span span;
   State_role role = State_role::opaque;
   uint32_t bits = 0, stages = 0;
+  int32_t packed_lsb = 0;  // external numbering only, State_bit::bit is a zero-based ordinal
   // bits is the blaster's effective width (one for an unannotated pin).
   // Preserve whether source width metadata was actually present.
   bool width_known = false;

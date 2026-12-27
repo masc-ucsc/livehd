@@ -70,6 +70,8 @@ public:
   [[nodiscard]] std::string_view entry(std::string_view key) const;
   // Bits per lookahead group, 0 for a ripple carry (also `smallest`); `fastest` is one-bit groups.
   static unsigned group(std::string_view recipe);
+  // The unjoined source color of an operation, before extraction changes the partition.
+  static std::string region_key(std::string_view definition, int color);
 };
 
 // One mapping invocation owns the claims. A declined request leaves the generic

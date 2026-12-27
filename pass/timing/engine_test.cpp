@@ -506,6 +506,60 @@ TEST(FastEngine, CriticalWindowUsesTheRequestedPeriodWhenSetupPasses) {
   EXPECT_EQ(run(1000, 999, 0), (std::pair{.5f, -1.f}));
 }
 
+TEST(FastEngine, SharedEndpointChecksEveryLaunchGuardAfterAnEdit) {
+  Bench b({1.0});
+  const auto x = b.port_pin(b.netlist->add_input_port("x"));
+  const auto y = b.port_pin(b.netlist->add_input_port("y"));
+  const auto comb = b.cell("XOR2");
+  const auto sink = b.pin(comb, "B");
+  const auto out = b.port_pin(b.netlist->add_output_port("out"));
+  b.netlist->connect(x, b.pin(comb, "A"));
+  b.netlist->connect(y, sink);
+  b.netlist->connect(b.pin(comb, "Y"), out);
+  b.netlist->finalize();
+  auto constraints = single_clock(100);
+  constraints.clocks.front().port.clear();
+  constraints.groups = 2;
+  constraints.setup_relation_ps = {100, 100};
+  constraints.hold_relation_ps = {0, 0};
+  constraints.inputs.push_back({"x", "clk", 90, 0, 0});
+  constraints.inputs.push_back({"y", "clk", 60, 0, 1});
+  constraints.outputs.push_back({"out", "clk", 0, 0});
+  fast::Engine engine(*b.netlist, std::move(constraints));
+  engine.evaluate();
+  const auto guards = engine.setup_guards(10, true);
+  // x has -17 ps of slack. y has 13 ps and must retain 10 ps.
+  const auto room = engine.window_room(10);
+  EXPECT_NEAR(room[x], -11.7, 1e-4);
+  EXPECT_NEAR(room[y], 3, 1e-4);
+  EXPECT_FLOAT_EQ(room[out], room[x]);
+  EXPECT_TRUE(engine.cell_criticality().empty());
+  for (const float delay : {1.f, 5.f}) {
+    const auto mark = engine.mark();
+    engine.set_net_wire(b.netlist->net_of(sink), std::array{0.f}, std::array{sink}, std::array{delay}, std::array{0.f});
+    EXPECT_FLOAT_EQ(engine.wns(), -17);
+    EXPECT_EQ(engine.preserves_guards(mark, guards), delay == 1.f);
+    engine.rollback(mark);
+  }
+  struct Case {
+    uint32_t sink;
+    float delay, yield;
+    bool kept;
+  };
+  // Only the launch that fails already may yield.
+  for (const auto& [pin, delay, yield, kept] : {
+           Case{b.pin(comb, "A"), .02f, 0, false},
+           Case{b.pin(comb, "A"), .02f, .03f, true},
+           Case{b.pin(comb, "A"), .05f, .03f, false},
+           Case{sink, 5, 3, false}
+  }) {
+    const auto mark = engine.mark();
+    engine.set_net_wire(b.netlist->net_of(pin), std::array{0.f}, std::array{pin}, std::array{delay}, std::array{0.f});
+    EXPECT_EQ(engine.preserves_guards(mark, guards, yield), kept) << delay << " " << yield;
+    engine.rollback(mark);
+  }
+}
+
 TEST(FastEngine, CriticalWindowSeparatesSynchronousCaptureBudgets) {
   Bench b({1.0});
   const auto input = b.netlist->add_input_port("in");
@@ -2515,6 +2569,26 @@ TEST(FastEngine, PropagatedClockUsesPortDriveAndIgnoresIdealTransitionAndDataDel
   check("", 0, 0, 0);
   check("set_input_transition 3 [get_ports clk]", 0, 3, 3);
   check("set_driving_cell -lib_cell INV -pin Y -input_transition_rise 3 -input_transition_fall 3 [get_ports clk]", 2, 5.5, 6.5);
+}
+
+TEST(FastEngine, ReliefOfAnInputComesFromItsDrivingCell) {
+  Bench b({1});
+  const auto in = b.netlist->add_input_port("in"), clk = b.netlist->add_input_port("clk"), out = b.netlist->add_output_port("out");
+  const auto buf = b.cell("BUF");
+  b.netlist->connect(b.port_pin(in), b.pin(buf, "A"));
+  b.netlist->connect(b.pin(buf, "Y"), b.port_pin(out));
+  b.netlist->finalize();
+  for (const bool driven : {false, true}) {
+    const auto constraints = fast::read_constraints(
+        std::string("create_clock -period 100 [get_ports clk]\n") + (driven ? "set_driving_cell -lib_cell INV -pin Y [get_ports in]\n" : ""), {}, *b.netlist);
+    fast::Engine engine(*b.netlist, constraints);
+    engine.evaluate();
+    // The net has the 3 fF of the buffer, and the driving cell takes 2 ps for each.
+    EXPECT_NEAR(engine.input_relief_ps(in, 2), driven ? 4 : 0, 1e-4);
+    EXPECT_NEAR(engine.input_relief_ps(in, 10), driven ? 6 : 0, 1e-4);
+    EXPECT_EQ(engine.input_relief_ps(in, -5), 0);
+    EXPECT_EQ(engine.input_relief_ps(clk, 2), 0);
+  }
 }
 
 TEST(FastEngine, ExternalOutputHoldUsesItsOwnClockAndSignedMinimumDelay) {

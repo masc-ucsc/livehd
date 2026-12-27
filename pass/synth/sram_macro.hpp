@@ -102,8 +102,16 @@ struct Sram_result {
   std::string lef;
 };
 
+// Give every memory of `graphs` that becomes a macro a module of its own, and append the modules to `graphs`. Returns the memories
+// that stay a node of their graph, with the reason.
+std::vector<std::pair<std::string, std::string>> enclose_memories(std::vector<std::shared_ptr<hhds::Graph>>& graphs, uint64_t min_bits);
+
 // Convert every native memory module (attrs::memory_module) in `graphs` and drop its body.
 // The caller owns writing result.liberty / result.lef and handing them to the timers and the placer.
 [[nodiscard]] Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, const Sram_tech& tech);
+
+// Module name and Liberty view of the macros that macro_memories would make of the memory modules in `graphs`, to time a netlist
+// that still has their bodies. Changes nothing.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> memory_views(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, const Sram_tech& tech);
 
 }  // namespace livehd::synth

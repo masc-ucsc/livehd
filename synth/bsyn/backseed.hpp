@@ -101,6 +101,8 @@ struct Cone_choice {
   // form above it may be, in ps.
   // The region then also tries that form with later required times, and its small forms.
   std::map<std::string, float, std::less<>> spare;
+  // The budget in ps of a region without a target. Zero: the one of the run.
+  double budget = 0;
   bool operator==(const Cone_choice&) const = default;
 };
 // A driver pin of the source that the partition cuts: its node and port. Every mapping of a design starts from the same source.

@@ -278,6 +278,10 @@ assert abs(1000 * design['tns'] - rows['aux']['tns_ps']) < 1e-5, design
 for name, period in [('core', 2000), ('aux', 50)]:
     row = rows[name]
     assert row['period_ps'] == period and row['frequency_status'] == 'available', row
+    groups = row['path_groups']
+    assert set(groups) == {'reg_to_reg', 'port'}, groups
+    assert all(g['frequency_mhz'] > 0 for g in groups.values()), groups
+    assert min(g['frequency_mhz'] for g in groups.values()) == row['frequency_mhz'], row
     assert abs(row['min_period_ps'] - (period - row['wns_ps'])) < 0.001, row
     assert abs(1e6 / row['frequency_mhz'] - row['min_period_ps']) < 1e-6, row
 
@@ -288,6 +292,7 @@ warm = subprocess.run([*proc.args, *stats], check=True, capture_output=True, tex
 assert json.loads((unplaced / 'synth/timing.json').read_text())['incremental']['hits'] == 1
 for output in (warm.stdout, replay.stdout):
     assert output.count("synth[stats]: clock='") == 3, output
+    assert output.count('synth[stats]: group=port ') == output.count('synth[stats]: group=reg_to_reg ') == 3, output
     for name in ('core', 'aux'):
         assert f"clock='{name}' setup fmax={rows[name]['frequency_mhz']:.2f} MHz" in output, output
     assert "clock='spare' setup fmax=n/a (no_constrained_endpoints)" in output, output
@@ -332,12 +337,17 @@ source.write_text("""module sync2(input clk, d, output reg a, b);
   end
 endmodule
 """)
-issues = synth_unplaced()
+report = subprocess.run([*proc.args, *stats], check=True, capture_output=True, text=True)
+issues = json.loads(hints.read_text())['issues']
 partial = json.loads((unplaced / 'synth' / 'timing.json').read_text())['designs'][0]
 assert partial['native_state_nodes'] and not partial['timing_cells_complete'], partial
 assert partial['setup_summary']['frequency_status'] == 'incomplete_mapping', partial
 assert partial['setup_summary']['frequency_mhz'] is None, partial
-assert partial['setup_summary']['clock_frequencies']['core']['frequency_mhz'] is None, partial
+row = partial['setup_summary']['clock_frequencies']['core']
+assert row['frequency_mhz'] is None, partial
+for label, data in [('', row), ('group=reg_to_reg ', row['path_groups']['reg_to_reg'])]:
+    value = data['timed_subset_period_ps']
+    assert f"{label}clock='core' setup fmax=n/a (incomplete_mapping) timed_subset_period={value:.3f} ps" in report.stdout, report.stdout
 assert issues[0]['code'] == 'incomplete-timing' and issues[0]['native_state_nodes'], issues
 assert any('including ' in detail for detail in issues[0]['unsupported']), issues
 print('PASS')

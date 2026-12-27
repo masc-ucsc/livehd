@@ -81,6 +81,9 @@ struct Design_fanout_options {
   // A data output bit of the design gets a buffer of its own when logic reads the net too. The load of a port is large and its
   // wire long and unknown: neither then slows down that logic. Later steps may remove the buffer where it does not pay.
   bool output_buffers = false;
+  // The same for an input port behind a driving cell (set_driving_cell) that misses setup. The port cannot be resized, so what
+  // its output ports load it with slows down the logic that reads it.
+  bool weak_inputs = false;
   bool area_priority = false;       // allow slack-rich nets to use minimum trees even on the worst path
   // Cells that are finished, with their trees. A net among them stays as it is. One that they share with others keeps its
   // direct crossings like after a timed cleanup.

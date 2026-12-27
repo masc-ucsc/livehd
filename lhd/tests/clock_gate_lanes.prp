@@ -1,0 +1,7 @@
+pub mod top(clk:Clock, d:U8, en:Bool, other:U1, sel:Bool) -> (y:U8@[]) {
+  reg q:U8:[clock_pin=clk, ordering="old", reset_pin=false] = nil
+  const copy = q
+  q#[0] = if sel { d#[0] } else { other }
+  q#[1..+7] = if en { d#[1..+7] } else { copy#[1..+7] }
+  y = q
+}

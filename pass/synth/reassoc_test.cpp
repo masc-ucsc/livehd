@@ -8,6 +8,7 @@
 #include "absl/container/node_hash_map.h"
 #include "gtest/gtest.h"
 #include "node_util.hpp"
+#include "query.hpp"
 
 namespace livehd::synth {
 namespace {
@@ -645,6 +646,127 @@ TEST(Reassoc, ScopeLimitsWhatMerges) {
   EXPECT_EQ(d.arity(new1), 3U);
   EXPECT_EQ(d.arity(src1), 2U);
   EXPECT_EQ(d.truth(1), before);
+}
+
+void prove_arithmetic(Design& d, size_t shared, size_t late) {
+  hhds::GraphLibrary reference;
+  ASSERT_TRUE(reference.copy_from(d.library, "top"));
+  Reassoc_stats stats;
+  ASSERT_TRUE(reassociate_arithmetic(*d.graph, stats));
+  ASSERT_EQ(stats.shared, shared);
+  ASSERT_EQ(stats.late, late);
+  livehd::lec::Lec_options options;
+  options.cones = "false";
+  options.work_budget = 5;
+  const auto result = livehd::lec::prove_equal(reference.find_io("top")->get_graph().get(), d.graph.get(), options);
+  EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << " " << result.witness;
+}
+
+TEST(Reassoc, GuardedArithmeticSharesOneOperator) {
+  for (auto op : {Ntype_op::Mult, Ntype_op::Sum}) {
+    for (bool high : {false, true}) {
+      for (bool nested_true : {false, true}) {
+        Design d(
+            {
+                {"a", 3, false},
+                {"b", 3, false},
+                {"x", 3, false},
+                {"s", 1, false},
+                {"c", 1, false}
+        },
+            6);
+        const auto arithmetic = [&](std::string_view data, bool swap) {
+          auto n = gu::create_typed_node(*d.graph, op);
+          gu::setup_sink_pid(n, 0).connect_driver(d.in(swap ? data : "x"));
+          gu::setup_sink_pid(n, 0).connect_driver(d.in(swap ? "x" : data));
+          gu::set_color(n, swap ? 2 : 3);
+          auto out = n.create_driver_pin(0);
+          gu::set_ubits(out, 6);
+          return out;
+        };
+        const auto a = arithmetic("a", false), b = arithmetic("b", true);
+        const auto zero = gu::create_const(*d.graph, *Dlop::create_integer(0));
+        const auto arm = d.mux(d.in("c"), high ? zero : b, high ? b : zero, 6).get_driver_pin(0);
+        d.output(d.mux(d.in("s"), nested_true ? a : arm, nested_true ? arm : a, 6));
+        prove_arithmetic(d, 1, 0);
+        EXPECT_EQ(d.count(op), 1U);
+        EXPECT_EQ(gu::type_op_of(d.root()), op == Ntype_op::Mult ? op : Ntype_op::Mux);
+      }
+    }
+  }
+}
+
+TEST(Reassoc, GuardedProductRespectsLateSelectAndTruncatedSignedProduct) {
+  enum class Shape { early, late_outer, late_inner, widened };
+  for (auto shape : {Shape::early, Shape::late_outer, Shape::late_inner, Shape::widened}) {
+    Design d(
+        {
+            {"a", 3,  true},
+            {"b", 3,  true},
+            {"x", 3,  true},
+            {"s", 1, false},
+            {"c", 1, false}
+    },
+        6);
+    const int bits = shape == Shape::widened ? 4 : 6;
+    const auto late = d.cell(Ntype_op::LT, {d.in("a"), d.in("b")}, 1).get_driver_pin(0);
+    const auto a = d.cell(Ntype_op::Mult, {d.in("x"), d.in("a")}, bits, 2, true).get_driver_pin(0);
+    const auto b = d.cell(Ntype_op::Mult, {d.in("b"), d.in("x")}, bits, 3, true).get_driver_pin(0);
+    const auto zero = gu::create_const(*d.graph, *Dlop::create_integer(0));
+    const auto inner = shape == Shape::late_inner ? late : d.in("c");
+    const auto outer = shape == Shape::late_outer ? late : d.in("s");
+    const auto arm = d.cell(Ntype_op::Mux, {inner, b, zero}, bits, 4, true).get_driver_pin(0);
+    d.output(d.mux(outer, arm, a, 6));
+    prove_arithmetic(d, shape == Shape::late_outer ? 0 : 1, 0);
+    EXPECT_EQ(d.count(Ntype_op::Mult), shape == Shape::late_outer ? 2U : 1U);
+    EXPECT_EQ(gu::type_op_of(d.root()), shape == Shape::early ? Ntype_op::Mult : Ntype_op::Mux);
+  }
+}
+
+TEST(Reassoc, DifferenceWaitsOnlyForLateControls) {
+  for (bool late : {false, true}) {
+    for (bool sign : {false, true}) {
+      for (bool mask : {false, true}) {
+        Design d(
+            {
+                {"a", 4,  sign},
+                {"b", 4,  sign},
+                {"s", 1, false}
+        },
+            5);
+        const auto select = late ? d.cell(Ntype_op::LT, {d.in("a"), d.in("b")}, 1).get_driver_pin(0) : d.in("s");
+        hhds::Pin_class arm;
+        if (mask) {
+          const auto one = gu::create_const(*d.graph, *Dlop::create_integer(1));
+          const auto enable = d.cell(Ntype_op::Sext, {select, one}, 1, 2, true).get_driver_pin(0);
+          arm = d.cell(Ntype_op::And, {d.in("b"), enable}, 4, 2, sign).get_driver_pin(0);
+        } else {
+          const auto zero = gu::create_const(*d.graph, *Dlop::create_integer(0));
+          arm = d.cell(Ntype_op::Mux, {select, d.in("b"), zero}, 4, 2, sign).get_driver_pin(0);
+        }
+        d.output(d.cell(Ntype_op::Sum, {d.in("a"), arm}, 5, 3, true));
+        prove_arithmetic(d, 0, late);
+        EXPECT_EQ(gu::type_op_of(d.root()), late ? Ntype_op::Mux : Ntype_op::Sum);
+      }
+    }
+  }
+}
+
+TEST(Reassoc, PreserveSharedOrTruncatedGuard) {
+  for (bool shared : {false, true}) {
+    Design d(
+        {
+            {"a", 5, false},
+            {"b", 5, false}
+    },
+        5);
+    const auto cond = d.cell(Ntype_op::LT, {d.in("a"), d.in("b")}, 1).get_driver_pin(0);
+    const auto zero = gu::create_const(*d.graph, *Dlop::create_integer(0));
+    const auto arm = d.mux(cond, d.in("b"), zero, shared ? 5 : 4).get_driver_pin(0);
+    auto sub = d.cell(Ntype_op::Sum, {d.in("a"), arm}, 5);
+    d.output(shared ? d.cell(Ntype_op::Or, {arm, sub.get_driver_pin(0)}, 5) : sub);
+    prove_arithmetic(d, 0, 0);
+  }
 }
 
 }  // namespace

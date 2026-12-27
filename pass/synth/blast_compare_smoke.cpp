@@ -17,6 +17,57 @@ struct Bit_ops {
   Bit xor_(Bit a, Bit b) { return a != b; }
 };
 
+TEST(BlastCompare, ShareOnlyTheSameWordsWithoutOverloadingTheDataXor) {
+  hhds::GraphLibrary lib;
+  auto io = lib.create_io("compare_casts");
+  io->add_input("a", 1);
+  io->add_input("b", 2);
+  io->set_bits("a", 8);
+  io->set_bits("b", 8);
+  auto graph = io->create_graph();
+  const auto a = graph->get_input_pin("a"), b = graph->get_input_pin("b");
+  gu::set_ubits(a, 8);
+  gu::set_ubits(b, 8);
+  const auto sext = [&](hhds::Pin_class input, int keep, int width) {
+    auto node = gu::create_typed_node(*graph, Ntype_op::Sext);
+    gu::setup_sink_pid(node, 0).connect_driver(input);
+    gu::setup_sink_pid(node, 1).connect_driver(gu::create_const(*graph, *Dlop::create_integer(keep)));
+    auto result = node.create_driver_pin(0);
+    gu::set_sbits(result, width);
+    return result;
+  };
+  const auto sa = sext(a, 8, 8), sb = sext(b, 8, 8);
+  livehd::synth::Region_view<Bit> view;
+  EXPECT_FALSE(view.shares_propagates(sa, sb));
+  view.xor_pairs.emplace(a, b);
+  EXPECT_TRUE(view.shares_propagates(sb, sa));
+  EXPECT_TRUE(view.shares_propagates(a, sb));
+  EXPECT_FALSE(view.shares_propagates(sext(a, 7, 8), sb));
+  EXPECT_FALSE(view.shares_propagates(sext(a, 8, 9), sb));
+  EXPECT_FALSE(view.shares_propagates(sext(a, 7, 7), sb));
+  const auto pair = [&](Ntype_op op, hhds::Pin_class first, hhds::Pin_class second) {
+    auto node = gu::create_typed_node(*graph, op);
+    gu::setup_sink_pid(node, 0).connect_driver(first);
+    gu::setup_sink_pid(node, 1).connect_driver(second);
+    return node;
+  };
+  const auto eq = pair(Ntype_op::EQ, a, b);
+  const auto data = pair(Ntype_op::Xor, b, a);
+  const auto sub = pair(Ntype_op::Sum, a, b);
+  const auto lt = pair(Ntype_op::LT, a, b);
+  const auto signed_lt = pair(Ntype_op::LT, sa, sb);
+  const auto shared = [&](auto... nodes) {
+    livehd::synth::Region_view<Bit> region;
+    region.index_propagates(std::array{nodes...});
+    return region.shares_propagates(a, b);
+  };
+  EXPECT_FALSE(shared(eq, lt));
+  EXPECT_TRUE(shared(eq, lt, signed_lt));
+  EXPECT_FALSE(shared(eq, lt, data, signed_lt));
+  EXPECT_FALSE(shared(data, signed_lt, lt, eq));
+  EXPECT_TRUE(shared(eq, data, sub));
+}
+
 TEST(BlastCompare, EveryBankOperandParticipates) {
   for (auto op : {Ntype_op::LT, Ntype_op::GT}) {
     for (bool reversed : {false, true}) {

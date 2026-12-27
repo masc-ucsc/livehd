@@ -80,6 +80,7 @@ struct Sdc {
     bool input = true;
     bool min = true, max = true;  // which analysis the number is for
     bool falling_clock = false;
+    std::array<bool, 2> transitions{true, true};  // rising and falling data, independent of the reference clock edge
   };
   struct Load {
     Sdc_object port;
@@ -216,8 +217,13 @@ private:
 // netlist, and what the engine cannot express, is recorded in `unsupported` of the result.
 Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* names = nullptr);
 
+// Keep the launch side of paths from primary inputs distinct from register launches.
+void separate_port_paths(Constraints& constraints, const Netlist& netlist);
+
 // Periods in ps, by clock name.
 using Clock_periods = std::map<std::string, float, std::less<>>;
+
+std::string port_period_key(std::string_view name, const std::vector<Clock>& clocks);
 
 // Check setup as if the clocks had these periods. A clock without an entry keeps its own. Every setup relation follows
 // the clock that captures it, half cycles and multicycle paths included. Times that no period sets stay: IO delays,
@@ -232,6 +238,8 @@ std::vector<float> shortest_periods(std::vector<float> first, const std::functio
 // What a clock asks for, and the shortest period a netlist passes setup with.
 struct Clock_reach {
   float requested_ps = 0, shortest_ps = 0;
+  Engine::Path_periods paths{};
+  std::string port_key{};  // separate search key when both path groups are present
 };
 using Clock_reaches = std::map<std::string, Clock_reach, std::less<>>;
 

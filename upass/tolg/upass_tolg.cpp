@@ -5203,6 +5203,12 @@ private:
       // it with a "use `initial`" hint.)  Overrides the declare's reset value.
       info.initial_txt = std::string(val);
       info.initial_is_ref = !val_n.is_invalid() && Lnast_ntype::is_ref(lnast_->get_type(val_n));
+    } else if (key == "__packed_lsb" && !on_stage) {
+      int32_t lsb = 0;
+      const auto [end, ec] = std::from_chars(val.data(), val.data() + val.size(), lsb);
+      if (ec == std::errc{} && end == val.data() + val.size()) {
+        info.flop.attr(livehd::attrs::packed_lsb).set(lsb);
+      }
     } else if (key == "name" && !on_stage) {
       // Explicit local flop name (`reg x:[name="reg_x"]`) — overrides the
       // declared variable name; finalize_regs combines it with any hier prefix.

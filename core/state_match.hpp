@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <functional>
-#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -39,7 +38,17 @@ struct Register_name {
   std::string key;   // consumer identity (raw hierarchy or encoder key)
   std::string name;  // normalized spelling used for matching
   int width;
+  int32_t packed_lsb = 0;
 };
+
+// The retained subset can have holes and either declaration direction.
+inline bool fits_register(int width, int32_t packed_lsb, const std::map<int64_t, std::string>& bits) {
+  const auto fits = [&](int64_t index) {
+    const auto bit = bus_name::ordinal_of(packed_lsb, index);
+    return bit >= 0 && bit < width;
+  };
+  return !bits.empty() && fits(bits.begin()->first) && fits(bits.rbegin()->first);
+}
 
 // A proposed packed-register/retained-bit relation. Empty entries denote
 // eliminated bits. Names and shape alone never prove this relation: a consumer
@@ -59,7 +68,7 @@ inline std::vector<Register_projection> renamed_register_projections(const std::
     impl_names.insert(r.name);
   }
   struct Group {
-    std::map<int, std::string> bits;
+    std::map<int64_t, std::string> bits;
     bool valid = true;
   };
   std::map<std::string, Group> groups;
@@ -67,16 +76,12 @@ inline std::vector<Register_projection> renamed_register_projections(const std::
     if (ref_names.contains(r.name)) {
       continue;
     }
-    const auto p = bus_name::parse_bus_piece(r.name, true, hierarchy_separator);
+    const auto p = bus_name::parse_register_piece(r.name, true, hierarchy_separator);
     if (!p) {
       continue;
     }
     auto& group = groups[std::string(p->base)];
-    if (r.width != 1 || p->index < 0 || p->index >= std::numeric_limits<int>::max()) {
-      group.valid = false;
-      continue;
-    }
-    if (!group.bits.emplace(static_cast<int>(p->index), r.key).second) {
+    if (r.width != 1 || !group.bits.emplace(p->index, r.key).second) {
       group.valid = false;
     }
   }
@@ -86,9 +91,8 @@ inline std::vector<Register_projection> renamed_register_projections(const std::
     if (!group.valid || group.bits.empty() || ref_names.contains(base) || impl_names.contains(base)) {
       continue;
     }
-    const int extent = group.bits.rbegin()->first + 1;
     for (const auto& wide : ref) {
-      if (wide.width > 1 && wide.width >= extent && !impl_names.contains(wide.name) && !excluded.contains(wide.key)) {
+      if (wide.width > 1 && fits_register(wide.width, wide.packed_lsb, group.bits) && !impl_names.contains(wide.name) && !excluded.contains(wide.key)) {
         candidates[base].push_back(&wide);
         ++wide_claims[wide.key];
       }
@@ -102,7 +106,7 @@ inline std::vector<Register_projection> renamed_register_projections(const std::
     const auto& wide = *wides.front();
     Register_projection projection{wide.key, std::vector<std::string>(wide.width)};
     for (const auto& [index, key] : groups.at(base).bits) {
-      projection.bit_keys[index] = key;
+      projection.bit_keys[bus_name::ordinal_of(wide.packed_lsb, index)] = key;
     }
     out.push_back(std::move(projection));
   }

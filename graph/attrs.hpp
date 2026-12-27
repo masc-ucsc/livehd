@@ -600,6 +600,10 @@ LIVEHD_AGGREGATE_INT_ATTR(aggregate_bit_offset);
 LIVEHD_AGGREGATE_INT_ATTR(aggregate_bit_width);
 LIVEHD_AGGREGATE_INT_ATTR(aggregate_extent);
 
+// Packed register naming only (core/bus_name.hpp). The magnitude is the
+// source index of bit zero. A negative value denotes an ascending range.
+LIVEHD_AGGREGATE_INT_ATTR(packed_lsb);
+
 #undef LIVEHD_AGGREGATE_INT_ATTR
 
 // Per-node source provenance is hhds::attrs::srcid (one uint64 SourceId
@@ -735,6 +739,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, aggregate_lane_ordinal, node, always)     \
   APPLY(X, aggregate_bit_offset, node, always)       \
   APPLY(X, aggregate_bit_width, node, always)        \
+  APPLY(X, packed_lsb, node, always)                 \
   APPLY(X, aggregate_extent, node, always)           \
   APPLY(X, place, node, placement)                   \
   APPLY(X, lut, node, always)                        \

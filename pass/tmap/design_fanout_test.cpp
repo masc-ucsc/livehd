@@ -1204,6 +1204,40 @@ TEST(DesignFanout, APortOnANetOfTheLogicGetsABuffer) {
   EXPECT_EQ(drivers(), buffered);
 }
 
+TEST(DesignFanout, APortOnAWeakInputThatMissesSetupGetsABuffer) {
+  // The input goes to the port y as it is and to z through an inverter. INVx1 in front of it takes 4 ps for each fF: 178 ps to z.
+  const std::string weak = "set_driving_cell -lib_cell INVx1 -pin Y [get_ports a]\n";
+  const auto buffers = [](int period, const std::string& drive, const tmap::Design_fanout_options& policy) {
+    Design d;
+    d.inputs.sdc_text = std::format(
+        "create_clock -name v -period {}\nset_input_delay 0 -clock v [all_inputs]\nset_output_delay 0 -clock v [all_outputs]\n"
+        "set_load 40 [get_ports y]\nset_load 1 [get_ports z]\n{}",
+        period, drive);
+    auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_output("y", 2);
+    io->add_output("z", 3);
+    auto top = io->create_graph();
+    auto first = d.cell(*top, "INVx1", "first");
+    top->get_input_pin("a").connect_sink(first.create_sink_pin("A"));
+    top->get_input_pin("a").connect_sink(top->get_output_pin("y"));
+    first.create_driver_pin("Y").connect_sink(top->get_output_pin("z"));
+    const auto added = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).outputs;
+    EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).outputs, 0u);  // the input no longer drives the port
+    size_t cells = 0;
+    for (auto node : top->body().nodes()) {
+      cells += node.get_name().starts_with("xo_") ? 1 : 0;
+    }
+    EXPECT_EQ(cells, added);
+    return added;
+  };
+  EXPECT_EQ(buffers(170, weak, {.weak_inputs = true}), 1u);
+  EXPECT_EQ(buffers(200, weak, {.weak_inputs = true}), 0u);  // in time
+  EXPECT_EQ(buffers(10, "", {.weak_inputs = true}), 0u);     // late, but nothing slows down in front of the input
+  EXPECT_EQ(buffers(170, weak, {}), 0u);
+  EXPECT_EQ(buffers(170, weak, {.output_buffers = true}), 0u);  // that is about the nets of cells
+}
+
 TEST(DesignFanout, PrimaryInputSharesOneBudgetAcrossOccurrences) {
   for (int copies : {3, 4, 5, 9}) {
     Design d;

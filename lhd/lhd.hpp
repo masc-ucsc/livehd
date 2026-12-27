@@ -2310,7 +2310,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"fanout.output_buffers", "true", Synth_set_option::Kind::boolean,
      "a buffer in front of each output port bit of the design whose net internal logic reads too, from the first mapping on. The "
      "load of the port (synth.io_load or the constraints) and its wire then stay off that logic. Later steps remove the buffers "
-     "that do not pay. Clock and reset outputs keep their trees"},
+     "that do not pay. Clock and reset outputs keep their trees. An output port straight on an input port behind a driving cell "
+     "gets its buffer in either case when that input misses setup"},
     {"fanout.deadline", "false", Synth_set_option::Kind::boolean,
      "time an unplaced virtual buffer tree with its most urgent loads on the driver, as its realization builds it. false times "
      "every load behind all the levels of a balanced tree"},

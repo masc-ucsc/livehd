@@ -126,6 +126,8 @@ TEST(DesignPrepare, MemoReusesAnUnchangedSourceAndGivesPrivateCopies) {
   EXPECT_EQ(memo.reused(), 1u);
   run();
   EXPECT_EQ(memo.reused(), 2u);
+  ASSERT_TRUE(memo.prepare(sources, true, "pass.bsyn", true, Loop_reassoc::guarded, {}));
+  EXPECT_EQ(memo.reused(), 2u);  // guarded arithmetic differs between mappers
 }
 TEST(DesignPrepare, AdmissionRefusalIsStickyAndNeverPublishesAPartialPrivateCopy) {
   hhds::GraphLibrary library;

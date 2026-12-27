@@ -832,7 +832,7 @@ private:
     const auto o = parse(w, {"-clock_fall", "-rise", "-fall", "-max", "-min", "-add_delay", "-network_latency_included", "-source_latency_included"},
                          {"-clock", "-reference_pin"});
     for (const char* option : {"-rise", "-fall"}) {
-      if (o.flag(option)) {
+      if (!input && o.flag(option)) {
         throw Error(w[0] + " " + option + " is not supported");
       }
     }
@@ -845,6 +845,7 @@ private:
     Sdc::Delay d;
     d.input = input;
     d.falling_clock = o.flag("-clock_fall");
+    d.transitions = {o.flag("-rise") || !o.flag("-fall"), o.flag("-fall") || !o.flag("-rise")};
     d.delay_ps = time(o.rest[0], w[0]);
     d.max = o.flag("-max") || !o.flag("-min");
     d.min = o.flag("-min") || !o.flag("-max");

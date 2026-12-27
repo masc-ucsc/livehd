@@ -187,6 +187,28 @@ TEST(DesignSizer, AViolatingPathTakesTheSmallestSizeThatMeetsIt) {
   EXPECT_TRUE(renamed);
 }
 
+TEST(DesignSizer, SkipDriveStrengthWithDifferentDeclaredPortIds) {
+  // A pre-existing declaration can use placement numbering for either
+  // pin. The next compatible size still closes timing on the actual graph.
+  for (const auto& [input, output] : {
+           std::pair{0, 0},
+           std::pair{1, 0},
+           std::pair{0, 2}
+  }) {
+    Design d(300);
+    auto master = d.library.create_io("INVx2");
+    master->add_input("A", input);
+    master->set_bits("A", 1);
+    master->add_output("Y", output);
+    master->set_bits("Y", 1);
+    const auto graph = d.chain("INVx1", "INVx1");
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells);
+    EXPECT_EQ(cell_of(*graph, "g1_"), "INVx4");
+    timing::fast::Synth_timing rebound(*graph, d.inputs);
+    EXPECT_NEAR(rebound.engine().wns(), stats.wns_after_ps, 0.01);
+  }
+}
+
 TEST(DesignSizer, AShareOfAFewCellsIsStillOneCell) {
   // Ten percent of two cells rounds to none. A nonzero share still changes one cell, and zero changes none.
   for (const int percent : {10, 0}) {
@@ -269,6 +291,39 @@ TEST(DesignSizer, RecoverAreaBeyondTheGuardBandOfADesignThatPasses) {
   EXPECT_LT(sized.wns_before_ps, 43);  // inside the band: the pass still works on the slowest path first
   EXPECT_GE(sized.wns_after_ps, sized.wns_before_ps);
   EXPECT_EQ(independent, "INVx2");
+}
+
+TEST(DesignSizer, RecoverAreaAgainstEachClocksOwnWindow) {
+  Design d(1);
+  d.inputs.sdc_text += R"(create_clock -name slow -period 300
+set_input_delay -clock v 0 [get_ports a]
+set_input_delay -clock slow 0 [get_ports b]
+set_output_delay -clock v 0 [get_ports {y0 y1 y2}]
+set_output_delay -clock slow 70 [get_ports y3]
+set_output_delay -clock slow 0 [get_ports y4]
+)";
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_input("b", 2);
+  const std::array types{"BUFx1", "INVx1", "INVx4", "INVx4", "INVx4"};
+  for (unsigned i = 0; i < types.size(); ++i) {
+    top->add_output(std::format("y{}", i), i + 3);
+  }
+  auto g = top->create_graph();
+  for (unsigned i = 0; i < types.size(); ++i) {
+    auto gate = d.cell(*g, types[i], std::format("g{}_{}", i, types[i]));
+    g->get_input_pin(i < 3 ? "a" : "b").connect_sink(gate.create_sink_pin("A"));
+    gate.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", i)));
+  }
+  // One clock is unreachable. Its 420 ps path allows the 210 ps
+  // inverter. The other clock needs 30 ps of slack, even on the output
+  // whose external delay would leave 20 ps with that same inverter.
+  const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 1, .area_sweeps = 1, .size_passing_path = true});
+  EXPECT_GE(sized.wns_after_ps, sized.wns_before_ps);
+  EXPECT_GE(sized.tns_after_ps, sized.tns_before_ps);
+  EXPECT_EQ(cell_of(*g, "g2_"), "INVx2");
+  EXPECT_EQ(cell_of(*g, "g3_"), "INVx4");
+  EXPECT_EQ(cell_of(*g, "g4_"), "INVx2");
 }
 
 TEST(DesignSizer, TheCeilingCountsChangedCellsNotVisitedOnes) {
@@ -1353,9 +1408,35 @@ TEST(DesignSizer, TiedPassingOutputsImproveTogether) {
   EXPECT_EQ(cell_of(*graph, "z_"), "INVx4");
 }
 
+TEST(DesignSizer, FinalBufferFollowsThePortLoadEvenWithSlackToSpare) {
+  // The stronger cells cost more input capacitance on the preceding
+  // inverter. At 10 fF the middle drive gives the earliest output.
+  const auto extra = tmap::test::timed_cell("BUFx2", 4, 2, {"A"}, {20}, 2, "A") + tmap::test::timed_cell("BUFx4", 8, 7, {"A"}, {20}, 1, "A");
+  for (const auto& [load, cell, delay] : {
+           std::tuple{  1, "BUFx1",  38},
+           std::tuple{ 10, "BUFx2",  58},
+           std::tuple{100, "BUFx4", 158}
+  }) {
+    SCOPED_TRACE(load);
+    Design d(2000, true, extra);
+    d.inputs.sdc_text += std::format("set_load {} [get_ports y]\n", load);
+    const auto g = d.chain("INVx1", "BUFx1");
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.size_output_buffers = true});
+    EXPECT_FALSE(sized.reverted);
+    EXPECT_NEAR(sized.wns_after_ps, 2000 - delay, .1);
+    EXPECT_EQ(cell_of(*g, "g1_"), cell);
+  }
+}
+
 TEST(DesignSizer, FastOutputIsolationStaysWhereThePathNeedsIt) {
   // The path takes 58 ps alone and 21 ps with the output isolated. With time to spare a stronger inverter does it for less.
-  for (const auto& [period, area, stays] : {std::tuple{23, false, true}, std::tuple{62, false, false}, std::tuple{200, true, false}}) {
+  // BSYN's final sizing keeps the faster stage even if the direct connection also meets the requested period.
+  for (const auto& [period, area, size_output, stays] : {
+           std::tuple{ 23, false, false,  true},
+           std::tuple{ 62, false, false, false},
+           std::tuple{ 62, false,  true,  true},
+           std::tuple{200,  true, false, false}
+  }) {
     Design d(period, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
     d.inputs.io_load_ff = 12;
     d.inputs.sdc_text += "set_output_delay -clock v 0 [all_outputs]\n";
@@ -1370,9 +1451,13 @@ TEST(DesignSizer, FastOutputIsolationStaysWhereThePathNeedsIt) {
                                                  {.realize = true, .color_edges = true, .area_priority = area, .shield_window = 0.1f});
     ASSERT_EQ(built.buffers, area ? 0u : 1u);
     if (!area) {
-      const auto sized
-          = tmap::size_design(d.library, "top", d.inputs, d.cells,
-                              {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = 16, .realized_cells = built.realized_cells, .size_passing_path = true});
+      const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                                           {.delay_sweeps = 0,
+                                            .area_sweeps = 0,
+                                            .max_fanout = 16,
+                                            .realized_cells = built.realized_cells,
+                                            .size_passing_path = true,
+                                            .size_output_buffers = size_output});
       EXPECT_EQ(has(*graph, "xf"), stays);
       EXPECT_GE(sized.wns_after_ps, stays ? sized.wns_before_ps : 0.1f * period);
       EXPECT_LE(sized.area_after, sized.area_before);

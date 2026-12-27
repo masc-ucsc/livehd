@@ -28,7 +28,9 @@ that is worse. On critical paths try the two fastest. Aim for one or two trials 
 <li><strong>Next: let the mapper use full-adder and half-adder cells.</strong> It covers a sum and its carry one by one. The
 rounds on the finished netlist join the two again in a ripple adder. In a multiplier most full adders stay two XORs and a
 majority gate, and on a library whose adder cell is much smaller than those gates it comes out far larger than a generated
-one. On <code>lhdfake2n</code> the cell costs as much as the gates, so a test needs a library with a cheaper one.</li>
+one. On <code>lhdfake2n</code> the cell costs as much as the gates, so a test needs a library with a cheaper one.
+Three small tests are the <a href="../../synth/qor/README.md">reference mappings</a> 24, 30 and 33. They use one cell for two
+outputs where BSYN takes several gates: as fast as the reference, but 1.2 to 2.2 times its area.</li>
 <li>Choose the form of each adder and comparator inside the mapper, from the times measured around it. Today all of them
 in a region share one form, ripple or a prefix tree. Add one with ripple in the low bits and a prefix tree above them, and
 take the smallest form that is fast enough for each operator.</li>
@@ -58,6 +60,20 @@ time between the two closest edges. While it fails, the search works towards a m
 that clock stay slow. Take the target from the paths that start and end in one clock.</li>
 <li>A memory without a Liberty model has no access time, and one that samples on the falling edge is timed as if it did on
 the rising one.</li>
+</ul></li>
+<li><strong>N — Find what limits a pipelined design.</strong> The first part <a href="#landed-n">landed</a>. The two NVDLA
+partitions in the <a href="#evaluation">evaluation</a> show it best.
+<ul>
+<li>A sum that is cut to fewer bits and then feeds a wider sum takes two carry chains in a row, and a comparison behind it a
+third one. Add the operands of both sums at once, and correct the few top bits. Let slow regions try that as one more form.</li>
+<li>A clock gate made of a falling-edge register and an AND leaves its enable half a period. Such enables end up setting the
+clock. As the latch of a clock-gate cell it has nearly the whole period. That changes a state element, so the equivalence
+check has to know it.</li>
+<li>LiveHD does not move registers. In both partitions most of the slowest registers have a short path behind them.</li>
+<li>The sizing before the last rounds is undone as a whole when a slew or load that was over its limit before gets a little
+worse. Repair those nets, and keep the rest.</li>
+<li>The mapper counts on paths that are too short, since it does not know the buffers that come later. Longer times made
+designs faster but also larger. Whether that pays is open.</li>
 </ul></li>
 </ul>
 
@@ -181,6 +197,36 @@ meets it to about 1%.</li>
 <li>Fanout trees are built for the times at their readers. A lower <code>synth.fanout.max</code> no longer gives a faster
 design.</li>
 </ul></li>
+<li id="landed-m"><strong>M — Take hints from the reference mappings.</strong> <span class="status landed">landed</span>
+<ul>
+<li>Each of the 42 cases in <a href="../../synth/qor/README.md"><code>synth/qor</code></a> once had a mapping better than
+BSYN's. The check now asks for the speed of that mapping, within 1% and at a clock as fast as it, and lets the area grow. 41
+cases pass, 33 before. The last one is 2.6% slower, and would take 65% more area.</li>
+<li>The cases are hints. A change stayed only if it helps whole designs, or costs them nothing.</li>
+<li><strong>The area rounds of the mapper made slow paths slower.</strong> Among cells that were all too late they took the
+cheapest one, and they judged some by the times of an earlier round. Now <a href="../../pass/tmap/README.md">no round</a>
+makes an output later than it may be.</li>
+<li>The forms of a window are judged at the load that <a href="../../synth/bsyn/cell_choices.md">their output</a> drives. The
+reference load ranks them wrong when the real one is ten times larger.</li>
+<li>The selection along a path keeps the times of rising and falling edges apart, and weighs area × delay² for the whole step
+instead of a fixed price per ps.</li>
+<li>An output port that loads a weak input gets a buffer.</li>
+<li>PicoRV32 and Rocket on <code>lhdfake2n</code>: at five clocks they miss, area × delay² falls by 10% (delay by 6%, with 1% more
+area), or by 5% without one Rocket clock where the old version did unusually badly. Where they meet the clock the area is the
+same.</li>
+<li><em>Tried and left out:</em> separate edges in the mapper too. It cost 8% more instructions, and the designs did not get
+better.</li>
+</ul></li>
+<li id="landed-n"><strong>N — Keep what a mapping gains when one path loses.</strong> <span class="status landed">landed</span>
+<ul>
+<li>A new mapping of the design stays when area × delay² falls, and the slowest path alone gives the delay. One bad path used
+to throw away a mapping that was smaller and faster everywhere else.</li>
+<li>Now only the regions on paths slower than any path before go back to their earlier request, and the design is mapped
+again (<a href="../../synth/bsyn/README.md"><code>Cover_search::keep_lead</code></a>). In a design of 422 regions one region was
+enough. A mapping that has no slower path costs nothing more.</li>
+<li>Paths to and from ports have an aim of their own only where they are the slower ones, or meet their clock. Elsewhere a
+tighter aim cost area and time and made nothing faster.</li>
+</ul></li>
 </ul>
 
 <p id="landed-results"><strong>D to G together</strong>, on <code>lhdfake2n</code> before placement, as ratios to the default that C left:</p>
@@ -207,6 +253,9 @@ only 0.71 on BOOM, which then gets smaller but not faster.</li>
 <code>lhdfake2n</code>. Compare the area at two or three clocks each design meets, area × delay² at 1 ps, and the runtime.
 Judge several periods together, because one run can move by a few percent. Keep the results in
 <code>../lhdsuite/bench/experiments</code>.</p>
+<p>Also run the partitions c and o of the NVDLA in <code>../HighTide</code> at a clock of 200 ps, which neither can meet. They
+are pipelines, so look at two things: the shortest period they reach, and how even it is. List the period that each register
+needs in front and behind it, and the area of the gates by their slack. One word far above the others is the place to look.</p>
 
 <h2>Design notes</h2>
 <h3 id="flow">Flow</h3>

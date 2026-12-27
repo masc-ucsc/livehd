@@ -44,9 +44,11 @@ cells. It works on the exact truth table of the window and uses no SAT:
 - The latest leaf selects between, or enables, the two functions that remain
   when it is fixed to zero and one.
 
-A form goes only when another one is no larger and no slower from any leaf at
-the reference load. The smallest strength of a cell stands for all of them
-here. Near ties merge when more than twelve remain. A function
+A form goes only when another one is no larger and no slower from any leaf. Its
+output cell counts with the best strength for the load of the window, rounded to a
+doubling of the reference load. The cells inside drive a few pins and count at the
+reference load. In area the smallest strength of a cell stands for all of them.
+Near ties merge when more than twelve remain. A function
 that reads a leaf on several branches comes apart only through the last rule.
 Each window has one output. A cell whose result is also read elsewhere stays,
 and two-output cells are not considered.
@@ -65,9 +67,14 @@ an edit is also accepted when it lowers
 area × delay^`synth.backsynth.delay_exponent` for the whole design. The delay
 is the period minus the worst slack, plus the mean miss of the endpoints that
 failed at the start, so a gain on one of many tied paths counts for its share.
+The selection of a path weighs its plans by the same product, each one by the whole
+step it makes: the first ps of a large step is worth less than the last one.
 On a design that fails setup, worst and total slack still may not get worse.
 A design that meets setup may give slack back for area and has to keep
-meeting it ([below](#cells-off-the-slowest-paths)). The option needs a single clock period.
+meeting it ([below](#cells-off-the-slowest-paths)). With separate port
+targets or multiple clocks, the failing check with worst slack sets the
+price of a timing gain. Area sweeps use the time available on each path
+and retain the guard for every launch and capture pair.
 
 Pins that the function of a cell cannot tell apart form a group. Examples include
 the two pins of each product of an AO22 and all three of a NAND3. A form says which signals go
@@ -78,11 +85,13 @@ earliest, then the next latest, and so on. That is a bottleneck assignment on
 at most six signals. Larger groups give the latest signal the fastest pin. It is solved with the path input at its latest, at its
 earliest and as it is now, and each distinct order is priced. The forms of
 every window compete at the strengths found this way, next to the present cell
-at every strength. Arc delays and transitions are read from
-one grid per cell pin, the worst of the rise, fall and conditional tables of
-the Liberty at each point.
+at every strength. Rise and fall have their own times. The output of an inverting
+cell rises behind the falling edge of its input, so the slow edges of two such
+cells in a row are not on the same path. Arc delays and transitions are read from
+one grid per cell pin and edge, the worst of the conditional tables of the Liberty
+at each point.
 
-At each stage the search compares arrival and slew at the two ends of
+At each stage the search compares arrival and slew of both edges at the two ends of
 the load range, along with area. It prunes intermediate solutions and
 thins large sets of similar solutions. The `merged_stages` counter records
 how often thinning happened. The final load is known at the last stage,
@@ -101,6 +110,11 @@ rules is found by bisection and dropped alone, so the other edits of its batch
 can still land. The search preserves distribution
 buffers and uses the wire scale of final STA.
 
+The area sweep leaves the final buffer driving a loaded output port at
+the strength selected for delay. The critical path search can still
+improve that stage. Other buffers and the logic feeding the port remain
+eligible for area recovery.
+
 The rounds repeat on the new netlist until no path and no sweep gains (`stop` is
 `converged`). The limits are 64 rounds (`rounds`), the timer
 call limit shared with the main search (`calls`) and the work budget, which
@@ -118,6 +132,12 @@ inputs backwards to a register or to a cell that had one. The chain is selected 
 What its slack leaves above the slack the design keeps, it may lose for nothing. That is the worst slack plus
 `synth.timing.window_percent` of the delay, or that share of the period once the clock is met. One timer call then judges
 the paths and the cells of a round together.
+
+With independent setup targets, the backward walk carries the window
+of each launch group, capture clock, corner and setup budget. At a
+shared pin the smallest remaining margin limits the proposed change.
+The timer checks the affected setup relations separately, even when
+another launch still determines the same endpoint's worst slack.
 
 A chain that is not one of the slowest looks for area alone. Only forms smaller than the cells they replace take part, and
 the search drops a form as soon as its area shows that it cannot be one of them. This makes a turn many times cheaper.

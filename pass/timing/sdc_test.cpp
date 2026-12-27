@@ -1073,6 +1073,103 @@ struct Feedthrough : Design {
 const char* feedthrough_clock = "create_clock -name clk -period 1000 [get_ports clk]\nset_input_delay 100 -clock clk [get_ports in]\n";
 }  // namespace
 
+TEST(Sdc, InputDelayOverridesEachDataTransitionIndependently) {
+  Feedthrough d;
+  const auto c = d.read(std::string(feedthrough_clock) + R"(
+set_input_delay -max -rise 420 -clock clk [get_ports in]
+set_input_delay -min -fall 18 -clock clk [get_ports in]
+set_output_delay 5 -clock clk [get_ports out]
+)");
+  ASSERT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+  fast::Engine engine(*d.netlist, c);
+  engine.evaluate();
+  const auto data = d.pin("ffd", "D");
+  EXPECT_FLOAT_EQ(engine.arrival(data, 0, 0), 420);
+  EXPECT_FLOAT_EQ(engine.arrival(data, 0, 1), 100);
+  EXPECT_FLOAT_EQ(engine.early_arrival(data, 0), 100);
+  EXPECT_FLOAT_EQ(engine.early_arrival(data, 1), 18);
+  EXPECT_GT(engine.arrival(d.pin("i1", "Y"), 0, 1), engine.arrival(d.pin("i1", "Y"), 0, 0));
+  EXPECT_NEAR(engine.slack(data), 1000 - 10 - 420, 1e-3);
+}
+
+TEST(Sdc, DataTransitionIsIndependentOfTheClockEdge) {
+  Feedthrough d;
+  const auto c = d.read(R"(
+create_clock -name clk -period 1000 [get_ports clk]
+set_input_delay -max -rise 150 -clock clk -clock_fall [get_ports in]
+set_input_delay -min -fall -5 -clock clk -clock_fall [get_ports in]
+)");
+  ASSERT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+  fast::Engine engine(*d.netlist, c);
+  engine.evaluate();
+  const auto data = d.pin("ffd", "D");
+  EXPECT_FLOAT_EQ(engine.arrival(data, 0, 0), 150);
+  EXPECT_EQ(engine.arrival(data, 0, 1), -inf);
+  EXPECT_EQ(engine.early_arrival(data, 0), inf);
+  EXPECT_FLOAT_EQ(engine.early_arrival(data, 1), -5);
+  EXPECT_NEAR(engine.slack(data), 500 - 10 - 150, 1e-3);
+  EXPECT_TRUE(listed(d.read("set_output_delay -rise 2 [get_ports out]").unsupported, "-rise"));
+}
+
+TEST(Sdc, ADataEdgeWithoutAnInputDelayStaysUnlaunched) {
+  for (unsigned t = 0; t < 2; ++t) {
+    Feedthrough d;
+    const auto c
+        = d.read(std::format("create_clock -name clk -period 1000 [get_ports clk]\nset_input_delay -{} 75 -clock clk [get_ports in]\n", t ? "fall" : "rise"));
+    ASSERT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+    fast::Engine engine(*d.netlist, c);
+    engine.evaluate();
+    const auto data = d.pin("ffd", "D"), inverted = d.pin("i1", "Y");
+    EXPECT_FLOAT_EQ(engine.arrival(data, 0, t), 75);
+    EXPECT_FLOAT_EQ(engine.early_arrival(data, t), 75);
+    EXPECT_EQ(engine.arrival(data, 0, 1 - t), -inf);
+    EXPECT_EQ(engine.early_arrival(data, 1 - t), inf);
+    EXPECT_GT(engine.arrival(inverted, 0, 1 - t), 75);
+    EXPECT_EQ(engine.arrival(inverted, 0, t), -inf);
+    EXPECT_EQ(engine.early_arrival(inverted, t), inf);
+    EXPECT_NEAR(engine.slack(data), 1000 - (t ? 12 : 10) - 75, 1e-3);
+  }
+}
+
+TEST(Sdc, PortAimSeparatesInputAndOutputPathsFromState) {
+  Feedthrough d;
+  auto constraints = d.read(std::string(feedthrough_clock) + "set_output_delay 100 -clock clk [get_ports out]\n");
+  fast::separate_port_paths(constraints, *d.netlist);
+  const auto state = constraints.clocks.front().group, input = constraints.inputs.front().group;
+  ASSERT_NE(state, input);
+  fast::Engine original(*d.netlist, constraints);
+  original.evaluate();
+  std::vector<fast::Engine::Path_periods> paths;
+  const auto before = original.needed_periods(&paths);
+  ASSERT_GT(paths.at(0).ports, paths[0].registers);
+  EXPECT_FLOAT_EQ(paths[0].ports, before.at(0));
+  {  // Shared launch groups cost less in every edit, and tell the same.
+    fast::Engine shared(*d.netlist, d.read(std::string(feedthrough_clock) + "set_output_delay 100 -clock clk [get_ports out]\n"));
+    shared.evaluate();
+    EXPECT_LT(shared.groups(), original.groups());
+    std::vector<fast::Engine::Path_periods> both;
+    EXPECT_FLOAT_EQ(shared.needed_periods(&both).at(0), before[0]);
+    EXPECT_FLOAT_EQ(both.at(0).ports, paths[0].ports);
+    EXPECT_FLOAT_EQ(both[0].registers, paths[0].registers);
+  }
+  const auto port_key = fast::port_period_key("clk", constraints.clocks);
+  fast::set_setup_periods(constraints, {
+                                           {   "clk", 400},
+                                           {port_key, 600}
+  });
+  fast::Engine aimed(*d.netlist, constraints);
+  aimed.evaluate();
+  EXPECT_NEAR(aimed.required(d.pin("ffq", "D"), 0, 0, state), 390, 1e-3);
+  EXPECT_NEAR(aimed.required(d.pin("ffd", "D"), 0, 0, input), 590, 1e-3);
+  EXPECT_NEAR(aimed.required(d.out_pin, 0, 0, state), 500, 1e-3);
+  EXPECT_NEAR(aimed.required(d.out_pin, 0, 0, input), 500, 1e-3);
+  EXPECT_FLOAT_EQ(original.hold_slack(d.out_pin), aimed.hold_slack(d.out_pin));
+  std::vector<fast::Engine::Path_periods> measured;
+  EXPECT_NEAR(aimed.needed_periods(&measured).at(0), before[0], 1e-3);
+  EXPECT_NEAR(measured.at(0).registers, paths[0].registers, 1e-3);
+  EXPECT_NEAR(measured.at(0).ports, paths[0].ports, 1e-3);
+}
+
 TEST(Sdc, MaxDelayFromAPortToAPortIsForThatPathOnly) {
   Feedthrough d;
   const auto c = d.read(std::string(feedthrough_clock)

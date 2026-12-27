@@ -13,12 +13,15 @@
 
 namespace livehd::bsyn {
 
+// The rise and the fall of a signal.
+using Edges = std::array<float, 2>;
 // Truth is over a common ordered cut. A reusable internal divisor has its
 // own function over that cut, never an extra independent variable.
 struct Value {
   uint64_t truth;
-  float arrival, slew, wire;
+  float arrival, slew, wire;  // of the later edge
   Path_wire path{};
+  Edges arrivals{}, slews{};  // of both, for a path (backpath.hpp)
 };
 struct Request {
   unsigned variables;

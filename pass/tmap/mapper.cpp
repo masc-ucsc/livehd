@@ -735,7 +735,7 @@ private:
   float color_wire_ff_ = 0;
   std::vector<std::array<float, kMaxGatePins>> color_delay_;
   bool price_color(double area);
-  void stretch_color();
+  bool stretch_color();  // true when the arrivals changed
   [[nodiscard]] float wire_delay(uint32_t literal) const {
     return literal < placed_delay_.size() ? placed_delay_[literal] : literal < opt_.wire_delay_ps.size() ? opt_.wire_delay_ps[literal] : 0.f;
   }
@@ -769,6 +769,13 @@ private:
           arr, arr_[leaf_lit(cut, match, i)] + wire_delay(leaf_lit(cut, match, i)) + pin_delay(literal, gate, match.leaf_pin[i], leaf_lit(cut, match, i)));
     }
     return arr;
+  }
+  [[nodiscard]] uint32_t match_depth(const Cut& cut, const Match& match) const {
+    uint32_t depth = 0;
+    for (unsigned i = 0; i < pins_of(cut, match); ++i) {
+      depth = std::max(depth, depth_[leaf_lit(cut, match, i)] + 1);
+    }
+    return depth;
   }
   [[nodiscard]] float match_flow(const Cut& cut, const Match& match, float est) const {
     auto flow = static_cast<float>(lib_.gate(match.gate).area);
@@ -829,9 +836,7 @@ private:
       cand.match = &match;
       cand.arr = match_arrival(2 * node + phase, cut, match);
       if (opt_.depth_max) {
-        for (unsigned i = 0; i < pins_of(cut, match); ++i) {
-          cand.depth = std::max(cand.depth, depth_[leaf_lit(cut, match, i)] + 1);
-        }
+        cand.depth = match_depth(cut, match);
       }
       cand.feasible = cand.arr <= limit + kEps && cand.depth <= levels;
       if (mode == Mode::delay) {
@@ -885,6 +890,7 @@ private:
   void enumerate(uint32_t node, Mode mode, std::span<const Cut> forced);
   bool select(uint32_t node, Mode mode);
   bool select_exact(uint32_t node);
+  void retime(uint32_t node);
   void cover();
   Cover_stage measure(const Map_result& result) const;
   bool within_bounds(const Cover_stage& stage, std::span<const double> times, const Cover_stage& initial) const;
@@ -1250,12 +1256,15 @@ bool Mapper::select_exact(uint32_t node) {
   const auto inv_area = static_cast<float>(gate_cost(inv_));
   // Option 2: both phases are cells. Option p (0 or 1): phase p is an inverter on the other one.
   int choice = -1;
-  float cost = kInf;
+  float cost = kInf, late = 0;
   bool meets = false;
-  const auto offer = [&](int option, bool feasible, float area) {
-    if (choice < 0 || (feasible && !meets) || (feasible == meets && area < cost - kEps)) {
+  // The cheapest one in time. When none is, the least late: saving area on a late path makes every node behind it later still.
+  const auto offer = [&](int option, bool feasible, float miss, float area) {
+    const bool closer = !feasible && !meets && std::abs(miss - late) > kEps;
+    if (choice < 0 || (feasible && !meets) || (feasible == meets && (closer ? miss < late : area < cost - kEps))) {
       choice = option;
       cost = area;
+      late = miss;
       meets = feasible;
     }
   };
@@ -1268,7 +1277,7 @@ bool Mapper::select_exact(uint32_t node) {
       (void)release_match(cuts_[real[0].cut], *real[0].match);
       area = static_cast<float>(static_cast<double>(both) / kAreaUnits);
     }
-    offer(2, real[0].feasible && real[1].feasible, area);
+    offer(2, real[0].feasible && real[1].feasible, std::max({0.F, real[0].arr - req_[v0], real[1].arr - req_[v1]}), area);
   }
   auto drivers = real;
   for (unsigned p = 0; p < 2; ++p) {
@@ -1283,12 +1292,14 @@ bool Mapper::select_exact(uint32_t node) {
       // all retained cuts with the tighter time and depth before discarding sharing.
       base = best_real(node, p ^ 1U, Mode::exact, std::min(latest, req_[driver]), preceding(limit_of(inv)));
     }
-    const bool feasible = base.feasible && base.arr + wire_delay(driver) + pin_delay(inv, inv_, 0) <= req_[inv] + kEps && base.depth + 1 <= limit_of(inv);
+    const float inverted = base.arr + wire_delay(driver) + pin_delay(inv, inv_, 0);
+    const bool feasible = base.feasible && inverted <= req_[inv] + kEps && base.depth + 1 <= limit_of(inv);
     // Sharing a polarity adds one physical reader of the other phase, even when the inverter already existed.
     const auto& gate = lib_.gate(base.match->gate);
     const auto extra = used[p] ? tree_area(refs_[driver] + 1, &gate) - tree_area(refs_[driver], &gate) : 0;
     const auto distribution = used[p] && real[p].valid() ? tree_area(refs_[inv], &inv_) - tree_area(refs_[inv], &lib_.gate(real[p].match->gate)) : 0;
-    offer(static_cast<int>(p), feasible, ((used[0] || used[1]) ? base.cost : 0) + (used[p] ? inv_area + static_cast<float>(extra + distribution) : 0));
+    offer(static_cast<int>(p), feasible, std::max({0.F, base.arr - req_[driver], inverted - req_[inv]}),
+          ((used[0] || used[1]) ? base.cost : 0) + (used[p] ? inv_area + static_cast<float>(extra + distribution) : 0));
   }
   for (unsigned p = 0; p < 2; ++p) {
     if (choice == 2 || choice != static_cast<int>(p)) {
@@ -1433,9 +1444,9 @@ bool Mapper::price_color(double area) {  // of a mean cell
 }
 
 // The wires of a cover follow the size of its cells, and the arrival of every node follows the wires.
-void Mapper::stretch_color() {
+bool Mapper::stretch_color() {
   if (opt_.color_wire <= 0 || !lib_.timed()) {
-    return;
+    return false;
   }
   double area = 0;
   size_t cells = 0;
@@ -1446,16 +1457,28 @@ void Mapper::stretch_color() {
     }
   }
   if (!cells || !price_color(area / cells)) {
-    return;
+    return false;
   }
-  for (uint32_t first = 2; first < refs_.size(); first += 2) {
-    const auto direct = first + (impl_[first].kind == Kind::inverter);
-    for (const auto v : {direct, direct ^ 1U}) {
-      const auto& impl = impl_[v];
-      if (impl.kind == Kind::inverter) {
-        arr_[v] = arr_[v ^ 1U] + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0, v ^ 1U);
-      } else if (impl.kind == Kind::gate) {
-        arr_[v] = match_arrival(v, cuts_[impl.cut], *impl.match);
+  for (uint32_t node = 1; node < refs_.size() / 2; ++node) {
+    retime(node);
+  }
+  return true;
+}
+
+// The time of a node that keeps its cells while what is in front of it has changed.
+void Mapper::retime(uint32_t node) {
+  const uint32_t direct = 2 * node + (impl_[2 * node].kind == Kind::inverter);
+  for (const auto v : {direct, direct ^ 1U}) {
+    const auto& impl = impl_[v];
+    if (impl.kind == Kind::inverter) {
+      arr_[v] = arr_[v ^ 1U] + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0, v ^ 1U);
+      if (opt_.depth_max) {
+        depth_[v] = depth_[v ^ 1U] + 1;
+      }
+    } else if (impl.kind == Kind::gate) {
+      arr_[v] = match_arrival(v, cuts_[impl.cut], *impl.match);
+      if (opt_.depth_max) {
+        depth_[v] = match_depth(cuts_[impl.cut], *impl.match);
       }
     }
   }
@@ -1468,7 +1491,14 @@ void Mapper::cover() {
       acquire(out);
     }
   }
-  stretch_color();
+  if (stretch_color() && !protect()) {
+    // The bounds are frozen, the wires are not. What was in time stays in time when they grow.
+    for (size_t i = 0; i < out_req_.size(); ++i) {
+      if (const auto out = g_.outputs[i]; driven(out)) {
+        out_req_[i] = std::max(out_req_[i], arr_[out]);
+      }
+    }
+  }
   refresh_prices();
   std::fill(req_.begin(), req_.end(), kInf);
   if (opt_.depth_max) {
@@ -2192,7 +2222,9 @@ Map_result Mapper::run() {
       }
       if (exact && !primary_.empty() && !primary_[node] && !refs_[2 * node] && !refs_[2 * node + 1]) {
         // An alternative outside the cover keeps its area-flow cells. Pricing it exactly would walk its whole
-        // unreferenced cone for every cut; the node that may adopt it prices that cone once.
+        // unreferenced cone for every cut; the node that may adopt it prices that cone once. By the time of this round: the
+        // cells in front of it may have become slower.
+        retime(node);
         continue;
       }
       if (!exact && !opt_.select_cuts) {

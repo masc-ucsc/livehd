@@ -183,12 +183,15 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
               continue;
             }
             auto& tables = gate.arcs[static_cast<size_t>(pin - cell.inputs.begin())];
-            for (unsigned edge = 0; edge < 2; ++edge) {
+            for (uint8_t edge = 0; edge < 2; ++edge) {
+              const Gate::Arc::Kind kind{edge, arc.sense != liberty::timing::Sense::negative, arc.sense != liberty::timing::Sense::positive};
               if (arc.delay[edge]) {
                 tables.delay.push_back(*arc.delay[edge]);
+                tables.delay_kind.push_back(kind);
               }
               if (arc.slew[edge]) {
                 tables.slew.push_back(*arc.slew[edge]);
+                tables.slew_kind.push_back(kind);
               }
             }
           }

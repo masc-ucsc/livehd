@@ -117,6 +117,13 @@ struct Clock_plan {
 // inputs launch at 0, and every output port is an endpoint with `io_load_ff`; an SDC output without set_load gets
 // that load too. Throws std::runtime_error when the design or the library cannot be bound.
 struct Report_inputs {
+  void include_macro(std::string_view, std::string_view liberty) {
+    liberty_text.append(liberty).push_back('\n');
+    if (!hold_liberty_text.empty()) {
+      hold_liberty_text.append(liberty).push_back('\n');
+    }
+  }
+
   std::string liberty_text;  // the setup corner: synth.liberty plus the macro libraries, concatenated
   std::string corner_name;
   std::string sdc_text;  // empty: no constraint file
@@ -188,7 +195,8 @@ public:
   // object. The caller keeps the same Report_inputs and may adjust only the
   // newly constructed wires, once, before the full setup and hold evaluation.
   using Wire_adjust = std::function<void(const Bound_graph&, Wire_model&)>;
-  void rebind(hhds::Graph& top, const Report_inputs& inputs, const Wire_adjust& adjust = {}, Fanout_binding* fanout = nullptr);
+  // Reload the corners if the caller has appended models for newly generated macros.
+  void rebind(hhds::Graph& top, const Report_inputs& inputs, const Wire_adjust& adjust = {}, Fanout_binding* fanout = nullptr, bool reload = false);
   void evaluate(const Wire_adjust& adjust = {});
   [[nodiscard]] Engine& engine();
   [[nodiscard]] const Bound_graph& bound() const;

@@ -340,6 +340,12 @@ edge: one endpoint with little slack must not refuse a cover that is far better
 for the design. With `critical_band_passing=false` no passing endpoint can
 become late. Use `--set synth.backsynth.critical_band_percent=0` to disable the trade. Strict mode takes precedence.
 
+A cover that beats both the original mapping and the current winner in WNS, TNS and area including repairs
+can leave one already late endpoint up to one budget band worse. It must be the same pin in both comparisons.
+The violation count cannot increase. Hold, coverage, fanout and area limits still apply.
+Later edits can improve another path while this pin remains late. Each gain on the pin
+raises its floor until it reaches zero slack.
+
 Hold has its own floor. With ideal clocks every short path misses hold by
 a few ps, whatever drives it, and a later stage pads all of them. A sizing
 pass that makes the design faster nearly always moves one of these paths
@@ -514,16 +520,23 @@ up to 64 of the 256 visits for area.
 
 The balanced speed run then makes one area sweep. A design that meets its
 clock gives up the slack beyond the window. One that fails can use the remaining
-post-realization budget. With one exact setup relation,
-the cutoff is the worst path delay times
+post-realization budget. For each exact setup relation separately,
+the cutoff is its worst path delay times
 `1 - synth.timing.window_percent / 100`. With the usual 10% window
 and a 500 ps worst path, paths shorter than 450 ps can give up speed
 even if the target is 1 ps. A shared cell must qualify at every occurrence.
 The timer checks every affected endpoint after each trial. Passing endpoints
 stay passing, and late endpoints can lose slack only outside the protected
 window. Worst slack cannot decrease during recovery, and total negative
-slack must stay at least as good as before final sizing. This sweep skips
-multiple or approximate setup relations.
+slack must stay at least as good as before final sizing. A shared
+endpoint keeps a separate guard for each launch group and corner.
+Approximate setup relations still skip relative recovery.
+
+Final sizing checks the last buffer on each loaded data output even
+outside that window. It ranks drive strengths by delay at the terminal
+load, accounting for the extra input capacitance seen by the source.
+The best two estimates compete on timed output delay without an area
+penalty. Electrical limits and setup checks still apply.
 
 If the virtual plan already missed timing, these sweeps visit at most
 256 cells. Strict, area-capped, check-only and search-off runs skip the
@@ -600,6 +613,17 @@ a remapping of those cones is kept, the whole-design alternatives (`native` and 
 rebuild every region to repair a few. Asking for a ware option by name still runs it. `--stats` reports both as
 `selection already tried` and `skipped, few regions are critical`.
 
+For each refused whole-design mapping, `--stats` gives the reason alongside the area and period ratios.
+For instance, a faster mapping may leave more pins untimed. The log gives both coverage counts.
+Joining regions can give a generated memory a different instance name. Before timing that mapping,
+the search adds the new SRAM model to the setup and hold libraries and retains the original model
+for comparisons against the starting design.
+
+After a critical cone remap wins, BSYN checks which arithmetic regions are now on failing paths.
+When the fraction of critical regions rules out the global ware trial, a focused trial can still try
+the fastest generated implementation in those regions. Other arithmetic keeps its mapped logic.
+The same timing budget and acceptance checks apply.
+
 A cover 20% larger than the
 reference pays 1.20× wire capacitance and 1.296× wire delay at the default
 quadratic share. If it wins, the next edit and replay still use the original
@@ -674,7 +698,10 @@ every path fail. Every region is then mapped and sized for speed, although only 
    The clock is out of reach when the request is below `cone_target` of that period, which becomes the first aim.
 2. The whole design is mapped again for the aim. Each region keeps the form it chose, and gets the arrivals and required
    times measured on the first mapping (`Cover_search::whole_design`). Regions off the slow paths come out small. The
-   second mapping stays when it has the lower area × delay², with the shortest period it passes as the delay.
+   second mapping stays when it has the lower area × delay², with the shortest period it passes as the delay. When it
+   loses because some path got slower than every path before it, only the regions on such paths go back to the request
+   they had (`Cover_search::keep_lead`), and the design is mapped again, at most twice. The other regions come from the
+   cache. The same holds for the mappings below.
 3. The covers, the backward search and the sizing work against the aim. After each one the aim moves to
    `synth.timing.window_percent` below the shortest period the design passes by then, and never below the request.
    Covers compete by area × delay². The backward search and the final cell rounds go on where they meet their aim: it
@@ -686,7 +713,13 @@ every path fail. Every region is then mapped and sized for speed, although only 
    does not is dropped and ends the rounds. `--stats` prints each of them, and the recipe step `synth.fanout.next_paths`
    counts those that stayed.
 
-Each clock has its own aim, and a clock within reach keeps the requested one. Rounds that map the critical regions keep
+Paths that touch a primary data port get an aim of their own where they are slower than the register paths of their capture
+clock. It appears with a `[ports]` suffix in the search log and the saved periods. Where they are faster they do not set
+the clock, and share the aim of the register paths: a tighter one would only cost area.
+Groups within reach keep their requested period. Fixed delay exceptions and hold checks keep their SDC values.
+Every step that times the netlist, from the first sizing to the final setup report, uses the generated SRAM models.
+Use the final `group=` lines for the measured limits.
+Rounds that map the critical regions keep
 the requests of the other regions (`Cone_plan::rest`). The aim is rounded to about 2%, so a small edit finds the cached
 regions of an incremental run. `--stats` prints every move, `works_towards_ps` in `qor.bsyn` names the clocks behind its slacks,
 and the final timing always uses the SDC. `cone_target=0` and `aim=requested` keep the requested clock.

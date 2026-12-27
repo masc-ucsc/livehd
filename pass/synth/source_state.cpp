@@ -7,6 +7,7 @@
 
 #include "absl/container/flat_hash_set.h"
 #include "attrs.hpp"
+#include "bus_name.hpp"
 #include "node_util.hpp"
 #include "region_blast.hpp"
 
@@ -94,6 +95,7 @@ Source_state_table inspect_source_state(const partition::Region_body& rb, const 
         s.name = std::format("{}__state{}", rb.module_name, s.node);
       }
       s.bits = q.is_invalid() ? 0 : static_cast<uint32_t>(std::max(1, gu::bits_of(q)));
+      s.packed_lsb = n.attr(attrs::packed_lsb).get_or(0);
       s.width_known = !q.is_invalid() && gu::bits_of(q) > 0;
       s.stages = op == Ntype_op::Flop ? static_cast<uint32_t>(pipeline_depth(n)) : 1;
       s.data = source_signal(gu::get_driver_of_sink_name(n, "din"));
@@ -182,8 +184,8 @@ bool bind_source_state(Source_state_table& table, const Region_blast& blast) {
       }
       seen[k] = true;
       auto name = stage + 1 < source.stages ? std::format("___pipe{}_{}", stage, source.name) : source.name;
-      if (source.bits > 1) {
-        name += std::format("[{}]", bit);
+      if (source.bits > 1 || source.packed_lsb) {
+        name = bus_name::bit(name, bus_name::declared_index(source.packed_lsb, bit));
       }
       bits.push_back({
           static_cast<uint32_t>(i), stage, bit, k, std::move(name), {latch.q,        false},

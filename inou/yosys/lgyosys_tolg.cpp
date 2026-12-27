@@ -33,6 +33,7 @@
 #include "hlop/dlop.hpp"
 #include "lgyosys_tolg.hpp"
 #include "node_util.hpp"
+#include "register_lanes.hpp"
 #include "source_path.hpp"
 #include "split_selfref.hpp"
 #include "str_tools.hpp"
@@ -355,11 +356,18 @@ bool operator==(const Pick_ID& lhs, const Pick_ID& rhs) {
 
 static absl::flat_hash_map<Pick_ID, hhds::Pin_class> picks;
 
+struct Register_slice {
+  hhds::Node_class node;
+  std::string base;
+  int32_t packed_lsb;
+  int offset;
+};
+
 // Yosys process cell IDs change whenever the source is regenerated. A whole
 // public Q wire or slice is the stable identity of a register/latch across
 // that round trip; using $procdff$123 gives unrelated state symbols, while
 // dropping the slice offset aliases distinct registers onto the same name.
-static void name_state_node(const hhds::Node_class& node, const RTLIL::Cell* cell) {
+static void name_state_node(const hhds::Node_class& node, const RTLIL::Cell* cell, std::vector<Register_slice>& slices) {
   std::string name = cell->name.str();
   if (!name.empty() && name.front() == '\\') {
     name.erase(0, 1);
@@ -375,12 +383,22 @@ static void name_state_node(const hhds::Node_class& node, const RTLIL::Cell* cel
       const auto& q = chunks.at(0);
       if (q.wire && q.wire->name.c_str()[0] == '\\') {
         name = q.wire->name.str().substr(1);
+        // RTLIL chunk offsets count from the low bit even on an ascending
+        // declaration. Keep a whole flop's range for later cell expansion.
+        int32_t lsb = 0;
+        const bool packed = type_op_of(node) == Ntype_op::Flop && q.wire->start_offset >= 0;
+        if (packed) {
+          lsb = q.wire->upto ? -q.wire->start_offset - (q.wire->width - 1) : q.wire->start_offset;
+        }
         if (q.width == 1 && q.wire->width > 1) {
-          // One bit of a bus: the bus-expansion standard (core/bus_name.hpp),
-          // which is also yosys `splitnets`' spelling.
-          name = livehd::bus_name::bit(name, q.offset);
+          name = livehd::bus_name::bit(name, livehd::bus_name::declared_index(lsb, q.offset));
         } else if (q.offset != 0 || q.width != q.wire->width) {
-          name += absl::StrCat("[", q.offset + q.width - 1, ":", q.offset, "]");
+          if (packed && q.width == bits_of(node.get_driver_pin(0))) {
+            slices.push_back({node, name, lsb, q.offset});
+          }
+          name += absl::StrCat("[", livehd::bus_name::declared_index(lsb, q.offset + q.width - 1), ":", livehd::bus_name::declared_index(lsb, q.offset), "]");
+        } else if (lsb != 0) {
+          node.attr(livehd::attrs::packed_lsb).set(lsb);
         }
       }
     }
@@ -1958,7 +1976,7 @@ static void connect_bitwise_inputs(hhds::Graph* g, RTLIL::Cell* cell, const hhds
   }
 }
 
-static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
+static void process_cells(RTLIL::Module* mod, hhds::Graph* g, std::vector<Register_slice>& slices) {
   SigMap sigmap(mod);
   FfInitVals initvals(&sigmap, mod);
   for (auto cell : mod->cells()) {
@@ -2241,7 +2259,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
                || std::strncmp(cell->type.c_str(), "$sdffe", 6) == 0 || std::strncmp(cell->type.c_str(), "$sdffsr", 7) == 0) {
       set_type_op(exit_node, Ntype_op::Flop);
       set_bits(exit_node.create_driver_pin(0), get_output_size(cell));
-      name_state_node(exit_node, cell);
+      name_state_node(exit_node, cell, slices);
 
       if (cell->hasParam(ID::CLK_POLARITY) && !cell->getParam(ID::CLK_POLARITY).as_bool()) {
         setup_sink_by_name(exit_node, "posclk").connect_driver(create_const(*g, *Dlop::create_integer(0)));
@@ -2414,7 +2432,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       // pass.color cuts at this node and pass.abc uses
       // one boundary PI per Q bit, so the pin name is what lets read-back join
       // those bits to the original bus instead of a synthetic latch_<nid> net.
-      name_state_node(exit_node, cell);
+      name_state_node(exit_node, cell, slices);
 
       // Unsigned: EN/ARST are 1-bit gate signals, and the $adlatch folding
       // below inverts them with a 1-bit Xor. Mirror get_dpin's missing-port
@@ -3488,10 +3506,24 @@ struct Yosys2lg_Pass : public Yosys::Pass {
         process_assigns(mod, g);
         process_cell_drivers_intialization(mod, g);
         process_assigns(mod, g);
-        process_cells(mod, g);
+        std::vector<Register_slice> slices;
+        process_cells(mod, g, slices);
         process_partially_assigned(g);
         process_connect_outputs(mod, g);
         finalize_module(g);
+
+        // Separate processes can drive disjoint slices of one register.
+        // Once all readers and signs are known, give their lanes the same
+        // identities as single-bit chunks. Unsupported splits retain the
+        // unique range name and the original transition.
+        for (const auto& slice : slices) {
+          const auto lanes = livehd::graph_util::split_register_bits(*g, slice.node);
+          for (size_t i = 0; i < lanes.size(); ++i) {
+            const auto name = livehd::bus_name::bit(slice.base, livehd::bus_name::declared_index(slice.packed_lsb, slice.offset + i));
+            lanes[i].get_master_node().set_name(name);
+            set_pin_name(lanes[i], name);
+          }
+        }
 
         driver_names.clear();
         wire2pin.clear();

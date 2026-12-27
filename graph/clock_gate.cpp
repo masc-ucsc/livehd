@@ -274,11 +274,21 @@ public:
     return ors_.emplace(key, stamped(n.create_driver_pin(0))).first->second;
   }
 
-  // reset == 0 as a 1-bit condition (the active level of a negative reset).
+  // Reuse an explicit !sel. A false-arm write in a split word can
+  // then join an ordinary if (!sel) register on the very same gate.
   Pin negated(const Pin& p) {
     const auto id = pin_id(p);
     if (const auto it = nots_.find(id); it != nots_.end()) {
       return it->second;
+    }
+    for (auto edge : p.out_edges()) {
+      const auto node = edge.sink.get_master_node();
+      if (gu::type_op_of(node) == Ntype_op::EQ && !gu::has_runtime_check(node)) {
+        const auto out = node.get_driver_pin(0);
+        if (one_bit(out) && logical_complements(out, p)) {
+          return nots_.emplace(id, out).first->second;
+        }
+      }
     }
     auto n = gu::create_typed_node(graph_, Ntype_op::EQ);
     gu::setup_sink_pid(n, 0).connect_driver(p);
@@ -414,6 +424,290 @@ std::optional<Reg> eligible(const Node& node, std::string_view* reason = nullptr
   }
   return r;
 }
+
+// Follow one contiguous run of D bits through wiring and binary choices.
+// Only the identical positions of this flop's own Q can be holds. Other
+// leaves are writes, even if they read the same word at a different offset.
+// Each recursion can shorten the run, e.g. when one mux arm crosses a
+// concatenation boundary. No original producer is modified.
+class Feedback {
+  struct Write {
+    Pin data;
+    int offset;
+    Pin enable{};  // absent: unconditional
+    bool hold = false;
+  };
+
+  hhds::Graph& graph;
+  Builder& build;
+  Pin q;
+  int dest = 0;
+  int run = 0;
+  int budget = 0;
+  absl::flat_hash_map<hhds::Class_index, std::vector<gu::Concat_lane>> concats;
+
+  Pin slice(const Write& w) {
+    if (w.offset == 0 && !w.data.is_const() && gu::bits_of(w.data) == run && gu::is_unsign(w.data)) {
+      return w.data;
+    }
+    auto get = gu::create_get_mask(graph, w.data, w.offset, w.offset + run);
+    inherit_color(get, q);
+    auto out = get.create_driver_pin(0);
+    gu::set_ubits(out, run);
+    return out;
+  }
+
+  // Under a hold on one arm the other arm alone supplies D. If both
+  // arms can write, retain their priority and select their enables too.
+  Write choice(Pin data, int offset, Pin sel, Pin low, Pin high) {
+    if (!one_bit(sel) || low.is_invalid() || high.is_invalid()) {
+      return {data, offset};
+    }
+    auto a = trace(low, offset);
+    auto b = trace(high, offset);
+    if (a.hold && b.hold) {
+      return a;
+    }
+    if (a.hold || b.hold) {
+      auto w = a.hold ? b : a;
+      const auto guard = a.hold ? sel : build.negated(sel);
+      w.enable = w.enable.is_invalid() || guard == w.enable ? guard : build.all_of({guard, w.enable});
+      return w;
+    }
+    if (a.enable.is_invalid() && b.enable.is_invalid()) {
+      return {data, offset};
+    }
+    Pin en;
+    if (a.enable.is_invalid()) {
+      en = build.either(build.negated(sel), b.enable);
+    } else if (b.enable.is_invalid()) {
+      en = build.either(sel, a.enable);
+    } else if (a.enable == b.enable) {
+      en = a.enable;
+    } else {
+      en = build.either(build.all_of({build.negated(sel), a.enable}), build.all_of({sel, b.enable}));
+    }
+    auto mux = gu::create_typed_node(graph, Ntype_op::Mux);
+    inherit_color(mux, data);
+    mux.create_sink_pin(0).connect_driver(sel);
+    mux.create_sink_pin(1).connect_driver(slice(a));
+    mux.create_sink_pin(2).connect_driver(slice(b));
+    auto out = mux.create_driver_pin(0);
+    gu::set_ubits(out, run);
+    return {out, 0, en};
+  }
+
+  // In a proven one-hot choice any number of arms (or the default)
+  // can hold. Keep the other data arms parallel. The last write may
+  // serve as the data default because its value is unused on a hold.
+  Write onehot(Pin data, int offset, std::span<const Pin> pins) {
+    const bool default_hold = trace(pins.back(), offset).hold;
+    Pin selected;
+    absl::InlinedVector<Pin, 7> remaining;
+    for (size_t i = 0; i + 1 < pins.size(); i += 2) {
+      const auto sel = pins[i];
+      if (!one_bit(sel)) {
+        return {data, offset};
+      }
+      const bool hold = trace(pins[i + 1], offset).hold;
+      if (hold != default_hold) {
+        selected = selected.is_invalid() ? sel : build.either(selected, sel);
+      }
+      if (!hold) {
+        remaining.push_back(sel);
+        remaining.push_back(pins[i + 1]);
+      }
+    }
+    if (selected.is_invalid()) {
+      return {data, offset, {}, default_hold};
+    }
+    const Pin guard = default_hold ? selected : build.negated(selected);
+    if (default_hold) {
+      remaining[remaining.size() - 2] = remaining.back();
+      remaining.pop_back();
+    } else {
+      remaining.push_back(pins.back());
+    }
+    if (remaining.size() == 1) {
+      return {remaining.front(), offset, guard};
+    }
+    auto mux = gu::create_typed_node(graph, Ntype_op::Hotmux);
+    inherit_color(mux, data);
+    gu::set_proven(mux, gu::kFormalOnehot);
+    for (size_t i = 0; i < remaining.size(); ++i) {
+      const bool value = i % 2 || i + 1 == remaining.size();
+      mux.create_sink_pin(static_cast<hhds::Port_id>(i)).connect_driver(value ? slice({remaining[i], offset}) : remaining[i]);
+    }
+    auto out = mux.create_driver_pin(0);
+    gu::set_ubits(out, run);
+    return {out, 0, guard};
+  }
+
+  Write trace(Pin data, int offset) {
+    const Write leaf{data, offset};
+    if (data == q) {
+      return {data, offset, {}, offset == dest};
+    }
+    // Bound work on reconvergent DAGs. An opaque subtree remains intact.
+    if (--budget < 0 || data.is_invalid() || data.is_const() || gu::is_graph_input_pin(data)) {
+      return leaf;
+    }
+    const auto node = data.get_master_node();
+    const auto op = gu::type_op_of(node);
+    if (gu::has_runtime_check(node)) {
+      return leaf;
+    }
+    if (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) {
+      const auto range = gu::bit_range(node);
+      if (!range) {
+        return leaf;
+      }
+      const auto [lo, hi] = *range;
+      if (op == Ntype_op::Get_mask) {
+        if (offset >= hi - lo) {
+          return leaf;
+        }
+        run = std::min(run, hi - lo - offset);
+        return trace(gu::drv_at(node, 0), lo + offset);
+      }
+      if (offset < lo) {
+        run = std::min(run, lo - offset);
+      } else if (offset < hi) {
+        run = std::min(run, hi - offset);
+        return trace(gu::drv_at(node, 4), offset - lo);
+      }
+      return trace(gu::drv_at(node, 0), offset);
+    }
+    if (op == Ntype_op::Sext || op == Ntype_op::SRA || op == Ntype_op::SHL) {
+      const auto amount = gu::drv_at(node, 1);
+      if (!amount.is_const() || !gu::const_of(amount).is_just_i64() || gu::const_of(amount).has_unknowns()) {
+        return leaf;
+      }
+      const auto n = gu::const_of(amount).to_just_i64();
+      if (n < 0 || n > INT32_MAX) {
+        return leaf;
+      }
+      if (op == Ntype_op::Sext) {
+        if (offset >= n) {
+          return leaf;
+        }
+        run = std::min(run, static_cast<int>(n) - offset);
+      } else if (op == Ntype_op::SHL && offset < n) {
+        run = std::min(run, static_cast<int>(n) - offset);
+        return leaf;
+      } else {
+        if (op == Ntype_op::SRA && n > INT32_MAX - offset - run) {
+          return leaf;
+        }
+        offset += static_cast<int>(op == Ntype_op::SRA ? n : -n);
+      }
+      return trace(gu::drv_at(node, 0), offset);
+    }
+    if (op == Ntype_op::Concat) {
+      auto [it, fresh] = concats.try_emplace(node.get_class_index());
+      if (fresh) {
+        it->second = gu::concat_lanes(node);
+      }
+      const auto& lanes = it->second;
+      const auto lane = std::lower_bound(lanes.begin(), lanes.end(), offset, [](const auto& l, int bit) { return l.offset > bit; });
+      if (lane == lanes.end() || offset - lane->offset >= lane->width) {
+        return leaf;
+      }
+      run = std::min(run, lane->width - (offset - lane->offset));
+      return trace(lane->value, offset - lane->offset);
+    }
+    if (op == Ntype_op::Mux || op == Ntype_op::Hotmux) {
+      const bool parallel = op == Ntype_op::Hotmux && gu::proven_of(node) == gu::kFormalOnehot;
+      const auto limit = parallel ? static_cast<size_t>(budget * 2 + 1) : 3;
+      absl::InlinedVector<Pin, 5> pins;
+      for (auto sink : node.inp_sorted_pins()) {
+        if (pins.size() >= limit || sink.get_port_id() != pins.size() || sink.get_driver_pin().is_invalid()) {
+          return leaf;
+        }
+        pins.push_back(sink.get_driver_pin());
+      }
+      if (pins.size() > 3 && pins.size() % 2 == 1) {
+        return onehot(data, offset, pins);
+      }
+      if (pins.size() == 3) {
+        const auto low = op == Ntype_op::Mux ? 1 : 2;
+        return choice(data, offset, pins[0], pins[low], pins[3 - low]);
+      }
+    }
+    return leaf;
+  }
+
+  // A partial assignment often leaves the OR of all lanes' write
+  // predicates on the word. On a write of this lane that term is true.
+  // Keep every other outer condition, including an enclosing load.
+  Pin combine(const std::vector<Pin>& outer, Pin update, uint32_t minimum) {
+    std::vector<Pin> terms{update};
+    for (const auto& term : outer) {
+      if (term == update) {
+        continue;
+      }
+      // Keep the shared word predicate available to subthreshold runs.
+      if (static_cast<uint32_t>(run) >= minimum && gu::type_op_of(term.get_master_node()) == Ntype_op::Or) {
+        const auto inputs = gu::inp_sink_drivers(term.get_master_node());
+        if (std::ranges::any_of(inputs, [&](const auto& input) { return input.driver == update; })) {
+          continue;
+        }
+      }
+      terms.push_back(term);
+    }
+    return build.all_of(terms);
+  }
+
+public:
+  Feedback(hhds::Graph& g, Builder& b) : graph(g), build(b) {}
+
+  void extract(const Node& node, uint32_t minimum) {
+    const auto din = gu::get_driver_of_sink_name(node, "din");
+    if (din.is_invalid() || din.is_const() || gu::is_graph_input_pin(din)) {
+      return;
+    }
+    const auto reg = eligible(node);
+    if (!reg) {
+      return;
+    }
+    const auto enable = gu::get_driver_of_sink_name(node, "enable");
+    q = node.get_driver_pin(0);
+    concats.clear();
+    const int width = static_cast<int>(reg->bits);
+    std::vector<gu::Register_write> lanes;
+    for (dest = 0; dest < width; dest += run) {
+      run = width - dest;
+      budget = 64;
+      const auto w = trace(din, dest);
+      if (run < width && width > 1024) {
+        return;  // same split bound as split_register_bits
+      }
+      if (w.enable.is_invalid()) {
+        continue;
+      }
+      const auto guard = combine(reg->conj, w.enable, minimum);
+      if (run == width) {
+        auto sink = gu::setup_sink_by_name(node, "din");
+        sink.del_sink();
+        sink.connect_driver(slice(w));
+        set_enable(build, node, {guard});
+        return;
+      }
+      if (lanes.empty()) {
+        lanes.reserve(width);
+        for (int bit = 0; bit < width; ++bit) {
+          lanes.push_back({din, bit, enable});
+        }
+      }
+      for (int bit = 0; bit < run; ++bit) {
+        lanes[dest + bit] = {w.data, w.offset + bit, guard};
+      }
+    }
+    if (!lanes.empty()) {
+      gu::split_register_lanes(graph, node, width, {}, nullptr, lanes);
+    }
+  }
+};
 
 struct Collapse_counts {
   uint64_t collapsed = 0, duplicates = 0, redundant = 0;
@@ -1401,6 +1695,25 @@ static std::optional<Clock_gate_stats> factor(std::span<const std::shared_ptr<hh
   for (const auto& graph : definitions) {
     if (!graph) {
       continue;
+    }
+    // Work on synthesis' private copy, before the domain census. A split
+    // can expose scalar words below the threshold which qualify together.
+    // Simulation and parent-clock trials retain their original state handles.
+    if (!moves && !options.min_cone) {
+      std::vector<Node> words;
+      for (auto node : graph->body().nodes()) {
+        if (gu::type_op_of(node) == Ntype_op::Flop) {
+          words.push_back(node);
+        }
+      }
+      Builder guards(*graph);
+      Feedback feedback(*graph, guards);
+      for (auto node : words) {
+        if (!admit_(admit, "clock-gate-feedback")) {
+          return std::nullopt;
+        }
+        feedback.extract(node, options.min_bits);
+      }
     }
     std::vector<Reg> regs;
     for (auto node : graph->body().nodes()) {

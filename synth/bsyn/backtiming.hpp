@@ -27,11 +27,16 @@ struct Score {
   // Not part of `area`, which only counts what the netlist or its virtual trees hold.
   double repair_area = 0;
   double priced_area() const { return area + repair_area; }
+  // The limiting setup check supplies a delay scale when clocks do not share a period.
+  float limiting_budget() const;
   size_t buffer_count = 0, trees = 0;
   std::map<std::string, Endpoint> endpoints;
   std::map<std::string, float> loads;
   size_t over = 0, excess = 0, violations = 0, cuts = 0, unresolved = 0, unsupported = 0, unclocked = 0;
   float max_arrival = 0;  // final cell search guards the reported maximum as well as setup slack
+  // The winning cover can leave one already late pin for subsequent edits.
+  // Store its identity rather than its slack, which changes with the aim.
+  std::optional<std::string> deferred_pin{};
   bool operator==(const Score&) const = default;
 };
 // Setup floor before the independent spacing allowance, also used to explain a rejected generator. Never above the slack that
@@ -39,6 +44,8 @@ struct Score {
 float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next, const Options& options);
 bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
             std::string* reason = nullptr);
+// A whole-cover alternative can leave one late endpoint for the next round.
+bool improves_cover(const Score& base, const Score& incumbent, const Score& next, const Options& options, std::optional<std::string>* deferred = nullptr);
 bool better(const Score& a, const Score& b);
 bool prefer_cover(const Score& candidate, const Score& incumbent, double period_ps, const Options& options);
 // Whether an edit that grows the design may be kept for the worst slack it gains. Before the constraint is met worst
@@ -107,12 +114,14 @@ public:
   Stats& stats;
   fast::Fanout_binding fanout;
   fast::Synth_timing timing;
+  bool reload_models = false;
   std::vector<uint32_t> gate;
   Score initial;
   std::optional<Geometry> geometry;
 
 private:
   Score capture(Loads loads = Loads::record);
+  void index_gates();
   void space(fast::Wire_model& wires) const;
   double reference = 0, reference_buffer_area = 0, scale = 1, repair_buffer_area = 0;
 };
@@ -136,8 +145,10 @@ class Cover_search {
   std::shared_ptr<synth::Cone_plan> critical_cones(const synth::Cone_plan& available, bool cleanup);
   // `together`: regions with the same value will be mapped as one, so their outputs only wait for readers elsewhere.
   void add_arrivals(Library& library, synth::Cone_plan& plan, const std::map<std::string, const void*, std::less<>>& together = {});
-  // The least slack of any cell output in each region.
-  std::map<std::string, float, std::less<>> worst_slacks(const synth::Backsynth_seeds& mapped);
+  // The least slack of any cell output in each region, in the netlist of `library` that was timed last.
+  std::map<std::string, float, std::less<>> worst_slacks(const synth::Backsynth_seeds& mapped, const Library& library);
+  // The regions of the `retired` netlist on paths slower than `before`, the slowest ones of the baseline.
+  std::set<std::string, std::less<>> late_regions(const synth::Backsynth_seeds& seeds, const timing::fast::Clock_reaches& before);
   // From the logic of one region to that of another, on paths within a timing window of the slowest one that miss their clock.
   // Least slack first.
   struct Crossing {
@@ -212,8 +223,21 @@ public:
     bool wins = false;
     double area = 0;    // over the one of the baseline
     double period = 0;  // the same for the clock that loses the most, or gains the least among the ones the baseline misses
+    std::string refusal;
+    std::set<std::string, std::less<>> late;  // the regions of the other mapping on paths slower than any path of the baseline
   };
-  Rival compare(std::unique_ptr<Library> other);
+  // `seeds`: of the other mapping, to find its late regions.
+  Rival compare(std::unique_ptr<Library> other, const synth::Backsynth_seeds* seeds = nullptr);
+  // The plan of a mapping in which the `late` regions go back to the request they have in `lead`, the mapping it was measured
+  // on. `seeds` are its own. `budget`: of the regions that have no measured times there. Null when that changes nothing.
+  static std::shared_ptr<const synth::Cone_plan> keep_lead(const synth::Cone_plan& plan, const synth::Backsynth_seeds& lead,
+                                                           const synth::Backsynth_seeds& seeds, const std::set<std::string, std::less<>>& late, double budget);
+  // Joining regions can change the names of generated SRAM masters.
+  void include_macro(std::string_view name, std::string_view liberty);
+  // Source colors to specialize before extraction, including all parts of a joined region.
+  static std::set<std::pair<std::string, int>> arithmetic_colors(const synth::Cone_plan& paths, const synth::Backsynth_seeds& seeds);
+  // Remeasure a winning mapping before selecting arithmetic for its new slow paths.
+  std::shared_ptr<const synth::Cone_plan> arithmetic_paths(const synth::Cone_plan& available);
   // After a win: the regions that fail now, with the times measured now, beside the ones already `applied`. `mapped` has
   // the seeds of the leading cover. `worst_only` takes the regions of the worst paths alone.
   std::shared_ptr<const synth::Cone_plan> refresh(const synth::Cone_plan& available, const synth::Cone_plan& applied, const synth::Backsynth_seeds& mapped,

@@ -17,7 +17,8 @@ namespace livehd::bsyn {
 //  - one cell, wide AND/OR groups included, with inverters where a leaf or the output has the other phase,
 //  - f = h(g(A), rest) for every set A of leaves that f reads through one signal,
 //  - the latest leaf as the select between, or the enable of, the two functions the others leave.
-// A form is dropped when another one is no larger and no slower from any leaf, at the reference load of the library.
+// A form is dropped when another one is no larger and no slower from any leaf. Its output cell counts at the load that the
+// form has to drive, with its best strength there, the cells inside at the reference load of the library.
 // Drive strengths and the order of equivalent pins stay open for the path selection (backpath.hpp).
 // It keeps what it found: the paths of a round and the rounds after it ask for the same functions again. Any number of
 // callers may use one object at a time, and what one finds does not depend on what the others asked for.
@@ -26,9 +27,9 @@ public:
   Deep_forms(const Cell_choices& choices, const tmap::Match_library& library, unsigned gates);
   // `truth` and `high` as in Request. `order` lists the leaves by arrival, earliest first: among leaves the function
   // cannot tell apart the early ones go deeper. An input below `leaves` is a leaf, the others are earlier steps. The
-  // last step is the root. Only forms of less area than `below` at the smallest strengths: a caller that looks for a
-  // smaller form alone gets it in a fraction of the time.
-  std::vector<std::vector<Step>> forms(uint64_t truth, std::span<const uint64_t> high, std::span<const unsigned> order,
+  // last step is the root. The output drives `load` fF. Only forms of less area than `below` at the smallest strengths: a
+  // caller that looks for a smaller form alone gets it in a fraction of the time.
+  std::vector<std::vector<Step>> forms(uint64_t truth, std::span<const uint64_t> high, std::span<const unsigned> order, float load = 0,
                                        double below = std::numeric_limits<double>::infinity());
   // Forgets the functions when there are too many. No other call may run.
   void trim();
@@ -49,34 +50,40 @@ private:
   double limit(Bound bound) const;                // the area a form has to stay below
   Bound bounded(double area) const;               // rounded up
   Bound without(Bound bound, double area) const;  // what a part of that area leaves for the rest
+  // What the output drives, in doublings of the load a cell is priced at. The cells inside a form drive pins.
+  using Drive = uint8_t;
+  static constexpr Drive drives = 8;
+  Drive drive_of(float load) const;
   const Cell_choices& choices;
   const tmap::Match_library& lib;
   const unsigned gates;
   // The functions solved so far, for every caller. An entry never changes and stays where it is until trim().
   enum Kind : uint8_t { cell, direct, direct_select, whole, whole_select };
-  using Key = std::tuple<Table, uint8_t, Kind, Bound>;
+  using Key = std::tuple<Table, uint8_t, Kind, Bound, Drive>;
   struct Shard {
     std::mutex guard;
     absl::flat_hash_map<Key, std::unique_ptr<const Subs>> found;
   };
   std::unique_ptr<std::array<Shard, 64>> memo;
+  using Delays = std::array<float, tmap::kMaxGatePins>;
+  std::array<std::vector<Delays>, drives> driving;     // per gate, at each load: the delays of its best strength there
   std::array<double, tmap::kMaxGatePins + 1> least{};  // no cells of less area read so many signals
 
   template <typename Solve>
-  const Subs& known(const Table& f, unsigned n, Kind kind, Bound bound, const Solve& solve);
-  const Subs& one(const Table& f, unsigned n);
-  const Subs& rooted(const Table& f, unsigned n, bool select, Bound bound);  // without an inverter behind the root
-  const Subs& solve(const Table& f, unsigned n, bool select, Bound bound);
-  void single(const Table& f, unsigned n, Subs& out) const;
-  void split(const Table& f, unsigned n, Bound bound, Subs& out);
-  void late(const Table& f, unsigned n, Bound bound, Subs& out);
-  void offer(Subs& front, Sub sub, unsigned n) const;
+  const Subs& known(const Table& f, unsigned n, Kind kind, Bound bound, Drive drive, const Solve& solve);
+  const Subs& one(const Table& f, unsigned n, Drive drive = 0);
+  const Subs& rooted(const Table& f, unsigned n, bool select, Bound bound, Drive drive);  // without an inverter behind the root
+  const Subs& solve(const Table& f, unsigned n, bool select, Bound bound, Drive drive = 0);
+  void single(const Table& f, unsigned n, Drive drive, Subs& out) const;
+  void split(const Table& f, unsigned n, Bound bound, Drive drive, Subs& out);
+  void late(const Table& f, unsigned n, Bound bound, Drive drive, Subs& out);
+  void offer(Subs& front, Sub sub, unsigned n, Drive drive) const;
   // Offers the root with the inner function on one of its leaves. Most lose on their area and depth alone, which follow
   // from the two parts.
   void offer(Subs& front, const Sub& root, std::span<const unsigned> root_leaves, unsigned hole, const Sub& inner, std::span<const unsigned> inner_leaves,
-             unsigned n) const;
+             unsigned n, Drive drive) const;
   void thin(Subs& front, unsigned n) const;
-  void price(Sub& sub, unsigned n) const;
+  void price(Sub& sub, unsigned n, Drive drive) const;
   Sub join(const Sub& root, std::span<const unsigned> root_leaves, unsigned hole, const Sub& inner, std::span<const unsigned> inner_leaves, unsigned n) const;
 };
 }  // namespace livehd::bsyn
