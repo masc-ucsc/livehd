@@ -20,6 +20,10 @@ What every ISA's simulators share. Nothing here knows about RISC-V.
 | `LIFT/Commit.lean` | the commit level (milestone M3c, instance B of the RTL link): a profile's commit spec `LIFT.Commit.spec P ow` (one channel, three events per instruction: fetch, mem, wb; the record carries RVFI's fields, the CSR fields of the CSRs a profile reports among them (`Csr`, `Sem.csr`, `nc` per profile; none when `nc = 0`), the order counted by the spec), a reference with a count of its retirements (`View.cref`, `View.cengine`), its run refining the spec and its stream (`View`), the certificate's words (`Obs.ints`), the memory hypothesis (`MemIf`, `envMem`), and the same through a certificate of the spec (`View.refinesC`, `streamC`, `obeysC`); the format: `../formats/commit_level.md` |
 | `LIFT/CertBVDefs.lean`, `LIFT/CertBV.lean`, `LIFT/CertBVAudit.lean` | a generated certificate's bit-vector model: `orAll`, `andAll` (Mathlib-free), and the base lemmas a generated model's proof uses (`CertBV`, lake, Mathlib), and their gate (`CertBVAudit`, lake: `RISCV/Sail_Refined_Simulator/tests/commit_cert_test.sh` builds it) |
 | `commit_cert/certgen.py`, `commit_cert/write_dcert.lean` | `certgen`, the writer of commit-level certificates (a circuit described in Python, written as a Lean literal, `.dcert` and `_io.json`; through `Circ.lean_model_files`, a certificate's translation validation and bit-vector model) |
+| `LIFT/Desc/*.lean` | the ISA description format, version 0: ISem+ and its embedding of `ISem`, the seven parts and extension modules, the well-formedness check, the meaning (the reference simulator), the text form, the composition theorem (section below) |
+| `LIFT/Desc/Fixture/Toy.lean` | a fixture: the toy ISA, a toy extension module, a clashing module and test programs, with their kernel checks |
+| `sim/isa_ref_run.lean` | the reference simulator's driver: a description and modules as text, a program, the commit log |
+| `tests/isa_desc_selftest.{sh,lean}`, `tests/fixtures/isa_desc/` | the format's self-test (quick tier): the fixtures as text, the refusals by fault name, the known traces |
 | `LIFT/Audit.lean` | the axiom gate lines of this prefix's theorems |
 
 - `LIFT.Mem` is a function from a byte address (`Nat`) to a byte (`BitVec 8`).
@@ -159,6 +163,86 @@ closed term (partial evaluation with the unfolding restricted to the compiler, `
 and emits `gen_NAME` in continuation style with `gen_NAME.eq : gen_NAME … k kf = compileRunK F ρ
 fm sem_NAME … k kf` (`fm`: the policy `P` on the term's fields' sorts), proved by `rfl`. Closed `UInt32`
 and `UInt64` values become literals (the kernel checks them through the `rfl` proof).
+
+## The ISA description format (`LIFT/Desc/`, version 0)
+
+One deep Lean term describes an ISA (`IsaDesc`, `LIFT/Desc/Parts.lean`). Its meaning is a step
+function that runs as the reference simulator. The format's text form: `../formats/isa_desc.md`.
+
+| module | what |
+|---|---|
+| `Desc/IR.lean` | ISem+, the semantics IR: named state elements, register files and effects; helpers and configuration entries by name; loads and stores with an address space and an access type (read, write, read-modify-write, fetch), a load returning a new state; the meaning on any state with an interface (`PIface`); the names a term uses (`refs`); the type check (`PExpr.ty?`, `PStmt.wt`) |
+| `Desc/Embed.lean` | `ISem` embedded in ISem+ (`embedE`, `embedS`; `ISem`'s interface as an ISem+ one, `ofIface`) |
+| `Desc/Parts.lean` | the seven parts as Lean types (configuration, state, decode, semantics, control, platform, hints), `IsaDesc`, extension modules (`Module`) and the composition rule (`compose`) |
+| `Desc/WF.lean` | the well-formedness check with a named fault per failed check (`IsaDesc.faults`, `IsaDesc.WF`), a module's clashes (`Module.faults`), `composeChecked` |
+| `Desc/Meaning.lean` | the machine state (`MState`), the reference interface (`refIface`), fetch, decode, the step (`IsaDesc.step`), runs (`IsaDesc.run`), the commit log and the trace, the description as an engine (`IsaDesc.engine`) |
+| `Desc/Text.lean` | the text form: S-expressions, `IsaDesc.render`/`parse`, `Module.render`/`parse` |
+| `Desc/Compose.lean` | the composition theorem (`compose_step`, `compose_run`) and what it rests on |
+| `Desc/Fixture/Toy.lean` | a fixture (not an ISA anyone runs): the toy ISA, its extension `MAC`, a clashing module, ten programs |
+
+- **ISem+ terms are first-order data.** A term is plain syntax, not a Lean-typed term as in `ISem`:
+  a description is data that the text form carries, that `compose` merges, and that a decidable check
+  accepts or refuses. The type check is one of the checks. Values are `Val` (a bit vector of a width, or
+  a Boolean). A term of the wrong sort reads a default value; a well-typed term never meets one (not
+  proved, see below).
+- **`ISem` stays as it is.** The compiler and the RISC-V code still use `ISem`. ISem+ is a new IR
+  with a proved embedding, so `ISem` terms keep their meaning (`embedS_exec`) and pass ISem+'s type
+  check (`embedS_wt`); `ISem`'s one register file, CSRs, memory, privilege, CSR check and trap return
+  are the names `x`, `csr`, `mem`, `priv`, `csrOK` and `xret`.
+- **The step** (`IsaDesc.step`): the interrupt hooks in order (the first whose condition holds makes its
+  updates and takes its trap at the pc), fetch (the first parcel, the length rule, the whole
+  instruction, little-endian parcels, from RAM), decode (an illegal encoding or no pattern takes the
+  illegal-instruction trap; otherwise the matching pattern of highest priority), execute (the kind's
+  body), commit (sequential: the pc the body set or the fall-through pc; a trap enters the handler:
+  the control part's updates, then the pc at its vector). Trap return is a named effect.
+- **The platform**: RAM, the program-exit device (a write ends the program with its value) and a
+  counter (a read returns its count and adds one: a read that changes the state). An access no region
+  takes, or one its device refuses, traps with the cause the control part names for its access type.
+- **Modules.** A module adds state, effects, patterns and illegal encodings, kinds, helpers,
+  configuration entries, causes and interrupt hooks; `compose` appends them, so base names are found
+  first. A module may write only its own state and the state the base marks `shared` (the toy shares
+  its register file, not its flags).
+
+### What is proved, and what is not covered
+
+Every theorem below is kernel-only and has its gate line in `LIFT/Audit.lean`.
+
+| theorem | what it says |
+|---|---|
+| `embedE_eval`, `embedS_exec`, `embedS_run` | an embedded `ISem` expression has the expression's value; an embedded statement gives the statement's outcome and final state, on every interface |
+| `embedE_ty`, `embedS_wt` | an embedded expression has its `ISem` sort; an embedded statement passes ISem+'s type check (when the declarations name its causes) |
+| `IsaDesc.engine_sound` | the reference simulator as an engine has the engine contract against the description (`IsaDesc.ref`), from every state |
+| `IsaDesc.traceLoop_run`, `IsaDesc.run_eq_runN` | the printed trace's run is `IsaDesc.run`, which is the reference loop `IsaRef.runN` |
+| `compose_step` | for a well-formed base and a module with no interrupt hook: the composed step is the base's step on every state whose instruction the module does not claim (none of its patterns or illegal encodings matches the word) |
+| `compose_run` | the same for runs, while no state of the base's run holds a word the module claims |
+| `IsaDesc.WF.closed`, `PExpr.eval_agree`, `PStmt.exec_agree`, `PStmt.exec_cause` | what `compose_step` rests on: a well-formed description's terms name only what it declares; a term runs the same on interfaces that agree on its names; the causes a body can trap with |
+| `toy_wf`, `toyMac_ok`, `toyWithMac_wf`, `toyClash_faults` | the fixtures, decided in the kernel: the toy is well-formed, the extension fits it and composes well-formed, the clashing module has exactly one fault, `clashEncoding` |
+| `toy_exits`, `toyWithMac_exits` | the ten programs' exit codes on the toy and on the toy with the extension, decided in the kernel (the same on both, but for the MAC program) |
+| `toy_text`, `toyMac_text`, `toyClash_text` | `parse? (render x) = some x` on the three fixtures, decided in the kernel on the text's characters (`IsaDesc.parse?_render`, `Module.parse?_render`: a rendered text reads as its characters) |
+
+Not covered (version 0):
+- The text round trip is decided on the fixtures, not proved for every description.
+- ISem+ has no type-soundness theorem: that a well-typed term never meets a default value is not stated.
+- No ISA but the toy is on the format: RV32 and RV64 keep their own models (`ISem` terms, hand-written
+  control layers and engines). The verified compiler does not compile ISem+ yet.
+- `compose_step` covers modules without interrupt hooks, on the words they do not claim. The clash check
+  (`Module.faults`) is a check only: no theorem uses it.
+- Left out of the parts: guards on modes and extensions in the decode part, assembly syntax (a place
+  only, `Pattern.asm`), trap syndromes, loops, a choice oracle for unpredictable values, floating
+  point, packets, delayed-pc commits, address translation, counters and timers, devices beyond the
+  exit device and the counter, loading into a space other than the fetch space, big-endian parcels.
+- Hints are declared, rendered, parsed and checked for their names; nothing uses them.
+- A trap's value has the register width; an interrupt's value is 0; `wait` retires. Effects are
+  atomic updates with a result; a helper may not call a helper.
+- The reference simulator keeps its state in functions (each write wraps the old function), so long
+  runs are slow. It is a test oracle, not an engine for speed.
+
+**Tests.** `tests/isa_desc_selftest.sh` (quick tier, `isa_desc_selftest`): the three fixtures' text is
+their render and reads back; 20 mutants of the toy, 3 of the extension and the clashing module are
+each refused by the fault named for it; the ten programs run to their committed traces on the toy,
+the toy read from its text and the toy with the extension (so the extension keeps the toy's steps on
+them), from their images and from `$readmemh` files; `isa_ref_run` gives the same traces on the text
+fixtures; its controls (the clashing module, an undeclared name, a truncated text, a wrong trace).
 
 ## Next
 

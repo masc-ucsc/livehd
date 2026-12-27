@@ -42,7 +42,11 @@
 #          (opcorpus_test.sh, interpreted), sym_observe_test, LIFT's RTL theorem on a toy design
 #          (rtl_theorem_test.sh: the refinement-map check on fixtures/rtl_theorem_test, passing and failing, and
 #          LIFT.RTLTheoremTest.rtl_streams applied to the emitted verdicts), the commit level's generic files
-#          (lift_commit_cert_gen: commit_cert_test.sh --text-only), the wired product of two checked
+#          (lift_commit_cert_gen: commit_cert_test.sh --text-only), the ISA description format on its toy
+#          fixtures (isa_desc_selftest: pass/ISA/Shared/tests/isa_desc_selftest.sh: the text form read back,
+#          the well-formedness check and 25 refusals by fault name, the toy extension composed and the
+#          clashing module refused, ten programs to their known traces on the reference simulator, in Lean
+#          and through isa_ref_run, and the driver's controls), the wired product of two checked
 #          designs (refmap_wire_test.sh: fixtures/refmap_wire_test, a producer and a consumer wired by one
 #          registered channel, their mutants failing, Check.refmap_wire1 applied to the four
 #          verdicts, the consumer's assumption from the producer's guarantee), the product check
@@ -356,6 +360,11 @@ run_test rtl_theorem_test '^PASS rtl_theorem_test' env OUT="$OUT/out_rtl_theorem
 # the commit level's generic files (M3c): certgen compiles, no forbidden word in the Lean files
 run_test lift_commit_cert_gen '^PASS commit_cert_test: ' bash "$SR/tests/commit_cert_test.sh" \
   "$OUT/lift_commit_cert_gen" --text-only
+# the ISA description format (pass/ISA/Shared/LIFT/Desc) on its toy fixtures: the text form, the
+# well-formedness check and its refusals by fault name, a module composed and a clashing one refused,
+# known traces on the reference simulator (in Lean and through isa_ref_run), the driver's controls
+run_test isa_desc_selftest '^PASS isa_desc_selftest: ' bash "$ROOT/pass/ISA/Shared/tests/isa_desc_selftest.sh" \
+  "$OUT/out_isa_desc"
 # the wired product of two checked designs (Check.refmap_wire1) on a toy: a producer and a consumer
 # wired by one registered channel, their mutants failing, the composed theorem on the four verdicts
 run_test refmap_wire_test '^PASS refmap_wire_test' env OUT="$OUT/out_refmap_wire" bash "$SCRIPT_DIR/refmap_wire_test.sh"

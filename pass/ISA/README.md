@@ -75,12 +75,15 @@ changes a theorem updates that section.
 ```
 pass/ISA/
   formats/                                          documents of the formats and interfaces every ISA shares
-                                                    (isa_engine.md: the engine interface)
+                                                    (isa_engine.md: the engine interface; isa_desc.md: the
+                                                    ISA description's text form)
   Shared/                        prefix LIFT        ISA-independent: byte memory (LIFT.Mem), the engine interface
                                                     (LIFT.Engine: IsaEngine, its contract, the selector), the
                                                     instruction-semantics IR, its reifier, the simulation
-                                                    theorem and the bridge tactic (LIFT.ISem*);
-                                                    later events, ByteArray pages, program loading, traces
+                                                    theorem and the bridge tactic (LIFT.ISem*); the ISA
+                                                    description format, version 0 (LIFT.Desc: ISem+, the
+                                                    seven parts, modules, the check, the reference
+                                                    simulator, the text form; a toy ISA as its fixture)
   Generator/                     (no prefix)        generating an ISA simulator (reference model, fast
                                                     interpreter, proofs) from a formal ISA spec, for any ISA:
                                                     the design (G1 to G5); its code so far is LIFT.ISem* (G1, G2)
@@ -200,7 +203,8 @@ bash ../../pass/lean/tools/tests/run_tier.sh quick                              
   the engines through their interface (`engine_lockstep_test.sh`: the harness's control, any two
   engines step by step, whole runs by each path `lift_run` takes, the selector), and the `ISem`
   terms against `RV32_Arch_Model` as compiled code on random states (`isem_test.sh`, with four wrong pairs
-  that must be caught, and a wrong term the proof step must refuse). The `ISem` terms are not files: they are made from `RV32_Arch_Model` when the build
+  that must be caught, and a wrong term the proof step must refuse), and the ISA description format on its
+  toy fixtures (`Shared/tests/isa_desc_selftest.sh`). The `ISem` terms are not files: they are made from `RV32_Arch_Model` when the build
   reaches `ISemTerms.lean`, with their proofs.
 - **The full tier** builds the Sail model with lake under its axiom gate. It runs the oracle's
   self-test and the oracle on riscv-tests (`RISCV_TESTS`), and regenerates the model byte for byte

@@ -20,6 +20,9 @@ import LIFT.ISemGen
 import LIFT.RTL
 import LIFT.RTLLive
 import LIFT.Commit
+import LIFT.Desc.Embed
+import LIFT.Desc.Compose
+import LIFT.Desc.Fixture.Toy
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFT.Mem.write_same
@@ -184,3 +187,67 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.Commit.View.annotC
 #audit_axioms LIFT.Commit.View.streamC
 #audit_axioms LIFT.Commit.View.obeysC
+-- the ISA description format (`Desc/`): ISem+ embeds ISem with its meaning and sorts kept (`Desc/Embed.lean`)
+#audit_axioms LIFT.Desc.embedEnv_get
+#audit_axioms LIFT.Desc.Val.asBv_bv
+#audit_axioms LIFT.Desc.Val.asBool_bool
+#audit_axioms LIFT.Desc.embedE_eval
+#audit_axioms LIFT.Desc.embedS_exec
+#audit_axioms LIFT.Desc.embedS_run
+#audit_axioms LIFT.Desc.varIdx_get
+#audit_axioms LIFT.Desc.embedE_ty
+#audit_axioms LIFT.Desc.isemDecls_x
+#audit_axioms LIFT.Desc.isemDecls_csr
+#audit_axioms LIFT.Desc.isemDecls_mem
+#audit_axioms LIFT.Desc.isemDecls_xret
+#audit_axioms LIFT.Desc.isemDecls_causes
+#audit_axioms LIFT.Desc.isemDecls_pcw
+#audit_axioms LIFT.Desc.isemDecls_tvw
+#audit_axioms LIFT.Desc.embedS_wt
+-- the meaning (`Desc/Meaning.lean`): the reference engine has the contract; the trace's run is the run
+#audit_axioms LIFT.Desc.IsaDesc.run_eq_runN
+#audit_axioms LIFT.Desc.IsaDesc.engine_sound
+#audit_axioms LIFT.Desc.IsaDesc.traceLoop_run
+-- the text form (`Desc/Text.lean`): a rendered text reads as its characters
+#audit_axioms LIFT.Desc.IsaDesc.parse?_render
+#audit_axioms LIFT.Desc.Module.parse?_render
+-- composing a module without hooks keeps the base's step and run (`Desc/Compose.lean`)
+#audit_axioms LIFT.Desc.PExpr.eval_agree
+#audit_axioms LIFT.Desc.PArgs.eval_agree
+#audit_axioms LIFT.Desc.PStmt.exec_agree
+#audit_axioms LIFT.Desc.applyUpds_agree
+#audit_axioms LIFT.Desc.PStmt.exec_cause
+#audit_axioms LIFT.Desc.IsaDesc.refFaults_nil
+#audit_axioms LIFT.Desc.IsaDesc.WF.closed
+#audit_axioms LIFT.Desc.IsaDesc.ctl_illegal
+#audit_axioms LIFT.Desc.IsaDesc.ctl_fault
+#audit_axioms LIFT.Desc.IsaDesc.ctl_vector
+#audit_axioms LIFT.Desc.IsaDesc.ctl_entry
+#audit_axioms LIFT.Desc.IsaDesc.ctl_hook
+#audit_axioms LIFT.Desc.find?_congr'
+#audit_axioms LIFT.Desc.find?_append_of_any
+#audit_axioms LIFT.Desc.refBase_agree
+#audit_axioms LIFT.Desc.refCall_agree
+#audit_axioms LIFT.Desc.refIface_agree
+#audit_axioms LIFT.Desc.best_mem
+#audit_axioms LIFT.Desc.decodeWord_compose
+#audit_axioms LIFT.Desc.faultCause_declared
+#audit_axioms LIFT.Desc.cause?_compose
+#audit_axioms LIFT.Desc.trapEnter_compose
+#audit_axioms LIFT.Desc.refIface_faults
+#audit_axioms LIFT.Desc.commit_compose
+#audit_axioms LIFT.Desc.execute_compose
+#audit_axioms LIFT.Desc.compose_step
+#audit_axioms LIFT.Desc.compose_run
+-- the toy fixtures, decided in the kernel (`Desc/Fixture/Toy.lean`): well-formed, the extension fits and
+-- composes well-formed, the clashing module's one fault, the programs' exit codes with and without the
+-- extension, and each text form reads back
+#audit_axioms LIFT.Desc.Fixture.toy_wf
+#audit_axioms LIFT.Desc.Fixture.toyMac_ok
+#audit_axioms LIFT.Desc.Fixture.toyWithMac_wf
+#audit_axioms LIFT.Desc.Fixture.toyClash_faults
+#audit_axioms LIFT.Desc.Fixture.toy_exits
+#audit_axioms LIFT.Desc.Fixture.toyWithMac_exits
+#audit_axioms LIFT.Desc.Fixture.toy_text
+#audit_axioms LIFT.Desc.Fixture.toyMac_text
+#audit_axioms LIFT.Desc.Fixture.toyClash_text
