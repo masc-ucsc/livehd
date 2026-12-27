@@ -1,0 +1,36 @@
+/*
+:name: record_comb_default
+:type: simulation
+*/
+
+type Entry = (value:U8, enabled:U1)
+
+pub comb find<N>(entries:[N]Entry, key:U8, enable:U1=1, mask:U8=15) -> (found:U1) {
+  mut seen = false
+  for i in 0..<N {
+    const e = entries[i]
+    seen = seen or (e.enabled != 0 and (e.value & mask) == key)
+  }
+  found = U1(seen) & enable
+}
+
+pub mod record_comb_default(a:U8, b:U8, mask:U8, enable:U1) -> (hit:U1@[0], dynamic:U1@[0]) {
+  wire entries:[2]Entry = nil
+  entries[0] = (value=a, enabled=1)
+  entries[1] = (value=b, enabled=0)
+  hit = find<2>(entries, key=1)
+  dynamic = find<2>(entries, key=1, enable, mask)
+}
+
+test record_comb_default.check {
+  mut d = record_comb_default
+  tick 64 {
+    d.a = clock
+    d.b = 1
+    d.mask = 3
+    d.enable = clock#[3]
+    step
+    assert(d.hit == U1(clock%16 == 1))
+    assert(d.dynamic == U1(clock%4 == 1 and clock#[3] == 1))
+  }
+}

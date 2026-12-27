@@ -227,14 +227,34 @@ namespace upass::io_port {
   return e.has_default || !input_default_slot(callee, e).is_invalid();
 }
 
-// The default of a `mod`/`pipe` input: the compile-time constant prp2lnast
-// folded into its io slot (`b:u8 = 3`, `c:E = E.A`). nullopt when there is
-// none, and for a comb's `__default` sentinel (that value is a body-prologue
-// local only the inliner binds).
+// A mod/pipe literal lives in its io slot. A comb keeps the default in
+// a separate prologue store so an explicit argument always wins. When
+// specialization leaves a comb as a Sub, its omitted constant input still
+// needs a driver. Never evaluate an input-dependent default here.
 [[nodiscard]] inline std::optional<Dlop> input_default_const(const Lnast* callee, const Lnast_io_entry& e) {
-  const auto dv = input_default_slot(callee, e);
-  if (dv.is_invalid() || !Lnast_ntype::is_const(callee->get_type(dv)) || callee->get_name(dv) == "__default") {
+  auto dv = input_default_slot(callee, e);
+  if (dv.is_invalid() || !Lnast_ntype::is_const(callee->get_type(dv))) {
     return std::nullopt;
+  }
+  if (callee->get_name(dv) == "__default") {
+    const auto local = Lnast_io_entry::default_value_name(e.name);
+    const auto stmts = callee->get_sibling_next(callee->get_first_child(callee->get_root()));
+    if (stmts.is_invalid()) {
+      return std::nullopt;
+    }
+    for (auto st = callee->get_first_child(stmts); !st.is_invalid(); st = callee->get_sibling_next(st)) {
+      if (!Lnast_ntype::is_store(callee->get_type(st))) {
+        continue;
+      }
+      const auto lhs = callee->get_first_child(st);
+      if (!lhs.is_invalid() && callee->get_name(lhs) == local) {
+        dv = callee->get_sibling_next(lhs);
+        break;
+      }
+    }
+    if (dv.is_invalid() || !Lnast_ntype::is_const(callee->get_type(dv)) || callee->get_name(dv) == "__default") {
+      return std::nullopt;
+    }
   }
   const auto v = Dlop::from_pyrope(callee->get_name(dv));
   if (!v || v->is_invalid() || v->is_nil()) {
