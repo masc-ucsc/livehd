@@ -114,7 +114,7 @@ class Scheduler {
 
   uint32_t gate(uint32_t c) const { return timer.gate[nl.type_of(c)]; }
   bool eligible(uint32_t c) const {
-    if (c == none || gate(c) == none || !b.target_editable(c) || b.cell_node[c].is_invalid() || b.cell_node[c].get_name().empty()
+    if (c == none || gate(c) == none || !b.movable(c) || b.cell_node[c].is_invalid() || b.cell_node[c].get_name().empty()
         || cells.gate(gate(c)).pins > tmap::kMaxGatePins) {
       return false;
     }

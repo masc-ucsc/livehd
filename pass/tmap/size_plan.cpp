@@ -88,6 +88,9 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
     const auto name = node.is_invalid() ? fnv1a64(bound.name(c)) : combine64(fnv1a64(node.get_graph()->get_name()), fnv1a64(node.get_name()));
     // Identical names and masters can have different pin-swap, bypass and footprint permissions.
     identity[c] = combine64(combine64(name, fnv1a64(types.type(netlist.type_of(c)).name)), bound.target_editable(c));
+    if (const auto span = netlist.wire_span(c); span.repeater) {
+      identity[c] = fnv1a64(std::format(" {} {}", span.front_um, span.behind_um), identity[c]);
+    }
   }
   for (uint32_t g = 0; g < groups.size(); ++g) {
     auto& members = definitions[bound.cell_node[groups[g].front()].get_definition_index().gid];

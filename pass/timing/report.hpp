@@ -36,22 +36,40 @@ public:
   void inherit_color(uint32_t cell, uint32_t original);
   // Unplaced_wire::regions for a later estimate that must not see the area of an edit. Empty without the color model.
   [[nodiscard]] std::shared_ptr<const physical::Region_areas> regions() const { return estimate_.regions; }
-  double length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks);
+  double length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks) { return metal(netlist, driver, sinks).total(); }
   // cap_ff: one value per corner. res_kohm: Wire_model::sink_res_kohm of each sink.
   void net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> res_kohm);
 
+  // The metal of a net: the tree of its readers, and what its repeaters say they have in front of them and behind them
+  // (Wire_span). The way to the pin of a macro or a port is all behind the repeater that drives it.
+  struct Metal {
+    double tree_um = 0;
+    size_t readers = 0;                  // of the tree
+    double behind_um = 0, front_um = 0;  // behind the driver, and in front of all the readers together
+    bool repeated = false;               // the driver is a repeater: the way to a pin that is far from everything is behind it
+    [[nodiscard]] double total() const { return tree_um + behind_um + front_um; }
+  };
+  Metal metal(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks);
+  // From the driver of such a net to one of its readers.
+  [[nodiscard]] double way(const Netlist& netlist, const Metal& metal, uint32_t sink) const;
+  // Whether a pin can be a long way from the cells it is connected to: one of a macro, or a port of the design.
+  [[nodiscard]] bool far(const Netlist& netlist, uint32_t pin) const { return far_[netlist.type_of(netlist.cell_of(pin))]; }
+
 private:
+  double tree_length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks);
   physical::Unplaced_wire estimate_;
   std::vector<double> area_;       // per type, um2
+  std::vector<bool> far_;          // per type
+  std::vector<uint32_t> reached_;  // the readers of a tree, while metal() measures it
   std::vector<uint32_t> context_;  // per cell, including trial cells
   std::vector<physical::Place> places_;
   std::vector<uint32_t> color_stamp_;
   std::vector<uint32_t> stamp_;
   uint32_t mark_ = 0;
 };
-// The same lengths as star_wire, without evaluating timing or reading placed attributes.
-void visit_wire_lengths(const Netlist& netlist, const physical::Unplaced_wire& estimate, const std::function<void(uint32_t, double)>& visit,
-                        std::span<const uint32_t> context = {});
+// The nets of star_wire, without evaluating timing or reading placed attributes: the metal of each and the way to every reader, um.
+void visit_wires(const Netlist& netlist, const physical::Unplaced_wire& estimate,
+                 const std::function<void(uint32_t net, double metal_um, std::span<const double> way_um)>& visit, std::span<const uint32_t> context = {});
 struct Bound_graph;
 struct Fanout_binding;
 struct Report_inputs;

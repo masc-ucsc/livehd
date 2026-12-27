@@ -618,7 +618,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       [&](uint32_t cell) -> int { // 1: buffer, -1: inverter, 0: neither
     const auto gate = gate_of[netlist.type_of(cell)];
     // A reader can bypass an upstream stage even when that stage has no sizing group.
-    if (gate == kNone || !bound.target_editable(cell)) {
+    if (gate == kNone || !bound.movable(cell)) {
       return 0;
     }
     return cells.cells().is_identity(gate)   ? 1

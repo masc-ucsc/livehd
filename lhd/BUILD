@@ -315,6 +315,7 @@ cc_library(
         "//pass/tmap:design_pairs",
         "//pass/tmap:dead_gates",
         "//pass/tmap:design_fanout",  # fanout trees of the nets that cross regions
+        "//pass/tmap:design_repeaters",  # buffers along the wires to macros and ports
         "//pass/tmap:design_sizer",  # whole-design sizing on the shared timing selector
         "//synth/bsyn:pass_bsyn",
         "//pass/bitfuzz:pass_bitfuzz",

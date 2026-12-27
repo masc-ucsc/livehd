@@ -78,6 +78,8 @@ struct Bound_graph {
 
   std::vector<uint8_t> frozen_editable;
   [[nodiscard]] bool target_editable(uint32_t cell, bool size_explicit_cells = false) const;
+  // Whether an edit may take the cell away or give it other readers. A repeater can change its size, but it belongs to its wire.
+  [[nodiscard]] bool movable(uint32_t cell) const;
 
   [[nodiscard]] bool hierarchical() const { return !cell_name.empty(); }
   // The name of a cell: its hierarchical name after bind_hier, the graph node name after bind_graph.

@@ -252,6 +252,83 @@ TEST(StarEstimate, ANetReachesOverItsColorsOrTheDesignAtAPort) {
   EXPECT_FLOAT_EQ(resistance[0], .001 * 5 * length / 2);
 }
 
+// The repeaters of a long wire say how much of it is theirs. The rest of their nets is estimated like any other.
+TEST(StarEstimate, ARepeatedWireIsAsLongAsItsSpans) {
+  const auto library = livehd::liberty::timing::parse(test::library_text(1));
+  const std::vector<const livehd::liberty::timing::Library*> corner{&library};
+  const auto types = Cell_types::build(corner, std::vector<std::string>{"c"});
+  livehd::physical::Unplaced_wire wire;
+  wire.cap_ff_um = 2;
+  wire.res_ohm_um = 5;
+  wire.reference_area_um2 = wire.reference_liberty_area = 3;
+  wire.color = true;
+  wire.macros.insert("XOR2");
+  wire.master_area_um2 = {
+      { "INV",    3},
+      { "BUF",    3},
+      {"XOR2", 5000}
+  };
+
+  // gate -> (another gate, a repeater 40 um away) -> a repeater 30 um on -> 20 um -> the macro
+  Netlist nl(types);
+  const auto gate = nl.add_cell(types.find("INV")), other = nl.add_cell(types.find("INV"));
+  const auto one = nl.add_cell(types.find("BUF")), two = nl.add_cell(types.find("BUF")), macro = nl.add_cell(types.find("XOR2"));
+  const auto next_to = nl.add_cell(types.find("BUF"));
+  const auto link = [&](uint32_t from, uint32_t to) { nl.connect(nl.pin(from, "Y"), nl.pin(to, "A")); };
+  link(gate, other);
+  link(gate, one);
+  link(one, two);
+  link(two, macro);
+  link(macro, next_to);
+  EXPECT_FALSE(nl.has_wire_spans());
+  nl.set_wire_span(one, {40, 0, true});
+  nl.set_wire_span(two, {30, 20, true});
+  nl.finalize();
+  EXPECT_FALSE(nl.wire_span(gate).repeater);
+  EXPECT_FALSE(nl.wire_span(macro).repeater);
+  EXPECT_TRUE(nl.wire_span(two).repeater);
+
+  Star_estimate star(nl, wire);
+  const auto a = [&](uint32_t cell) { return nl.pin(cell, "A"); };
+  const auto y = [&](uint32_t cell) { return nl.pin(cell, "Y"); };
+  EXPECT_TRUE(star.far(nl, a(macro)));
+  EXPECT_FALSE(star.far(nl, a(two)));
+  const double between = color_wire_length(1, 5 * 3, 3, 1, Net_reach::color);  // two of the five cells
+  const auto lengths = [&](uint32_t driver, const std::vector<uint32_t>& sinks) {
+    const auto metal = star.metal(nl, driver, sinks);
+    std::vector<double> result{metal.total()};
+    for (const auto sink : sinks) {
+      result.push_back(star.way(nl, metal, sink));
+    }
+    return result;
+  };
+  EXPECT_EQ(lengths(y(gate), {a(other), a(one)}), (std::vector<double>{between + 40, between, 40}));
+  EXPECT_EQ(lengths(y(one), {a(two)}), (std::vector<double>{30, 30}));
+  EXPECT_EQ(lengths(y(two), {a(macro)}), (std::vector<double>{20, 20}));  // not the size of the macro on top
+  EXPECT_GT(lengths(y(macro), {a(next_to)})[0], 40);                      // that is what a pin of the macro has without repeaters
+  nl.set_wire_span(two, {30, 0, true});
+  EXPECT_EQ(lengths(y(two), {a(macro)}), (std::vector<double>{0, 0}));  // the last one can be right at the macro
+
+  // The timer has the metal of the net, and the resistance of each way.
+  std::vector<float> cap(1), resistance(2);
+  star.net(nl, y(gate), std::vector{a(other), a(one)}, cap, resistance);
+  EXPECT_FLOAT_EQ(cap[0], 2 * (between + 40));
+  EXPECT_FLOAT_EQ(resistance[0], .001 * 5 * between);
+  EXPECT_FLOAT_EQ(resistance[1], .001 * 5 * 40);
+
+  // With places the wire is as long as there.
+  const std::vector<livehd::physical::Place> places{
+      {0, 0},
+      {1, 1},
+      {3, 4},
+      {5, 6},
+      {7, 8},
+      {9, 9}
+  };
+  Star_estimate placed(nl, wire, {}, places);
+  EXPECT_DOUBLE_EQ(placed.length(nl, y(one), std::vector{a(two)}), 2 + 2);
+}
+
 // An extracted technology adds the vias of a way, those of each further branching level, and the metal at the pins.
 TEST(StarEstimate, ACalibratedWireCountsViasAndPinAccess) {
   const auto library = livehd::liberty::timing::parse(test::library_text(1));

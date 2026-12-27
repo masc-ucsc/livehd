@@ -2541,6 +2541,44 @@ TEST(FastEngineEdits, ManyNewCellsReadOneDriver) {
   engine.end_edits();
 }
 
+TEST(FastEngineEdits, AChainOfNewCellsComesBeforeWhatFollowedItsDriver) {
+  // in -> first -> second -> out: the readers of `first` are the next pins after it. The chain is connected from `first` on,
+  // which has lost those readers when the second new cell gets its place.
+  Bench b;
+  const auto first = b.cell("INV"), second = b.cell("INV");
+  const auto in = b.netlist->add_input_port("in"), out = b.netlist->add_output_port("out");
+  b.netlist->connect(b.port_pin(in), b.pin(first, "A"));
+  b.link(first, "Y", second, "A");
+  b.netlist->connect(b.pin(second, "Y"), b.port_pin(out));
+  b.netlist->finalize();
+  auto constraints = single_clock(400);
+  constraints.clocks[0].port.clear();  // a clock of the ports alone
+  constraints.outputs.push_back({"out", "clk", 0, 0});
+  fast::Engine engine(*b.netlist, constraints);
+  engine.evaluate();
+  const auto before = engine.arrival(b.port_pin(out), 0, 0);
+  const auto m = engine.mark();
+  const auto connect = [&](uint32_t driver, uint32_t reader) {
+    engine.set_net(driver, std::array{reader}, std::vector<float>(2), std::vector<float>(2), std::vector<float>(2));
+  };
+  auto driver = b.pin(first, "Y");
+  for (int i = 0; i < 100; ++i) {
+    const auto cell = engine.add_cell(b.types.find("BUF"));
+    ASSERT_NO_THROW(connect(driver, b.pin(cell, "A"))) << "cell " << i;
+    driver = b.pin(cell, "Y");
+  }
+  ASSERT_NO_THROW(connect(driver, b.pin(second, "A")));
+  engine.settle();
+  auto clone = clone_netlist(*b.netlist);
+  fast::Engine fresh(*clone, constraints);
+  fresh.evaluate();
+  EXPECT_GT(engine.arrival(b.port_pin(out), 0, 0), before);
+  expect_same_state(engine, fresh, clone->pins(), "with the chain");
+  engine.rollback(m);
+  EXPECT_FLOAT_EQ(engine.arrival(b.port_pin(out), 0, 0), before);
+  engine.end_edits();
+}
+
 TEST(FastEngine, PropagatedClockUsesPortDriveAndIgnoresIdealTransitionAndDataDelay) {
   Bench b({1});
   const auto port = b.netlist->add_input_port("clk");

@@ -126,6 +126,17 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "bus_bits",
+    hdrs = ["bus_bits.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    deps = [
+        "//graph",
+        "@hhds//hhds:graph",
+    ],
+)
+
 # Fanout trees of the nets that cross regions of the mapped hierarchy (synth.fanout.trees=post, synthesis only).
 cc_library(
     name = "design_fanout",
@@ -135,6 +146,7 @@ cc_library(
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        ":bus_bits",
         ":mapper",
         "//graph",
         "//pass/synth",
@@ -143,6 +155,27 @@ cc_library(
         "//pass/timing:virtual_tree",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/container:flat_hash_set",
+        "@hhds//hhds:graph",
+    ],
+)
+
+# Buffers along the wires to the macros and ports of a mapped design without a placement (synth.fanout.repeaters).
+cc_library(
+    name = "design_repeaters",
+    srcs = ["design_repeaters.cpp"],
+    hdrs = ["design_repeaters.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":bus_bits",
+        ":design_fanout",
+        ":mapper",
+        "//core",
+        "//graph",
+        "//pass/synth",
+        "//pass/timing:bind_graph",
+        "//pass/timing:timing_report",
         "@hhds//hhds:graph",
     ],
 )
@@ -325,6 +358,27 @@ cc_test(
         "//core",
         "//graph",
         "//pass/synth",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
+    name = "design_repeaters_test",
+    size = "small",
+    srcs = [
+        "design_repeaters_test.cpp",
+        "test_library.hpp",
+    ],
+    copts = COPTS,
+    deps = [
+        ":design_repeaters",
+        ":mapper",
+        "//core",
+        "//graph",
+        "//pass/synth",
+        "//pass/timing:bind_graph",
+        "//pass/timing:timing_report",
         "@googletest//:gtest_main",
         "@hhds//hhds:graph",
     ],

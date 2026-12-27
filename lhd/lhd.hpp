@@ -2312,6 +2312,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "load of the port (synth.io_load or the constraints) and its wire then stay off that logic. Later steps remove the buffers "
      "that do not pay. Clock and reset outputs keep their trees. An output port straight on an input port behind a driving cell "
      "gets its buffer in either case when that input misses setup"},
+    {"fanout.repeaters", "true", Synth_set_option::Kind::boolean,
+     "buffers along the wires to the macros and the ports of a design without a placement, where such a wire costs setup time or "
+     "breaks a limit of the library. These wires are estimated to be as long as the macro or the design is large, and the delay of "
+     "a wire grows with the square of its length. A placed run plans its repeaters from the positions (place.virtual_buffers.repeaters)"},
     {"fanout.deadline", "false", Synth_set_option::Kind::boolean,
      "time an unplaced virtual buffer tree with its most urgent loads on the driver, as its realization builds it. false times "
      "every load behind all the levels of a balanced tree"},

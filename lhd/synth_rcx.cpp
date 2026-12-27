@@ -111,7 +111,9 @@ Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physic
     }
     return std::format("{}:{}", bound.name(cell), nl.pin_type(pin).name);
   };
-  visit_wire_lengths(nl, estimate, [&](uint32_t index, double length) {
+  std::vector<double> ways;
+  visit_wires(nl, estimate, [&](uint32_t index, double length, std::span<const double> way_um) {
+    ways.assign(way_um.begin(), way_um.end());
     const auto driver = nl.driver_of(index);
     const auto cell = nl.cell_of(driver);
     const auto source = label(driver);
@@ -162,9 +164,10 @@ Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physic
       }
       if (auto it = ware_stretch.find(role); it != ware_stretch.end()) {
         length *= it->second;
+        std::ranges::for_each(ways, [&](double& way) { way *= it->second; });
       }
     }
-    snapshot.nets.push_back({std::move(name), predict(estimate, length, source, sinks)});
+    snapshot.nets.push_back({std::move(name), predict(estimate, length, source, sinks, ways)});
   }, bound.cell_context);
   return snapshot;
 }

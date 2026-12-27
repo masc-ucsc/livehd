@@ -268,6 +268,18 @@ struct timed_buffers_t {
 };
 inline constexpr timed_buffers_t timed_buffers{};
 
+// On a repeater, a buffer in a wire that is long because a macro or a port of the design is at one end of it
+// (pass/tmap/design_repeaters.hpp): the metal in front of its input and behind its output, in um. Without places nothing else
+// tells the timer that the cells of such a chain share one wire.
+struct wire_span_t {
+  struct value_type {
+    float front_um = 0;
+    float behind_um = 0;
+  };
+  using storage = hhds::flat_storage;
+};
+inline constexpr wire_span_t wire_span{};
+
 // Per-node place annotation (ArchFP / physical-design floorplan rectangle).
 // Replaces Lgraph_attributes::node_place_map.
 struct place_t {
@@ -711,6 +723,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, native_comb_boundary, node, always)       \
   APPLY(X, user_cell, node, always)                  \
   APPLY(X, timed_buffers, node, always)              \
+  APPLY(X, wire_span, node, always)                  \
   APPLY(X, hier_color, node, always)                 \
   APPLY(X, coloring_info, node, analysis)            \
   APPLY(X, region_nesting, node, analysis)           \
