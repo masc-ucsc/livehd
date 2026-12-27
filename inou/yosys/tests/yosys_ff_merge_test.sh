@@ -9,7 +9,10 @@
 #
 #   * ff_merge.sv through both yosys readers: a warning names each variable and its processes, and the
 #     netlist is equivalent to the source read by the native reader (which already had this rule);
-#   * ff_merge_two_clocks.sv: writers on different clocks cannot share one flop, so both readers refuse it.
+#   * ff_merge_two_clocks.sv: writers on different clocks cannot share one flop, so both readers refuse it;
+#   * ff_merge_unread.sv: the same with a variable whose stored value nothing reads (a static function's loop
+#     counter) is accepted, and the netlist has only the flops of the outputs;
+#   * ff_merge_unread_bad.sv: one path reads the stored value, so it is refused.
 set -u
 W="${TEST_TMPDIR:-/tmp/yosys_ff_merge_$$}"
 mkdir -p "$W"
@@ -32,11 +35,23 @@ for reader in yosys-slang yosys-verilog; do
     --workdir "$W/lec_$reader" -q >"$W/lec_$reader.log" 2>&1 \
     || { cat "$W/lec_$reader.log" >&2; fail "ff_merge.sv ($reader): the netlist is not equivalent to the source"; }
 
-  if "$LHD" compile "$T/ff_merge_two_clocks.sv" --reader "$reader" --top ff_merge_two_clocks \
-    --workdir "$W/w2_$reader" >"$W/two_clocks_$reader.log" 2>&1; then
-    fail "ff_merge_two_clocks.sv ($reader): writers on two clocks were accepted"
-  fi
-  grep -rq "different clocks or edges" "$W/two_clocks_$reader.log" "$W/w2_$reader" \
-    || { tail -20 "$W/two_clocks_$reader.log" >&2; fail "ff_merge_two_clocks.sv ($reader): refused without the reason"; }
+  for top in ff_merge_two_clocks ff_merge_unread_bad; do
+    if "$LHD" compile "$T/$top.sv" --reader "$reader" --top "$top" \
+      --workdir "$W/w_${top}_$reader" >"$W/${top}_$reader.log" 2>&1; then
+      fail "$top.sv ($reader): writers on two clocks were accepted"
+    fi
+    grep -rq "different clocks or edges" "$W/${top}_$reader.log" "$W/w_${top}_$reader" \
+      || { tail -20 "$W/${top}_$reader.log" >&2; fail "$top.sv ($reader): refused without the reason"; }
+  done
+
+  "$LHD" compile "$T/ff_merge_unread.sv" --reader "$reader" --top ff_merge_unread --workdir "$W/w3_$reader" \
+    --emit "verilog:$W/ff_merge_unread_$reader.v" >"$W/unread_$reader.log" 2>&1 \
+    || { tail -20 "$W/unread_$reader.log" >&2; fail "ff_merge_unread.sv ($reader): a variable nothing reads was refused"; }
+  # The yosys-verilog reader expands each call with its own variables, so only read_slang shares the counter.
+  [[ "$reader" == yosys-verilog ]] || grep -q "nothing reads the stored value" "$W"/w3_$reader/logs/*yosys_tolg*.log \
+    || fail "ff_merge_unread.sv ($reader): lhd_ff_merge did not drop the counter's flops"
+  "$LHD" lec --impl "verilog:$W/ff_merge_unread_$reader.v" --ref "verilog:$T/ff_merge_unread.sv" --top ff_merge_unread \
+    --workdir "$W/lec3_$reader" -q >"$W/lec3_$reader.log" 2>&1 \
+    || { cat "$W/lec3_$reader.log" >&2; fail "ff_merge_unread.sv ($reader): the netlist is not equivalent to the source"; }
 done
-echo "PASS: every clocked writer of a shared variable is kept; the later one wins; two clocks are refused"
+echo "PASS: every clocked writer of a shared variable is kept; the later one wins; two clocks are refused, unless nothing reads the variable"

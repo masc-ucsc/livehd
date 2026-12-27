@@ -21,6 +21,10 @@
 // and the later write wins". An explicit `x <= x` in the later process is an assignment, not the hold, so it
 // still wins.
 //
+// A variable whose stored value nothing reads needs no flop at all, whatever the clocks: the loop counter of a
+// function that is not `automatic` is one static variable, and calls from two clock domains write it, but each
+// call sets it before using it. Its flops are dropped first (drop_unread).
+//
 // Every merge is reported with a warning that names the variable and both processes. A pair the pass cannot
 // merge exactly (different clocks or edges, an async reset or load, a clock enable, processes it cannot
 // order) stops the read with an error instead of losing one writer silently. Arrays that become memories are
@@ -228,6 +232,191 @@ struct Merger {
     log_abort();
   }
 
+  // Every operand position a bit is read at, in cells, processes, memories and output ports.
+  dict<RTLIL::SigBit, int> count_reads() const {
+    dict<RTLIL::SigBit, int> reads;
+    auto read = [&](const RTLIL::SigSpec& sig) {
+      for (auto bit : sigmap(sig)) {
+        if (bit.wire != nullptr) {
+          ++reads[bit];
+        }
+      }
+    };
+    for (auto* cell : module->cells()) {
+      for (auto& [port, sig] : cell->connections()) {
+        if (!cell->known() || cell->input(port)) {
+          read(sig);
+        }
+      }
+    }
+    for (auto* wire : module->wires()) {
+      if (wire->port_output || wire->get_bool_attribute(ID::keep)) {
+        read(wire);
+      }
+    }
+    std::vector<RTLIL::CaseRule*> todo;
+    for (auto& [proc_name, proc] : module->processes) {
+      todo.push_back(&proc->root_case);
+      for (auto* sync : proc->syncs) {
+        read(sync->signal);
+        for (auto& action : sync->actions) {
+          read(action.second);
+        }
+        for (auto& write : sync->mem_write_actions) {
+          read(write.address);
+          read(write.data);
+          read(write.enable);
+        }
+      }
+    }
+    while (!todo.empty()) {
+      auto* cs = todo.back();
+      todo.pop_back();
+      for (auto& sig : cs->compare) {
+        read(sig);
+      }
+      for (auto& action : cs->actions) {
+        read(action.second);
+      }
+      for (auto* sw : cs->switches) {
+        read(sw->signal);
+        todo.insert(todo.end(), sw->cases.begin(), sw->cases.end());
+      }
+    }
+    return reads;
+  }
+
+  // The data inputs writer `wi` stores into Q bit `q`: one per flop cell, one per clock event of a process.
+  std::vector<RTLIL::SigBit> stored_bits(int wi, const RTLIL::SigBit& q) const {
+    std::vector<RTLIL::SigBit> out;
+    const auto& w = writers[wi];
+    if (w.cell) {
+      auto qs = w.cell->getPort(ID::Q);
+      auto ds = w.cell->getPort(ID::D);
+      for (int i = 0; i < GetSize(qs); ++i) {
+        if (sigmap(qs[i]) == q) {
+          out.push_back(sigmap(ds[i]));
+        }
+      }
+    } else {
+      for (auto* sync : w.proc->syncs) {
+        for (auto& action : sync->actions) {
+          for (int i = 0; i < GetSize(action.first); ++i) {
+            if (sigmap(action.first[i]) == q) {
+              out.push_back(sigmap(action.second[i]));
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  // Drop every flop copy of a multiply written bit whose stored value nothing reads. The stored value may be
+  // read only by the "hold" that starts a writer's next value, and that next value then only by the writer itself.
+  // Any other read of either one (a use before the first assignment, or after an assignment some path skips)
+  // keeps the bit, and the rules below apply to it.
+  int drop_unread() {
+    dict<RTLIL::SigBit, int> reads;
+    dict<int, pool<RTLIL::SigBit>> drop;
+    for (auto it = by_bit.begin(); it != by_bit.end();) {
+      const auto bit = it->first;
+      pool<int> ws;
+      for (auto& entry : it->second) {
+        ws.insert(entry.first);
+      }
+      if (ws.size() < 2) {
+        ++it;
+        continue;
+      }
+      if (reads.empty()) {
+        reads = count_reads();
+      }
+      dict<RTLIL::SigBit, int> next;
+      for (int wi : ws) {
+        for (auto d : stored_bits(wi, bit)) {
+          if (d.wire != nullptr) {
+            ++next[d];
+          }
+        }
+      }
+      int held = 0;
+      bool unread = true;
+      for (auto& [d, n] : next) {
+        int starts = 0;
+        if (holds.count(d)) {
+          for (auto& [action, i] : holds.at(d)) {
+            starts += sigmap(action->second[i]) == bit;
+          }
+        }
+        held += starts;
+        // A next value that starts from the stored one may still carry it, so only the writers may read it.
+        // One that does not is an expression of other signals, which may have other readers.
+        unread = unread && d != bit && (starts == 0 || reads.at(d, 0) == n);
+      }
+      if (!unread || reads.at(bit, 0) != held) {
+        ++it;
+        continue;
+      }
+      for (int wi : ws) {
+        drop[wi].insert(bit);
+      }
+      it = by_bit.erase(it);
+    }
+    int bits = 0;
+    pool<RTLIL::SigBit> dropped;
+    for (auto& [wi, list] : drop) {
+      remove_bits(wi, list);
+      dropped.insert(list.begin(), list.end());
+    }
+    if (!dropped.empty()) {
+      bits = GetSize(dropped);
+      log("Dropped the flops of %s in module %s: written by several clocked processes, and nothing reads the stored value.\n",
+          name_of(dropped).c_str(), log_id(module));
+    }
+    return bits;
+  }
+
+  // Take `bits` out of writer `wi`. A flop cell is re-emitted without them; a process loses those updates.
+  void remove_bits(int wi, const pool<RTLIL::SigBit>& bits) {
+    auto& w = writers[wi];
+    if (w.cell) {
+      FfData ff(nullptr, w.cell);
+      std::vector<int> keep;
+      for (int i = 0; i < ff.width; ++i) {
+        if (!bits.count(sigmap(ff.sig_q[i]))) {
+          keep.push_back(i);
+        }
+      }
+      if (GetSize(keep) == ff.width) {
+        return;
+      }
+      auto* old = w.cell;
+      w.cell = nullptr;
+      if (!keep.empty()) {
+        FfData part = ff.slice(keep);
+        w.cell = part.emit();
+      }
+      module->remove(old);
+      return;
+    }
+    for (auto* sync : w.proc->syncs) {
+      for (auto& action : sync->actions) {
+        RTLIL::SigSpec lhs, rhs;
+        for (int i = 0; i < GetSize(action.first); ++i) {
+          if (!bits.count(sigmap(action.first[i]))) {
+            lhs.append(action.first[i]);
+            rhs.append(action.second[i]);
+          }
+        }
+        action.first = lhs;
+        action.second = rhs;
+      }
+      sync->actions.erase(std::remove_if(sync->actions.begin(), sync->actions.end(), [](const RTLIL::SigSig& a) { return GetSize(a.first) == 0; }),
+                          sync->actions.end());
+    }
+  }
+
   std::string name_of(const pool<RTLIL::SigBit>& bits) const {
     RTLIL::SigSpec s;
     for (auto bit : bits) {
@@ -239,6 +428,7 @@ struct Merger {
 
   int run() {
     collect();
+    drop_unread();
     // Variable bits with two or more writers, grouped by the writers involved (one warning per group).
     std::map<std::vector<int>, pool<RTLIL::SigBit>> groups;
     for (auto& [bit, list] : by_bit) {
@@ -339,39 +529,7 @@ struct Merger {
 
     // Drop the earlier writers' copies. Flop cells are re-emitted without those bits; sync rules lose those updates.
     for (auto& [wi, bits] : drop) {
-      auto& w = writers[wi];
-      if (w.cell) {
-        FfData ff(nullptr, w.cell);
-        std::vector<int> keep;
-        for (int i = 0; i < ff.width; ++i) {
-          if (!bits.count(sigmap(ff.sig_q[i]))) {
-            keep.push_back(i);
-          }
-        }
-        if (GetSize(keep) == ff.width) {
-          continue;
-        }
-        if (!keep.empty()) {
-          FfData part = ff.slice(keep);
-          part.emit();
-        }
-        module->remove(w.cell);
-        w.cell = nullptr;
-      } else {
-        for (auto& action : w.sync->actions) {
-          RTLIL::SigSpec lhs, rhs;
-          for (int i = 0; i < GetSize(action.first); ++i) {
-            if (!bits.count(sigmap(action.first[i]))) {
-              lhs.append(action.first[i]);
-              rhs.append(action.second[i]);
-            }
-          }
-          action.first = lhs;
-          action.second = rhs;
-        }
-        w.sync->actions.erase(std::remove_if(w.sync->actions.begin(), w.sync->actions.end(), [](const RTLIL::SigSig& a) { return GetSize(a.first) == 0; }),
-                              w.sync->actions.end());
-      }
+      remove_bits(wi, bits);
     }
     return merged;
   }
@@ -391,6 +549,8 @@ struct Lhd_ff_merge_Pass : public Pass {
     log("writes keeps its write.\n");
     log("Each merge is a warning naming the variable and the processes; a pair that cannot be merged\n");
     log("exactly (different clocks, async reset/load, clock enable, unknown order) is an error.\n");
+    log("A variable whose stored value nothing reads, such as the loop counter of a static function called\n");
+    log("from two clock domains, needs no flop: its writers are dropped first.\n");
     log("\n");
   }
 

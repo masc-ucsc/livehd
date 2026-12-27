@@ -249,6 +249,8 @@ sh_test(
     data = [
         "tests/ff_merge.sv",
         "tests/ff_merge_two_clocks.sv",
+        "tests/ff_merge_unread.sv",
+        "tests/ff_merge_unread_bad.sv",
         "//lhd",
     ],
     deps = [":scripts"],
