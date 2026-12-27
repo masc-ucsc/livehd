@@ -283,4 +283,43 @@ iom_use "ln:" "Unsigned(bits=67)"
 grep -q 'may not fit its declared range \[0, 100000000000000000000\]' "$W/iom/r4.json" \
   || fail "the ln: import lost the exact port bound: $(cat "$W/iom/r4.json")"
 
+# The config wrapper needs params before it can publish the reset
+# record. The consumer uses both that record and a computed array size.
+mkdir -p "$W/late"
+cat > "$W/late/params.prp" <<'EOF'
+pub type Table = (cfg:U4, addr:U4)
+pub comb read(table:Table) -> (out:U4) { out = table.addr | table.cfg }
+pub comb params(n=2) -> (cfg) { cfg = (const channels=n, const ways=n+1) }
+pub const defaults = params()
+EOF
+cat > "$W/late/config.prp" <<'EOF'
+const p = import("params")
+pub const index = p.defaults.ways
+pub type State = (pmp:p.Table, other:U4)
+pub const initial:State = (pmp=(cfg=0, addr=3), other=0)
+EOF
+cat > "$W/late/consumer.prp" <<'EOF'
+const p = import("params")
+const c = import("config")
+pub mod consumer(clock:Clock, reset:Reset, x:U4) -> (y:U4@[], z:U4@[]) {
+  reg state:c.State:[reset_pin=reset] = c.initial
+  y = p.read(table=state.pmp)
+  state.pmp.addr = x
+  comptime const C = p.params(n=4)
+  reg cells:[C.channels]U4 = nil
+  z = cells[c.index]
+  cells[c.index] = x
+}
+EOF
+"$LHD" compile "$W/late/consumer.prp" --top consumer --workdir "$W/late/good" -q \
+  || fail "pending import lost a nested record or its computed array dimension"
+sed 's/C.channels/x+1/' "$W/late/consumer.prp" > "$W/late/bad.prp"
+"$LHD" compile "$W/late/bad.prp" --top consumer --workdir "$W/late/bad" -q \
+  --result-json "$W/late/error.json" >/dev/null 2>&1 && fail "accepted a runtime array size after retry"
+grep -q 'not a compile-time value' "$W/late/error.json" || fail "lost array dimension diagnostic after retry"
+sed 's/table=state.pmp/table=x/' "$W/late/consumer.prp" > "$W/late/badtuple.prp"
+"$LHD" compile "$W/late/badtuple.prp" --top consumer --workdir "$W/late/badtuple" -q \
+  --result-json "$W/late/tuple.json" >/dev/null 2>&1 && fail "accepted a scalar as a record after retry"
+grep -q 'has no known fields' "$W/late/tuple.json" || fail "lost record diagnostic after retry"
+
 echo "PASS: pub/import flows (two-invocation, worst-order convergence, chain, cycle/missing/non-foldable errors, dead-branch liveness, 2j closure-capture of imported tuple, ln: io metadata)"

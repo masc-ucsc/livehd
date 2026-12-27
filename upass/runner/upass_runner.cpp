@@ -8785,7 +8785,9 @@ bool uPass_runner::try_inline_func_call() {
   // An imported record (or one of its fields) may still be empty in this
   // walk. Specializing now would bind its temporary as a type name. The
   // whole-file retry will check this call with the published generic values.
-  if (callee->is_template() && symbol_table_.import_pending) {
+  // Even a non-generic callee can consume a nested record initialized
+  // from an unresolved import. The projection has no fields until retry.
+  if (symbol_table_.import_pending && (callee->is_template() || !lm->unit_lnast()->get_lambda_kind().empty())) {
     lm->restore_cursor(saved);
     return false;
   }
@@ -24404,6 +24406,9 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
             n = fv->to_just_i64();
             lm->get_lnast()->set_name(dim_n, "[" + std::to_string(n) + "]");
             lm->get_lnast()->set_type(dim_n, Lnast_ntype::create_const());
+          } else if (Lnast::is_tmp(dim) && symbol_table_.import_pending) {
+            // A dimension computed from an imported record is folded on
+            // the whole-file retry. Leave its expression intact until then.
           } else if (Lnast::is_tmp(dim) && !(lm->get_lnast()->is_template() && !lm->in_inline_frame())) {
             // `[a+1]T` over a runtime value, with any generics bound: say so
             // here, at the declaration, instead of letting tolg name the
