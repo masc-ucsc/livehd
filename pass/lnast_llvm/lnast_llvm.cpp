@@ -798,12 +798,158 @@ public:
     }
   }
 
+  // A pure op that only restates an operand becomes that operand (`alias`: the id to use instead) or a resize / a NOT of
+  // it, in place. The LNAST spells a compare used as data as `mux(c, 0, 1)` and a condition as `c != 0`: three quarters of
+  // rocket's muxes. `at(ref)` is the operand's representative; operands must be defined before op `i`.
+  // A mux that holds a register (one arm is its own Q) is never touched: the commit reads the enable from it.
+  template <typename At>
+  uint32_t simplify(uint32_t i, const At& at) {
+    auto& o = ops[i];
+    const auto view = [&](Ref r) {
+      r.id = r.id == none ? none : at(r.id);
+      return r;
+    };
+    const auto whole = [&](const Ref& r) { return r.id != none && r.width != 0 && r.width == ops[r.id].width; };
+    // The value a constant operand has at `width` bits, extended by its own view.
+    const auto literal = [&](const Ref& r, uint32_t width) -> std::optional<uint64_t> {
+      if (!whole(r) || ops[r.id].kind != K::constant || r.width > 64 || width > 64) {
+        return std::nullopt;
+      }
+      const auto mask = [](uint32_t w) { return w >= 64 ? ~uint64_t{0} : (uint64_t{1} << w) - 1; };
+      uint64_t v = ops[r.id].imm & mask(r.width);
+      if (!r.unsign && ((v >> (r.width - 1)) & 1) != 0) {
+        v |= ~mask(r.width);
+      }
+      return v & mask(width);
+    };
+    const auto becomes = [&](K kind, Ref r) -> uint32_t {
+      r.id = at(r.id);
+      if (kind == K::resize && r.width == o.width && ops[r.id].unsign == o.unsign) {
+        return r.id;
+      }
+      o.kind = kind;
+      o.a = r;
+      o.b = o.c = Ref{};
+      o.bop = 0;
+      o.imm = 0;
+      return i;
+    };
+    const Ref a = view(o.a), b = view(o.b), c = view(o.c);
+    const uint64_t ones = o.width >= 64 ? ~uint64_t{0} : (uint64_t{1} << o.width) - 1;
+    switch (o.kind) {
+      case K::resize: {
+        if (!whole(a)) {
+          return i;
+        }
+        const auto& in = ops[a.id];
+        if (in.kind == K::resize && whole(in.a)) {
+          if (in.width >= o.width || (in.width > in.a.width && (in.a.unsign || !a.unsign))) {
+            return becomes(K::resize, in.a);
+          }
+          if (in.width == in.a.width) {
+            return becomes(K::resize, Ref{in.a.id, in.a.width, a.unsign});
+          }
+        }
+        return becomes(K::resize, a);
+      }
+      case K::unary_not:
+        if (whole(a) && a.width == o.width && ops[a.id].kind == K::unary_not && whole(ops[a.id].a)) {
+          return becomes(K::resize, ops[a.id].a);
+        }
+        return i;
+      case K::reduce_or: return whole(a) && a.width == 1 ? becomes(K::resize, Ref{a.id, 1, true}) : i;
+      case K::mux      : {
+        if (!whole(a) || !whole(b) || !whole(c)) {
+          return i;
+        }
+        if (const auto sel = literal(a, a.width)) {
+          return becomes(K::resize, *sel != 0 ? c : b);
+        }
+        if (b.id == c.id && b.unsign == c.unsign) {
+          return becomes(K::resize, b);
+        }
+        const auto off = literal(b, o.width);
+        const auto on = literal(c, o.width);
+        if (a.width != 1 || !off || !on) {
+          return i;
+        }
+        if (*off == 0 && *on == 1) {
+          return becomes(K::resize, Ref{a.id, 1, true});
+        }
+        return o.width == 1 && *off == 1 && *on == 0 ? becomes(K::unary_not, a) : i;
+      }
+      case K::binary: {
+        if (!whole(a) || !whole(b)) {
+          return i;
+        }
+        const auto op = static_cast<Op_kind>(o.bop);
+        if (op == Op_kind::eq || op == Op_kind::ne) {
+          for (const auto& [x, y] : {
+                   std::pair{a, b},
+                   std::pair{b, a}
+          }) {
+            const auto k = literal(y, 64);
+            if (!k || x.width != 1 || (!x.unsign && y.unsign && y.width == 64)) {  // 2^64-1 is not -1
+              continue;
+            }
+            const uint64_t set = x.unsign ? 1 : ~uint64_t{0};  // the value of a 1-bit view whose bit is on
+            if (*k != 0 && *k != set) {
+              continue;
+            }
+            if ((op == Op_kind::ne) == (*k == 0)) {
+              return becomes(K::resize, Ref{x.id, 1, true});
+            }
+            return o.width == 1 ? becomes(K::unary_not, x) : i;
+          }
+          return i;
+        }
+        const bool logic = op == Op_kind::bit_and || op == Op_kind::bit_or || op == Op_kind::bit_xor;
+        if (logic) {
+          if (a.id == b.id && a.unsign == b.unsign && op != Op_kind::bit_xor) {
+            return becomes(K::resize, a);
+          }
+          for (const auto& [x, y] : {
+                   std::pair{a, b},
+                   std::pair{b, a}
+          }) {
+            const auto k = literal(y, o.width);
+            if (!k) {
+              continue;
+            }
+            if (*k == (op == Op_kind::bit_and ? ones : 0)) {
+              return becomes(K::resize, x);
+            }
+            if (op != Op_kind::bit_xor && *k == (op == Op_kind::bit_and ? 0 : ones)) {
+              return becomes(K::resize, y);
+            }
+            if (op == Op_kind::bit_xor && *k == ones) {
+              return becomes(K::unary_not, x);
+            }
+          }
+          return i;
+        }
+        const bool shift = op == Op_kind::shl || op == Op_kind::lshr || op == Op_kind::ashr;
+        if (shift || op == Op_kind::add || op == Op_kind::sub) {
+          if (const auto k = literal(b, 64); k && *k == 0) {
+            return becomes(K::resize, a);
+          }
+          if (const auto k = literal(a, 64); k && *k == 0 && op == Op_kind::add) {
+            return becomes(K::resize, b);
+          }
+        }
+        return i;
+      }
+      default: return i;
+    }
+  }
+
   // Global value numbering of the pure ops. Instances are inlined into this one tape, so what a module computes from its
   // own inputs (`~mask`, `valid & !kill`) is recomputed in every instance fed by the same signals: 22% of the 1.75M
   // ops of the 16-hart SoC repeat an earlier op, most of them in another kernel (LLVM only merges within one). Returns
   // id -> representative (the earliest equal op) and rewrites every operand to it. Ops inside loops are left alone, and
-  // an op whose operands are not all defined before it (wires, latches) is not merged.
-  std::vector<uint32_t> value_number() {
+  // an op whose operands are not all defined before it (wires, latches) is not merged. With `simplified` (a count), ops
+  // that restate an operand go away first (see simplify).
+  std::vector<uint32_t> value_number(size_t* simplified) {
     const auto n = static_cast<uint32_t>(ops.size());
     std::vector<uint32_t> canon(n);
     for (uint32_t i = 0; i < n; ++i) {
@@ -834,6 +980,17 @@ public:
         case K::mux            :
         case K::lane_get       : break;
         default                : continue;
+      }
+      if (simplified != nullptr
+          && std::ranges::all_of(std::array{&o.a, &o.b, &o.c}, [&](const Ref* r) { return r->id == none || (r->id < i && in_loop[r->id] == 0); })) {
+        const auto before = o.kind;
+        canon[i] = simplify(i, [&](uint32_t id) { return canon[id]; });
+        if (canon[i] != i) {
+          ++merged;
+          ++*simplified;
+          continue;
+        }
+        *simplified += o.kind != before ? 1 : 0;
       }
       std::string key;
       key.reserve(64);
@@ -4269,24 +4426,26 @@ uint32_t chunk_target(bool gated, size_t operations, uint64_t words) {
     return forced;
   }
   if (gated) {
-    // Small/medium designs (Minion ~30k words, BOOM ~100k words) peak around 150 words/kernel.
-    // Huge SoCs (>400k words, e.g., 16-core MixedSoC at 1.2M words) produce 6,900+ tiny kernels at
+    // Small/medium designs peak around 120 words/kernel (150 before Tape::simplify removed a fifth of the words:
+    // minion 0.91 s at 110, 0.96 s at 150).
+    // Huge SoCs (16-core MixedSoC, over a million words) produce 6,900+ tiny kernels at
     // 150 words, thrashing L1I and dirty-bit boundaries; 600 words cuts kernel count ~3.4x and speeds up
     // execution by ~20-30% while still skipping idle tiles cleanly.
-    return words >= 400000 ? 600u : 150u;
+    return words >= 320000 ? 600u : 120u;
   }
   // A large, mostly narrow view already needs cuts. Bound the cost of
   // recompiling a changed kernel: on a 65k-op view the slowest changed
   // object took 9.7 s at 10k words. At 2k words setup saved 8 s and
   // execution fell from 1.17 to 1.02 s per 100k cycles. Leave smaller
   // views intact, where the extra crossings cost more than they save.
-  if (operations >= 50000 && operations <= 300000 && words <= 2 * operations) {
-    return 2000u;
+  // 1,600 words since Tape::simplify (they hold the logic 2,000 did): boom compiles in 1.5 s, not 1.8 s, and runs as fast.
+  if (operations >= 40000 && operations <= 240000 && words <= 2 * operations) {
+    return 1600u;
   }
-  // A design of 300,000 operations or more (the 16-hart mixed SoC: 1.9M) is cut anyway; 3,000-word kernels run as fast
+  // A design of 240,000 operations or more (the 16-hart mixed SoC: well over a million) is cut anyway; 3,000-word kernels run as fast
   // as 10,000-word ones there (13.4 s against 14.3 s for 36,000 cycles) and compile in parallel more evenly (28 s
   // against 31 s of LLVM).
-  return (operations > 30000 && words > 2 * operations) || operations > 300000 ? 3000u : 10000u;
+  return (operations > 24000 && words > 2 * operations) || operations > 240000 ? 3000u : 10000u;
 }
 
 // Words of code: an op on a 512-bit value is eight words.
@@ -6761,7 +6920,11 @@ Result Gen::run(const Sim_objects& out) {
     bypass_exclusive_latches();
     timer.lap("walk");
     if (livehd::debug::env<"LHD_SIM_LNAST_NO_VN">() == nullptr) {
-      const auto canon = tape.value_number();
+      size_t simplified = 0;
+      const auto canon = tape.value_number(livehd::debug::env<"LHD_SIM_LNAST_NO_SIMPLIFY">() == nullptr ? &simplified : nullptr);
+      if (timer.on) {
+        std::fprintf(stderr, "lnast_llvm: %zu of %zu ops only restated an operand\n", simplified, tape.ops.size());
+      }
       const auto fix = [&](V& v) {
         if (v.width != 0 && v.id < canon.size()) {
           v.id = canon[v.id];
@@ -7124,14 +7287,15 @@ Result Gen::run(const Sim_objects& out) {
       const char* text = livehd::debug::env<"LHD_SIM_LNAST_GATE">();
       // Gating pays only where most kernels sleep most cycles: minion (219k words) gains 4.6x, boom (95k) a few percent,
       // while a dense design of 100-170k words (matched_filter and gemmini Pyrope2, every kernel active each cycle)
-      // lost 6x to 30x in 150-word kernels. 200k words and above.
+      // lost 6x to 30x in 150-word kernels. Those counts are from before Tape::simplify, which removes a fifth of the
+      // words (minion 226k to 182k over its views, boom 82k to 72k): 160k words and above is the 200k of then.
       //
       // The upper bound is measured too: the 16-hart Rocket/BOOM/Gemmini mixed SoC (lhdsuite mixed_soc, 2.1M words of
       // code, 11,205 kernels) boots in 3,000 cycles and then keeps every core fetching a loop, so 93% of the kernels
       // are woken every cycle (no kernel sleeps more than 8% of the run): gated it runs 36,000 cycles in 46 s, with
       // the same code in 150 big ungated kernels in 14 s (Verilator 5 s). A design that large is ungated by default;
       // sim.tune.dirty=on gates it anyway.
-      constexpr uint64_t kGateMinWords = 200000, kGateMaxWords = 1000000;
+      constexpr uint64_t kGateMinWords = 160000, kGateMaxWords = 800000;
       // LHD_SIM_LNAST_GATE_WORDS (debug, calibration): "min,max" in place of the two bounds.
       uint64_t gate_min = kGateMinWords, gate_max = kGateMaxWords;
       if (const char* bounds = livehd::debug::env<"LHD_SIM_LNAST_GATE_WORDS">(); bounds != nullptr) {

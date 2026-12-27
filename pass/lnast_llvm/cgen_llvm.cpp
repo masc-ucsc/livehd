@@ -42,12 +42,14 @@
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/CFG.h"
+#include "llvm/IR/ConstantFolder.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/IRBuilderFolder.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/LLVMContext.h"
@@ -253,7 +255,111 @@ uint64_t unrolled_extra(const llvm::Function& function) {
   return extra;
 }
 
-llvm::Value* cast_integer(llvm::IRBuilder<>& builder, llvm::Value* value, unsigned width, bool source_unsigned) {
+// What the builder folds while a kernel is emitted: only identities visible in the operands themselves. The LNAST spells
+// every compare as `mux(c, 0, 1)` and every condition as `c != 0`, and on rocket, boom and minion 17-30% of the
+// instructions handed to LLVM were such no-ops, each paid for in every pass until InstCombine removed it.
+// Not llvm::InstSimplifyFolder: that one looks through PHIs, and a loop's PHIs have only their entry value while the
+// body is emitted, so it would fold an index compare to what holds in the first trip.
+class Local_folder final : public llvm::IRBuilderFolder {
+public:
+  llvm::Value* FoldBinOp(llvm::Instruction::BinaryOps op, llvm::Value* l, llvm::Value* r) const override {
+    if (auto* v = consts_.FoldBinOp(op, l, r)) {
+      return v;
+    }
+    using I = llvm::Instruction;
+    if (l == r && (op == I::And || op == I::Or)) {
+      return l;
+    }
+    if (llvm::isa<llvm::Constant>(l) && I::isCommutative(op)) {
+      std::swap(l, r);
+    }
+    const auto* c = llvm::dyn_cast<llvm::ConstantInt>(r);
+    if (c == nullptr) {
+      return nullptr;
+    }
+    switch (op) {
+      case I::Add:
+      case I::Sub:
+      case I::Xor:
+      case I::Shl:
+      case I::LShr:
+      case I::AShr: return c->isZero() ? l : nullptr;
+      case I::Or  : return c->isZero() ? l : c->isMinusOne() ? r : nullptr;
+      case I::And : return c->isMinusOne() ? l : c->isZero() ? r : nullptr;
+      default     : return nullptr;
+    }
+  }
+  llvm::Value* FoldExactBinOp(llvm::Instruction::BinaryOps op, llvm::Value* l, llvm::Value* r, bool) const override { return FoldBinOp(op, l, r); }
+  llvm::Value* FoldNoWrapBinOp(llvm::Instruction::BinaryOps op, llvm::Value* l, llvm::Value* r, bool, bool) const override { return FoldBinOp(op, l, r); }
+  llvm::Value* FoldBinOpFMF(llvm::Instruction::BinaryOps op, llvm::Value* l, llvm::Value* r, llvm::FastMathFlags f) const override {
+    return consts_.FoldBinOpFMF(op, l, r, f);
+  }
+  llvm::Value* FoldUnOpFMF(llvm::Instruction::UnaryOps op, llvm::Value* v, llvm::FastMathFlags f) const override { return consts_.FoldUnOpFMF(op, v, f); }
+  llvm::Value* FoldCmp(llvm::CmpInst::Predicate p, llvm::Value* l, llvm::Value* r) const override {
+    if (auto* v = consts_.FoldCmp(p, l, r)) {
+      return v;
+    }
+    if (const auto* c = llvm::dyn_cast<llvm::ConstantInt>(r); c != nullptr && l->getType()->isIntegerTy(1)) {
+      if ((p == llvm::CmpInst::ICMP_NE && c->isZero()) || (p == llvm::CmpInst::ICMP_EQ && c->isOne())) {
+        return l;
+      }
+    }
+    return nullptr;
+  }
+  llvm::Value* FoldGEP(llvm::Type* ty, llvm::Value* ptr, llvm::ArrayRef<llvm::Value*> idx, llvm::GEPNoWrapFlags nw) const override {
+    return consts_.FoldGEP(ty, ptr, idx, nw);
+  }
+  llvm::Value* FoldSelect(llvm::Value* c, llvm::Value* t, llvm::Value* f, llvm::FastMathFlags fmf) const override {
+    if (auto* v = consts_.FoldSelect(c, t, f, fmf)) {
+      return v;
+    }
+    if (const auto* k = llvm::dyn_cast<llvm::ConstantInt>(c)) {
+      return k->isZero() ? f : t;
+    }
+    if (t == f) {
+      return t;
+    }
+    const auto* on = llvm::dyn_cast<llvm::ConstantInt>(t);
+    const auto* off = llvm::dyn_cast<llvm::ConstantInt>(f);
+    return on != nullptr && off != nullptr && t->getType() == c->getType() && on->isOne() && off->isZero() ? c : nullptr;
+  }
+  llvm::Value* FoldExtractValue(llvm::Value* a, llvm::ArrayRef<unsigned> i) const override { return consts_.FoldExtractValue(a, i); }
+  llvm::Value* FoldInsertValue(llvm::Value* a, llvm::Value* v, llvm::ArrayRef<unsigned> i) const override { return consts_.FoldInsertValue(a, v, i); }
+  llvm::Value* FoldExtractElement(llvm::Value* v, llvm::Value* i) const override { return consts_.FoldExtractElement(v, i); }
+  llvm::Value* FoldInsertElement(llvm::Value* v, llvm::Value* e, llvm::Value* i) const override { return consts_.FoldInsertElement(v, e, i); }
+  llvm::Value* FoldShuffleVector(llvm::Value* a, llvm::Value* b, llvm::ArrayRef<int> m) const override { return consts_.FoldShuffleVector(a, b, m); }
+  llvm::Value* FoldCast(llvm::Instruction::CastOps op, llvm::Value* v, llvm::Type* ty) const override { return consts_.FoldCast(op, v, ty); }
+  llvm::Value* FoldIntrinsic(llvm::Intrinsic::ID id, llvm::ArrayRef<llvm::Value*> ops, llvm::Type* ty, llvm::FastMathFlags fmf,
+                             llvm::Function* ctx) const override {
+    return consts_.FoldIntrinsic(id, ops, ty, fmf, ctx);
+  }
+  llvm::Value* CreatePointerCast(llvm::Constant* c, llvm::Type* ty) const override { return consts_.CreatePointerCast(c, ty); }
+  llvm::Value* CreatePointerBitCastOrAddrSpaceCast(llvm::Constant* c, llvm::Type* ty) const override {
+    return consts_.CreatePointerBitCastOrAddrSpaceCast(c, ty);
+  }
+
+private:
+  llvm::ConstantFolder consts_;
+};
+
+llvm::Value* cast_integer(llvm::IRBuilderBase& builder, llvm::Value* value, unsigned width, bool source_unsigned) {
+  // A cast of a cast is one cast of the first source, except an extension of a truncation (that one is a mask).
+  while (const auto* inner = llvm::dyn_cast<llvm::CastInst>(value)) {
+    const auto op = inner->getOpcode();
+    const auto mid = value->getType()->getIntegerBitWidth();
+    const bool zext = op == llvm::Instruction::ZExt;
+    const bool sext = op == llvm::Instruction::SExt;
+    if (mid == width || !(zext || sext || op == llvm::Instruction::Trunc)) {
+      break;
+    }
+    if (width > mid && !zext && !(sext && !source_unsigned)) {
+      break;
+    }
+    if (zext || sext) {  // above the first source every bit is the inner extension's
+      source_unsigned = zext;
+    }
+    value = inner->getOperand(0);
+  }
   const unsigned source_width = value->getType()->getIntegerBitWidth();
   if (source_width == width) {
     return value;
@@ -1390,7 +1496,7 @@ public:
 
   llvm::LLVMContext context;
   std::unique_ptr<llvm::Module> module;
-  llvm::IRBuilder<> builder;
+  llvm::IRBuilder<Local_folder> builder;
   llvm::Function* function = nullptr;
   llvm::Function* loop_function = nullptr;
   llvm::Value* inputs = nullptr;
@@ -2352,7 +2458,8 @@ Cgen_llvm::Value Cgen_llvm::bind_constant_words(uint32_t width, const std::vecto
 
   auto& entry = impl_->function->getEntryBlock();
   llvm::IRBuilder<> entry_at(impl_->context);
-  auto& at = (impl_->builder.GetInsertBlock() == &entry && !entry.hasTerminator()) ? impl_->builder : entry_at;
+  llvm::IRBuilderBase& at
+      = (impl_->builder.GetInsertBlock() == &entry && !entry.hasTerminator()) ? static_cast<llvm::IRBuilderBase&>(impl_->builder) : entry_at;
   if (&at == &entry_at) {
     if (entry.hasTerminator()) {
       at.SetInsertPoint(entry.getTerminator());
@@ -2506,7 +2613,7 @@ Cgen_llvm::Value Cgen_llvm::sign_extend_from(Value value, uint32_t sign_bit, uin
 
 // The `len` (<= 64) bits from bit `raw_count` of the `source_width`-bit value whose packed words
 // start at word `offset` of `base`; zero past its end.
-static llvm::Value* extract_lane(llvm::IRBuilder<>& builder, llvm::Module& module, llvm::Value* base, size_t offset, uint32_t source_width,
+static llvm::Value* extract_lane(llvm::IRBuilderBase& builder, llvm::Module& module, llvm::Value* base, size_t offset, uint32_t source_width,
                                  llvm::Value* raw_count, uint32_t len, unsigned count_trailing_zeros) {
   const size_t nwords = word_count(source_width);
   const auto alignment = std::min(6u, count_trailing_zeros);
@@ -2582,7 +2689,7 @@ Cgen_llvm::Value Cgen_llvm::dynamic_extract(Value source, Value count, uint32_t 
 
 // `whole` (i<width>) with `len` bits from bit `raw_count` replaced by `lane` (i<len>): the plain
 // arithmetic, at a width where no shift can run past the type.
-static llvm::Value* insert_lane_value(llvm::IRBuilder<>& b, llvm::Value* whole, uint32_t width, llvm::Value* raw_count, uint32_t len, llvm::Value* lane) {
+static llvm::Value* insert_lane_value(llvm::IRBuilderBase& b, llvm::Value* whole, uint32_t width, llvm::Value* raw_count, uint32_t len, llvm::Value* lane) {
   auto* wide = b.getIntNTy(width + 64);
   auto* count = cast_integer(b, raw_count, 64, true);
   if (raw_count->getType()->getIntegerBitWidth() > 64) {  // a count that does not fit is past any value
@@ -2831,6 +2938,16 @@ Cgen_llvm::Value Cgen_llvm::binary(Binary_op op, Value lhs, Value rhs, uint32_t 
       return impl_->remember(impl_->load_packed(output, 0, result_width, "shift.result"), result_width, result_unsign);
     }
     left = cast_integer(impl_->builder, left, work_width, lhs.unsign);
+    if (const auto* fixed = llvm::dyn_cast<llvm::ConstantInt>(right)) {
+      const uint64_t amount = fixed->getValue().getLimitedValue();
+      auto* zero = llvm::ConstantInt::get(left->getType(), 0);
+      auto* by = llvm::ConstantInt::get(left->getType(), std::min<uint64_t>(amount, work_width - 1));
+      auto* shifted = op == Binary_op::ashr  ? impl_->builder.CreateAShr(left, by)
+                      : amount >= work_width ? zero
+                      : op == Binary_op::shl ? impl_->builder.CreateShl(left, by)
+                                             : impl_->builder.CreateLShr(left, by);
+      return impl_->remember(cast_integer(impl_->builder, shifted, result_width, true), result_width, result_unsign);
+    }
     const unsigned compare_width = std::max<unsigned>(rhs.width, 32);
     auto* count = cast_integer(impl_->builder, right, compare_width, true);
     auto* too_large = impl_->builder.CreateICmpUGE(count, llvm::ConstantInt::get(impl_->builder.getIntNTy(compare_width), work_width));

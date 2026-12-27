@@ -19,6 +19,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -53,6 +54,7 @@
 #include "split_selfref.hpp"
 #include "ssa_demote.hpp"
 #include "synth_policy.hpp"
+#include "worker_pool.hpp"
 
 // uPass_tolg::set_sim_protocol_checks (lhd sim only; see upass_tolg.hpp).
 static bool g_sim_protocol_checks = false;
@@ -25604,15 +25606,27 @@ std::string& valid_port_top_name() {
 // when it was lowered. `resolve` maps a callee spelling of a caller to an index.
 template <typename Resolve>
 [[nodiscard]] std::vector<Vp_unit> vp_units_of(const std::vector<std::shared_ptr<Lnast>>& units, Resolve&& resolve) {
-  std::vector<Vp_unit> out;
-  out.reserve(units.size());
+  std::vector<Vp_unit> out(units.size());
+  std::vector<std::string> texts(units.size());
+  // The facts are a pure function of one unit's tree (and only read names, the pool is not written): one unit per
+  // worker. Resolving the callees stays serial.
+  const auto workers = std::min({units.size(), size_t{16}, std::max<size_t>(1, std::thread::hardware_concurrency())});
+  livehd::parallel_for_each(units.size(), workers, [&] {
+    return [&](size_t i) {
+      const auto& ln = units[i];
+      auto& u = out[i];
+      u = make_vp_unit(*ln);
+      if (u.kind != Vp_kind::none) {
+        texts[i] = ln->is_graph_restored() ? ln->tolg_valid_summary().value_or(std::string{}) : valid_port_facts_text(valid_port_facts(*ln));
+        u.facts = parse_valid_port_facts(texts[i]);
+      }
+    };
+  });
   for (size_t i = 0; i < units.size(); ++i) {
     const auto& ln = units[i];
-    auto u = make_vp_unit(*ln);
+    auto& u = out[i];
     if (u.kind != Vp_kind::none) {
-      std::string text = ln->is_graph_restored() ? ln->tolg_valid_summary().value_or(std::string{}) : valid_port_facts_text(valid_port_facts(*ln));
-      u.facts = parse_valid_port_facts(text);
-      ln->set_tolg_valid_summary(std::move(text));
+      ln->set_tolg_valid_summary(std::move(texts[i]));
     }
     u.target.assign(u.facts.calls.size(), -1);
     for (size_t k = 0; k < u.facts.calls.size(); ++k) {
@@ -25620,7 +25634,6 @@ template <typename Resolve>
         u.target[k] = static_cast<int64_t>(*c);
       }
     }
-    out.push_back(std::move(u));
   }
   return out;
 }
