@@ -612,6 +612,14 @@ sh_test(
     data = ["//lhd"],
 )
 
+# Tokens by identity: lanes (several tokens at one point) and fork/join.
+sh_test(
+    name = "lhd_formal_token_fork_test",
+    size = "large",
+    srcs = ["lhd_formal_token_fork_test.sh"],
+    data = ["//lhd"],
+)
+
 
 # Second part: claims that read state, `kill`, clauses of a `pipe`, fluid ports
 # as points, and the home check.

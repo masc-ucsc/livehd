@@ -53,12 +53,13 @@ Ast* kid(const Ast* n, Kind kind) {
 // The fields of a point (docs "Declared tokens").
 bool is_point_field(std::string_view f) {
   return f == "valid" || f == "retry" || f == "drop" || f == "data" || f == "pair" || f == "tag" || f == "when" || f == "stable" || f == "beats"
-         || f == "port";
+         || f == "port" || f == "lanes" || f == "fork" || f == "join";
 }
 
 bool is_pair_rule(std::string_view r) { return r == "stage" || r == "order" || r == "one" || r == "tag"; }
 
-constexpr std::string_view k_point_fields = "a point has `valid`, `retry`, `drop`, `data`, `pair`, `tag`, `when`, `stable`, `beats` and `port`";
+constexpr std::string_view k_point_fields
+    = "a point has `valid`, `retry`, `drop`, `data`, `pair`, `tag`, `when`, `stable`, `beats`, `port`, `lanes`, `fork` and `join`";
 constexpr std::string_view k_pair_rules = "write `pair=stage`, `pair=order`, `pair=one` or `pair=tag`";
 
 }  // namespace
@@ -166,7 +167,8 @@ Prp2lnast::Contract_token Prp2lnast::read_contract_token(const Ast* decl) {
       }
     }
     // A port supplies its valid; a stage point derives it from the movement.
-    if (!p.fields.contains("valid") && !p.fields.contains("port") && p.pair != "stage") {
+    // A forked point is the parent's point, valid with it.
+    if (!p.fields.contains("valid") && !p.fields.contains("port") && !p.fields.contains("fork") && p.pair != "stage") {
       report_error(at(p.decl), "token-valid", "type", std::format("point `{}` of token `{}` has no `valid`", p.name, tok.name),
                    "only a point reached with `pair=stage` can leave it out: elsewhere say when a token is there");
     }
