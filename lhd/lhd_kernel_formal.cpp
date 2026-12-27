@@ -4558,6 +4558,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         if (std::string tb = lec_refute_trusted_box(s->witness, trust_set); !tb.empty()) {
           s->detail = trusted_box_note(tb) + s->detail;
         }
+        disclose_lec_helpers(*s, base);
         if (base.stats) {
           run_cvc5 += s->cvc5;
         }
@@ -4746,8 +4747,9 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     // conditional proofs above it pin the difference to the block, so the design is REFUTED with the
     // block's boundary witness. It is not a from-reset trace of the top (that is the open question the
     // confirmation could not answer), so the headline says so and the simfail replay is disabled.
-    // A top that is itself undecided for its own reasons keeps its own cause (owner ruling 2026-10-14).
-    if (have_refuted && stuck_confirm() && !fail_fast_refute) {
+    // A top that is itself undecided for its own reasons keeps its own cause (owner ruling 2026-10-14), and a REFUTED top
+    // keeps its own from-reset trace: another parent may have timed out on the same block (or its known timeout was cached).
+    if (have_refuted && stuck_confirm() && refuted[top_ix] == 0 && !fail_fast_refute) {
       bool others_proved = true;
       for (size_t i = 0; i < order.size(); ++i) {
         if (proven_pass_a[i] == 0 && refuted_pass_a[i] == 0 && !is_trusted(order[i])) {

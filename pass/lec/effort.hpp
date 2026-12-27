@@ -101,8 +101,9 @@ public:
   void set_deadline(livehd::work_clock::time_point deadline) { deadline_ = deadline; }
   // Input vectors to check in place of the preset's own count; 0 = the preset's.
   void set_target(uint64_t vectors) { target_ = vectors; }
-  // Only simulate random traces: no search, no lead confirmation. For the short
-  // windows of a refutation run, which grow anyway (Lec_options::_refute_only).
+  // Only simulate random traces: no search, no lead confirmation, and no solver
+  // steps for a miter outside the simulator's fragment (Outcome::unmodeled). For
+  // the short windows of a refutation run, which grow anyway (Lec_options::_refute_only).
   void set_simulate_only(bool on) { simulate_only_ = on; }
   size_t input_count() const { return inputs_.size(); }
 
@@ -112,6 +113,7 @@ public:
     std::string note;     // how the steps ran (simulated traces, search queries), for the detail
     cvc5::Result result;  // SAT only for a mismatch; its model stays live
     bool mismatch = false;
+    bool unmodeled = false;  // a simulate-only run of a miter the simulator cannot evaluate: nothing was sampled
   };
   // check runs one whole checkSat with an extra per-query work cap in
   // work_clock ticks (0 = none; cvc5 rlimit-per) under the caller's

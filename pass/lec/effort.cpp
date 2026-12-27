@@ -434,6 +434,13 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   }
   std::string why;
   if (!sim.build(base, roots, why)) {
+    if (simulate_only_) {
+      Outcome out;
+      out.unmodeled = true;
+      out.report.requested = effort;
+      out.reason = out.note = "not simulated: " + why;
+      return out;
+    }
     auto out = run_solver(solver, bad, effort, check, expired);
     out.note = "solver-only sampling: " + why;
     return out;

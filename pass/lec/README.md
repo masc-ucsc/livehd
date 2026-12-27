@@ -233,7 +233,8 @@ both designs in a form that can be emitted as source. Use
 Counting: a vector is one cycle of one trace. Levels: quick-check 256, test
 2048, long-check 16384 vectors. Seeded RNG: a run is reproducible. Each draw is
 seeded by the trace and by the NAME of the symbol, not by its position, so
-`lhd.jobs` and hash-map order do not change the traces.
+`lhd.jobs` and hash-map order do not change the random traces. A mismatch a
+SEARCH finds is a solver model: the verdict is the same, its values may differ.
 
 **Limits.** Sampling is a test, never a proof: it is never `proven`, never a
 PROVEN-bounded(n), never a theorem-cache entry, never a hierarchical premise. It
@@ -718,8 +719,13 @@ REQUESTED TOP, once per run, before the first confirmation that needs a solver:
 - It may use half of `confirm_work` (15 units), and never work that the later
   confirmations are entitled to. Counterexamples show after few cycles, so 32
   traces are simulated at 4, 8, 16, ... checked steps while the unrolling grows;
-  a design whose first cycles do not fit the allowance is skipped before it is
-  encoded (Rocket: 87k steps per cycle and a reset prologue of tens of cycles).
+  a design whose reset prologue and first cycles do not fit the allowance is
+  skipped, by its flat node count before anything is encoded or else after one
+  encoded clock period (Rocket: 87k steps per cycle, prologue of tens of cycles).
+  An absorbed block also costs one silent sample (matched_filter with the
+  tap output inverted and undone by the parent: 5 -> 16 s, still PROVEN).
+  A parent below the top that refutes with the block boxed confirms it flat right
+  away, without the sample.
 - Trusted and shared-symbol boxes are free inputs plus input compares, as in any
   BMC run, and a refute at one keeps its disclosure. Uninterpreted-function boxes
   skip the sample.

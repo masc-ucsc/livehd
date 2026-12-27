@@ -7591,6 +7591,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (checked == next_probe) {
         next_probe *= 2;
         auto outcome = sample_unrolling(checked, kProbeTraces);
+        if (outcome.unmodeled) {
+          res.detail += "; refutation sampling skipped: " + outcome.note;
+          return res;  // a solver query per trace would cost what the confirmation costs
+        }
         if (outcome.mismatch) {
           sampled_mismatch = outcome.result;
           res.sampling = outcome.report;
@@ -7726,7 +7730,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // trace in 250 shows its ALU bug, in about 1 s).
         outcome = sample_unrolling(N, 1024);
       }
-      if (!outcome.mismatch) {
+      if (!outcome.mismatch && !outcome.unmodeled) {
         outcome = sample_unrolling(N, 0);
       }
       if (!outcome.note.empty()) {

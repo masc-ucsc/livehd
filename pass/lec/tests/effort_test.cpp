@@ -355,6 +355,23 @@ TEST_F(SamplerFixture, SimulateOnlyRunsDrawNewTracesAndSkipSearches) {
   EXPECT_LT(misses, 1000) << "every run repeats the same traces";
 }
 
+// A miter the simulator cannot evaluate is skipped by a simulate-only run: a
+// solver query per trace would cost as much as the confirmation it precedes.
+TEST_F(SamplerFixture, SimulateOnlySkipsAMiterOutsideTheFragment) {
+  const auto bv8 = tm.mkBitVectorSort(8);
+  const auto f = tm.mkConst(tm.mkFunctionSort({bv8}, bv8), "f");
+  const auto a = variable(8, "a");
+  sampler.add_input(a);
+  sampler.set_target(16);
+  sampler.set_simulate_only(true);
+  const auto bad = tm.mkTerm(Kind::DISTINCT, {tm.mkTerm(Kind::APPLY_UF, {f, a}), a});
+  const auto checks = [](long long) -> cvc5::Result { throw std::runtime_error("a solver step ran"); };
+  const auto out = sampler.run(solver, bad, Effort::Test, checks);
+  EXPECT_TRUE(out.unmodeled);
+  EXPECT_FALSE(out.mismatch);
+  EXPECT_EQ(out.report.vectors, 0u);
+}
+
 // A mismatch cvc5 confirmed by rewriting is read back without another solve:
 // getValue is the trace itself, also for memory reads and for symbols the
 // mismatch does not depend on, and the next check drops it.

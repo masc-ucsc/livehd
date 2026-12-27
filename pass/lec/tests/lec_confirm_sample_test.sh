@@ -170,5 +170,33 @@ lec deep deep 10
 has deep "'mid' PROVEN-bounded.*(cache)"
 has deep "^lec: 'top' REFUTED-cex (not equivalent; counterexample found by sampling the top from reset"
 
+# 9) Two parents share the block: `hard` cannot be confirmed (a distributed
+# product), `easy` shows the difference. When a warm run answers `hard` from its
+# known timeout, the sampled trace of the top is still the answer, not the block's
+# boundary witness.
+pair two "$XOR" "$OR" <<'EOF'
+module hard(input a, input b, input [31:0] x, input [31:0] y, input [31:0] z, output [31:0] o);
+  wire t; child u(.a(a), .b(b), .y(t));
+  assign o = t ? (x * (y + z)) : (x * y + x * z);
+endmodule
+module easy(input clk, input rst, input a, input b, output o);
+  reg q; wire t; child u(.a(a), .b(b), .y(t));
+  always @(posedge clk) if (rst) q <= 1'b0; else q <= t;
+  assign o = q;
+endmodule
+module top(input clk, input rst, input a, input b, input [31:0] x, input [31:0] y, input [31:0] z, output [31:0] o, output p);
+  hard m1(.a(a), .b(b), .x(x), .y(y), .z(z), .o(o));
+  easy m2(.clk(clk), .rst(rst), .a(a), .b(b), .o(p));
+endmodule
+EOF
+TWO=(--set formal.lec.confirm_work=1 --set formal.simfail_run=false)
+lec two two 10 "${TWO[@]}" --set formal.lec.confirm_sample=false
+has two "'hard' TIMEOUT"
+lec two two 10 "${TWO[@]}"
+has two "'hard' TIMEOUT-budget (skipped: known timeout"
+has two "'top' sampled from reset: a counterexample of the top"
+hasnt two "BLOCK REFUTATION"
+has two "^lec: 'top' REFUTED-cex (not equivalent; counterexample found by sampling the top from reset"
+
 if [ "$fail" -ne 0 ]; then echo "lec_confirm_sample_test: FAILED"; exit 1; fi
 echo "PASS: lec_confirm_sample_test"
