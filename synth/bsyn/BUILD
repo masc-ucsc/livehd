@@ -78,6 +78,7 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     deps = [
+        "//core:debug_env",
         "//pass/tmap:mapper",
         "//pass/tmap:paired_cells",
         "//synth/xag:xag",
@@ -98,14 +99,14 @@ cc_library(
     hdrs = ["backpath.hpp"],
     copts = COPTS,
     includes = ["."],
-    deps = [":backrequest", "//pass/tmap:mapper", "//synth/xag:xag", "@abseil-cpp//absl/container:flat_hash_map"],
+    deps = [":backrequest", "//core:debug_env", "//pass/tmap:mapper", "//synth/xag:xag", "@abseil-cpp//absl/container:flat_hash_map"],
 )
 
 cc_test(
     name = "backpath_test",
     srcs = ["backpath_test.cpp"],
     copts = COPTS,
-    deps = [":backpath", "//pass/tmap:mapper", "//pass/tmap:test_library", "@googletest//:gtest_main"],
+    deps = [":backpath", ":backrequest", "//pass/tmap:mapper", "//pass/tmap:test_library", "@googletest//:gtest_main"],
 )
 
 cc_library(

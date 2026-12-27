@@ -1,8 +1,13 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "backpath.hpp"
 
+#include <algorithm>
+#include <deque>
 #include <limits>
+#include <numeric>
+#include <random>
 
+#include "backforms.hpp"
 #include "gtest/gtest.h"
 #include "test_library.hpp"
 
@@ -15,6 +20,26 @@ uint32_t named(const tmap::Match_library& lib, std::string_view name) {
     }
   }
   throw std::runtime_error("no test cell");
+}
+// Every selection of this file runs twice: as in a design, and with a check that throws where a form passed over matters.
+Path_selection select(std::span<const Path_window> windows, const tmap::Match_library& cells, xag::Budget& work, size_t limit = 4, Path_arcs* arcs = nullptr,
+                      const Path_price& exchange = {}, float spare = 0) {
+  auto again = work;
+  const auto checked = select_path(windows, cells, again, limit, nullptr, exchange, spare, true);
+  auto found = select_path(windows, cells, work, limit, arcs, exchange, spare);
+  const auto same = [](const std::vector<Path_plan>& a, const std::vector<Path_plan>& b) {
+    return std::ranges::equal(a, b, [](const Path_plan& x, const Path_plan& y) {
+      return x.arrival == y.arrival && x.area == y.area
+             && std::ranges::equal(x.choices, y.choices, [](const Path_choice& c, const Path_choice& d) { return c.window == d.window && c.steps == d.steps; });
+    });
+  };
+  EXPECT_TRUE(same(found.plans, checked.plans));
+  EXPECT_TRUE(same(found.singles, checked.singles));
+  EXPECT_EQ(found.arrival, checked.arrival);
+  EXPECT_EQ(found.candidates, checked.candidates);
+  EXPECT_EQ(found.passed, checked.passed);
+  EXPECT_EQ(found.thinned, checked.thinned);
+  return found;
 }
 Pin_groups groups_of(uint64_t truth, unsigned pins) {
   synth::Cell_type type;
@@ -32,7 +57,7 @@ TEST(Backpath, StrengthMovesAlongThePathAtEqualArea) {
   windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = {5, 5}, .load = 4, .own = 4}}, .kept = {{x4, {0}}}, .retired = 4, .load = 1};
   windows[1] = {.first = 1, .last = 1, .from = 0, .leaves = {{.slew = {5, 5}, .load = 1, .own = 1}}, .kept = {{x1, {0}}}, .retired = 1, .load = 40};
   xag::Budget work{1000};
-  const auto found = select_path(windows, lib, work);
+  const auto found = select(windows, lib, work);
   ASSERT_TRUE(found.complete);
   EXPECT_NEAR(found.arrival, 10 + 4 * 0.25f + 10 + 4 * 40, 0.01);  // x4 at 1 fF, x1 at 40 fF
   ASSERT_FALSE(found.plans.empty());
@@ -83,7 +108,7 @@ TEST(Backpath, OnlyLaunchedTransitionsContributeToTheNextStageSlew) {
       {.first = 1, .last = 1, .from = 0, .leaves = {a}, .kept = {{named(*cells, "Sink"), {0}}}, .retired = 1, .load = 1}
   };
   xag::Budget work{1000};
-  const auto found = select_path(windows, *cells, work);
+  const auto found = select(windows, *cells, work);
   ASSERT_TRUE(found.complete);
   EXPECT_NEAR(found.arrival, 15, 0.01);
 }
@@ -105,7 +130,7 @@ TEST(Backpath, TimeToSpareIsLostForNothing) {
     };
     xag::Budget work{1000};
     std::vector<double> found;
-    for (const auto& plan : select_path(windows, lib, work, 4, nullptr, exchange, spare).plans) {
+    for (const auto& plan : select(windows, lib, work, 4, nullptr, exchange, spare).plans) {
       found.push_back(plan.area);
     }
     return found;
@@ -166,7 +191,7 @@ TEST(Backpath, TheSlowEdgesOfTwoInvertingCellsAreNotOnOnePath) {
     both.retired = 2;
     both.load = 1;
     xag::Budget work{1000};
-    const auto found = select_path(windows, lib, work);
+    const auto found = select(windows, lib, work);
     ASSERT_TRUE(found.complete);
     EXPECT_NEAR(found.arrival, 40, 0.01);
     // One cell instead of the two is smaller. It only takes part when it is no slower either.
@@ -189,7 +214,7 @@ Path_selection two_stage_path(const tmap::Match_library& lib) {
       {.first = 1, .last = 1, .from = 0, .leaves = {input, input}, .kept = {{named(lib, "Reader"), {0, 1}}}, .retired = 1, .load = 1}
   };
   xag::Budget work{1000};
-  return select_path(windows, lib, work);
+  return select(windows, lib, work);
 }
 
 TEST(Backpath, OppositeEdgeWinsDoNotDominateABalancedCell) {
@@ -243,7 +268,7 @@ TEST(Backpath, ReportsAnInterruptedSelectionWithoutAPartialPlan) {
   windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = {5, 5}, .load = 4, .own = 4}}, .kept = {{x4, {0}}}, .retired = 4, .load = 1};
   windows[1] = {.first = 1, .last = 1, .from = 0, .leaves = {{.slew = {5, 5}, .load = 1, .own = 1}}, .kept = {{x1, {0}}}, .retired = 1, .load = 40};
   xag::Budget work{1};  // one credit a window
-  const auto found = select_path(windows, lib, work);
+  const auto found = select(windows, lib, work);
   EXPECT_FALSE(found.complete);
   EXPECT_TRUE(found.plans.empty());
 }
@@ -269,7 +294,7 @@ TEST(Backpath, FormsCompeteWithThePresentCell) {
       .load = 1
   };
   xag::Budget work{100000};
-  const auto found = select_path(windows, lib, work);
+  const auto found = select(windows, lib, work);
   ASSERT_TRUE(found.complete);
   ASSERT_FALSE(found.plans.empty());
   const auto& best = found.plans.front();
@@ -308,7 +333,7 @@ TEST(Backpath, OverlappingCellsCompeteWithNativeXorAtActualLoad) {
         .load = load
     };
     xag::Budget work{1000};
-    const auto found = select_path(windows, lib, work);
+    const auto found = select(windows, lib, work);
     ASSERT_TRUE(found.complete);
     if (load < 5) {
       EXPECT_NEAR(found.arrival, 9, 0.01);
@@ -398,7 +423,7 @@ TEST(Backpath, TheLateSignalTakesTheFastPin) {
       .load = 1
   };
   xag::Budget work{1000};
-  const auto found = select_path(windows, lib, work);
+  const auto found = select(windows, lib, work);
   ASSERT_TRUE(found.complete);
   EXPECT_NEAR(found.arrival, 100 + 50 + 4, 0.01);
   ASSERT_FALSE(found.plans.empty());
@@ -450,7 +475,7 @@ TEST(Backpath, AWindowWithItsSideCellTakesTheWideCell) {
       .load = 1
   };
   xag::Budget work{1000};
-  const auto found = select_path(windows, lib, work);
+  const auto found = select(windows, lib, work);
   ASSERT_TRUE(found.complete);
   EXPECT_NEAR(found.arrival, 24 + 24, 0.01);
   ASSERT_FALSE(found.plans.empty());
@@ -461,6 +486,323 @@ TEST(Backpath, AWindowWithItsSideCellTakesTheWideCell) {
   EXPECT_EQ(lib.gate(best.choices.front().steps.front().gate).name, "AO22");
   EXPECT_NEAR(best.arrival, 25 + 4, 0.01);
   EXPECT_LT(best.area, -1e-9);  // four units for six
+}
+
+// The table of pin A ends at 10 ps, where that of pin B goes on, and its transition grows ten times as fast as the one in front. A
+// signal of 100 ps leaves the NAND2 with 1005 ps, far above anything in the tables.
+TEST(Backpath, ATransitionBeyondTheTableOfOnePin) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("AND2", 3, 1, {"A", "B"}, {30, 30}, 4, "A&B"));
+  auto timing = liberty::timing::parse(text);
+  for (auto& [name, cell] : timing.cells) {
+    for (auto& arc : cell.pins.at("Y").arcs) {
+      const bool steep = name.starts_with("NAND2") && arc.related_pin == "A";
+      for (auto& table : arc.slew) {
+        table->x = {0, steep ? 10. : 10000.};
+        table->values = steep ? std::vector<double>{5, 5, 105, 105} : std::vector<double>{5, 5, 5, 5};
+      }
+      for (auto& table : arc.delay) {
+        table->x = arc.slew[0]->x;
+      }
+    }
+  }
+  std::string why;
+  const auto lib = tmap::Match_library::build(liberty::scan_comb_cells_text(text, tmap::kMaxGatePins), &timing, why);
+  ASSERT_TRUE(lib) << why;
+  const Cell_choices choices(*lib);
+  const Path_leaf leaf{
+      .slew = {100, 100},
+        .load = 1, .own = 1
+  };
+  const std::vector<Path_window> windows{
+      {.leaves = {leaf, leaf}, .forms = choices.forms(tmap::kVar[0] & tmap::kVar[1], 2), .kept = {{named(*lib, "AND2"), {0, 1}}}, .retired = 3, .load = 1}
+  };
+  xag::Budget work{1000};
+  const auto found = select(windows, *lib, work);
+  EXPECT_NEAR(found.arrival, 34, 0.01);
+  EXPECT_GT(found.candidates, 1u);
+}
+
+// A transition without end is read in the last segment of a table, like any other one beyond it.
+TEST(Backpath, ATransitionWithoutEnd) {
+  const auto text = tmap::test::sized_library();
+  auto timing = liberty::timing::parse(text);
+  for (auto& [name, cell] : timing.cells) {
+    for (auto& arc : cell.pins.at("Y").arcs) {
+      for (auto* tables : {&arc.delay, &arc.slew}) {
+        for (auto& table : *tables) {
+          table->x = {1, 50, 100};
+          table->y = {0, 100};
+          table->values = {5, 105, 10, 110, 20, 120};
+        }
+      }
+    }
+  }
+  std::string why;
+  const auto lib = tmap::Match_library::build(liberty::scan_comb_cells_text(text, tmap::kMaxGatePins), &timing, why);
+  ASSERT_TRUE(lib) << why;
+  constexpr float inf = std::numeric_limits<float>::infinity();
+  const std::vector<Path_window> windows{
+      {.leaves = {{.slew = {inf, inf}, .load = 1, .own = 1}}, .kept = {{named(*lib, "INVx1"), {0}}}, .retired = 1, .load = 1}
+  };
+  xag::Budget work{1000};
+  EXPECT_EQ(select(windows, *lib, work).arrival, inf);
+}
+
+// A number between the two, the same on every machine.
+float draw(std::mt19937& random, float low, float high) { return low + (high - low) * static_cast<float>(random() % 4096) / 4096; }
+
+// Cells of up to four inputs in three strengths, with random tables: they bend, and now and then a delay or a transition falls
+// with the load or the transition in front. The pins of one group differ in capacitance, in delay and in where their tables end.
+// With `close` every table has its own copy of one axis, a hair off the others. The segments between two copies are so short
+// that a value far beyond them is as much rounding as slope.
+tmap::Match_library uneven_library(std::mt19937& random, float uneven, bool close) {
+  struct Kind {
+    const char *name, *function, *sense;
+    std::vector<std::string> pins;
+  };
+  static const std::vector<Kind> kinds{
+      {  "INV",                "!A", "negative_unate",                {"A"}},
+      {  "BUF",                 "A", "positive_unate",                {"A"}},
+      {"NAND2",            "!(A&B)", "negative_unate",           {"A", "B"}},
+      { "NOR2",            "!(A|B)", "negative_unate",           {"A", "B"}},
+      { "AND2",               "A&B", "positive_unate",           {"A", "B"}},
+      {  "OR2",               "A|B", "positive_unate",           {"A", "B"}},
+      { "XOR2",               "A^B",               "",           {"A", "B"}},
+      {"NAND3",          "!(A&B&C)", "negative_unate",      {"A", "B", "C"}},
+      {"AOI21",        "!((A&B)|C)", "negative_unate",      {"A", "B", "C"}},
+      { "AO21",           "(A&B)|C", "positive_unate",      {"A", "B", "C"}},
+      { "MAJ3", "(A&B)|(A&C)|(B&C)", "positive_unate",      {"A", "B", "C"}},
+      { "AO22",       "(A&B)|(C&D)", "positive_unate", {"A", "B", "C", "D"}},
+      {"NAND4",        "!(A&B&C&D)", "negative_unate", {"A", "B", "C", "D"}},
+  };
+  auto text = tmap::test::sized_library();
+  text.resize(text.find("  cell("));
+  for (const auto& kind : kinds) {
+    for (const unsigned size : {1u, 2u, 4u}) {
+      text += tmap::test::timed_cell(kind.name + std::to_string(size), 1, 1, kind.pins, std::vector<double>(kind.pins.size(), 1), 1, kind.function, 0,
+                                     kind.sense);
+    }
+  }
+  text += "}\n";
+  auto cells = liberty::scan_comb_cells_text(text, tmap::kMaxGatePins);
+  auto timing = liberty::timing::parse(text);
+  const auto axis = [&](float end) {
+    std::vector<double> points;
+    for (float at = draw(random, 0, end / 20); points.size() < 5; at += draw(random, end / 40, end / 3)) {
+      points.push_back(at);
+    }
+    return points;
+  };
+  const float end = draw(random, 50, 250);
+  auto slews = axis(end);
+  const auto loads = axis(20);
+  for (auto& slew : slews) {
+    slew += 40;  // many transitions are in front of the tables
+  }
+  const auto copy = [&](std::vector<double> points) {
+    for (auto& point : points) {
+      point *= draw(random, 0.9999f, 1.0001f);
+    }
+    return points;
+  };
+  for (auto& cell : cells) {
+    const auto size = static_cast<float>(cell.name.back() - '0');
+    cell.area = cell.inputs.size() * (0.5f + 0.5f * size) + draw(random, 0, 0.3f);
+    for (auto& cap : cell.input_capacitance_ff) {
+      cap = size * draw(random, 1 - 2 * uneven, 1 + 2 * uneven);
+    }
+    const float delay = draw(random, 3, 6) * static_cast<float>(1 + cell.inputs.size());
+    for (auto& arc : timing.cells.at(cell.name).pins.at("Y").arcs) {
+      const float base = delay * draw(random, 1 - 2 * uneven, 1 + 2 * uneven);
+      for (auto* tables : {&arc.delay, &arc.slew}) {
+        for (auto& table : *tables) {
+          table->x = close ? copy(slews) : axis(end * draw(random, 0.7f, 1.3f));
+          table->y = close ? copy(loads) : axis(20 * size);
+          table->values.clear();
+          for (const auto slew : table->x) {
+            for (const auto load : table->y) {
+              table->values.push_back((base + 0.15 * slew + 6 * load / size) * draw(random, 1 - uneven, 1 + uneven));
+            }
+          }
+        }
+      }
+    }
+  }
+  std::string why;
+  auto library = tmap::Match_library::build(cells, &timing, why);
+  if (!library) {
+    throw std::runtime_error("test library: " + why);
+  }
+  return std::move(*library);
+}
+
+// A chain of cells, each on one pin of the next, and a window for every one, two or three of them in a row.
+struct Chain {
+  struct Cell {
+    uint32_t gate;
+    std::vector<unsigned> signals;  // per pin. A cell drives the signal of its number, the others come from beside the path.
+  };
+  std::vector<Cell> cells;
+  std::vector<Path_leaf> signals;  // as the cells read them now
+};
+std::vector<Path_window> windows_of(const Chain& chain, const tmap::Match_library& lib, const Cell_choices& choices, Deep_forms& search,
+                                    std::deque<std::vector<std::vector<Step>>>& found) {
+  std::vector<Path_window> windows;
+  const auto count = static_cast<unsigned>(chain.cells.size());
+  for (unsigned last = 0; last < count; ++last) {
+    for (unsigned first = last > 2 ? last - 2 : 0; first <= last; ++first) {
+      Path_window w;
+      w.first = first;
+      w.last = last;
+      std::vector<unsigned> leaves;
+      for (unsigned i = first; i <= last; ++i) {
+        const auto& cell = chain.cells[i];
+        w.retired += lib.gate(cell.gate).area;
+        for (unsigned pin = 0; pin < cell.signals.size(); ++pin) {
+          const auto signal = cell.signals[pin];
+          if (signal >= first && signal < i) {
+            continue;  // inside the window
+          }
+          auto at = std::ranges::find(leaves, signal);
+          if (at == leaves.end()) {
+            leaves.push_back(signal);
+            w.leaves.push_back(chain.signals[signal]);
+            at = leaves.end() - 1;
+          }
+          w.leaves[static_cast<size_t>(at - leaves.begin())].own += lib.gate(cell.gate).cap[pin];
+          if (first && signal == first - 1) {
+            w.from = static_cast<int>(at - leaves.begin());
+          }
+        }
+      }
+      if (leaves.size() > 7) {
+        continue;
+      }
+      w.load = chain.signals[last].load;
+      const auto n = static_cast<unsigned>(leaves.size());
+      std::vector<uint64_t> words(std::max(1u, (1u << n) / 64));
+      for (unsigned row = 0; row < 64 * words.size(); ++row) {
+        std::vector<unsigned> value(chain.signals.size());
+        for (unsigned i = 0; i < n; ++i) {
+          value[leaves[i]] = row >> i & 1;
+        }
+        for (unsigned i = first; i <= last; ++i) {
+          unsigned in = 0;
+          for (unsigned pin = 0; pin < chain.cells[i].signals.size(); ++pin) {
+            in |= value[chain.cells[i].signals[pin]] << pin;
+          }
+          value[i] = lib.gate(chain.cells[i].gate).truth >> in & 1;
+        }
+        words[row / 64] |= uint64_t{value[last]} << row % 64;
+      }
+      std::vector<unsigned> order(n);
+      std::iota(order.begin(), order.end(), 0u);
+      std::ranges::stable_sort(order, {}, [&](unsigned leaf) { return std::max(w.leaves[leaf].arrival[0], w.leaves[leaf].arrival[1]); });
+      auto& forms = found.emplace_back(search.forms(words[0], std::span(words).subspan(1), order, w.load));
+      if (n <= tmap::kMaxLeaves) {
+        const auto small = choices.forms(words[0], n);
+        forms.insert(forms.end(), small.begin(), small.end());
+      }
+      w.forms = forms;
+      if (first == last) {
+        std::vector<unsigned> inputs;
+        for (const auto signal : chain.cells[last].signals) {
+          inputs.push_back(static_cast<unsigned>(std::ranges::find(leaves, signal) - leaves.begin()));
+        }
+        w.kept = {
+            {chain.cells[last].gate, inputs}
+        };
+      }
+      windows.push_back(std::move(w));
+    }
+  }
+  return windows;
+}
+
+// Carry chains, sums of three and chains of random cells, with signals that are read again further on and edges that never come.
+// Most forms lose on their bound. select() prices those as well, and fails where one of them would have mattered.
+TEST(Backpath, FormsPassedOverNeverMatter) {
+  constexpr float absent = -std::numeric_limits<float>::infinity();
+  std::mt19937 random(11);
+  uint64_t passed = 0, priced = 0, plans = 0;
+  for (unsigned trial = 0; trial < 26; ++trial) {
+    SCOPED_TRACE(trial);
+    const bool close = trial >= 24;
+    const auto lib = uneven_library(random, close ? 0.f : std::array{0.f, 0.01f, 0.03f, 0.08f}[trial / 2 % 4], close);
+    const Cell_choices choices(lib);
+    Deep_forms search(choices, lib, 9, true);
+    const auto arcs = path_arcs(lib);
+    static const std::vector<std::vector<std::string>> arithmetic{
+        { "MAJ3",  "MAJ3",  "MAJ3",  "MAJ3", "XOR2"},
+        { "XOR2",  "AO21",  "AO21",  "AO22", "XOR2"},
+        {"NAND2", "NAND3", "NAND2", "AOI21",  "INV"}
+    };
+    const auto cell = [&](const std::string& name) { return named(lib, name + std::string(1, "124"[random() % 3])); };
+    Chain chain;
+    for (unsigned i = 0; i < 5; ++i) {
+      uint32_t gate = 0;
+      if (trial % 2) {
+        gate = cell(arithmetic[trial / 2 % arithmetic.size()][i]);
+      } else {
+        do {
+          gate = static_cast<uint32_t>(random() % lib.size());
+        } while (lib.gate(gate).pins < 2 && random() % 4);
+      }
+      chain.cells.push_back({gate, {}});
+    }
+    chain.signals.resize(chain.cells.size());
+    for (unsigned i = 0; i < chain.cells.size(); ++i) {
+      auto& [gate, signals] = chain.cells[i];
+      const unsigned on_path = i ? static_cast<unsigned>(random() % lib.gate(gate).pins) : tmap::kMaxGatePins;
+      for (unsigned pin = 0; pin < lib.gate(gate).pins; ++pin) {
+        const auto beside = static_cast<unsigned>(chain.signals.size() - chain.cells.size());
+        auto signal = static_cast<unsigned>(chain.signals.size());
+        if (pin == on_path) {
+          signal = i - 1;
+        } else if (const auto again = static_cast<unsigned>(chain.cells.size() + random() % (beside + 3));
+                   again < chain.signals.size() && !std::ranges::contains(signals, again)) {
+          signal = again;
+        } else {
+          chain.signals.emplace_back();
+        }
+        signals.push_back(signal);
+      }
+    }
+    const bool one_edge = trial % 4 == 1;  // of most signals
+    for (unsigned i = 0; i < chain.signals.size(); ++i) {
+      auto& leaf = chain.signals[i];
+      const float at = draw(random, -20, 150);
+      leaf.arrival = {at, at + draw(random, -15, 15)};
+      if (i >= chain.cells.size() && random() % 8 < (one_edge ? 7 : 1)) {
+        leaf.arrival[one_edge ? 0 : random() % 2] = absent;
+      }
+      leaf.slew = {draw(random, 2, 60), draw(random, 2, 60)};
+      leaf.wire = draw(random, 0, 3);
+      leaf.slope = draw(random, 0, 8);
+      leaf.room = random() % 6 ? ~0u : 1;
+      leaf.load = draw(random, 0, 12);
+      for (const auto& reader : chain.cells) {
+        for (unsigned pin = 0; pin < reader.signals.size(); ++pin) {
+          leaf.load += reader.signals[pin] == i ? lib.gate(reader.gate).cap[pin] : 0;
+        }
+      }
+    }
+    std::deque<std::vector<std::vector<Step>>> forms;
+    const auto windows = windows_of(chain, lib, choices, search, forms);
+    const Path_price price{draw(random, 20, 200), draw(random, 100, 300), 2};
+    for (const auto& exchange : {Path_price{}, price}) {
+      const float spare = random() % 3 ? 0 : 10;
+      xag::Budget work{1000};
+      const auto found = select(windows, lib, work, 4, arcs.get(), exchange, spare);
+      ASSERT_TRUE(found.complete);
+      passed += found.passed;
+      priced += found.candidates;
+      plans += found.plans.size();
+    }
+  }
+  EXPECT_GT(passed, priced / 5);
+  EXPECT_GT(plans, 24u);
 }
 }  // namespace
 }  // namespace livehd::bsyn

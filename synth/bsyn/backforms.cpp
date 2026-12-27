@@ -6,7 +6,9 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 
+#include "debug_env.hpp"
 #include "truth.hpp"
 
 namespace livehd::bsyn {
@@ -38,12 +40,33 @@ bool depends(const Table& t, unsigned n, unsigned v) {
   }
   return false;
 }
-std::vector<unsigned> members(unsigned mask) {
-  std::vector<unsigned> out;
-  for (; mask; mask &= mask - 1) {
-    out.push_back(static_cast<unsigned>(std::countr_zero(mask)));
+// The variables of a mask, in order.
+class Members {
+  std::array<unsigned, tmap::kMaxGatePins + 1> at_{};
+  unsigned count_ = 0;
+
+public:
+  explicit Members(unsigned mask) {
+    for (; mask; mask &= mask - 1) {
+      at_[count_++] = static_cast<unsigned>(std::countr_zero(mask));
+    }
   }
-  return out;
+  [[nodiscard]] unsigned size() const { return count_; }
+  unsigned operator[](unsigned i) const { return at_[i]; }
+  operator std::span<const unsigned>() const { return std::span(at_).first(count_); }
+  void insert(unsigned place, unsigned value) {
+    std::copy_backward(at_.begin() + place, at_.begin() + count_, at_.begin() + count_ + 1);
+    at_[place] = value;
+    ++count_;
+  }
+};
+Members members(unsigned mask) { return Members(mask); }
+// The leaves of the function around a split, with the new signal `n` after the last leaf it depends on, and its place.
+std::pair<Members, unsigned> around(unsigned inside, unsigned n) {
+  auto outer = members(((1u << n) - 1) & ~inside);
+  const auto hole = static_cast<unsigned>(std::popcount(((1u << n) - 1) & ~inside & ((1u << (std::bit_width(inside) - 1)) - 1)));
+  outer.insert(hole, n);
+  return {outer, hole};
 }
 // A table over the variables it depends on, and which they are.
 std::pair<Table, unsigned> reduce(const Table& t, unsigned n) {
@@ -61,8 +84,8 @@ std::pair<Table, unsigned> reduce(const Table& t, unsigned n) {
 }
 }  // namespace
 
-Deep_forms::Deep_forms(const Cell_choices& c, const tmap::Match_library& l, unsigned count)
-    : choices(c), lib(l), gates(count), memo(std::make_unique<std::array<Shard, 64>>()) {
+Deep_forms::Deep_forms(const Cell_choices& c, const tmap::Match_library& l, unsigned count, bool verify)
+    : choices(c), lib(l), gates(count), check(verify || debug::env<"LHD_BSYN_CHECK">() != nullptr), memo(std::make_unique<std::array<Shard, 64>>()) {
   // A cell of p pins makes one signal of p.
   for (unsigned n = 2; n < least.size(); ++n) {
     least[n] = std::numeric_limits<double>::infinity();
@@ -123,7 +146,9 @@ const Deep_forms::Subs& Deep_forms::known(const Table& f, unsigned n, Kind kind,
     }
   }
   // Two callers can solve one function at a time. They find the same forms, and the first one stays.
-  auto made = std::make_unique<const Subs>(solve());
+  auto subs = solve();
+  subs.shrink_to_fit();
+  auto made = std::make_unique<const Subs>(std::move(subs));
   const std::scoped_lock lock(shard.guard);
   return *shard.found.try_emplace(key, std::move(made)).first->second;
 }
@@ -160,16 +185,15 @@ void Deep_forms::price(Sub& sub, unsigned n, Drive drive) const {
 }
 
 namespace {
-bool covers(const auto& a, const auto& b, unsigned n, float time, double area) {
+bool covers(const auto& a, const auto& b, float time, double area) {
   if (a.area > b.area + area) {
     return false;
   }
-  for (unsigned v = 0; v < n; ++v) {
-    if (a.depth[v] > b.depth[v] + time) {
-      return false;
-    }
+  bool slower = false;
+  for (size_t v = 0; v < a.depth.size(); ++v) {
+    slower |= a.depth[v] > b.depth[v] + time;
   }
-  return true;
+  return !slower;
 }
 }  // namespace
 
@@ -178,56 +202,121 @@ void Deep_forms::offer(Subs& front, Sub sub, unsigned n, Drive drive) const {
     return;
   }
   price(sub, n, drive);
-  if (std::ranges::any_of(front, [&](const Sub& other) { return covers(other, sub, n, 1e-4f, 1e-9); })) {
+  if (std::ranges::any_of(front, [&](const Sub& other) { return covers(other, sub, 1e-4f, 1e-9); })) {
     return;
   }
-  std::erase_if(front, [&](const Sub& other) { return covers(sub, other, n, 0, 0); });
+  std::erase_if(front, [&](const Sub& other) { return covers(sub, other, 0, 0); });
   front.push_back(std::move(sub));
   if (front.size() > 3 * front_limit) {
-    thin(front, n);
+    thin(front);
   }
 }
 
 void Deep_forms::offer(Subs& front, const Sub& root, std::span<const unsigned> root_leaves, unsigned hole, const Sub& inner,
-                       std::span<const unsigned> inner_leaves, unsigned n, Drive drive) const {
+                       std::span<const unsigned> inner_leaves, unsigned n, Drive drive, unsigned inside) const {
   if (root.steps.size() + inner.steps.size() > gates) {
     return;
   }
-  struct {
-    double area;
-    std::array<float, tmap::kMaxGatePins + 1> depth{};
-  } sum{root.area + inner.area};
+  Sub sum{.area = root.area + inner.area, .root = &root, .inner = &inner, .inside = inside};
   for (unsigned i = 0; i < root_leaves.size(); ++i) {
     if (i != hole) {
       sum.depth[root_leaves[i]] = root.depth[i];
     }
   }
+  // A depth of zero can be a negative one that price() cut off, and then the sum is not what the joined cells cost.
+  bool positive = root.depth[hole] > 0;
   for (unsigned i = 0; i < inner_leaves.size(); ++i) {
     auto& depth = sum.depth[inner_leaves[i]];
     depth = std::max(depth, root.depth[hole] + inner.depth[i]);
+    positive &= inner.depth[i] > 0;
   }
-  if (std::ranges::none_of(front, [&](const Sub& other) { return covers(other, sum, n, 1e-4f, 1e-9); })) {
+  if (std::ranges::any_of(front, [&](const Sub& other) { return covers(other, sum, 1e-4f, 1e-9); })) {
+    return;
+  }
+  if (!inside || !positive) {
     offer(front, join(root, root_leaves, hole, inner, inner_leaves, n), n, drive);
+    return;
+  }
+  // price() adds up from the output on. That is the sum above for an inner function of one cell. With more of them the rounding
+  // can differ.
+  if (inner.steps.size() > 1) {
+    const auto size = static_cast<unsigned>(inner_leaves.size());
+    std::array<float, 2 * (tmap::kMaxGatePins + 1)> to_out;
+    to_out.fill(-1);
+    to_out[inner.out] = root.depth[hole];
+    sum.area = root.area;
+    for (size_t i = inner.steps.size(); i--;) {
+      const auto& step = inner.steps[i];
+      const auto& delay = driving[0][step.gate];
+      sum.area += lib.gate(step.gate).area;
+      for (unsigned k = 0; k < step.inputs.size(); ++k) {
+        to_out[step.inputs[k]] = std::max(to_out[step.inputs[k]], to_out[size + i] + delay[k]);
+      }
+    }
+    for (unsigned i = 0; i < size; ++i) {
+      sum.depth[inner_leaves[i]] = std::max(0.f, to_out[i]);
+    }
+  }
+  if (check) {
+    auto joined = join(root, root_leaves, hole, inner, inner_leaves, n);
+    price(joined, n, drive);
+    if (joined.area != sum.area || joined.depth != sum.depth) {
+      throw std::logic_error("bsyn check: a split has not the price of its cells");
+    }
+  }
+  if (inner.steps.size() > 1 && std::ranges::any_of(front, [&](const Sub& other) { return covers(other, sum, 1e-4f, 1e-9); })) {
+    return;
+  }
+  std::erase_if(front, [&](const Sub& other) { return covers(sum, other, 0, 0); });
+  front.push_back(std::move(sum));
+  if (front.size() > 3 * front_limit) {
+    thin(front);
+  }
+}
+
+void Deep_forms::settle(Subs& front, unsigned n) const {
+  for (auto& sub : front) {
+    if (sub.root) {
+      const auto [outer, hole] = around(sub.inside, n);
+      auto joined = join(*sub.root, outer, hole, *sub.inner, members(sub.inside), n);
+      sub.steps = std::move(joined.steps);
+      sub.out = joined.out;
+      sub.root = sub.inner = nullptr;
+    }
   }
 }
 
 // Near ties merge until the front fits. The tolerance doubles, so what differs most stays.
-void Deep_forms::thin(Subs& front, unsigned n) const {
+void Deep_forms::thin(Subs& front) const {
   const auto& inverter = lib.gate(lib.inverter());
   float time = inverter.delay[0] / 16;
   double area = inverter.area / 16;
-  while (front.size() > front_limit) {
+  if (front.size() <= front_limit) {
+    return;
+  }
+  // Smallest first, the earlier one of a tie in front.
+  std::vector<std::pair<double, uint32_t>> order;
+  for (const auto& sub : front) {
+    order.emplace_back(sub.area, static_cast<uint32_t>(order.size()));
+  }
+  std::ranges::sort(order);
+  while (order.size() > front_limit) {
     time *= 2;
     area *= 2;
-    std::ranges::stable_sort(front, {}, &Sub::area);
-    Subs fewer;
-    for (auto& sub : front) {
-      if (std::ranges::none_of(fewer, [&](const Sub& other) { return covers(other, sub, n, time, area); })) {
-        fewer.push_back(std::move(sub));
+    size_t fewer = 0;
+    for (const auto& next : order) {
+      if (std::ranges::none_of(std::span(order).first(fewer), [&](const auto& other) { return covers(front[other.second], front[next.second], time, area); })) {
+        order[fewer++] = next;
       }
     }
-    front = std::move(fewer);
+    order.resize(fewer);
   }
+  Subs left;
+  left.reserve(3 * front_limit + 1);
+  for (const auto& next : order) {
+    left.push_back(std::move(front[next.second]));
+  }
+  front = std::move(left);
 }
 
 Deep_forms::Sub Deep_forms::join(const Sub& root, std::span<const unsigned> root_leaves, unsigned hole, const Sub& inner,
@@ -367,12 +456,12 @@ void Deep_forms::split(const Table& f, unsigned n, Bound bound, Drive drive, Sub
   const unsigned all = (1u << n) - 1;
   for (unsigned mask = 1; mask < all; ++mask) {
     if (std::popcount(mask) < 2 || needs(static_cast<unsigned>(std::popcount(mask))) >= limit(bound)
-        || std::ranges::any_of(members(mask), [&](unsigned v) { return before[v] & ~mask; })) {
+        || std::ranges::any_of(std::span<const unsigned>(members(mask)), [&](unsigned v) { return before[v] & ~mask; })) {
       continue;
     }
     // f reads the leaves of the mask through one signal when their assignments leave just two functions of the rest.
     const unsigned rest = all & ~mask, inside = 1u << std::popcount(mask), outside = 1u << std::popcount(rest);
-    std::array<unsigned, 512> places{};
+    std::array<unsigned, 512> places;
     for (unsigned r = 0, place = 0; r < outside; ++r, place = next(place, rest)) {
       places[r] = place;
     }
@@ -401,16 +490,14 @@ void Deep_forms::split(const Table& f, unsigned n, Bound bound, Drive drive, Sub
     }
     const auto inner = members(mask);
     // Every netlist comes apart from its leaves one cell at a time, so the inner function is a cell, in either phase.
-    const auto size = static_cast<unsigned>(inner.size());
+    const auto size = inner.size();
     const std::array<const Subs*, 2> inner_cells{&one(g, size), &one(flip(g, size), size)};
     if (inner_cells[0]->empty() && inner_cells[1]->empty()) {
       continue;
     }
     // The new signal takes the place after the last leaf it depends on.
-    auto outer = members(rest);
-    const auto m = static_cast<unsigned>(outer.size()) + 1;
-    const auto hole = static_cast<unsigned>(std::ranges::count_if(outer, [&](unsigned v) { return v < inner.back(); }));
-    outer.insert(outer.begin() + hole, n);
+    const auto [outer, hole] = around(mask, n);
+    const auto m = outer.size();
     for (unsigned phase = 0; phase < 2; ++phase) {
       if (inner_cells[phase]->empty()) {
         continue;
@@ -432,7 +519,7 @@ void Deep_forms::split(const Table& f, unsigned n, Bound bound, Drive drive, Sub
       for (const auto& root : solve(h, m, false, rest_bound, drive)) {
         for (const auto& sub : *inner_cells[phase]) {
           if (root.area + sub.area < limit(bound)) {
-            offer(out, root, outer, hole, sub, inner, n, drive);
+            offer(out, root, outer, hole, sub, inner, n, drive, mask);
           }
         }
       }
@@ -444,7 +531,7 @@ const Deep_forms::Subs& Deep_forms::one(const Table& f, unsigned n, Drive drive)
   return known(f, n, cell, unbounded, drive, [&] {
     Subs front;
     single(f, n, drive, front);
-    thin(front, n);
+    thin(front);
     return front;
   });
 }
@@ -469,7 +556,7 @@ void Deep_forms::late(const Table& f, unsigned n, Bound bound, Drive drive, Subs
     return;  // a constant side is a split already
   }
   const auto low_leaves = members(sub[0].second), high_leaves = members(sub[1].second);
-  const auto nl = static_cast<unsigned>(low_leaves.size()), nh = static_cast<unsigned>(high_leaves.size());
+  const auto nl = low_leaves.size(), nh = high_leaves.size();
   if (least[3] + least[nl] + least[nh] >= limit(bound)) {
     return;
   }
@@ -526,7 +613,9 @@ void Deep_forms::late(const Table& f, unsigned n, Bound bound, Drive drive, Subs
 
 const Deep_forms::Subs& Deep_forms::rooted(const Table& f, unsigned n, bool select, Bound bound, Drive drive) {
   return known(f, n, select ? direct_select : direct, bound, drive, [&] {
-    Subs front = one(f, n, drive);
+    Subs front;
+    front.reserve(3 * front_limit + 1);
+    front = one(f, n, drive);
     std::erase_if(front, [&](const Sub& sub) { return sub.area >= limit(bound); });
     if (n > 2) {
       split(f, n, bound, drive, front);
@@ -534,7 +623,8 @@ const Deep_forms::Subs& Deep_forms::rooted(const Table& f, unsigned n, bool sele
         late(f, n, bound, drive, front);
       }
     }
-    thin(front, n);
+    thin(front);
+    settle(front, n);
     return front;
   });
 }
@@ -559,7 +649,7 @@ const Deep_forms::Subs& Deep_forms::solve(const Table& f, unsigned n, bool selec
         sub.out = n + static_cast<unsigned>(sub.steps.size()) - 1;
         offer(front, std::move(sub), n, drive);
       }
-      thin(front, n);
+      thin(front);
     }
     return front;
   });
@@ -582,7 +672,7 @@ std::vector<std::vector<Step>> Deep_forms::forms(uint64_t truth, std::span<const
   }
   const auto [table, mask] = reduce(sorted, n);
   const auto kept = members(mask);
-  const auto k = static_cast<unsigned>(kept.size());
+  const auto k = kept.size();
   std::vector<std::vector<Step>> out;
   if (k < 2 || least[k] >= below) {
     return out;

@@ -54,7 +54,8 @@ struct Path_selection {
   // One window changed behind the present cells: the fastest few that are no larger, down to what the model cannot
   // tell from the present cell. They let the timer judge a change by itself when a whole plan does not pass.
   std::vector<Path_plan> singles;
-  uint64_t candidates = 0;  // sized forms evaluated
+  uint64_t candidates = 0;  // sized forms priced
+  uint64_t passed = 0;      // sized forms that lost already on a bound of their price
   unsigned thinned = 0;     // stages whose solutions were merged within a tolerance
   bool complete = true;     // false: the work ran out and `plans` is empty
 };
@@ -73,6 +74,8 @@ struct Path_price {
 // At most `limit` plans. None is slower or larger than the present cells unless `exchange` has a price: then a plan may be
 // slower or larger where the whole step it makes pays. A path with time to `spare` may lose that much for nothing, and
 // pays nothing to be faster. So only forms smaller than what they replace take part.
+// `check` prices the forms passed over too, and throws std::logic_error if a bound is above a price or if one of them would have
+// changed the selection. LHD_BSYN_CHECK=1 asks every call for it.
 Path_selection select_path(std::span<const Path_window> windows, const tmap::Match_library& cells, xag::Budget& work, size_t limit = 4,
-                           Path_arcs* arcs = nullptr, const Path_price& exchange = {}, float spare = 0);
+                           Path_arcs* arcs = nullptr, const Path_price& exchange = {}, float spare = 0, bool check = false);
 }  // namespace livehd::bsyn

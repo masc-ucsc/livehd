@@ -60,6 +60,23 @@ the strengths of its cells, not with their product. When a round of
 large windows gains nothing, the next one tries the small windows alone.
 Set `cell_inputs=6` and `cell_gates=2` for single cells and pairs of cells only.
 
+### Forms that cannot win
+
+Most sized forms lose to a solution that their stage keeps already. So a form is bounded before it is
+priced, once for all orders of its pins. The bound puts every signal on the best pin of its group, with the least
+capacitance and the fastest transition it can have there. The arcs come from the same grids, lowered at each point to the
+least value at that or any slower transition and larger load. A form is passed over behind a solution in front when
+one kept solution beats the bound by the rule that drops priced forms, with the same tolerance. It must also be too
+slow for the single changes offered to the timer and, for a form with many strengths, for the choice of the strength that
+goes up next. Then its price could change nothing: the selection is the one that pricing every form gives. Present
+cells are always priced, at every strength. A form is priced as well when a bound cannot be trusted, for example behind a
+transition beyond the end of the tables.
+
+`LHD_BSYN_CHECK=1` checks this in any run. It prices the forms passed over too, and stops with an error when a bound is
+above a price or when such a form would have mattered. It also compares the price of every split in
+`backforms.cpp` with the price of its cells and solves every order of pins from the start. The netlist stays the same and
+the rounds take longer.
+
 ### Trading area and delay
 
 With `synth.backsynth.cell_trade=false` no edit may add area or delay. By default
@@ -181,7 +198,8 @@ from that design with every color open. A run ends with the same aim as the one 
 ## Results
 
 Counters and before/after timing appear under `qor.bsyn.cell_choices`, one entry for each aim. They include
-`rounds`, `stop`, `paths`, `windows`, `candidates` (solutions priced),
+`rounds`, `stop`, `paths`, `windows`, `candidates` (sized forms priced, without
+those [passed over](#forms-that-cannot-win); records from before the bounds count every sized form, several times as many),
 `plans`, `commits`, `two_cell` (committed two-gate plans, including
 replacements of existing pairs), `wide` (committed plans of a window with
 more than three leaves) and `pin_swaps` (single-cell edits that keep the
@@ -199,6 +217,8 @@ The smoke tests use the generated `tech/lhdfake2n/base/cells.lib` from
 `//tech/lhdfake2n:base`. They check mapped equivalence, replay and behavior
 under tight budgets. The cover test also compares a tight clock, a clock
 with positive slack inside the delay guard and a relaxed area target.
+
+`backpath_test` runs every selection with and without the check, on carry chains, sums and random cones among others.
 
 To measure the effect on a design, use separate work directories for
 `cell_work=0` and the positive budget. Keep the Liberty file, SDC, loads

@@ -24,7 +24,8 @@ namespace livehd::bsyn {
 // callers may use one object at a time, and what one finds does not depend on what the others asked for.
 class Deep_forms {
 public:
-  Deep_forms(const Cell_choices& choices, const tmap::Match_library& library, unsigned gates);
+  // `check`, or LHD_BSYN_CHECK=1, compares the price of every split with that of its cells and throws std::logic_error if they differ.
+  Deep_forms(const Cell_choices& choices, const tmap::Match_library& library, unsigned gates, bool check = false);
   // `truth` and `high` as in Request. `order` lists the leaves by arrival, earliest first: among leaves the function
   // cannot tell apart the early ones go deeper. An input below `leaves` is a leaf, the others are earlier steps. The
   // last step is the root. The output drives `load` fF. Only forms of less area than `below` at the smallest strengths: a
@@ -40,7 +41,11 @@ private:
     std::vector<Step> steps;
     unsigned out = 0;
     double area = 0;
-    std::array<float, tmap::kMaxGatePins + 1> depth{};  // from each leaf to the output
+    std::array<float, (tmap::kMaxGatePins + 4) / 4 * 4> depth{};  // from each leaf to the output, zero beyond the leaves
+    // A split in the front of a search has no steps yet, but the parts to join and the leaves of the inner one: most are beaten
+    // before the search ends. settle() joins the others.
+    const Sub *root = nullptr, *inner = nullptr;
+    unsigned inside = 0;
   };
   using Subs = std::vector<Sub>;
   // An area bound in steps of an inverter. It belongs to the key of what was found under it, and a finer one would seldom
@@ -57,6 +62,7 @@ private:
   const Cell_choices& choices;
   const tmap::Match_library& lib;
   const unsigned gates;
+  const bool check;
   // The functions solved so far, for every caller. An entry never changes and stays where it is until trim().
   enum Kind : uint8_t { cell, direct, direct_select, whole, whole_select };
   using Key = std::tuple<Table, uint8_t, Kind, Bound, Drive>;
@@ -79,10 +85,11 @@ private:
   void late(const Table& f, unsigned n, Bound bound, Drive drive, Subs& out);
   void offer(Subs& front, Sub sub, unsigned n, Drive drive) const;
   // Offers the root with the inner function on one of its leaves. Most lose on their area and depth alone, which follow
-  // from the two parts.
+  // from the two parts. With `inside`, the mask of the inner leaves, the parts outlive the front and are joined by settle().
   void offer(Subs& front, const Sub& root, std::span<const unsigned> root_leaves, unsigned hole, const Sub& inner, std::span<const unsigned> inner_leaves,
-             unsigned n, Drive drive) const;
-  void thin(Subs& front, unsigned n) const;
+             unsigned n, Drive drive, unsigned inside = 0) const;
+  void settle(Subs& front, unsigned n) const;
+  void thin(Subs& front) const;
   void price(Sub& sub, unsigned n, Drive drive) const;
   Sub join(const Sub& root, std::span<const unsigned> root_leaves, unsigned hole, const Sub& inner, std::span<const unsigned> inner_leaves, unsigned n) const;
 };

@@ -47,7 +47,7 @@ std::vector<uint64_t> table_of(unsigned leaves, const F& f) {
 std::vector<std::vector<Step>> deep(const tmap::Match_library& lib, unsigned leaves, const std::vector<uint64_t>& words, unsigned gates = 9,
                                     double below = std::numeric_limits<double>::infinity(), float load = 0) {
   const Cell_choices choices(lib);
-  Deep_forms search(choices, lib, gates);
+  Deep_forms search(choices, lib, gates, true);  // with a check of the price of every split
   std::vector<unsigned> order(leaves);
   std::iota(order.begin(), order.end(), 0u);
   const auto forms = search.forms(words[0], std::span(words).subspan(1), order, load, below);
