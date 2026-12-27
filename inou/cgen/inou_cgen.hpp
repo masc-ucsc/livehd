@@ -5,8 +5,7 @@
 
 class Inou_cgen : public Pass {
 private:
-  bool        srcmap = false;  // ECMA-426 .map sidecar
-  std::string odir;
+  bool srcmap = false;  // ECMA-426 .map sidecar
 
 protected:
   static void to_cgen_verilog(Eprp_var& var);

@@ -3263,7 +3263,7 @@ Drive Slang_context::lower_drive(const slang::ast::Expression& e) {
       if (a.kind == b.kind && a.v == b.v) {
         return a;
       }
-      const auto cond = uniform_drive(bits, lower_condition(c), c.conditions.size() == 1 ? c.conditions[0].expr : nullptr);
+      const auto cond = uniform_drive(bits, lower_condition(c), c.conditions.size() == 1 ? c.conditions[0].expr.get() : nullptr);
       if (a.kind != Drive::Kind::mask && b.kind != Drive::Kind::mask) {
         if (a.full() && b.none()) {
           return cond;
@@ -3370,7 +3370,7 @@ void Slang_context::lower_released(const slang::ast::Expression& e, std::string&
     };
     const bool l = released(c.left()), r = released(c.right());
     if (l != r) {
-      auto en = uniform_drive(ti.bits, lower_condition(c), c.conditions.size() == 1 ? c.conditions[0].expr : nullptr);
+      auto en = uniform_drive(ti.bits, lower_condition(c), c.conditions.size() == 1 ? c.conditions[0].expr.get() : nullptr);
       if (l) {
         en = drive_not(en);
       }

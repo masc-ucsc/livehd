@@ -58,9 +58,6 @@ void Inou_cgen::to_cgen_verilog(Eprp_var& var) {
   var.emitted_files.clear();
   Inou_cgen pp(var);
 
-  auto dir = pp.get_odir(var);
-  auto srcmap = pp.srcmap;
-
   // Consume var.graphs (HHDS handle): Eprp_var::add(Lgraph*) pushes the paired
   // shadow into var.graphs, so legacy producers (yosys.tolg, lgraph.match)
   // automatically feed this path. One .v per module, generated inline.
@@ -109,10 +106,10 @@ void Inou_cgen::to_cgen_verilog(Eprp_var& var) {
       continue;
     }
     const auto name = g->get_name();
-    const auto path = Cgen_verilog::output_filename(name);
-    const auto [it, inserted] = paths.try_emplace(path, name);
+    const auto filename = Cgen_verilog::output_filename(name);
+    const auto [it, inserted] = paths.try_emplace(filename, name);
     if (!inserted && it->second != name) {
-      livehd::diag::err("inou.cgen", "output-file-collision", "io").msg("modules `{}` and `{}` both map to `{}`", it->second, name, path).fatal();
+      livehd::diag::err("inou.cgen", "output-file-collision", "io").msg("modules `{}` and `{}` both map to `{}`", it->second, name, filename).fatal();
     }
   }
 
@@ -145,7 +142,7 @@ void Inou_cgen::to_cgen_verilog(Eprp_var& var) {
     if (!g) {
       continue;
     }
-    Cgen_verilog p(dir, srcmap, &flat_names, pads.contains(g.get()));
+    Cgen_verilog p(pp.odir, pp.srcmap, &flat_names, pads.contains(g.get()));
     var.emitted_files.push_back({std::string(g->get_name()), p.do_from_graph(g)});
   }
 }

@@ -172,10 +172,7 @@ Pass_opentimer::Pass_opentimer(const Eprp_var& var) : Pass("pass.opentimer", var
     }
   }
 
-  odir = ".";
-  if (var.has_label("odir")) {
-    odir = var.get("odir");
-  }
+  power_dir_ = var.get("odir", ".");
   freq = 1e9;
   if (var.has_label("freq")) {
     std::string txt{var.get("freq")};
