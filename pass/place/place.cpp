@@ -3629,12 +3629,18 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
   for (const auto& model : library.constants) {
     masters.insert(model.name);
   }
-  // A shared imported source has no unique user to follow. Leave its GP/LG
-  // position alone, including any other output of the same physical cell.
+  // A shared imported source has no unique user to follow, unless all its loads
+  // are inputs of one macro. Leave its GP/LG position alone, including any other
+  // output of the same physical cell.
   std::set<std::string> shared_sources;
   if (preserve_imported_ties) {
+    const auto one_macro = [&](const std::vector<Endpoint>& sinks) {
+      const auto& user = sinks.front().instance;
+      return user != "PIN" && !tech.macros.at(v.cells[v.cell.at(user)].macro).klass.starts_with("CORE")
+             && std::ranges::all_of(sinks, [&](const auto& sink) { return sink.instance == user; });
+    };
     for (const auto& [driver, sinks] : v.nets) {
-      if (driver.instance != "PIN" && masters.contains(v.cells[v.cell.at(driver.instance)].macro) && sinks.size() > 1) {
+      if (driver.instance != "PIN" && masters.contains(v.cells[v.cell.at(driver.instance)].macro) && sinks.size() > 1 && !one_macro(sinks)) {
         shared_sources.insert(driver.instance);
       }
     }
@@ -3653,14 +3659,12 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
       if (shared_sources.contains(driver.instance)) {
         continue;
       }
-      if (sinks.size() != 1) {
-        throw std::runtime_error("constant output must have exactly one physical load: " + driver.instance);
-      }
+      // Several loads are neighbours on one macro: the tie goes to their middle.
       const auto index = v.cell.at(driver.instance);
       const auto& cell = v.cells[index];
       if (!cell.locked && cell.place.status != Status::FIXED && cell.place.status != Status::LOCKED) {
-        targets[index].push_back(sinks.front());
-        outputs[index].push_back(driver.pin);
+        targets[index].insert(targets[index].end(), sinks.begin(), sinks.end());
+        outputs[index].insert(outputs[index].end(), sinks.size(), driver.pin);
       }
     }
   }
@@ -6187,16 +6191,26 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       }
     }
   }
-  std::map<Endpoint, bool> characterized_ties;
+  struct Imported_tie {
+    bool value;
+    size_t cell;
+  };
+  std::map<Endpoint, Imported_tie> characterized_ties;
+  std::map<std::pair<std::string, std::string>, size_t> tie_limits;  // the loads that Liberty allows an output of a tie cell
   if (!options.liberty.empty()) {
     for (const auto& model : options.technology().cells.constants) {
       v.constant_masters.insert(model.name);
-      for (const auto& cell : v.cells) {
-        if (cell.macro == model.name) {
+      for (size_t i = 0; i < v.cells.size(); ++i) {
+        if (v.cells[i].macro == model.name) {
           for (const auto& [pin, value] : model.outputs) {
-            characterized_ties.emplace(Endpoint{cell.name, pin, -1}, value);
+            characterized_ties.emplace(Endpoint{v.cells[i].name, pin, -1}, Imported_tie{value, i});
           }
         }
+      }
+    }
+    for (const auto& drive : options.technology().cells.drives) {
+      if (drive.max_fanout && v.constant_masters.contains(drive.name)) {
+        tie_limits.emplace(std::pair(drive.name, drive.output), size_t(std::max(1., *drive.max_fanout)));
       }
     }
   }
@@ -6204,6 +6218,28 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   if (v.nets.contains(Endpoint{{}, {}, 0}) || v.nets.contains(Endpoint{{}, {}, 1})) {
     tie_cells = find_tie_cells(options, tech, site_name);
   }
+  // Constant inputs side by side on a macro share a tie cell. With one cell for each, the hundreds of unused inputs of a large macro
+  // send as many wires through the few tracks beside it, and their cells find no room there.
+  std::map<std::string_view, const ph::Macro*> hard_macros;
+  for (const auto& c : v.cells) {
+    if (const auto& macro = tech.macros.at(c.macro); !macro.klass.starts_with("CORE")) {
+      hard_macros.emplace(c.name, &macro);
+    }
+  }
+  const auto tie_groups = [&](const std::vector<Endpoint>& sinks, const std::string& master, const std::string& output) {
+    size_t most = options.virtual_buffer_fanout ? std::min(16U, options.virtual_buffer_fanout) : 16;
+    if (const auto limit = tie_limits.find({master, output}); limit != tie_limits.end()) {
+      most = std::min(most, limit->second);
+    }
+    std::vector<Constant_input> inputs(sinks.size());
+    for (size_t i = 0; i < sinks.size(); ++i) {
+      if (const auto macro = hard_macros.find(sinks[i].instance); macro != hard_macros.end()) {
+        const auto [x, y] = placement_pin_offset(*macro->second, sinks[i].pin, Orientation::N, tech.dbu);
+        inputs[i] = {sinks[i].instance, x, y, sinks[i].pin};
+      }
+    }
+    return share_tie_cells(inputs, 20 * tech.sites.at(site_name).height * tech.dbu, most);
+  };
   for (const auto& [driver, sinks] : v.nets) {
     if (driver.constant >= 0) {
       const auto& selected = tie_cells[driver.constant];
@@ -6217,12 +6253,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
                         driver.constant));
       }
       const auto& master = tech.macros.at(selected->cell.name);
-      area += sinks.size() * selected->area * tech.dbu * tech.dbu;
+      area += tie_groups(sinks, selected->cell.name, selected->output).size() * selected->area * tech.dbu * tech.dbu;
       max_width = std::max(max_width, int64_t(std::llround(master.width * tech.dbu)));
       max_height = std::max(max_height, int64_t(std::llround(master.height * tech.dbu)));
-    } else if (!options.preserve_imported_ties && characterized_ties.contains(driver) && sinks.size() > 1) {
-      const auto cell = std::find_if(v.cells.begin(), v.cells.end(), [&](const Cell& c) { return c.name == driver.instance; });
-      area += (sinks.size() - 1) * double(cell->place.width) * cell->place.height;
+    } else if (const auto tie = characterized_ties.find(driver); !options.preserve_imported_ties && tie != characterized_ties.end() && sinks.size() > 1) {
+      const auto& cell = v.cells[tie->second.cell];
+      area += (tie_groups(sinks, cell.macro, driver.pin).size() - 1) * double(cell.place.width) * cell.place.height;
     }
   }
   v.macro_halos = options.legroute_options.macro_halos;
@@ -7100,11 +7136,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       }
     }
   }
-  // Each physical pin/bit owns its driver. Keep an imported single-load tie
-  // (identified by its Liberty function), and split shared ties before GP
-  // unless a fixed-netlist replay explicitly preserves their topology.
-  // Additional names depend on the user, so refresh and cache rounds cannot
-  // accidentally merge local sources back into a global constant net.
+  // Each physical pin/bit, or group of neighbours on a macro, owns its driver.
+  // Keep an imported tie (identified by its Liberty function) of one group, and
+  // split wider ones before GP unless a fixed-netlist replay explicitly
+  // preserves their topology. Additional names depend on the user, so refresh
+  // and cache rounds cannot accidentally merge local sources back into a global
+  // constant net.
   std::set<Endpoint> preserved_ties;
   if (options.preserve_imported_ties) {
     for (const auto& [driver, sinks] : v.nets) {
@@ -7144,7 +7181,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           .emit();
     }
   }
-  // A large design can need thousands of single-load ties. Index existing
+  // A large design can need thousands of ties. Index existing
   // cells once instead of scanning the whole design for each source/user.
   // Owning names and vector indices stay valid when new ties grow v.cells;
   // make_arrays rebuilds this same index after sorting the completed cells.
@@ -7163,7 +7200,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   }
   for (const auto& [constant_driver, sinks] : constant_nets) {
     const bool imported = constant_driver.constant < 0;
-    const int value = imported ? int(characterized_ties.at(constant_driver)) : constant_driver.constant;
+    const int value = imported ? int(characterized_ties.at(constant_driver).value) : constant_driver.constant;
     std::string master_name, output;
     if (imported) {
       master_name = v.cells.at(v.cell.at(constant_driver.instance)).macro;
@@ -7177,10 +7214,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     }
     const auto tie_io = constant_cell_io(library, master_name, imported ? nullptr : &tie_cells[value]->cell);
     v.nets.erase(constant_driver);
-    for (size_t i = 0; i < sinks.size(); ++i) {
-      const auto& target = sinks[i];
+    const auto groups = tie_groups(sinks, master_name, output);
+    for (size_t group = 0; group < groups.size(); ++group) {
+      const auto& target = sinks[groups[group].front()];
       const auto base = imported ? constant_driver.instance.str() : std::string(value ? "__place_tiehi" : "__place_tielo");
-      const auto name = imported && i == 0 ? base : std::format("{}_{:016x}", base, hash_text(target.instance + ":" + target.pin));
+      const auto name = imported && group == 0 ? base : std::format("{}_{:016x}", base, hash_text(target.instance + ":" + target.pin));
       const auto existing = v.cell.find(name);
       Node node;
       if (existing != v.cell.end()) {
@@ -7204,8 +7242,10 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       }
       auto driver = node.create_driver_pin(output);
       gu::set_bits(driver, 1);
-      tie_drivers.emplace(target, driver);
-      v.nets[{name, output, -1}].push_back(target);
+      for (size_t i : groups[group]) {
+        tie_drivers.emplace(sinks[i], driver);
+        v.nets[{name, output, -1}].push_back(sinks[i]);
+      }
     }
   }
   previous_ties.clear();
@@ -7980,6 +8020,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   const auto filler_bins = std::min(options.bins, 1024);
   control.filler_max_count
       = options.virtual_filler_max_count > 0 ? options.virtual_filler_max_count : std::max(v.design.num_movable, 4 * filler_bins * filler_bins);
+  // The solver may refine this grid. Its particles must still cover it: coarser ones make room for the cells so late
+  // that the wires of a nearly empty core doubled in the meantime.
+  control.filler_min_per_bin = options.virtual_filler_max_count > 0 ? 0 : 1;
   control.filler_area_fraction = options.virtual_filler_fraction;
   control.filler_cell_scale = options.virtual_filler_cell_scale;
   control.filler_bin_fraction = options.virtual_filler_bin_fraction;
@@ -13039,7 +13082,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       };
       if (options.route_handoff) {
         // The router gives the cells their sites: the wished positions go out as they are,
-        // except tie cells, which go beside their one load (a tie left where it was seeded can be millimetres away).
+        // except tie cells, which go beside their loads (a tie left where it was seeded can be millimetres away).
         for (size_t i = 0; i < v.cells.size() && i < frame.components.size(); ++i) {
           v.cells[i].place = frame.components[i].place;  // the frame is the solved placement; the view follows it
         }

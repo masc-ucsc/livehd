@@ -10,7 +10,8 @@ With GCell repair enabled, `gcell.hints` carries the global placement budget
 in `site_capacity`. When placement reserves exclude physical sites, the
 optional `dr_site_capacity` gives the total supply after releasing them.
 Only signal DR uses this second budget. The initial cell charges still come
-from the global plan. A transfer checks both sites and pins. Overlapping
+from the global plan, which already puts some of its repeaters into the outer
+part of the halos. A transfer checks both sites and pins. Overlapping
 halos, fixed cells, row gaps and hard blockages never add duplicate sites.
 The guide's routing edge capacities still apply.
 

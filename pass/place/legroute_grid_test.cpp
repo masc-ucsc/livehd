@@ -39,6 +39,44 @@ TEST(LegrouteGrid, BufferCentersAvoidPartialMacroTiles) {
   EXPECT_TRUE(wide.buffer_site(wide.tile_of(4750, 1100)));
 }
 
+TEST(LegrouteGrid, RepeatersGetTheOuterPartOfAMacroMargin) {
+  Fixture f;
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 1;
+  ram.height = 2;
+  const auto id = f.cell("ram", 3000, 1000);
+  f.fp.components[id].place.status = ph::Status::FIXED;
+  Legroute_options opt;
+  opt.tile_rows = 1;
+  opt.retained_tile_width = 500;
+  opt.buffer_drive.fanout = 4;
+  opt.macro_halos["c0"] = {1000, 0, 500, 250};
+  const auto build = [&] { return lr::build_grid(lr::build_design(f.tech, f.fp, f.timing, opt), {}); };
+  const auto shut = build();
+  opt.margin_repeaters = true;
+  const auto open = build();
+  EXPECT_TRUE(shut.repeater_sites.empty());
+  EXPECT_EQ(open.placeable_sites, shut.placeable_sites);
+  ASSERT_EQ(open.repeater_sites.size(), open.size());
+  // A quarter of each side stays closed, in whole sites and rows: 5 sites on the left, 3 on the right and the row on top.
+  for (const auto& [x, y, sites, before, after] : {
+           std::tuple{2250, 1100, 10, false,  true},
+           std::tuple{2750, 1100,  5, false, false},
+           std::tuple{3250, 1100,  0, false, false},
+           std::tuple{4250, 1100,  7, false,  true},
+           std::tuple{3250, 3100,  0, false, false},
+           std::tuple{4750, 1100, 10,  true,  true},
+           std::tuple{3250,  900, 10,  true,  true}
+  }) {
+    SCOPED_TRACE(std::to_string(x) + "," + std::to_string(y));
+    const int t = open.tile_of(x, y);
+    EXPECT_EQ(open.repeater_sites[t], sites);
+    EXPECT_EQ(shut.buffer_site(t), before);
+    EXPECT_EQ(open.buffer_site(t), after);
+  }
+}
+
 TEST(LegrouteGrid, MovableWholeRowSpansKeepTheSingleRowFlopReference) {
   for (int rows : {2, 3, 4, 5, 6, 8}) {
     SCOPED_TRACE(rows);

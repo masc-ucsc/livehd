@@ -41,10 +41,11 @@ multipliers on every run. Keep the generated memories.</li>
 <li id="pending-i"><strong>I — Use placed wires.</strong> The first parts <a href="#landed-i">landed</a>, and <a href="#landed-p">so did</a>
 the placement for the clock.
 <ul>
-<li><strong>Next: when tiles stay full, move only their cells.</strong> The placer then widens the cells of those tiles and
-resumes the solve. Such a round moves all cells: its filler particles start at random places, and their uneven field pushes much
-harder than the wires pull. In one of three <code>litepci</code> placements 18 rounds made the wires 90% longer. Start the fillers
-evenly, and keep the push in proportion to the wires.</li>
+<li><strong>Next: let the clock use the channels between memories.</strong> The margins of two memories fill a channel, so a
+clock buffer planned there ends up to 83 µm away. In <code>litepci</code> chains of small buffers then leave the channel sideways
+and come back, and the clock reaches some memories 1.6 ns late. Data repeaters may already stand in the outer part of a margin.</li>
+<li>A strip between a memory and the edge of the core is never widened, even when all wires of the memory's pins go through it.</li>
+<li>A new buffer plan is kept or dropped as a whole. Take the better tree of each net.</li>
 <li>Map again only where the wires differ a lot from the estimate, and raise X to 15%.</li>
 <li>Judge on routed designs whether the two sizing steps can replace the older resize and repair steps.</li>
 <li>Size the design once more after the buffers and the clock tree are built. Today nothing does.</li>
@@ -275,6 +276,16 @@ passes each place once.</li>
 <li>Cells for constants no longer pile up on one spot beside a memory. The last repair after global routing now also runs when some
 wires do not fit.</li>
 <li>The timer took a chain of planned buffers for a quarter slower than the real one. Now both agree.</li>
+<li>Repeaters may stand in the outer three quarters of the margin around a memory. Before, one full tile in a channel could take
+all repeaters from a wire several hundred microns long, which then crossed the memories bare.</li>
+<li>In a nearly empty core the filler particles of the placer were larger than the bins of its grid. They made room for the cells
+too late, and the wires grew. There is at least one particle for each empty bin now, which makes the wires of
+<code>litepci</code> a third shorter.</li>
+<li>The field solver of the placer uses a fast transform. On one thread a grid of 512 × 512 bins takes 5 ms instead of 45 ms, and
+the solve of a design with such a grid up to 40% less time.</li>
+<li>Unused inputs side by side on a memory share a cell for their constant. One cell for each filled the strip beside the memory.</li>
+<li>When an edge of the routing grid stays full, the net with the shortest detour leaves it. Only the last nets in the order used
+to pay for a full edge, and one net too many made the whole check fail.</li>
 <li><strong>After an edit the core and the memories stay where they are</strong>, and only the cells are placed again. This also
 holds when the size of the core came from a search. Such a run used to forget its placement when the first size was too small.</li>
 <li>Shortest period on <code>lhdfake2n</code> between registers, after global routing with real buffers and the clock tree,
@@ -282,13 +293,13 @@ for blocks of <code>../HighTide</code>, as the mean of up to three placements:
 <table>
 <thead><tr><th>Block</th><th>Before</th><th>Now</th></tr></thead>
 <tbody>
-<tr><td>minimax</td><td>655 ps</td><td>687 ps (its ports: 524 to 373 ps)</td></tr>
-<tr><td>litedram</td><td>456 ps</td><td>304 ps</td></tr>
+<tr><td>minimax</td><td>655 ps</td><td>610 ps (its ports: 524 to 418 ps)</td></tr>
+<tr><td>litedram</td><td>456 ps</td><td>313 ps</td></tr>
 <tr><td>NVDLA m</td><td>520 ps</td><td>370 ps</td></tr>
-<tr><td>NVDLA a</td><td>696 ps</td><td>315 ps</td></tr>
-<tr><td>liteeth</td><td>1,922 ps</td><td>521 ps</td></tr>
-<tr><td>NVDLA p</td><td>1,738 ps</td><td>662 ps</td></tr>
-<tr><td>litepci</td><td>refused</td><td>1,530 to 4,208 ps, see <a href="#pending-i">I</a></td></tr>
+<tr><td>NVDLA a</td><td>696 ps</td><td>319 ps</td></tr>
+<tr><td>liteeth</td><td>1,922 ps</td><td>537 ps</td></tr>
+<tr><td>NVDLA p</td><td>1,738 ps</td><td>534 ps</td></tr>
+<tr><td>litepci</td><td>refused</td><td>1,349 ps, see <a href="#pending-i">I</a></td></tr>
 </tbody>
 </table></li>
 </ul></li>

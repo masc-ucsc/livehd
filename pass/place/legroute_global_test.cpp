@@ -365,12 +365,22 @@ TEST(LegrouteGlobal, ANetPastTheReachKeepsItsRepeatersWhenOneRepeaterTileHasNoRo
   }
   Legroute_options::Buffer_drive drive{"BUF", "A", "Y", 4, 30};
   drive.strengths.push_back({"BUF", 0.2, 1, 100, 1, 100, 4});
-  auto chain = choose_buffer_tree(g, net, original, drive, std::vector<double>(1, 10.), 3000, 1, 10, 10, 1000, room);
-  ASSERT_TRUE(chain);
-  EXPECT_TRUE(chain->recovered_forks);
-  ASSERT_FALSE(chain->topology.branches.empty());
-  for (const auto& b : chain->topology.branches) {
-    EXPECT_TRUE(b.tile == 1 || b.tile == 4 || b.tile == 7) << b.tile;
+  // The strength of the source is not known for a port, or for a memory whose delay does not depend on its load. The
+  // wire alone is slow enough then.
+  for (const double source_ohm : {3000., 0.}) {
+    SCOPED_TRACE(source_ohm);
+    if (source_ohm == 0) {
+      drive.wire_ohm_dbu = 10;
+      drive.wire_cap_ff_dbu = 1;
+    }
+    auto left = room;
+    const auto chain = choose_buffer_tree(g, net, original, drive, std::vector<double>(1, 10.), source_ohm, 1, 10, 10, 1000, left);
+    ASSERT_TRUE(chain);
+    EXPECT_TRUE(chain->recovered_forks);
+    ASSERT_FALSE(chain->topology.branches.empty());
+    for (const auto& b : chain->topology.branches) {
+      EXPECT_TRUE(b.tile == 1 || b.tile == 4 || b.tile == 7) << b.tile;
+    }
   }
 }
 
@@ -810,6 +820,72 @@ TEST(LegrouteGlobal, LatePinRepairPreservesAnExistingDetour) {
   result = global_route(g, cap, cap, 1, {stable}, 1, 4);
   check_tree(g, result.trees[0], stable.endpoints);
   EXPECT_EQ(result.trees[0].edges.size(), 2u);
+}
+TEST(LegrouteGlobal, AKeptWayGivesWayOnlyWhereTheOtherNetHasNone) {
+  // Tile 1 has no way up, and the kept net takes both of its other edges. Only the kept net can go around.
+  const auto g = grid(3, 2);
+  std::vector<int> cap_h(g.size(), 1), cap_v(g.size(), 1);
+  gcell::Hints::Net old;
+  old.edges = {0, 1, 1, 2};
+  Global_net stable, changed;
+  stable.endpoints = {0, 2};
+  stable.retained = &old;
+  changed.endpoints = {1, 2};
+  cap_v[1] = 0;
+  auto result = global_route(g, cap_h, cap_v, 1, {stable, changed}, 1, 8);
+  EXPECT_EQ(result.overflow_tracks, 0u);
+  check_tree(g, result.trees[0], stable.endpoints);
+  check_tree(g, result.trees[1], changed.endpoints);
+  EXPECT_EQ(result.trees[0].edges.size(), 4u);
+  EXPECT_EQ(result.trees[1].edges.size(), 1u);
+  cap_v[1] = 1;  // now the changed net has a way of its own
+  result = global_route(g, cap_h, cap_v, 1, {stable, changed}, 1, 8);
+  EXPECT_EQ(result.overflow_tracks, 0u);
+  EXPECT_EQ(result.trees[0].edges, (std::vector<std::pair<int, int>>{
+                                       {0, 1},
+                                       {1, 2}
+  }));
+}
+TEST(LegrouteGlobal, TheNetWithTheShortestDetourLeavesAFullEdge) {
+  // Eight tracks from row 2 to row 3 of the first column, and one long way round through the last column. The last net of
+  // the order pays for the ninth track, but its pins on both sides make its way round longer than that of the others.
+  const auto g = grid(12, 6);
+  std::vector<int> cap_h(g.size(), 0), cap_v(g.size(), 0);
+  for (int c = 0; c < g.cols; ++c) {
+    cap_h[g.tile(c, 0)] = cap_h[g.tile(c, 5)] = 100;
+  }
+  for (int r = 0; r < g.rows; ++r) {
+    cap_v[g.tile(0, r)] = r == 2 ? 8 : 100;
+    cap_v[g.tile(11, r)] = 100;
+  }
+  Global_net through, last;
+  through.endpoints = {g.tile(0, 0), g.tile(0, 5)};
+  last.endpoints = {g.tile(0, 0), g.tile(0, 1), g.tile(0, 2), g.tile(0, 3), g.tile(0, 4), g.tile(0, 5)};
+  std::vector<Global_net> nets(8, through);
+  nets.push_back(last);
+  const auto result = global_route(g, cap_h, cap_v, 1, nets, 8, 16);
+  EXPECT_EQ(result.overflow_tracks, 0u);
+  EXPECT_EQ(result.detours, 1u);
+  EXPECT_EQ(result.trees.back().edges.size(), 5u);
+  for (size_t i = 0; i < nets.size(); ++i) {
+    check_tree(g, result.trees[i], nets[i].endpoints);
+  }
+  EXPECT_EQ(std::ranges::count(result.trees, 27u, [](const auto& tree) { return tree.edges.size(); }), 1);
+}
+TEST(LegrouteGlobal, ALookForADetourIsNoFailedSearch) {
+  // Two nets end in a pocket with one track. Neither has a detour, and to find that out costs more than the budget of a net.
+  const auto g = grid(40, 40);
+  std::vector<int> cap_h(g.size(), 100), cap_v(g.size(), 100);
+  const int pocket = g.tile(20, 20);
+  cap_h[pocket] = 1;
+  cap_h[g.tile(21, 20)] = cap_v[pocket] = 0;
+  Global_net net;
+  net.endpoints = {g.tile(15, 20), pocket};
+  const auto result = global_route(g, cap_h, cap_v, 1, {net, net}, 8, 16, 1000);
+  EXPECT_EQ(result.overflow_tracks, 1u);
+  EXPECT_EQ(result.unrouted, 0u);
+  EXPECT_GT(result.search_pops, 1000u);
+  EXPECT_EQ(result.search_limited, 0u);
 }
 TEST(LegrouteGlobal, ANetKeepsItsEarlierWayWhileThereIsRoom) {
   const auto g = grid(6, 4);
@@ -1553,9 +1629,9 @@ TEST(LegrouteGlobal, PerNetWorkCountsAllAttemptsAndKeepsLastAttemptSeparate) {
   EXPECT_FALSE(result.stalled);  // three rounds asked, three run: the stall needs three flat rounds after the first
   size_t total = 0;
   for (const auto& tree : result.trees) {
-    EXPECT_EQ(tree.search_attempts, 4u);
-    EXPECT_EQ(tree.last_attempt_pops, 2u);
-    EXPECT_EQ(tree.search_pops, 8u);
+    EXPECT_EQ(tree.search_attempts, 7u);  // one per round, then a look for a detour in three windows
+    EXPECT_EQ(tree.last_attempt_pops, 1u);
+    EXPECT_EQ(tree.search_pops, 11u);
     total += tree.search_pops;
   }
   EXPECT_EQ(result.search_pops, total);

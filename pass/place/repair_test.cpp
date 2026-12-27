@@ -46,6 +46,45 @@ TEST(GlobalBufferPlan, UsesTheFootprintOfEachPlannedStrength) {
   EXPECT_DOUBLE_EQ(size.area_um2, 29);
 }
 
+// Repeaters of two rows that the plan put into the open part of a macro margin stay there when they are realized.
+TEST(GlobalBufferPlan, TallRepeatersKeepTheirPlacesInAMacroMargin) {
+  Legroute_test_frame f;
+  f.tech.macros["tall"] = f.tech.macros.at("inv");
+  f.tech.macros.at("tall").height = .5;
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 8;
+  ram.height = 1;
+  for (int y : {0, 2000}) {  // the margins fill the channel between the macros
+    f.fp.components[f.cell("ram", 1000, y)].place.status = physical::Status::FIXED;
+  }
+  const size_t first = f.fp.components.size();
+  for (int x = 1200; x < 9000; x += 1000) {
+    f.fp.components[f.cell("tall", x, 1250)].name = std::string(gcell::kRepeater_prefix) + std::to_string(x);
+  }
+  gcell::Hints tiles;
+  tiles.tile_w = 500;
+  tiles.tile_h = 1000;
+  tiles.cols = 20;
+  tiles.rows = 4;
+  Options options;
+  options.cell_halo = std::pair{.5, .5};
+  options.realizing_buffers = options.plan_global_buffers = true;
+  for (const bool open : {true, false}) {
+    SCOPED_TRACE(open);
+    options.legroute_options.margin_repeaters = open;
+    Result placed;
+    placed.floorplan = f.fp;
+    placed.buffer_plan = std::make_shared<gcell::Hints>(tiles);
+    anchor_late_multirow_cells(f.tech, placed, options, first);
+    for (size_t i = first; i < f.fp.components.size(); ++i) {
+      const auto& before = f.fp.components[i].place;
+      const auto& after = placed.floorplan.components[i].place;
+      EXPECT_EQ(before.x == after.x && before.y == after.y, open);
+    }
+  }
+}
+
 TEST(WirelengthFactor, RefactorsAndOrXorAndRejectsWrongPinOrder) {
   const auto make = [](std::string name, std::vector<std::string> inputs, std::string function) {
     liberty::Comb_cell cell;
@@ -3677,6 +3716,55 @@ TEST_F(Buffer_repair, ResetLogicIsProtectedAndRepairOverrideIsRejected) {
   hhds::GraphLibrary treed_flat;
   const auto treed = repair_buffers(place(*graph, treed_flat, options), options, evaluate);
   EXPECT_EQ(count(treed.placed, "reset_buffer"), 1);
+}
+// The loads of a tie cell never switch, so no number of them needs a buffer.
+TEST_F(Buffer_repair, ATieCellGetsNoBuffers) {
+  options.lefs = {"tech/lhdfake2n/base/tech.lef", "tech/lhdfake2n/base/cells.lef"};
+  options.liberty = "tech/lhdfake2n/base/cells.lib";
+  const auto tie_io = source.create_io("T0");
+  tie_io->add_output("Y", 0);
+  tie_io->set_bits("Y", 1);
+  auto tie = gu::create_typed_node(*graph, Ntype_op::Sub);
+  tie.set_subnode(tie_io);
+  tie.set_name("tie");
+  const auto low = tie.create_driver_pin("Y");
+  gu::set_bits(low, 1);
+  constexpr unsigned loads = 12;
+  for (unsigned i = 0; i < 2 * loads; ++i) {
+    const auto port = i ? "y" + std::to_string(i) : "y";
+    if (i) {
+      graph->get_io()->add_output(port, i);
+      graph->get_io()->set_bits(port, 1);
+    }
+    graph->get_output_pin(port).connect_driver(gate("I32", "sink" + std::to_string(i), i % 2 ? low : graph->get_input_pin("a")));
+  }
+  options.preserve_imported_ties = true;  // one tie cell for all its loads
+  const auto initial = place(*graph, flat, options);
+  for (const bool wide : {false, true}) {
+    // First the timing asks for buffers, then the number of loads alone.
+    options.repair_fanout_limit = wide ? 6 : 0;
+    options.repair_fanout_cluster = 3;
+    const auto repaired = repair_buffers(
+        initial, options,
+        [&](const Result& trial) {
+          auto score = timing(trial);
+          const auto buffers = count(trial, "__place_rebuffer");
+          score.wns = score.tns = wide ? 100. : -100. / (1 + buffers);
+          score.delay = std::abs(*score.wns);
+          score.for_each_pin([&](const auto& name, const auto&) {
+            auto& pin = score.at_pin(name);
+            pin.slack = *score.wns;
+            pin.slew = .001;
+            pin.load_ff = .01;
+          });
+          return score;
+        },
+        Repair_scope::forest);
+    EXPECT_GT(count(repaired.placed, "__place_rebuffer"), 0) << repaired.report;
+    const auto net = std::ranges::find_if(repaired.placed.parasitics->nets, [](const auto& n) { return n.driver == "tie:Y"; });
+    ASSERT_NE(net, repaired.placed.parasitics->nets.end());
+    EXPECT_EQ(std::ranges::count_if(net->nodes, [](const auto& p) { return !p.pin.empty(); }), 1 + loads) << repaired.report;
+  }
 }
 TEST_F(Buffer_repair, RejectsWorseTrialsAndRebuildsEveryFanoutBranch) {
   auto root = gate("sky130_fd_sc_hd__buf_1", "root", graph->get_input_pin("a"));

@@ -2104,6 +2104,16 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_tied_pins",
+    size = "small",
+    srcs = ["clock_tied_pins.py"],
+    data = [
+        "//lhd",
+        "//tech/lhdfake2n:base",
+    ],
+)
+
+sh_test(
     name = "clock_data_input",
     size = "small",
     srcs = ["clock_data_input.py"],

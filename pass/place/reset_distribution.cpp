@@ -51,7 +51,18 @@ Multirow_report anchor_late_multirow_cells(const ph::Technology& tech, Result& p
     if (row_height <= 0 || row.step <= 0) {
       throw std::invalid_argument("late multirow placement requires positive row and site pitches");
     }
-    std::tie(anchors.occupancy.macro_halo_x_dbu, anchors.occupancy.macro_halo_y_dbu) = placement_cell_halo(options, site, frame.dbu);
+    auto& occupancy = anchors.occupancy;
+    std::tie(occupancy.macro_halo_x_dbu, occupancy.macro_halo_y_dbu) = placement_cell_halo(options, site, frame.dbu);
+    if (options.realizing_buffers && options.plan_global_buffers && options.legroute_options.margin_repeaters) {
+      // The plan uses the outer part of the macro margins. Its buffers stay there.
+      const auto closed = [&](const gcell::Macro_halo& margin) { return gcell::repeater_margin(margin, row.step, row_height); };
+      const auto [x, y] = std::pair(occupancy.macro_halo_x_dbu, occupancy.macro_halo_y_dbu);
+      occupancy.macro_halo_x_dbu = closed({x, y, x, y}).left;
+      occupancy.macro_halo_y_dbu = closed({x, y, x, y}).bottom;
+      for (const auto& [macro, margin] : options.legroute_options.macro_halos) {
+        occupancy.macro_halos[macro] = closed(margin);
+      }
+    }
     if (placed.buffer_plan && !placed.buffer_plan->empty()) {
       anchors.fit_window = options.realizing_buffers && options.plan_global_buffers;
       anchors.window_rows = placed.buffer_plan->tile_h / row_height;

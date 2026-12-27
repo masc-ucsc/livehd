@@ -3500,6 +3500,24 @@ TEST(Placement, MappedBusGraphLegalityRcAndReuse) {
     ASSERT_FALSE(virtual_qor.HasParseError());
     EXPECT_TRUE(virtual_qor["virtual_fillers"].GetBool());
     EXPECT_EQ(std::count_if(virtual_qor.MemberBegin(), virtual_qor.MemberEnd(), [](const auto& member) { return member.name == "virtual_fillers"; }), 1);
+    // Without a count of its own the solver gets enough particles for the grid that it refines.
+    auto refined = soft;
+    refined.virtual_filler_max_count = 0;
+    refined.virtual_filler_fraction = 1;
+    refined.auto_bins = true;
+    refined.bins = 8;
+    refined.bin_max = 64;
+    refined.iterations = 20;
+    refined.output_dir = (root / "refined_virtual_fillers").string();
+    hhds::GraphLibrary refined_library;
+    (void)place(*graph, refined_library, refined);
+    std::ifstream refined_file(refined.output_dir + "/gp_history.json");
+    const std::string refined_text{std::istreambuf_iterator<char>(refined_file), {}};
+    rapidjson::Document refined_gp;
+    refined_gp.Parse(refined_text.c_str());
+    ASSERT_FALSE(refined_gp.HasParseError());
+    ASSERT_EQ(refined_gp["bins_x"].GetInt() * refined_gp["bins_y"].GetInt(), 64 * 64);
+    EXPECT_GE(refined_gp["virtual_filler_count"].GetInt(), 64 * 64 - 1);
     auto invalid = soft;
     invalid.virtual_filler_max_count = -1;
     EXPECT_THROW(place(*graph, virtual_library, invalid), std::invalid_argument);
@@ -5317,17 +5335,18 @@ TEST(Placement, WishedCellsLeaveAMacro) {
 }
 
 // Two memories leave a channel that their margins close. The constant inputs in it all have the same nearest free spot, at its end, where
-// their tie cells stand side by side. Once they have a place that a routing plan has seen, they keep it.
+// their tie cells stand side by side, one for a row of inputs. Once they have a place that a routing plan has seen, they keep it.
 TEST(Placement, TheTieCellsOfAClosedChannelDoNotShareASite) {
   const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "closed_channel";
   std::filesystem::create_directories(root);
-  constexpr int inputs = 24;
+  constexpr int tied_rows = 24, row_inputs = 16, inputs = tied_rows * row_inputs;
   {
     std::ofstream lef(root / "ram.lef");
     lef << "VERSION 5.8 ;\nMACRO ram\n CLASS BLOCK ; ORIGIN 0 0 ; SIZE 2.4 BY 2.016 ; SYMMETRY X Y ;\n";
     for (int i = 0; i < inputs; ++i) {
-      const double y = .2 + .06 * i;
-      lef << std::format(" PIN D[{}]\n  DIRECTION INPUT ; PORT LAYER M4 ; RECT 2.376 {:.3f} 2.4 {:.3f} ; END\n END D[{}]\n", i, y, y + .024, i);
+      const double x = 2.4 - .048 * (i % row_inputs), y = .2 + .06 * (i / row_inputs);
+      lef << std::format(" PIN D[{0}]\n  DIRECTION INPUT ; PORT LAYER M4 ; RECT {1:.3f} {2:.3f} {3:.3f} {4:.3f} ; END\n END D[{0}]\n", i, x - .024, y, x,
+                         y + .024);
     }
     lef << "END ram\nEND LIBRARY\n";
   }
@@ -5367,7 +5386,7 @@ TEST(Placement, TheTieCellsOfAClosedChannelDoNotShareASite) {
   ram_io->set_bits("D", inputs);
   for (int i = 0; i < 2; ++i) {
     auto ram = add("ram" + std::to_string(i), ram_io, Ann_place(960 + i * 3072, 1680, 2400, 2016));  // twice the margin between them
-    gu::create_const(*graph, *Dlop::create_integer(i ? 0 : (1 << inputs) - 1)).connect_sink(ram.create_sink_pin("D"));
+    gu::create_const(*graph, *Dlop::create_integer(i ? 0 : -1)).connect_sink(ram.create_sink_pin("D"));
   }
   auto o = plain_options();
   o.lefs = {"tech/lhdfake2n/base/tech.lef", "tech/lhdfake2n/base/cells.lef", (root / "ram.lef").string()};
@@ -5393,7 +5412,8 @@ TEST(Placement, TheTieCellsOfAClosedChannelDoNotShareASite) {
     return cells;
   };
   auto far = run(frame);
-  ASSERT_EQ(ties(far).size(), 2u * inputs);
+  ASSERT_EQ(ties(far).size(), 2u * tied_rows);
+  EXPECT_EQ(std::ranges::count_if(far.nets, [&](const auto& net) { return net.connections.size() == 1u + row_inputs; }), 2 * tied_rows);
   for (auto* tie : ties(far)) {
     tie->place.x = tie->place.y = 0;
   }
@@ -5408,8 +5428,8 @@ TEST(Placement, TheTieCellsOfAClosedChannelDoNotShareASite) {
             << tie->name.view() << ' ' << p.x << ' ' << p.y;
       }
     }
-    // At one of the ends of the channel, or right of the second memory.
-    EXPECT_LE(p.x < 5000 ? std::abs(p.x - 3360) : std::abs(p.x - 6768), 480) << tie->name.view();
+    // At one of the ends of the channel, or right of the second memory. The middle of a row of inputs is that much further left.
+    EXPECT_LE(p.x < 5000 ? std::abs(p.x - 3360) : std::abs(p.x - 6768), 480 + 48 * row_inputs / 2) << tie->name.view();
   }
   EXPECT_EQ(run(first).components, first.components);
 
@@ -5418,6 +5438,10 @@ TEST(Placement, TheTieCellsOfAClosedChannelDoNotShareASite) {
   auto& moved = ties(edited)[0]->place;
   moved.y += moved.y < 2688 ? -3 * 168 : 3 * 168;
   EXPECT_EQ(run(edited).components, edited.components);
+
+  // The option that keeps imported ties as they are leaves these ones no farther away.
+  o.preserve_imported_ties = true;
+  EXPECT_EQ(run(far).components, first.components);
 }
 
 // Somebody else edits a copy of the placed netlist. Its other cells stay where they are.

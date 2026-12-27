@@ -194,7 +194,7 @@ source.write_text(original.replace("and valid_in", "and !valid_in"))
 # The inverted enable alone can still close timing. Move its arrival
 # later to exercise rejection without replacing the published bank.
 original_sdc = sdc.read_text()
-sdc.write_text(original_sdc.replace("0.2355", "0.260"))
+sdc.write_text(original_sdc.replace("0.2355", "0.275"))
 _, rejected, inverted = search()
 sdc.write_text(original_sdc)
 assert rejected["selected"] is None

@@ -199,7 +199,7 @@ TEST(GrowthBudget, TieCellsAreCountedThroughSharedHierarchyAndNeverCharged) {
   const auto candidate = physical_size(*top, tech, nullptr, {}, &constants);
   EXPECT_EQ(candidate.cells, 5U);
   EXPECT_EQ(candidate.constant_cells, 3U);
-  // Placement mints one tie cell per constant pin after the baseline: that is not growth.
+  // Placement mints tie cells for the constant pins after the baseline: that is not growth.
   EXPECT_TRUE(budget.allows(candidate));
   EXPECT_DOUBLE_EQ(budget.charged_area(candidate), 2);
   instance(*top, buf);

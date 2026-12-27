@@ -74,16 +74,31 @@ double legroute_real_share(const Legroute_options& o, const physical::Tech_profi
 }
 
 namespace {
+// Repeaters use the open part of the macro margins of their gcell first. Only what exceeds it takes room from other cells.
+struct Margin_use {
+  const std::vector<double>& room;
+  std::vector<double> repeaters;
+  // Repeaters come (or leave, with a negative amount). Returns the change of the room that they take from other cells.
+  double add(int t, double amount) {
+    const auto excess = [&] { return std::max(0., repeaters[size_t(t)] - room[size_t(t)]); };
+    const double before = excess();
+    repeaters[size_t(t)] += amount;
+    return excess() - before;
+  }
+  // No repeater of this gcell makes room when it leaves.
+  bool holds(int t) const { return repeaters[size_t(t)] <= room[size_t(t)] + 1e-6; }
+};
+
 // Shift a cell only into a nearby gcell with a full complement of unblocked sites. With no
 // site assignment yet, charge its whole footprint and all its pins to that destination.
 std::vector<Legroute_plan_report::Pin_move> spread_full_pins(const lr::Design& d, const lr::Grid& g, const std::vector<unsigned>& cell_pins,
-                                                             const std::vector<int>& cell_tile, std::vector<double> available_pins,
-                                                             std::vector<double> occupied_sites) {
+                                                             const std::vector<int>& cell_tile, const std::vector<bool>& repeater, Margin_use margin_pins,
+                                                             std::vector<double> available_pins, std::vector<double> occupied_sites) {
   std::vector<Legroute_plan_report::Pin_move> moves;
   for (int c : d.movable) {
     const int source = cell_tile[c];
     const double pins = cell_pins[c];
-    if (source < 0 || available_pins[source] >= 0 || pins == 0) {
+    if (source < 0 || available_pins[source] >= 0 || pins == 0 || (repeater[c] && margin_pins.holds(source))) {
       continue;
     }
     const auto& pos = d.fp.components[c].place;
@@ -117,7 +132,7 @@ std::vector<Legroute_plan_report::Pin_move> spread_full_pins(const lr::Design& d
     }
     if (best >= 0) {
       moves.push_back({size_t(c), best_x, best_y});
-      available_pins[source] += pins;
+      available_pins[source] -= repeater[c] ? margin_pins.add(source, -pins) : -pins;
       available_pins[best] -= pins;
       occupied_sites[best] += sites;
     }
@@ -134,6 +149,9 @@ struct Repair_state {
   std::vector<int> pin_start, pin_tile;  // per component (CSR): the access tile of each connected pin
   std::vector<double> available;         // pins a gcell still takes (negative: over its real capacity)
   std::vector<double> overlap;           // the cell sites over each gcell (each cell split over the gcells it covers)
+  // Both leave out the repeaters that the open part of a macro margin holds.
+  const std::vector<bool>& repeater;  // per component
+  Margin_use margin_pins, margin_sites;
 };
 
 std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design& d, const lr::Grid& g, Repair_state s, size_t max_moves, int reach,
@@ -180,15 +198,17 @@ std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design&
     box[size_t(c)] = {pos.x, pos.y, std::llround((swap ? m.height : m.width) * g.dbu), std::llround((swap ? m.width : m.height) * g.dbu)};
   }
   // the sites of a cell over each gcell it covers, as the verdict splits it
-  const auto spread = [&](const Box& b, double sign) {
+  const auto spread = [&](int c, double sign) {
+    const auto& b = box[size_t(c)];
     const double x0 = double(b.x), y0 = double(b.y), w = double(b.w), h = double(b.h);
     for (int gc = g.col_of(x0); gc <= g.col_of(x0 + w - 1); ++gc) {
       const double ox = std::min(x0 + w, double(g.left(gc) + g.tile_w)) - std::max(x0, double(g.left(gc)));
       for (int gr = g.row_of(y0); gr <= g.row_of(y0 + h - 1); ++gr) {
         const double oy = std::min(y0 + h, double(g.bottom(gr) + g.tile_h)) - std::max(y0, double(g.bottom(gr)));
         if (ox > 0 && oy > 0) {
-          const double a = sign * ox * (oy / double(g.row_h)) / double(g.site);
+          const double covered = sign * ox * (oy / double(g.row_h)) / double(g.site);
           const int t = g.tile(gc, gr);
+          const double a = s.repeater[size_t(c)] ? s.margin_sites.add(t, covered) : covered;
           s.overlap[size_t(t)] += a;
           window(t, [&](int u) { win_cells[size_t(u)] += a; });
         }
@@ -246,14 +266,14 @@ std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design&
       return false;
     }
     for (int p = s.pin_start[size_t(c)]; p < s.pin_start[size_t(c) + 1]; ++p) {
-      s.available[size_t(s.pin_tile[size_t(p)])] += 1;
-      s.pin_tile[size_t(p)] = best;
+      const int from = std::exchange(s.pin_tile[size_t(p)], best);
+      s.available[size_t(from)] -= s.repeater[size_t(c)] ? s.margin_pins.add(from, -1) : -1;
+      s.available[size_t(best)] -= s.repeater[size_t(c)] ? s.margin_pins.add(best, 1) : 1;
     }
-    s.available[size_t(best)] -= pins;
-    spread(b, -1);
+    spread(c, -1);
     box[size_t(c)].x = best_x;
     box[size_t(c)].y = best_y;
-    spread(box[size_t(c)], +1);
+    spread(c, +1);
     moved[size_t(c)] = 1;
     moves.push_back({size_t(c), best_x, best_y});
     return true;
@@ -295,7 +315,9 @@ std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design&
         if (s.available[size_t(t)] >= 0 || moves.size() >= max_moves) {
           break;
         }
-        try_move(c);
+        if (!s.repeater[size_t(c)] || !s.margin_pins.holds(t)) {
+          try_move(c);
+        }
       }
     }
   }
@@ -323,7 +345,9 @@ std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design&
       window(t, [&](int u) {
         const int edge = 2 - std::max(std::abs(g.col(u) - g.col(t)), std::abs(g.row(u) - g.row(t)));
         for (const int c : by_tile[size_t(u)]) {
-          candidates.emplace_back(edge, c);
+          if (!s.repeater[size_t(c)] || !s.margin_sites.holds(u)) {
+            candidates.emplace_back(edge, c);
+          }
         }
       });
       std::ranges::sort(candidates);
@@ -573,6 +597,16 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     const double internal_limit = options.internal_pin_limit >= 0 ? options.internal_pin_limit : tech_profile ? tech_profile->gcell_internal_pins : 0.0;
     const double external_limit = options.external_pin_limit >= 0 ? options.external_pin_limit : tech_profile ? tech_profile->gcell_external_pins : 0.0;
     std::vector<double> sites(g.size(), 0), internal(g.size(), 0), external(g.size(), 0), overlap_sites(g.size(), 0);
+    // Repeaters may also take the open part of the macro margins, other cells may not. So the other cells of a tile or a
+    // window must fit in its free sites, and all of them in both.
+    const size_t reserves = g.repeater_sites.size();
+    std::vector<double> margin_sites(g.size(), 0), repeater_sites(g.size(), 0), repeater_pins(g.size(), 0);
+    for (size_t t = 0; t < reserves; ++t) {
+      margin_sites[t] = double(g.repeater_sites[t] - g.placeable_sites[t]);
+    }
+    std::vector<bool> repeater(d.fp.components.size(), false);
+    const auto fill
+        = [](double all, double repeaters, double free, double margin) { return std::max(free > 0 ? (all - repeaters) / free : 0., all / (free + margin)); };
     if (!clock.buffers.empty()) {
       const auto& proxy = tech.macros.at(options.virtual_clock_master);
       const double footprint = std::ceil(proxy.width * g.dbu / g.site) * std::max(1., std::round(proxy.height * g.dbu / g.row_h));
@@ -593,6 +627,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       if (!m || !m->klass.starts_with("CORE") || comp.place.status == physical::Status::FIXED || comp.place.status == physical::Status::LOCKED) {
         continue;
       }
+      repeater[c] = reserves && comp.name.view().starts_with(gcell::kRepeater_prefix);
       const bool swap = physical::swaps_axes(comp.place.orientation);
       const double w = (swap ? m->height : m->width) * d.fp.dbu, h = (swap ? m->width : m->height) * d.fp.dbu;
       // the whole cell in the gcell of its centre, as its pins (physical_pin_access) and the router's binding
@@ -606,7 +641,11 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         for (int gr = g.row_of(y0); gr <= g.row_of(y0 + h - 1); ++gr) {
           const double oy = std::min(y0 + h, double(g.bottom(gr) + g.tile_h)) - std::max(y0, double(g.bottom(gr)));
           if (ox > 0 && oy > 0) {
-            overlap_sites[size_t(g.tile(gc, gr))] += ox * (oy / double(g.row_h)) / double(g.site);
+            const double covered = ox * (oy / double(g.row_h)) / double(g.site);
+            overlap_sites[size_t(g.tile(gc, gr))] += covered;
+            if (repeater[c]) {
+              repeater_sites[size_t(g.tile(gc, gr))] += covered;
+            }
           }
         }
       }
@@ -636,15 +675,16 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
           if (fixed_logic[size_t(net.pins[i].comp)]) {
             ++fixed_pins[size_t(tiles[i])];
           }
+          repeater_pins[size_t(tiles[i])] += repeater[size_t(net.pins[i].comp)];
         }
       }
     }
     std::vector<double> dens, in, ex;
     for (size_t t = 0; t < g.size(); ++t) {
-      const double room = double(g.placeable_sites[t]);
-      if (room <= 0 || sites[t] <= 0) {
+      if (g.placeable_sites[t] <= 0 || sites[t] <= 0) {
         continue;
       }
+      const double room = double(g.placeable_sites[t]) + std::min(margin_sites[t], repeater_sites[t]);
       const double dv = sites[t] / room;
       const double iv = internal[t] / room, ev = external[t] / room;
       dens.push_back(dv);
@@ -675,10 +715,10 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       // pins with all logic sites, and independently charge movable pins to the free sites.
       const double total_pins = internal[t] + external[t];
       const double all_sites = g.logic_sites.empty() ? room : double(g.logic_sites[t]);
-      if (all_sites > 0) {
-        double pins = total_pins / all_sites;
+      if (all_sites + margin_sites[t] > 0) {
+        double pins = fill(all_sites > 0 ? total_pins : repeater_pins[t], repeater_pins[t], all_sites, margin_sites[t]);
         if (room > 0 && !fixed_pins.empty()) {
-          pins = std::max(pins, (total_pins - fixed_pins[t]) / room);
+          pins = std::max(pins, fill(total_pins - fixed_pins[t], repeater_pins[t], room, margin_sites[t]));
         }
         out.pin_peak = std::max(out.pin_peak, pins);
         if (pins > 1.0) {
@@ -689,31 +729,35 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
           at("pins", pins);
         }
       }
-      if (room <= 0) {
+      if (room <= 0 && std::min(margin_sites[t], repeater_sites[t]) <= 0) {
         continue;
       }
       // The gate measures a global placement, before the terminal legalizer, which moves cells into the gcells around:
       // a gcell cannot be legalized in place when the cell area of the 5 x 5 gcells around it is over their free area.
       // Report the single-gcell (density_gcell_*) and 3 x 3 (density_near_*) densities separately.
       const auto window = [&](int reach) {
-        double cells = 0, room_sum = 0;
+        double cells = 0, repeaters = 0, free = 0, margin = 0;
         for (int dc = -reach; dc <= reach; ++dc) {
           for (int dr = -reach; dr <= reach; ++dr) {
             const int c = g.col(int(t)) + dc, r = g.row(int(t)) + dr;
             if (c >= 0 && c < g.cols && r >= 0 && r < g.rows) {
-              cells += overlap_sites[size_t(g.tile(c, r))];
-              room_sum += double(g.placeable_sites[size_t(g.tile(c, r))]);
+              const auto u = size_t(g.tile(c, r));
+              cells += overlap_sites[u];
+              repeaters += repeater_sites[u];
+              free += double(g.placeable_sites[u]);
+              margin += margin_sites[u];
             }
           }
         }
-        return cells / room_sum;
+        return room > 0 ? fill(cells, repeaters, free, margin) : cells / (free + margin);
       };
       const double density = window(2);
       const double near = window(1);
       out.density_near_peak = std::max(out.density_near_peak, near);
       out.density_near_full += near > 1.0 + 1e-6;
-      out.density_gcell_full += overlap_sites[t] > room * (1.0 + 1e-6);
-      out.density_gcell_peak = std::max(out.density_gcell_peak, overlap_sites[t] / room);
+      const double own = window(0);
+      out.density_gcell_full += own > 1.0 + 1e-6;
+      out.density_gcell_peak = std::max(out.density_gcell_peak, own);
       out.density_peak = std::max(out.density_peak, density);
       // a hair over 1.0 is the rounding of split cells and site counts, not a cell that does not fit
       if (density > 1.0 + 1e-6) {
@@ -729,8 +773,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         const auto room = g.placeable_sites[t];
         const auto all = g.logic_sites.empty() ? room : g.logic_sites[t];
         const auto pin_sites = fixed_pins.empty() ? all : std::min<int64_t>(all, room + fixed_pins[t]);
-        buffer_resources.free_sites[t] = room - overlap_sites[t];
-        buffer_resources.free_pins[t] = pin_sites - internal[t] - external[t];
+        buffer_resources.free_sites[t] = room + margin_sites[t] - overlap_sites[t];
+        buffer_resources.free_pins[t] = pin_sites + margin_sites[t] - internal[t] - external[t];
       }
     }
     if (options.buffer_drive.enforce_local_capacity) {
@@ -743,18 +787,23 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         }
       }
     }
+    const auto pins_left = [&](size_t t) {  // the pins term of the verdict, as room left
+      const auto room = g.placeable_sites[t];
+      const auto all = g.logic_sites.empty() ? room : g.logic_sites[t];
+      const auto supply = room > 0 && !fixed_pins.empty() ? std::min<int64_t>(all, room + fixed_pins[t]) : all;
+      const double in_margin = std::min(margin_sites[t], repeater_pins[t]);
+      return all > 0 ? double(supply) + in_margin - internal[t] - external[t] : margin_sites[t] > 0 ? in_margin - repeater_pins[t] : 0.;
+    };
+    const auto margin_use = [&](const std::vector<double>& repeaters) { return Margin_use{margin_sites, repeaters}; };
     if (options.spread_full_pins && out.pin_full_gcells && !out.density_full_gcells && !out.hard_pin_full_gcells) {
       std::vector<double> available(g.size());
       for (size_t t = 0; t < g.size(); ++t) {
-        const auto room = g.placeable_sites[t];
-        const auto all = g.logic_sites.empty() ? room : g.logic_sites[t];
-        const auto supply = room > 0 && !fixed_pins.empty() ? std::min<int64_t>(all, room + fixed_pins[t]) : all;
-        available[t] = all > 0 ? double(supply) - internal[t] - external[t] : 0.;
+        available[t] = pins_left(t);
       }
-      out.pin_moves = spread_full_pins(d, g, cell_pins, cell_tile, std::move(available), std::move(sites));
+      out.pin_moves = spread_full_pins(d, g, cell_pins, cell_tile, repeater, margin_use(repeater_pins), std::move(available), std::move(sites));
     }
     if (options.repair_moves > 0 && (out.pin_full_gcells || out.density_full_gcells)) {
-      Repair_state state;
+      Repair_state state{.repeater = repeater, .margin_pins = margin_use(repeater_pins), .margin_sites = margin_use(repeater_sites)};
       std::ranges::sort(repair_pins);
       state.pin_start.assign(d.fp.components.size() + 1, 0);
       for (const auto& [c, t] : repair_pins) {
@@ -765,13 +814,11 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         state.pin_start[c + 1] += state.pin_start[c];
       }
       state.available.assign(g.size(), 0);
-      for (size_t t = 0; t < g.size(); ++t) {  // the pins term of the verdict, as room left (spread_full_pins' supply)
-        const auto room = g.placeable_sites[t];
-        const auto all = g.logic_sites.empty() ? room : g.logic_sites[t];
-        const auto supply = room > 0 && !fixed_pins.empty() ? std::min<int64_t>(all, room + fixed_pins[t]) : all;
-        state.available[t] = all > 0 ? double(supply) - internal[t] - external[t] : 0.;
-      }
       state.overlap = overlap_sites;
+      for (size_t t = 0; t < g.size(); ++t) {
+        state.available[t] = pins_left(t);
+        state.overlap[t] -= std::min(margin_sites[t], repeater_sites[t]);
+      }
       out.repairs = repair_full_gcells(d, g, std::move(state), options.repair_moves, int(std::max(1u, options.repair_reach)), &out.repair_left);
       if (!options.buffer_guides) {  // the frame with the planned buffers is the caller's: its cells trade places below
         order_chains(fp, tech, out.repairs);
@@ -931,14 +978,18 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       if (request.endpoints.size() < 2) {
         continue;
       }
-      if (memo && !request.retained) {
-        const auto old = memo->trees.find(fp.nets[net.frame].name);
-        request.before = old != memo->trees.end() && old->second.first == request.pin_tile ? &old->second.second : nullptr;
-      }
       const auto [left, right] = std::ranges::minmax(request.endpoints | std::views::transform([&](int t) { return g.col(t); }));
       const auto [low, high] = std::ranges::minmax(request.endpoints | std::views::transform([&](int t) { return g.row(t); }));
       const double span = double(right - left) * double(g.tile_w) + double(high - low) * double(g.tile_h);
       request.repeated = net.driver >= 0 && span > 2 * options.buffer_drive.reach_dbu && !controlled(net);
+      if (request.repeated) {
+        // The last plan kept a way for this net because it got no repeaters. That can be the shortest one, over macros where none can stand.
+        request.retained = nullptr;
+      }
+      if (memo && !request.retained) {
+        const auto old = memo->trees.find(fp.nets[net.frame].name);
+        request.before = old != memo->trees.end() && old->second.first == request.pin_tile ? &old->second.second : nullptr;
+      }
     }
   }
   const auto routes = lr::global_route(g, cap_h, cap_v, options.capacity_share, nets, options.global_margin, options.global_rounds, net_pops,
@@ -1248,7 +1299,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         const auto& stage_master = assignment.masters.at(children.size());
         const auto& stage_macro = tech.macros.at(stage_master);
         const int64_t w = std::llround(stage_macro.width * g.dbu), h = std::llround(stage_macro.height * g.dbu);
-        std::string name = std::format("__gr_buffer_{}_{}", net.frame, children.size());
+        std::string name = std::format("{}{}_{}", gcell::kRepeater_prefix, net.frame, children.size());
         while (!used_cells.emplace(name).second) {
           name += "_";
         }

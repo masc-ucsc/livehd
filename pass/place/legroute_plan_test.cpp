@@ -481,6 +481,210 @@ TEST(LegroutePlan, AConstantNetGetsNoRepeaters) {
   EXPECT_EQ(repeaters("tie"), 0u);
 }
 
+// Two macros leave a channel that their margins fill. Only repeaters may stand in it, so only they can keep a long wire
+// through it fast.
+TEST(LegroutePlan, RepeatersStandInAChannelThatTheMarginsFill) {
+  Fixture f;
+  f.tech.macros["buf"] = f.tech.macros.at("inv");
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 8;
+  ram.height = 1;
+  for (int y : {0, 2000}) {
+    f.fp.components[f.cell("ram", 1000, y)].place.status = ph::Status::FIXED;
+  }
+  f.net({
+      {f.cell("inv",    0, 1500), "Y"},
+      {f.cell("inv", 9800, 1500), "A"}
+  });
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.clock_charge = false;
+  opt.retained_tile_width = 500;
+  opt.macro_halo_x_dbu = opt.macro_halo_y_dbu = 500;
+  opt.buffer_drive = {"buf", "A", "Y", 2, 1500};
+  opt.buffer_drive.max_cells = 100;
+  opt.buffer_drive.wire_ohm_dbu = .5;
+  opt.buffer_drive.wire_cap_ff_dbu = .01;
+  opt.buffer_drive.enforce_local_capacity = true;
+  opt.buffer_drive.strengths = {
+      {"buf", .1, 1., 100., .025, 0., 2}
+  };
+  for (bool open : {false, true}) {
+    SCOPED_TRACE(open);
+    opt.margin_repeaters = open;
+    gcell::Hints hints;
+    const auto plan = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+    EXPECT_EQ(plan.unrouted, 0u);
+    EXPECT_EQ(plan.density_full_gcells, 0u);
+    EXPECT_EQ(plan.pin_full_gcells, 0u);
+    size_t inside = 0;
+    for (const auto& [driver, tree] : hints.buffers) {
+      for (size_t i = 0; i < tree.instances.size(); ++i) {
+        EXPECT_TRUE(tree.instances[i].starts_with(gcell::kRepeater_prefix));
+        const auto x = hints.x0 + (tree.topology.branches[i].tile % hints.cols) * hints.tile_w;
+        inside += x >= 1000 && x < 9000;
+      }
+    }
+    if (open) {
+      EXPECT_GE(inside, 4u);
+    } else {
+      EXPECT_EQ(inside, 0u);
+    }
+  }
+}
+
+// The free sites are for all cells. The open part of a margin is for repeaters only.
+TEST(LegroutePlan, OnlyRepeatersFillAMacroMargin) {
+  const auto fits = [](int logic, int repeaters, bool open) {
+    Fixture f(20, 4);
+    auto& ram = f.tech.macros["ram"];
+    ram.klass = "BLOCK";
+    ram.width = .5;
+    ram.height = 1;
+    f.fp.components[f.cell("ram", 0, 0)].place.status = ph::Status::FIXED;
+    size_t last = 0;
+    for (int i = 0; i < logic + repeaters; ++i) {  // columns of four, two sites wide, from the right edge
+      const auto c = f.cell("inv", 900 - 100 * (i / 4), 250 * (i % 4));
+      if (i >= logic) {
+        f.fp.components[c].name = std::string(gcell::kRepeater_prefix) + std::to_string(i);
+      }
+      if (i) {
+        f.net({
+            {last, "Y"},
+            {   c, "A"}
+        });
+      }
+      last = c;
+    }
+    Legroute_options opt;
+    opt.clock_charge = false;
+    opt.hard_pin_limit = 0;
+    opt.retained_tile_width = 500;
+    opt.macro_halo_x_dbu = 400;  // 8 sites are left free, and 24 of the margin are open
+    opt.margin_repeaters = open;
+    const auto plan = legroute_plan(f.tech, f.fp, f.timing, opt);
+    return plan.density_full_gcells == 0 && plan.pin_full_gcells == 0;
+  };
+  EXPECT_TRUE(fits(4, 0, false));
+  EXPECT_FALSE(fits(4, 1, false));
+  EXPECT_TRUE(fits(4, 12, true));
+  EXPECT_FALSE(fits(4, 13, true));
+  EXPECT_FALSE(fits(5, 3, true));
+}
+
+// A repeater in the margin of a macro makes no room for the cells beside it. So the repair moves these cells, and it leaves
+// the repeater on the way of its net.
+TEST(LegroutePlan, LocalRepairLeavesTheRepeatersOfAMargin) {
+  for (const bool pins : {false, true}) {
+    SCOPED_TRACE(pins);
+    Fixture f;
+    auto& ram = f.tech.macros["ram"];
+    ram.klass = "BLOCK";
+    ram.width = pins ? .5 : 8;
+    ram.height = 1;
+    for (int y : {0, 2000}) {
+      f.fp.components[f.cell("ram", pins ? 0 : 1000, y)].place.status = ph::Status::FIXED;
+    }
+    const auto repeater = [&](int x, int y) {
+      const auto c = f.cell("inv", x, y);
+      f.fp.components[c].name = std::string(gcell::kRepeater_prefix) + std::to_string(c);
+      return c;
+    };
+    if (pins) {  // eight free sites beside the margin, for the ten pins of five cells
+      std::vector<size_t> cells;
+      for (int i = 0; i < 3; ++i) {
+        cells.push_back(repeater(600 + 100 * i, 0));
+      }
+      for (int i = 0; i < 5; ++i) {
+        cells.push_back(f.cell("inv", 900, 250 * (i % 4)));
+      }
+      for (size_t i = 0; i < cells.size(); ++i) {
+        f.net({
+            {                     cells[i], "Y"},
+            {cells[(i + 1) % cells.size()], "A"}
+        });
+      }
+    } else {  // the margins fill the channel between the macros, and the free column beside it is full
+      for (int i = 0; i < 8; ++i) {
+        repeater(1000 + 100 * (i % 4), 1250 + 250 * (i / 4));
+      }
+      for (int i = 0; i < 62; ++i) {
+        f.cell("inv", 100 * (i / 8 % 5), 250 * (i % 8));
+      }
+    }
+    Legroute_options opt;
+    opt.clock_charge = false;
+    opt.hard_pin_limit = 0;
+    opt.retained_tile_width = 500;
+    opt.macro_halo_x_dbu = pins ? 400 : 500;
+    opt.macro_halo_y_dbu = pins ? 0 : 500;
+    opt.margin_repeaters = true;
+    opt.repair_moves = 100;
+    const auto before = legroute_plan(f.tech, f.fp, f.timing, opt);
+    ASSERT_GT(pins ? before.pin_full_gcells : before.density_full_gcells, 0u);
+    ASSERT_FALSE(before.repairs.empty());
+    EXPECT_EQ(before.repair_left, 0u);
+    for (const auto& move : before.repairs) {
+      auto& cell = f.fp.components.at(move.component);
+      EXPECT_FALSE(cell.name.view().starts_with(gcell::kRepeater_prefix));
+      cell.place.x = move.x;
+      cell.place.y = move.y;
+    }
+    const auto after = legroute_plan(f.tech, f.fp, f.timing, opt);
+    EXPECT_EQ(after.pin_full_gcells + after.density_full_gcells, 0u);
+  }
+}
+
+// A long net keeps no way for the next plan: the shortest one can run over a macro, where no repeater can stand. A net
+// within the reach of its driver keeps its way.
+TEST(LegroutePlan, ALongNetWithoutRepeatersIsRoutedAgain) {
+  Fixture f;
+  f.tech.macros["buf"] = f.tech.macros.at("inv");
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 8;
+  ram.height = 1;
+  f.fp.components[f.cell("ram", 1000, 1000)].place.status = ph::Status::FIXED;
+  f.net({
+      {f.cell("inv",    0, 1250), "Y"},
+      {f.cell("inv", 9800, 1250), "A"}
+  });
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.clock_charge = false;
+  opt.retained_tile_width = 500;
+  gcell::Hints first;
+  legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &first);
+  const auto& way = first.nets.at("n0");
+  const int row = way.access_tiles.at(0) / first.cols;
+  ASSERT_TRUE(std::ranges::all_of(way.edges, [&](int tile) { return tile / first.cols == row; }));  // over the macro
+  opt.retained_guides = std::make_shared<gcell::Hints>(first);
+  for (const auto& [reach, again] : {
+           std::pair{ 1500.,  true},
+           std::pair{20000., false}
+  }) {
+    SCOPED_TRACE(reach);
+    opt.buffer_drive = {"buf", "A", "Y", 2, reach};
+    opt.buffer_drive.max_cells = 100;
+    opt.buffer_drive.wire_ohm_dbu = .5;
+    opt.buffer_drive.wire_cap_ff_dbu = .01;
+    opt.buffer_drive.enforce_local_capacity = true;
+    opt.buffer_drive.strengths = {
+        {"buf", .1, 1., 100., .025, 0., 2}
+    };
+    gcell::Hints second;
+    legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &second);
+    if (again) {
+      ASSERT_EQ(second.buffers.size(), 1u);
+      EXPECT_GE(second.buffers.begin()->second.instances.size(), 5u);  // over the macro: one at each end
+    } else {
+      EXPECT_TRUE(second.buffers.empty());
+      EXPECT_EQ(second.nets.at("n0").edges, way.edges);
+    }
+  }
+}
+
 TEST(LegroutePlan, PlansOfOnePlacementShareTheirWays) {
   Fixture f;
   f.tech.macros["buf"] = f.tech.macros.at("inv");

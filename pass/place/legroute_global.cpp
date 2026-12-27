@@ -13,6 +13,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <queue>
 #include <stdexcept>
 #include <tuple>
@@ -422,7 +423,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   // unroutable net cost a large design its minutes
   const size_t pattern_budget = net_pops ? std::min<size_t>(net_pops, 100000) : 100000;
   size_t pop_limit = net_pops;  // the maze's pops per net: net_pops, rescue_pops in the final rescue
-  const auto route_one = [&](size_t k, bool allow_over, double path_share = kPathShare, int first_grow = 0) {
+  const auto route_one = [&](size_t k, bool allow_over, double path_share = kPathShare, int first_grow = 0, int last_grow = 2) {
     const auto& net = nets[k];
     auto& tree = out.trees[k];
     tree.edges.clear();
@@ -534,7 +535,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     // sinks, lowering newly attached path tiles to zero-distance sources. Reopening improved labels is the
     // incremental multi-source Dijkstra update; rebuilding from the whole tree per sink was quadratic in fanout.
     // Only a larger search window needs a restart, because previously clipped neighbors were not relaxed.
-    for (int grow = std::clamp(first_grow, 0, 2); grow < 3 && left && !limited; ++grow) {
+    for (int grow = std::clamp(first_grow, 0, 2); grow <= last_grow && left && !limited; ++grow) {
       const int len = (sp[2] - sp[0]) + (sp[3] - sp[1]);
       const int margin = int(margin_tiles) * (1 << (2 * grow)) + (grow == 0 ? len / 8 : grow == 1 ? len / 4 : len);
       const int c0 = std::max(0, sp[0] - margin), c1 = std::min(g.cols - 1, sp[2] + margin);
@@ -877,6 +878,71 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       out.rescue_connected += route_one(k, true);
     }
     pop_limit = net_pops;
+  }
+  if (out.rounds) {
+    // On an edge with many tracks the negotiation prices only the last nets of the order out, and these may have no
+    // other way. What is still over its room now lets go, one at a time, of the net with the shortest detour over free
+    // tracks, the least critical ones first. Nets that kept an earlier way take part. This can only lower the overflow.
+    const auto over = [&](int a, bool h) { return (h ? use_h : use_v)[size_t(a)] > (h ? lim_h : lim_v)[size_t(a)]; };
+    const auto length = [&](const Global_tree& tree) {  // with the toll of the net searched last
+      double sum = 0;
+      for (const auto& [a, b] : tree.edges) {
+        const bool h = g.row(a) == g.row(b);
+        sum += edge_toll(a, h) + (h ? step_h : step_v);
+      }
+      return sum;
+    };
+    const auto detour = [&](size_t k, int grow) -> std::optional<Global_tree> {  // the way it had, if there is another one
+      auto original = std::move(out.trees[k]);
+      charge_tree(original, -1);
+      if (route_one(k, false, 0., grow, grow)) {
+        return original;
+      }
+      restore(k, std::move(original));
+      return std::nullopt;
+    };
+    const auto work = [&] { return out.search_pops + out.pattern_work; };
+    const size_t work_limit = net_pops ? work() + 10 * net_pops : std::numeric_limits<size_t>::max();
+    const size_t search_limited = out.search_limited;  // a net that finds no detour within its budget still has its way
+    for (int grow = 0; grow < 3; ++grow) {             // short detours for every edge before wider searches for any
+      std::map<std::pair<int, bool>, std::vector<size_t>> full;
+      for (size_t k = 0; k < nets.size(); ++k) {
+        for (const auto& [a, b] : out.trees[k].edges) {
+          if (const bool h = g.row(a) == g.row(b); over(a, h)) {
+            full[{a, h}].push_back(k);
+          }
+        }
+      }
+      for (const auto& [edge, on_edge] : full) {
+        const auto [a, h] = edge;
+        std::vector<std::tuple<double, double, size_t>> offers;  // criticality, added length, net
+        for (const size_t k : on_edge) {
+          if (!over(a, h) || work() >= work_limit) {
+            break;
+          }
+          auto& tree = out.trees[k];
+          if (std::ranges::none_of(tree.edges, [&](const auto& e) { return e.first == a && (g.row(e.second) == g.row(a)) == h; })) {
+            continue;  // gone with an earlier edge
+          }
+          if (auto original = detour(k, grow)) {
+            offers.emplace_back(nets[k].crit, length(tree) - length(*original), k);
+            charge_tree(tree, -1);
+            restore(k, std::move(*original));
+          }
+        }
+        std::ranges::sort(offers);
+        for (const auto& offer : offers) {
+          if (!over(a, h)) {
+            break;
+          }
+          out.detours += detour(std::get<2>(offer), grow).has_value();
+        }
+      }
+    }
+    out.search_limited = search_limited;
+    if (out.detours) {
+      std::fprintf(stderr, "legroute: %zu detours off full edges\n", out.detours);
+    }
   }
   for (size_t k = 0; k < nets.size(); ++k) {
     out.unrouted += !out.trees[k].routed;

@@ -730,7 +730,7 @@ two capacity models.
 | Option | Default | Meaning |
 |---|---|---|
 | `grid.density` | `64` | density-grid bins per axis |
-| `grid.density_mode` | `fixed` | `fixed`, `dynamic` (movable-area grid up to `grid.density_max`), or `macro` (32..64 from the macro size) |
+| `grid.density_mode` | `auto` | `auto` (`fixed`, or `dynamic` where a bin of the fixed grid would be taller than eight rows), `fixed`, `dynamic` (movable-area grid up to `grid.density_max`), or `macro` (32..64 from the macro size) |
 | `grid.density_max` | `512` | dynamic-grid cap per axis |
 | `grid.route` | `inherit` | the one routing grid for RUDY/RSMT, macro channel pressure, native legalization/detailed placement, terminal bins and SAT route-grid bins; `inherit` follows the density grid in use (`grid.density`, the chosen count in macro mode, and the configured `grid.density` in dynamic mode), or an explicit 2..1024 |
 | `grid.local` | `512` | local spreading grid per axis |
@@ -865,10 +865,10 @@ edits. Its inventory is computed once per batch and updated after successful edi
 `growth_budget` object in placement QoR (also exported as
 `placement.json`) records the baseline, current inventory and rejected proposals.
 It also reports the constant-cell subset by Liberty master, including its baseline
-and area. These cells remain fully charged: the breakdown exposes required tie
-materialization before repair without disguising it as repair growth or raising
-the allowance. Tie creation indexes existing cells and prior tie positions once;
-per-pin ownership, names and connectivity are unchanged on fresh and reused runs.
+and area. Tie cells are never charged: a design with many constant pins would have
+no allowance left before repair starts. Tie creation indexes existing cells and
+prior tie positions once; ownership (one pin, or a group of neighbouring inputs of
+a macro), names and connectivity are the same on fresh and reused runs.
 The repair diagnostic initializes its baseline from the supplied mapped graph.
 
 One automatic batch is allowed: either before placement using saved final
@@ -1311,7 +1311,14 @@ counts as generated, so warm and cold runs agree); an imported floorplan or a
 caller-supplied previous floorplan with FS rows rejects it. Supply pins remain physical power/ground pins. No technology, cell or
 signal-pin spelling is hardcoded. Both the physical nets and private graph use
 the selected constant output; later placement/ECO rounds reuse existing ties.
-After legalization every tie moves to the free site nearest to its load. Before
+Constant pins of one macro that lie in the same square of twenty by twenty rows
+share a tie for their value: at most 16 of them, and no more than
+`synth.fanout.max` or the fanout limit that Liberty gives the tie cell. A large
+macro has hundreds of unused inputs, and as many ties would fill the rows and
+tracks beside it. A constant pin of a cell or a port gets a tie of its own. A tie
+gets no buffers.
+After legalization every tie moves to the free site nearest to its load, or to
+the middle of its loads. Before
 it, while the cells have only wished positions, a tie moves when it is more than
 ten rows farther from its load than it has to be, as a new one is after an edit.
 Those that move take different sites outside the macros and their margins. The
@@ -1319,9 +1326,10 @@ others stay where the routing plan has seen them.
 `synth.place.preserve_imported_ties=true` (helper JSON `preserve_imported_ties`)
 keeps characterized imported shared tie cells and their exact graph/physical
 endpoints for fixed-netlist geometry replays. Shared sources keep their ordinary
-GP/legalization positions rather than following an arbitrary single load. The
-default remains per-load splitting; logical constants still materialize real
-per-load sources under either setting. The option participates in cache identity.
+GP/legalization positions rather than following an arbitrary single load, unless
+all their loads are inputs of one macro. The default splits an imported shared
+tie in the same way as a logical constant, which gets its new ties under either
+setting. The option participates in cache identity.
 By default, placement stops if Liberty or LEF lacks a usable tie cell for a
 required constant. For placement and timing estimates only, set
 `synth.place.debug_allow_no_tie_cell=true` (default `false`, older spelling
@@ -1601,9 +1609,10 @@ one-manufacturing-grid minimum. `X` or `X,Y` microns are honoured exactly,
 rounded up only to the LEF `MANUFACTURINGGRID` (else one DBU), never to a site
 width or row height; for example `0.001` keeps a 0.001 µm gap. Two macros keep
 `max(channel, 2 * halo)` per axis; the halo alone still keeps standard cells
-out. Macro legalization, routing-track and tile snapping, memory-proxy packing,
-padded occupancy for generated cores (half the channel per side when that
-exceeds the halo), cache reuse and the independent legality checks all use the
+out, except the planned repeaters in its outer three quarters. Macro
+legalization, routing-track and tile snapping, memory-proxy packing, padded
+occupancy for generated cores (half the channel per side when that exceeds the
+halo), cache reuse and the independent legality checks all use the
 same clearance, and QoR records the resolved `macro_channel` in microns and
 DBU. Snapping only accepts origins that keep the channel. With the default
 `halo=auto` the halos already exceed the channel, so placement is unchanged.
@@ -1749,8 +1758,9 @@ only opens the sub-site remainder; without it a dense frame of abutting
 macros cannot be opened locally ("no legal macro routing-track alignment").
 A channel below one site/row per side adds no padding, and with the default
 `halo=auto` the halo dominates, so default runs are unchanged. Once the macro
-frame is fixed, only the halo keeps standard cells out: cells (wires, buffers)
-may use the channel in final placement, as OpenROAD's macro channel. The
+frame is fixed, only the halo keeps standard cells out, and planned repeaters
+only out of its inner quarter: cells (wires, buffers) may use the channel in
+final placement, as OpenROAD's macro channel. The
 planning pad also keeps a movable macro that far from the core edge.
 
 Track alignment prefers a full wire width inside a signal pin. When snapping one
@@ -1927,10 +1937,18 @@ macro handoff. A span across both faces counts on the nearer parallel side.
 This estimate precedes routing and can overcount nets that use upper metals.
 
 The final placer uses a common minimum pad plus placement exclusions for
-the extra clearance on each side. GR keeps the same exclusions for site
-capacity and virtual buffer centers. Clock siting and saved checkpoints
-carry the per-instance values. Signal DR can use actual free row sites
-within the halo if cells need to spread. The physical bodies stay blocked.
+the extra clearance on each side. GR keeps the same exclusions for the sites of
+all cells but the repeaters it plans. These may stand in the outer three
+quarters of a margin when the detailed router gives cells their sites, as it
+does by default. Two margins often fill a channel between memories, and hundreds
+of microns of wire without a repeater cost much more than the lost clearance.
+Other cells never count this room as theirs. With `synth.place.legalize=true`
+and no detailed route the terminal legalizer keeps every cell out of the
+margins, and so does the legal frame of
+`synth.place.legroute.verdict_frame=legal`. The plan then does the same. Clock
+siting and saved checkpoints carry the per-instance values. Signal DR can use
+actual free row sites within the halo if cells need to spread. The physical
+bodies stay blocked.
 See [the routing diagnostics](../route/README.md#macro-halo-reserves).
 In `place/flow.json`, `macro_halos` records `halo_dbu` and `bypass_nets`
 per instance in left, bottom, right, top order. `cell_halo_um` is the common
@@ -2695,6 +2713,9 @@ up to eight grid edges for a fork with pin and density capacity. A branch
 that doubles back spends a separate track in each direction. The planner
 recomputes each sink's delay against the unbuffered net and rejects any
 slowdown on this fallback. No stage may exceed the fanout limit.
+A port, or a memory whose delay does not depend on its load, has no known
+drive strength. A net past the reach of one wire then takes it as ideal, which
+favors the unbuffered net in every comparison.
 Check `synth.fanout.audit=true` for residual over-limit nets in the placed
 and routed DEFs, including nets left without an admissible tree.
 
@@ -2718,7 +2739,9 @@ when they leave it.
 
 Several plans of one placement differ in the slack of the nets only: the retries of a verdict, and the replans that
 follow the timing of the realized buffers. They share their routes (`route_memo`): a net whose pins stay in their
-tiles keeps its way as long as that has room, and only the buffers are planned again.
+tiles keeps its way as long as that has room, and only the buffers are planned again. The ways that an earlier, separate
+plan left (`retained_guides`) hold in the same manner, but not for a long net that got no repeaters there: its way can be
+the shortest one, over a memory where none can stand.
 
 The planner puts repeaters on every routed signal but the clocks. A reset net is one of them, because its data
 gates can be slow paths. Only the recovery at the reset pin of a register does not count for the order of the nets.
@@ -2753,7 +2776,9 @@ shapes. This setting leaves through-wire capacity and region cut estimates uncha
 
 Each plan round's global route seeds nets with FastRoute-style L/Z patterns on the remaining edge capacity
 (`synth.place.legroute.global_pattern`, on by default) and falls back to the negotiated maze only where a pattern
-does not fit. Where no buffer can stand, as on a memory, the wire of a net with repeaters is bare. When the planner
+does not fit. The negotiation prices only the last nets out of an edge with many tracks, and these may have no other
+way. So an edge that is still over its room afterwards lets go, one at a time, of the net with the shortest detour over
+free tracks, the least critical ones first. A net that kept an earlier way takes part. Where no buffer can stand, as on a memory, the wire of a net with repeaters is bare. When the planner
 places buffers, such a net therefore pays there for a part of the delay that this adds (`crossing_price`), and goes
 around the memory when that is clearly sooner. A round whose residual has no cell to widen (only unresolved nets, or overflow
 on timing-protected cells only) keeps the measured placement instead of spending a GP slice without a routing

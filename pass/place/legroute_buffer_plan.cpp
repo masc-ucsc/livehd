@@ -260,7 +260,7 @@ struct Fork_room {
   }
   bool has_pins(int tile) const {
     const auto used = pins.find(tile);
-    return g.buffer_site(tile) && g.placeable_sites[tile] > 0 && (used == pins.end() ? 0 : used->second) + 2 <= room.free_pins[tile];
+    return g.buffer_site(tile) && g.repeater_room(tile) > 0 && (used == pins.end() ? 0 : used->second) + 2 <= room.free_pins[tile];
   }
   bool reserve(int tile, double area) {
     if (!has_pins(tile) || area > area_left(tile) + 1e-9) {
@@ -545,7 +545,7 @@ std::optional<Buffer_fit> fit(const Grid& g, const Global_net& net, std::span<co
   for (auto [t, sites] : out.sites) {
     out.capacity_fit &= g.buffer_site(t);
     if (!room.window_sites.empty()) {
-      out.capacity_fit &= g.placeable_sites.at(t) > 0 && out.pins[t] <= room.free_pins[t];
+      out.capacity_fit &= g.repeater_room(t) > 0 && out.pins[t] <= room.free_pins[t];
       for (int r = std::max(0, g.row(t) - 2); r <= std::min(g.rows - 1, g.row(t) + 2); ++r) {
         for (int c = std::max(0, g.col(t) - 2); c <= std::min(g.cols - 1, g.col(t) + 2); ++c) {
           const int window = g.tile(c, r);
@@ -689,6 +689,10 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
   for (auto [a, b] : original.edges) {
     --room.edge_use[edge_id(g, a, b)];
   }
+  // A net past the reach needs repeaters whatever drives it. A source of unknown strength (a port, a memory whose delay
+  // does not depend on its load) then counts as ideal, which can only favor the bare net it is compared with.
+  const bool beyond_reach = double(original.edges.size()) * double(std::max(g.tile_w, g.tile_h)) > drive.reach_dbu;
+  const bool comparable = source_ohm > 0 || beyond_reach;
   auto best = fit(g, net, original.edges, drive, sink_ff, source_ohm, base_area, remaining, area_budget, room);
   // Every compared sink must stay within 1% of its clock period and 5% of its reference net delay.
   // With no clock, require a non-increasing estimate at each sink.
@@ -745,8 +749,7 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
     // same whole-tree candidates with unavailable forks deferred, accounting for every sink
     // and accepting no estimated delay regression against that actual unbuffered fallback.
     // A long branch can need repeaters even when its fanout is low.
-    const bool beyond_reach = double(original.edges.size()) * double(std::max(g.tile_w, g.tile_h)) > drive.reach_dbu;
-    if ((!best || !best->capacity_fit) && !room.window_sites.empty() && source_ohm > 0 && (net.pin_tile.size() - 1 > drive.fanout || beyond_reach)) {
+    if ((!best || !best->capacity_fit) && !room.window_sites.empty() && comparable && (net.pin_tile.size() - 1 > drive.fanout || beyond_reach)) {
       room.refusal = "fork capacity";
       const auto unbuffered = unbuffered_delays(g, net, original.edges, drive, sink_ff, source_ohm);
       const std::vector<Sink_parent> bare_parents(sink_ff.size(), {0, net.pin_tile.front()});
@@ -780,9 +783,9 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
   const char* refusal = room.refusal         ? room.refusal
                         : !best              ? "area or stage budget"
                         : best->capacity_fit ? "no branch"
-                        : source_ohm > 0     ? "local pin or site capacity"
+                        : comparable         ? "local pin or site capacity"
                                              : "unknown source drive";
-  bool by_slack = drive.timed_trees && source_ohm > 0 && sink_slack_ps.size() == sink_ff.size();
+  bool by_slack = drive.timed_trees && comparable && sink_slack_ps.size() == sink_ff.size();
   if (by_slack && (!best || !best->capacity_fit)) {
     // No tree of the counted kind fits. The search by slack knows where there is room, and has only the bare net to beat.
     gcell::Timed_tree source_alone;

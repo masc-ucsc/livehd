@@ -870,7 +870,8 @@ struct Options {
   // instead of refusing the placement. Off keeps the refusal.
   bool unknown_const_zero = false;
   // Geometry-only replay: retain characterized imported shared tie masters/nets.
-  // Logical constants still receive real per-load physical sources.
+  // Logical constants still get physical ties: one per pin of a cell or port, one
+  // per group of neighbouring inputs of a macro.
   bool preserve_imported_ties = false;
   // Opt-in: when Liberty/LEF offer no usable tie master for a constant value, leave
   // those constant loads as logical constants (no tie cell placed or timed) instead

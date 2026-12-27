@@ -2292,7 +2292,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
         trial.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
         if (growth) {
           trial.allow_increase_area = false;
-          trial.route_handoff = false;
+          trial.route_handoff = trial.legroute_options.margin_repeaters = false;
         }
         if (frozen) {
           trial.freeze_eco_exterior = true;

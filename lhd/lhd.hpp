@@ -1292,7 +1292,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "detailed STA evaluations the placement-time optional trials (timing rounds, sizing, buffering) may use in one run, at least 4"},
     {"place.growth", "0.05", Synth_set_option::Kind::file,
      "fraction of the synthesized standard-cell count and area that placement-time repair (sizing, buffering) may add; "
-     "tie cells minted by placement are charged"},
+     "tie cells minted by placement are not charged"},
     {"place.repair.iterations", "3", Synth_set_option::Kind::integer,
      "after the first sizing and buffering pass, re-place with the result's timing weights (buffers are timed nets, so they stay near "
      "their loads) and repair again, up to this many times, keeping an iteration only while it improves timing; one that gains less "
@@ -1638,7 +1638,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with legroute: tiles around a net's bounding box the path search covers (grown when no path fits)"},
     {"place.legroute.global_rounds", "16", Synth_set_option::Kind::integer,
      "with legroute: negotiation rounds of the global router (the nets on an edge over its share reroute under a "
-     "congestion cost that doubles each round plus the edge's overuse history); 0 = one pass with full edges closed"},
+     "congestion cost that doubles each round plus the edge's overuse history; then the nets with the shortest detours "
+     "leave the edges still over it); 0 = one pass with full edges closed"},
     {"place.legroute.global_pattern", "true", Synth_set_option::Kind::boolean,
      "with legroute: FastRoute-derived L/Z pattern seed using native timing topology and remaining edge capacity; "
      "bounded unsuccessful attempts fall back to the native maze router"},

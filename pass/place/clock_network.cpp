@@ -1568,6 +1568,19 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     d.net_index = i;
     d.net = net.name;
     d.serves_gate = gate_clock_arcs.contains(i);
+    const auto constant = [&](const physical::Connection& c) {
+      const auto instance = instances.find(c.instance.str());
+      return instance != instances.end() && constant_masters.contains(instance->second->macro);
+    };
+    if (std::ranges::any_of(net.connections, constant)) {
+      // A constant clock pin has no edge to distribute. Its tie cell stands beside it and drives it directly, and perhaps other inputs
+      // of the same macro with it.
+      for (const auto& c : net.connections) {
+        unmatched_targets.erase(physical::connection_label(c));
+      }
+      ++constant_domains;
+      continue;
+    }
     std::vector<physical::Connection> connections = net.connections;
     std::ranges::sort(connections, [](const auto& a, const auto& b) { return std::tie(a.instance, a.pin) < std::tie(b.instance, b.pin); });
     // Two pins at a discrete gate fork must see the same clock edge. If the
@@ -1683,12 +1696,6 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       d.loads.push_back(std::move(load));
       d.sinks.push_back(c);
       d.pins.push_back(sink);
-    }
-    if ((!d.loads.empty() || !d.direct.empty()) && d.source_connection && d.source_connection->instance != "PIN"
-        && constant_masters.contains(instances.at(d.source_connection->instance.str())->macro)) {
-      // A constant clock pin has no edge to distribute. Place the tie cell beside its load and drive it directly.
-      ++constant_domains;
-      continue;
     }
     if (!d.loads.empty() || !d.direct.empty()) {
       if (!d.source_connection) {

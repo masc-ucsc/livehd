@@ -19,8 +19,8 @@ struct Physical_size {
   // otherwise leave no allowance for the repeaters of the signals.
   uint64_t clock_cells = 0;
   double clock_um2 = 0;
-  // Tie cells, a subset of cells and area_um2. Placement mints them for the constant pins it finds (one per pin
-  // with synth.place.unknown_const=zero), after the baseline is taken: they are not timing growth and are never
+  // Tie cells, a subset of cells and area_um2. Placement mints them for the constant pins it finds (one per pin, or
+  // per group of neighbouring pins of a macro), after the baseline is taken: they are not timing growth and are never
   // charged, or a design with many constant pins has no allowance left before repair starts.
   uint64_t constant_cells = 0;
   double constant_um2 = 0;

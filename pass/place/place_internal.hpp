@@ -124,6 +124,7 @@
 #include "steiner_net.hpp"
 #include "steiner_topology.hpp"
 #include "technology_rc.hpp"
+#include "tie_groups.hpp"
 #include "tile_spread.hpp"
 #include "track_capacity.hpp"
 

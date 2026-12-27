@@ -2042,6 +2042,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     }
   }
   out.route_handoff = !truthy(synth_set(opts, "place.legalize", "false"));
+  out.legroute_options.margin_repeaters = out.route_handoff;
   out.handoff_taps = truthy(synth_set(opts, "place.handoff.taps", "false"));
   out.pg = synth_set(opts, "place.pg", "none");
   if (!synth_set(opts, "place.pg.channel.max_ir_drop", "").empty()) {
@@ -5825,6 +5826,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       throw Lhd_error{"usage", "synth.route needs the clock tree before routing", "drop synth.clock.tree=false"};
     }
     place_options.route_handoff = true;
+    // The legal frame that a verdict can ask for keeps every cell out of the macro margins, so the plan does the same for it.
+    place_options.legroute_options.margin_repeaters = synth_set(opts, "place.legroute.verdict_frame", "gate") == "gate";
   }
   if (truthy(synth_set(opts, "dr.gcell_repair", "auto")) && !truthy(synth_set(opts, "dr.gcell_bind", "true"))) {
     throw Lhd_error{"usage", "synth.dr.gcell_repair requires synth.dr.gcell_bind", ""};
@@ -14597,7 +14600,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         report_global_route(placed, place_options, finalized.timing, evaluate, planned_roots, realized_roots, inserted_buffers, bypassed_buffers,
                             late_gate_blocked, inserted_buffers || bypassed_buffers || place_options.clock_after_gr || place_options.reset_after_gr);
         {
-          // Report tie cells placed far from their single load. Each needs a long wire to carry a constant.
+          // Report tie cells placed far from their loads. Each needs a long wire to carry a constant.
           const auto& fp = placed.floorplan;
           const auto& lib = place_options.technology();
           std::set<std::string> tie_masters;
@@ -14626,6 +14629,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               continue;
             }
             ++ties;
+            // Several loads are neighbours: the tie is as far as the nearest of them.
+            double near = std::numeric_limits<double>::infinity();
             for (size_t k = 1; k < tie_net.connections.size(); ++k) {
               const auto& to = tie_net.connections[k];
               // The distance to the load's box: a tie beside a memory macro's pin is near, however far its middle is.
@@ -14654,12 +14659,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 }
               }
               const double tx = double(drv->second->place.x), ty = double(drv->second->place.y);
-              const double d = std::max({0.0, lx - tx, tx - (lx + lw)}) + std::max({0.0, ly - ty, ty - (ly + lh)});
-              if (row_h > 0 && d > 10 * row_h) {
+              near = std::min(near, std::max({0.0, lx - tx, tx - (lx + lw)}) + std::max({0.0, ly - ty, ty - (ly + lh)}));
+            }
+            if (std::isfinite(near)) {
+              if (row_h > 0 && near > 10 * row_h) {
                 ++far;
               }
-              if (d > worst) {
-                worst = d;
+              if (near > worst) {
+                worst = near;
                 worst_name = drv->second->name.str();
               }
             }

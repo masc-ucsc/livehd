@@ -163,6 +163,9 @@ struct Legroute_options {
   unsigned global_rip_window = 0;
   int64_t macro_halo_x_dbu = 0, macro_halo_y_dbu = 0;
   gcell::Macro_halos macro_halos;  // staged automatic clearance, oriented for each fixed macro
+  // Repeaters may stand in the outer part of the macro margins (gcell::repeater_margin). Only when the detailed router
+  // gives the cells their sites: the terminal legalizer keeps every cell out of the margins.
+  bool margin_repeaters = false;
   // Count the first via-connected metal above the cell pins as through-wire capacity. Two-metal stacks use both layers.
   bool route_escape = false;
   std::string route_layers;  // inclusive LEF LOW:HIGH limits for signal wires

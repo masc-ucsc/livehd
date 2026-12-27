@@ -617,6 +617,8 @@ filegroup(
         "timing_place.cpp",
         "terminal_legalize.cpp",
         "terminal_legalize.hpp",
+        "tie_groups.cpp",
+        "tie_groups.hpp",
         "pg_rails.cpp",
         "pg_rails.hpp",
     ],
@@ -668,6 +670,25 @@ cc_test(
     srcs = ["filler_budget_test.cpp"],
     copts = COPTS,
     deps = [":filler_budget", "@googletest//:gtest_main"],
+)
+
+cc_library(
+    name = "tie_groups",
+    srcs = ["tie_groups.cpp"],
+    hdrs = ["tie_groups.hpp"],
+    copts = COPTS,
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "tie_groups_test",
+    size = "small",
+    srcs = ["tie_groups_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":tie_groups",
+        "@googletest//:gtest_main",
+    ],
 )
 
 cc_library(
@@ -1089,6 +1110,7 @@ cc_library(
         ":track_capacity",
         "//pass/place/buffering:checkpoint",
         ":filler_budget",
+        ":tie_groups",
         ":signal_router",
         ":handoff_rows",
         ":steiner_topology",
@@ -1242,7 +1264,10 @@ cc_test(
     size = "small",
     srcs = ["repair_test.cpp"],
     copts = COPTS,
-    data = ["//inou/lefdef:test_data"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//tech/lhdfake2n:base",
+    ],
     deps = [
         ":legroute_test_frame",
         ":place",

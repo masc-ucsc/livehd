@@ -33,6 +33,8 @@ struct Buffer_assignment {
   std::vector<Fork> forks;
 };
 using Buffer_assignments = std::map<std::string, Buffer_assignment>;
+// The names of the planned repeaters start with this, as virtual cells of a plan and later as placed cells.
+inline constexpr std::string_view kRepeater_prefix = "__gr_buffer_";
 struct Realization_history {
   std::array<int64_t, 6> grid{};
   std::map<std::string, unsigned> buffers;

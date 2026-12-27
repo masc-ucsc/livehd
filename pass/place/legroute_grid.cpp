@@ -389,7 +389,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     }
   }
   std::vector<ph::Rect> fixed_logic, halos, buffer_exclusions;
-  const bool keep_physical = d.opt.keep_edge_capacity && (d.opt.macro_halo_x_dbu || d.opt.macro_halo_y_dbu || !d.opt.macro_halos.empty());
+  const bool margins = d.opt.macro_halo_x_dbu || d.opt.macro_halo_y_dbu || !d.opt.macro_halos.empty();
   for (size_t i = 0; i < fp.components.size(); ++i) {
     const auto& c = fp.components[i];
     const auto role = frame_role(tech, c);
@@ -397,27 +397,16 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       const auto fixed = fixed_footprint(c, *d.macro[i], fp.dbu);
       if (role == Frame_role::obstacle) {
         const bool macro = ph::hard_macro(*d.macro[i]) && ph::placement_mask(fixed, tech) == ph::Placement_mask::none;
-        const auto margin = d.opt.macro_halos.find(c.name.view());
-        const bool oriented = macro && margin != d.opt.macro_halos.end();
-        auto pieces = obstacle_rects(tech, fixed, oriented ? 0 : d.opt.macro_halo_x_dbu, oriented ? 0 : d.opt.macro_halo_y_dbu);
-        if (oriented) {
-          for (auto& piece : pieces) {
-            piece = margin->second.expand(piece);
+        const bool own = macro && margins;
+        const auto margin = gcell::margin_for(d.opt.macro_halos, c.name.view(), d.opt.macro_halo_x_dbu, d.opt.macro_halo_y_dbu);
+        const auto closed = d.opt.margin_repeaters ? gcell::repeater_margin(margin, g.site, g.row_h) : margin;
+        for (const auto& piece : obstacle_rects(tech, fixed, own ? 0 : d.opt.macro_halo_x_dbu, own ? 0 : d.opt.macro_halo_y_dbu)) {
+          reserve_gaps(rows, piece);
+          if (macro) {
+            buffer_exclusions.push_back(own ? closed.expand(piece) : piece);
           }
-        }
-        if (macro && keep_physical) {
-          for (const auto& piece : obstacle_rects(tech, fixed, 0, 0)) {
-            reserve_gaps(rows, piece);
-          }
-        }
-        for (const auto& piece : pieces) {
-          if (macro && d.opt.buffer_drive.fanout) {
-            buffer_exclusions.push_back(piece);
-          }
-          if (macro && keep_physical) {
-            halos.push_back(piece);
-          } else {
-            reserve_gaps(rows, piece);
+          if (own) {
+            halos.push_back(margin.expand(piece));
           }
         }
       } else {
@@ -500,14 +489,18 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   // Count the physical row union once, before applying the placement halos. Adding a halo's
   // area back would double count overlapping halos, missing rows, fixed cells and blockages.
   if (!halos.empty()) {
-    if (fixed_logic.empty()) {
-      g.dr_placeable_sites = count_sites(rows);
-    } else {
-      auto physical_rows = rows;
-      for (const auto& rect : fixed_logic) {
-        reserve_gaps(physical_rows, rect);
+    auto open = rows;
+    for (const auto& rect : fixed_logic) {
+      reserve_gaps(open, rect);
+    }
+    if (d.opt.keep_edge_capacity) {
+      g.dr_placeable_sites = count_sites(open);
+    }
+    if (d.opt.margin_repeaters) {
+      for (const auto& rect : buffer_exclusions) {
+        reserve_gaps(open, rect);
       }
-      g.dr_placeable_sites = count_sites(physical_rows);
+      g.repeater_sites = count_sites(open);
     }
     for (const auto& rect : halos) {
       reserve_gaps(rows, rect);
@@ -520,7 +513,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     }
   }
   g.placeable_sites = count_sites(rows);
-  if (!buffer_exclusions.empty()) {
+  if (d.opt.buffer_drive.fanout && !buffer_exclusions.empty()) {
     // Stage sizing follows tree selection. Reserve enough room at each candidate
     // center for whichever characterized master the tree can choose.
     int64_t width = 1, height = 1;

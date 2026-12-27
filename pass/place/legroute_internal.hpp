@@ -67,12 +67,15 @@ struct Grid {
   int sites = 0, cols = 0, rows = 0;
   // Free physical placement sites per tile after fixed obstacles and hard blockages (the site capacity).
   std::vector<int64_t> placeable_sites;
-  // Only exported to DR. Never count these extra sites for global placement, repairs or buffers.
+  // Only exported to DR. Never count these extra sites for global placement or repairs.
   std::vector<int64_t> dr_placeable_sites;
+  // The sites open to repeaters: placeable_sites and the outer part of the macro margins (gcell::repeater_margin). Empty: no margin is open.
+  std::vector<int64_t> repeater_sites;
+  int64_t repeater_room(int t) const { return repeater_sites.empty() ? placeable_sites[t] : repeater_sites[t]; }
   // The buffer planner places its virtual repeaters at tile centers, even when a
   // tile has some sites left on the far side of a partial macro obstruction.
   std::vector<bool> blocked_buffer_centers;
-  bool buffer_site(int t) const { return blocked_buffer_centers.empty() || (!blocked_buffer_centers[t] && placeable_sites[t] > 0); }
+  bool buffer_site(int t) const { return blocked_buffer_centers.empty() || (!blocked_buffer_centers[t] && repeater_room(t) > 0); }
   // Site supply for all logic pins, including the sites already occupied by fixed logic.
   // Empty when no such sites are reserved.
   std::vector<int64_t> logic_sites;
@@ -183,6 +186,7 @@ struct Global_routes {
   size_t pattern_attempts = 0, pattern_completed = 0, pattern_fallbacks = 0;
   size_t pattern_work = 0, pattern_work_limited = 0;
   size_t monotone_reroutes = 0, monotone_cells = 0;
+  size_t detours = 0;  // nets moved off a full edge after the negotiation
   // rescue_pops: the nets still without a route because their search ran out of pops, searched once more at the end
   // with that budget; how many were tried and how many it connected
   size_t rescue_attempts = 0, rescue_connected = 0;

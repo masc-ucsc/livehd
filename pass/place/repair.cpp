@@ -74,6 +74,11 @@ const Buffer* buffer(Node n, const Inventory& cells) {
   const auto* cell = combinational(n, cells);
   return cell && identity(*cell) ? cell : nullptr;
 }
+// The loads of a constant never switch, so no number of them needs a buffer.
+bool constant(Node n, const Options& options) {
+  const auto io = n.get_subnode_io();
+  return io && std::ranges::any_of(options.technology().cells.constants, [&](const auto& cell) { return cell.name == io->get_name(); });
+}
 bool fixed(Node n) {
   const auto p = n.attr(attrs::place);
   return p.has() && (p.get().status == Ann_place::Status::FIXED || p.get().status == Ann_place::Status::LOCKED);
@@ -757,7 +762,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       } else {
         owner = net.driver.substr(0, colon);
         const auto node = nodes.find(owner);
-        if (node == nodes.end() || protected_names.contains(owner)) {
+        if (node == nodes.end() || protected_names.contains(owner) || constant(node->second, options)) {
           continue;
         }
         // Movable buffer chains belong to their upstream forest. Fixed buffers
@@ -854,7 +859,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
     }
   } else {
     for (auto n : graph.body().nodes()) {
-      if (!n.get_subnode_io() || buffer(n, cells) || fixed(n) || protected_names.contains(std::string(n.get_name()))) {
+      if (!n.get_subnode_io() || buffer(n, cells) || fixed(n) || constant(n, options) || protected_names.contains(std::string(n.get_name()))) {
         continue;
       }
       const auto io = n.get_subnode_io();
@@ -3661,7 +3666,9 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
             }
           }
         }
-        if (clocked || protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)) {
+        const auto source = nodes.find(owner);
+        if (clocked || protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)
+            || (source != nodes.end() && constant(source->second, options))) {
           continue;
         }
         ++st.unrecorded;
@@ -4708,7 +4715,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       }
       std::unordered_set<std::string> named;
       for (auto n : result.placed.graph->body().nodes()) {
-        if (!n.get_name().empty()) {
+        if (!n.get_name().empty() && !constant(n, options)) {
           named.emplace(n.get_name());
         }
       }
