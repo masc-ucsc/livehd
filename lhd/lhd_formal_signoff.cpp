@@ -150,7 +150,8 @@ void print_conditional(const Verify_result& r) {
   }
 }
 
-std::string sign_off(const Verify_result& r, std::string_view top, const std::string& waiver_path, const std::string& json_path, const Lean_proofs& lean) {
+std::string sign_off(const Verify_result& r, std::string_view top, const std::string& waiver_path, const std::string& json_path, const Lean_proofs& lean,
+                     const std::vector<std::string>* consistency, const std::string& consistency_run) {
   auto waivers = read_waivers(waiver_path);
   std::map<std::string, Goal> goals;
   std::vector<std::string> trusted;
@@ -281,6 +282,11 @@ std::string sign_off(const Verify_result& r, std::string_view top, const std::st
   if (goals.empty()) {
     failed.emplace_back("there is no goal");
   }
+  if (consistency != nullptr) {
+    for (const auto& d : *consistency) {
+      failed.push_back(std::format("the routes of the exported unit differ: {}", d));
+    }
+  }
   const auto claim = Prp2lnast::contract_claim_digest();
   std::print("\nsign-off: '{}' {}\n", top, failed.empty() ? "PASS" : "FAIL");
   std::print("  claim    {}\n", claim.empty() ? "none: the top has no contract" : claim);
@@ -294,10 +300,16 @@ std::string sign_off(const Verify_result& r, std::string_view top, const std::st
   for (const auto& t : trusted) {
     std::print("  trusts   {}\n", t);
   }
+  if (consistency != nullptr) {
+    std::print("  model    {}: {}\n", consistency_run, consistency->empty() ? "the same outputs" : std::format("{} difference(s)", consistency->size()));
+  }
   std::ofstream(json_path) << std::format(
       "{{\n  \"schema_version\": 1,\n  \"kind\": \"formal_signoff\",\n  \"top\": \"{}\",\n  \"pass\": {},\n  \"claim\": \"{}\",\n"
-      "  \"proven\": {},\n  \"waived\": {},\n  \"left\": {},\n  \"trusted\": {}\n}}\n",
-      json_escape_min(top), failed.empty(), claim, n_proven, n_waived, json_list(failed), json_list(trusted));
+      "  \"proven\": {},\n  \"waived\": {},\n  \"left\": {},\n  \"trusted\": {}{}\n}}\n",
+      json_escape_min(top), failed.empty(), claim, n_proven, n_waived, json_list(failed), json_list(trusted),
+      consistency == nullptr ? std::string{}
+                             : std::format(",\n  \"consistency\": {{\n    \"run\": \"{}\",\n    \"differences\": {}\n  }}", json_escape_min(consistency_run),
+                                           json_list(*consistency)));
   return failed.empty() ? std::string{} : std::format("{} ({} in all)", failed.front(), failed.size());
 }
 

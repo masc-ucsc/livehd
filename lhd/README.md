@@ -944,6 +944,67 @@ updates combined with entry writes require one shared clock and edge.
 Native formal also rejects uniform falling-edge memory schedules, although
 their Verilog emission is supported and covered by RTL simulation.
 
+## Formal verify: one model for proofs and simulation
+
+Three programs give a unit its meaning in `lhd formal verify`:
+
+| program | what it is | what uses it |
+| --- | --- | --- |
+| the solver's encoding | `livehd::lec` (pass/lec) turns the graph into SMT terms, one copy per cycle | every verdict of the solver |
+| the exported model | `<Unit>_Lgraph.lean` from `pass.lean` (`legacy` mode): `<Unit>_comb` and `<Unit>_next` | the statements of `<Unit>_Goals.lean` and the proofs of `formal.proofs` |
+| the simulators | the certificate `<Unit>.dcert` of the same graph (`verified_compiler` mode), run by LiveHD's Lean simulators (`cert_run` routes `ir`, `vc` and `fp`, each proved to follow the certificate's semantics), and `lhd sim`'s kernels | simulation |
+
+The model and the certificate come from one scan of one graph (pass/lean/README.md), and
+`pass/lean/tools/tests/sim_compare_test.sh` compares `lhd sim` with the Lean simulators.
+The replay ties the solver to the others: the trace of every refuted goal runs again on the
+unit as exported for Lean (`lower_lean_goals`: the hierarchy flattened, each goal an output
+`goal<k>`, each `assume_nocheck` an output `given<k>`), from the zero state, on each route
+(lhd/lhd_formal_replay.hpp):
+
+- `model`: `<Unit>_comb` and `<Unit>_next` stepped by `lean --run`, the cycles of `out` in the goals;
+- `ir`, `vc`, `fp`: `cert_run` on the certificate, its `STEP` lines;
+- `sim`: `lhd sim` on the same graph saved as an lg: library, its outputs read by `--probe`.
+
+Each route reads the outputs before the edge (sim/formats/trace.md). It must give the goal 0
+at the refuted cycle and 1 at every cycle after reset before it, every `given` 1 up to it, and
+the same outputs as the first route that ran, from the end of reset on:
+
+```
+    replay: agree (model, ir, vc, fp, sim reproduce the failure at cycle 4)
+    replay: DISAGREE (the encodings differ: ir: the goal holds at cycle 4)
+    replay: inconclusive (sim: ...; the trace does not give the start of x1)
+```
+
+A disagreement means that two programs give the unit different meanings: a LiveHD bug. The
+replay is inconclusive when the trace leaves a value open: a register or a memory no reset
+sets, whose start the solver chose, or an input of the unit the trace does not give (the
+output of a closed child). `formal_report.json` carries each replay in the obligation's
+`replay` field.
+
+The goals are stated over the runs the solver checked: a reset of `reset_hold` cycles (the
+report's field), which a pipeline makes longer than `formal.reset_cycles`.
+
+Options (`--set formal.<name>=...`):
+
+| option | default | meaning |
+| --- | --- | --- |
+| `replay` | `auto` | `auto` replays when the unit is exported for Lean (`--emit-dir lean:`, `formal.proofs`); `true`; `false` |
+| `replay_routes` | `model,ir,vc,fp,sim` | the routes to run |
+| `replay_cert_run` | beside `LEAN_PATH` | `cert_run`: a native program, or `cert_run.lean` run by `lean --run` |
+| `consistency` | `0` | with `formal.signoff`: this many random input sequences on every route; a difference leaves the sign-off open and `signoff.json` lists it |
+| `consistency_cycles` | `16` | the cycles of each sequence, after reset |
+| `replay_break` | | a test of the check: invert the goals of one copy of the unit (`model`, `cert` or `sim`) |
+
+The Lean routes need `lean` and `LEAN_PATH` naming the build of formal/lean, as
+`formal.proofs` does (`bash formal/lean/.build-proj.sh` writes `formal/lean/.olean-dev`).
+`lean` runs from that folder, so its toolchain is the one that built it. That build has no
+root module `LeanSemanticPrimitives`, so the model route's copy of the model imports the
+root's Mathlib-free modules instead.
+
+What this does not do: it does not prove that the solver's encoding and the model agree on
+every run. A replay checks one trace, and the consistency check a few random ones; the
+solver's verdict stays trusted.
+
 ## Inspecting simulator code
 
 `lhd sim` uses `sim/dut` to build native DUT kernels from the compiled graph.

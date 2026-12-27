@@ -237,6 +237,8 @@ cc_library(
         "lhd_kernel_compile.cpp",
         "lhd_formal_lean.cpp",
         "lhd_formal_lean.hpp",
+        "lhd_formal_replay.cpp",
+        "lhd_formal_replay.hpp",
         "lhd_formal_signoff.cpp",
         "lhd_formal_signoff.hpp",
         "lhd_kernel_formal.cpp",

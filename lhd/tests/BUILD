@@ -621,6 +621,17 @@ sh_test(
     data = ["//lhd"],
 )
 
+# One model for proofs and simulation: a counterexample replays the same on the
+# exported unit's routes, a broken copy is caught, and a sign-off compares the
+# routes on random inputs. The Lean routes run when LEAN_PATH names a build of
+# formal/lean; here only lhd sim runs.
+sh_test(
+    name = "lhd_formal_replay_test",
+    size = "large",
+    srcs = ["lhd_formal_replay_test.sh"],
+    data = ["//lhd"],
+)
+
 # `past(x, n)` in a formal block: the first temporal operator. History is
 # resolved by the ENGINE indexing the unroll (Monitor::Bind::delay), so the
 # monitor stays combinational and the "property holds STATE" refusal must not

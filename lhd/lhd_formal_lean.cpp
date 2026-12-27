@@ -277,6 +277,28 @@ Lean_goals lower_lean_goals(const std::shared_ptr<hhds::Graph>& design) {
   return out;
 }
 
+namespace {
+
+// The result of the solver for a goal of the lowered unit, if it checked it.
+const livehd::lec::Prop_result* result_of(const Lean_goals::Item& item, const livehd::lec::Verify_result& r) {
+  const auto it = std::ranges::find_if(r.props, [&](const livehd::lec::Prop_result& p) {
+    return p.instance == item.instance && p.loc == item.loc && (p.msg == item.name || p.msg == "'" + item.name + "'");
+  });
+  return it == r.props.end() ? nullptr : &*it;
+}
+
+}  // namespace
+
+std::map<const livehd::lec::Prop_result*, std::string> lean_goal_ports(const Lean_goals& goals, const livehd::lec::Verify_result& r) {
+  std::map<const livehd::lec::Prop_result*, std::string> out;
+  for (const auto& item : goals.items) {
+    if (const auto* p = result_of(item, r); p != nullptr && !item.assume) {
+      out.emplace(p, item.port);
+    }
+  }
+  return out;
+}
+
 std::string write_lean_goals(const Lean_goals& goals, const livehd::lec::Verify_result& r, const std::string& unit, const std::string& dir, int reset_cycles,
                              Lean_names& names) {
   const auto base = lean_export::sanitize_lean(unit);
@@ -302,20 +324,18 @@ std::string write_lean_goals(const Lean_goals& goals, const livehd::lec::Verify_
     if (const int n = used[name]++; n > 0) {
       name += std::format(".{}", n + 1);
     }
-    const auto it = std::ranges::find_if(r.props, [&](const livehd::lec::Prop_result& p) {
-      return p.instance == item.instance && p.loc == item.loc && (p.msg == item.name || p.msg == "'" + item.name + "'");
-    });
+    const auto* it = result_of(item, r);
     const auto full = lean_name(unit + "." + name);
-    if (it != r.props.end()) {
-      names.emplace(&*it, full);
+    if (it != nullptr) {
+      names.emplace(it, full);
     }
-    const auto* said = it == r.props.end()                            ? "not checked in this run"
+    const auto* said = it == nullptr                                  ? "not checked in this run"
                        : it->verdict == livehd::lec::Verdict::Refuted ? "refuted by the solver"
                        : it->verdict != livehd::lec::Verdict::Proven  ? "open"
                        : it->unbounded                                ? "proven by the solver"
                                                                       : "proven by the solver up to a bound";
     body += std::format("\n/-- {}: {}{} -/\ndef {} : Prop :=\n  ∀ i s n, {} ≤ n → Run i s n → (out i s n).out_{} = 1\n", item.loc, said,
-                        it == r.props.end() || it->cone_digest.empty() ? "" : ", digest " + it->cone_digest, full, reset_cycles, item.port);
+                        it == nullptr || it->cone_digest.empty() ? "" : ", digest " + it->cone_digest, full, reset_cycles, item.port);
   }
   std::ofstream f(path);
   f << std::format(

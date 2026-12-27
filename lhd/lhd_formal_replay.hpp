@@ -1,0 +1,109 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#pragma once
+
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "lhd.hpp"
+#include "lhd_formal_lean.hpp"
+#include "query.hpp"
+
+namespace lhd {
+
+// One unit run on every implementation of its meaning that LiveHD has, from the
+// same inputs. `lhd formal verify` proves goals with the solver's encoding
+// (livehd::lec). The same unit, lowered for Lean (lower_lean_goals), is run by:
+//
+//   model   the Lean model the goals are stated over (`<Unit>_comb`/`<Unit>_next`
+//           of `<Unit>_Lgraph.lean`, the `legacy` export), stepped by `lean --run`
+//   ir vc fp
+//           LiveHD's Lean simulators on the certificate of the same graph
+//           (`<Unit>.dcert`, the `verified_compiler` export), through cert_run;
+//           each is proved to follow the certificate's semantics
+//   sim     `lhd sim` on the same graph, saved as an lg: library
+//
+// Every route reports the outputs of each cycle before the edge, which is the
+// cycle `out i s n` of the goals reads.
+struct Replay_stim {
+  std::vector<std::map<std::string, std::string>> cycles;  // input -> decimal value; an input left out is 0
+};
+
+struct Replay_run {
+  std::string route;
+  std::string error;                                      // why the route did not run; empty when it ran
+  std::vector<std::map<std::string, std::string>> steps;  // output -> decimal value, per cycle
+};
+
+class Formal_replay {
+public:
+  // `goals` is a lowering of its own (the replay changes it for a broken
+  // encoding); `dir` is a scratch folder the replay owns. `routes` lists what
+  // to run; `broken` names a copy of the unit (model, cert or sim) whose goal
+  // outputs are inverted (a test of the check itself: `formal.replay_break`).
+  Formal_replay(Options& opts, Result& res, Lean_goals goals, std::string unit, std::string dir, std::vector<std::string> routes, std::string broken);
+
+  [[nodiscard]] std::vector<Replay_run> run(const Replay_stim& stim, const std::string& tag);
+
+  [[nodiscard]] const std::vector<std::pair<std::string, int>>& inputs() const { return inputs_; }  // name, bits; no clock
+  [[nodiscard]] const std::vector<std::string>& outputs() const { return outputs_; }
+  [[nodiscard]] const Lean_goals& goals() const { return goals_; }
+  // Registers and memories no reset sets: a counterexample may rest on their
+  // start value, which its trace does not give.
+  [[nodiscard]] const std::vector<std::string>& free_start() const { return free_start_; }
+  // A route that cannot run here, and why.
+  [[nodiscard]] const std::map<std::string, std::string>& unavailable() const { return unavailable_; }
+  [[nodiscard]] const std::vector<std::string>& routes() const { return routes_; }
+
+private:
+  Replay_run run_model(const Replay_stim& stim, const std::string& tag);
+  Replay_run run_cert(const std::string& route, const Replay_stim& stim, const std::string& tag);
+  Replay_run run_sim(const Replay_stim& stim, const std::string& tag);
+  [[nodiscard]] int lean(const std::string& args, const std::string& log) const;
+
+  Options& opts_;
+  Result& res_;
+  Lean_goals goals_;
+  std::string unit_;
+  std::string base_;
+  std::string dir_;
+  std::vector<std::string> routes_;
+  std::string broken_;
+  std::vector<std::pair<std::string, int>> inputs_;
+  std::vector<std::string> outputs_;
+  std::vector<std::string> free_start_;
+  std::map<std::string, std::string> unavailable_;
+  std::map<std::string, std::string> model_inputs_;   // port -> field of `<Unit>_in`
+  std::map<std::string, std::string> model_outputs_;  // port -> field of `<Unit>_out`
+  bool model_state_ = false;
+  std::string lean_path_;
+  std::string toolchain_dir_;
+  std::string cert_run_;
+  std::string graph_name_;
+};
+
+// The replay of one refuted goal's counterexample.
+struct Goal_replay {
+  const livehd::lec::Prop_result* prop = nullptr;
+  std::string goal;                           // its output port in the lowered unit
+  std::string verdict;                        // agree | disagree | inconclusive | skipped
+  std::string detail;                         // one line, for the result
+  std::map<std::string, std::string> routes;  // route -> what it saw
+};
+
+// Replays every refuted goal that carries a trace on the routes of `replay`:
+// the goal must fail at the refuted cycle and hold at every checked cycle
+// before it, every `assume_nocheck` must hold up to it, and every route must
+// give the same outputs from the end of reset on. Prints one line per goal.
+[[nodiscard]] std::vector<Goal_replay> replay_refuted(Formal_replay& replay, const livehd::lec::Verify_result& r);
+
+// The sign-off's consistency check: `traces` random input sequences of `cycles`
+// cycles each (after `reset` cycles of reset), from `seed`, on every route;
+// returns each difference between routes, and what was run in `summary`.
+[[nodiscard]] std::vector<std::string> replay_consistency(Formal_replay& replay, int traces, int cycles, int reset, uint64_t seed, std::string& summary);
+
+// JSON object for a goal's replay, for formal_report.json.
+[[nodiscard]] std::string goal_replay_json(const Goal_replay& g);
+
+}  // namespace lhd

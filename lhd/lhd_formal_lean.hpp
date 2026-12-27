@@ -33,6 +33,9 @@ struct Lean_goals {
 // The result of a goal -> its name in Lean.
 using Lean_names = std::map<const livehd::lec::Prop_result*, std::string>;
 
+// The output of the lowered unit that carries each goal of `r`.
+[[nodiscard]] std::map<const livehd::lec::Prop_result*, std::string> lean_goal_ports(const Lean_goals& goals, const livehd::lec::Verify_result& r);
+
 // `<base>_Goals.lean` beside the exported model: one statement per goal, over
 // the runs of the model from reset. Returns its path.
 std::string write_lean_goals(const Lean_goals& goals, const livehd::lec::Verify_result& r, const std::string& unit, const std::string& dir, int reset_cycles,

@@ -283,6 +283,20 @@ void Pass_lec::setup() {
                        "false");
   m.add_label_optional("proofs", "formal verify: Lean file that proves goals of the exported model; `lean` checks it (LEAN_PATH names the build of formal/lean)", "");
   m.add_label_optional("waivers", "formal verify: file of goals accepted without a proof, one `Lambda.kind.name digest reason` per line", "");
+  m.add_label_optional("replay",
+                       "formal verify: run each counterexample again on the unit as exported for Lean, on the Lean model of its goals, LiveHD's Lean "
+                       "simulators and lhd sim, and say whether they agree with the solver: auto (default; when the unit is exported for Lean) | "
+                       "true | false",
+                       "auto");
+  m.add_label_optional("replay_routes", "formal verify: the routes a replay runs, from model, ir, vc, fp and sim", "model,ir,vc,fp,sim");
+  m.add_label_optional("replay_cert_run",
+                       "formal verify: the cert_run a replay runs (a program, or cert_run.lean run by `lean --run`); default: beside LEAN_PATH", "");
+  m.add_label_optional("replay_break", "formal verify, a test of the replay: invert every goal of one copy of the unit (model | cert | sim)", "");
+  m.add_label_optional("consistency",
+                       "formal verify with formal.signoff: run this many random input sequences on every route of the exported unit; a difference "
+                       "leaves the sign-off open (0 = off)",
+                       "0");
+  m.add_label_optional("consistency_cycles", "formal verify: cycles of each random sequence of formal.consistency, after reset", "16");
   m.add_label_optional("closed",
                        "formal verify: a unit with an `ensures` or a `token` in its signature is seen by its callers through that contract only, "
                        "and proven once beside them (default); false looks inside",
