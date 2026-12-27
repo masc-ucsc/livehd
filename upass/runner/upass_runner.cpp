@@ -10290,6 +10290,35 @@ void uPass_runner::split_runtime_tuple_store(const std::optional<std::vector<std
   symbol_table_.tuple_slot_ref.insert_or_assign(lhs, std::move(leaves));
 }
 
+// Both a split local and an array of output records have a static
+// leaf per row. Select one by reissuing the ordinary fixed-index store
+// under a guard, preserving the incoming value and source order.
+void uPass_runner::emit_guarded_row_stores(const std::string& var, int64_t n, const std::vector<Lnast_node>& rest) {
+  for (int64_t i = 0; i < n; ++i) {
+    const auto cmp = std::format("%rowmatch{}", ++inline_seq_);
+    const auto lane = Lnast_node::create_const(std::to_string(i));
+    emit_inline_op(Lnast_ntype::create_eq(), cmp, {rest.front(), lane});
+    auto body = scratch_forest_->create_tree_temp("row-write");
+    auto s = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
+    auto guard = s->set_root(Lnast_ntype::create_if());
+    stamp_scratch_srcid(s, guard);
+    s->add_child(guard, Lnast_node::create_ref(cmp));
+    auto stmts = s->add_child(guard, Lnast_ntype::create_stmts());
+    auto store = s->add_child(stmts, Lnast_ntype::create_store());
+    stamp_scratch_srcid(s, store);
+    s->add_child(store, Lnast_node::create_ref(var));
+    s->add_child(store, lane);
+    for (size_t k = 1; k < rest.size(); ++k) {
+      s->add_child(store, rest[k]);
+    }
+    // The synthetic block needs a distinct scope even when the caller has no inline frame.
+    lm->push_source(s, "", ++inline_seq_);
+    process_lnast();
+    flush_deferred_emits();
+    lm->pop_source();
+  }
+}
+
 bool uPass_runner::try_stream_tuple_port_store() {
   // Cursor on store(dst, field..., value). The parser guarantees that value is
   // a ref/const leaf; keep the check explicit because declining is always safe
@@ -10337,8 +10366,25 @@ bool uPass_runner::try_stream_tuple_port_store() {
       }
     }
     if (field.empty()) {
+      // A dynamic row of a flattened output has no aggregate backing
+      // store. The ABI has a prefix per record, including nested fields.
+      if (Lnast_ntype::is_ref(lm->get_raw_ntype()) && stream_port_prefix_.contains(path + ".0")) {
+        int64_t lanes = 0;
+        while (stream_port_prefix_.contains(std::format("{}.{}", path, lanes))) {
+          ++lanes;
+        }
+        if (std::ranges::any_of(stream_port_out_leaf_, [&](const auto& leaf) { return leaf.starts_with(path + ".0."); })) {
+          std::vector<Lnast_node> rest;
+          do {
+            rest.emplace_back(Lnast_ntype::is_ref(lm->get_raw_ntype()) ? Lnast_node::create_ref(lm->current_text()) : Lnast_node::create_const(lm->current_text()));
+          } while (lm->move_to_sibling());
+          lm->restore_cursor(saved);
+          emit_guarded_row_stores(path, lanes, rest);
+          return true;
+        }
+      }
       lm->restore_cursor(saved);
-      return false;  // dynamic field/index: this is not a static ABI rewrite
+      return false;
     }
     path.push_back('.');
     path.append(field);
@@ -22131,29 +22177,7 @@ bool uPass_runner::try_detuple_store_impl() {
     // original path again with a fixed index to retain field and shape checks.
     const auto n = upass::array_dim_lanes(split_it->second.dimension.get_name());
     if (n && *n > 0) {
-      for (int64_t i = 0; i < *n; ++i) {
-        const auto cmp = std::format("%rowmatch{}", ++inline_seq_);
-        const auto lane = Lnast_node::create_const(std::to_string(i));
-        emit_inline_op(Lnast_ntype::create_eq(), cmp, {rest.front(), lane});
-        auto body = scratch_forest_->create_tree_temp("row-write");
-        auto s = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
-        auto guard = s->set_root(Lnast_ntype::create_if());
-        stamp_scratch_srcid(s, guard);
-        s->add_child(guard, Lnast_node::create_ref(cmp));
-        auto stmts = s->add_child(guard, Lnast_ntype::create_stmts());
-        auto store = s->add_child(stmts, Lnast_ntype::create_store());
-        stamp_scratch_srcid(s, store);
-        s->add_child(store, Lnast_node::create_ref(var));
-        s->add_child(store, lane);
-        for (size_t k = 1; k < rest.size(); ++k) {
-          s->add_child(store, rest[k]);
-        }
-        // The synthetic block needs a distinct scope even when the caller has no inline frame.
-        lm->push_source(s, "", ++inline_seq_);
-        process_lnast();
-        flush_deferred_emits();
-        lm->pop_source();
-      }
+      emit_guarded_row_stores(var, *n, rest);
       return true;
     }
   }

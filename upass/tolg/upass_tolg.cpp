@@ -7094,6 +7094,12 @@ private:
     auto type_nid = lnast_->get_sibling_next(name_nid);
     auto mode_nid = type_nid.is_invalid() ? type_nid : lnast_->get_sibling_next(type_nid);
     auto mode = mode_nid.is_invalid() || !Lnast_ntype::is_const(lnast_->get_type(mode_nid)) ? std::string_view{} : std::string_view(lnast_->get_name(mode_nid));
+    // Sibling scopes can declare the same spelling with different shapes.
+    // An earlier tuple alias would otherwise intercept a later scalar copy
+    // in lower_store, leaving the receiver without a pin.
+    if (mode == "const" || mode == "mut" || mode.starts_with("const ") || mode.starts_with("mut ")) {
+      tuple_recs_.erase(std::string(lnast_->get_name(name_nid)));
+    }
     // Remember the DECLARED width for every flavour of declare (mut/const/wire/
     // reg/latch alike) before the per-mode branches return. Concat lanes read
     // this; nothing else does, so an unrecognised/absent type simply records
