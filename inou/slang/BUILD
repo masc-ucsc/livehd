@@ -508,6 +508,22 @@ sh_test(
     data = ["//lhd"],
 )
 
+# Contents given to a whole array (declaration initializers, `initial m = '{…}`)
+# equal the same contents written entry by entry; a wrong entry is refuted.
+sh_test(
+    name = "slang_array_initializer",
+    srcs = ["tests/array_initializer_test.sh"],
+    data = [
+        "//lhd",
+        "//tech:cgen_memory_rtl",
+    ],
+    env_inherit = ["PATH"],  # python3 writes the designs
+    tags = [
+        "cpu:8",
+        "no-sandbox",  # invokes the in-process cvc5 engines
+    ],
+)
+
 sh_test(
     name = "slang_ignored_assertion_past",
     srcs = ["tests/ignored_assertion_past_test.sh"],

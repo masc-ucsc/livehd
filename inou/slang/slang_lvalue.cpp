@@ -507,33 +507,26 @@ bool Slang_context::lower_unpacked_whole_copy(const slang::ast::Expression& raw_
   const auto lname = write_target_of(lsym);
   const auto rname = lname_of(rsym);
 
-  // A plain array may be represented either as a Memory (entry zero in the
-  // packed read_all/update bus LSB) or as a flat packed bus (the declaration's
-  // rightmost element in the LSB, matching SystemVerilog port/aggregate
-  // layout). Those orders differ for an ascending range. Whole-array copies
-  // are positional (leftmost-to-leftmost), so reverse element lanes exactly
-  // when the two internal representations disagree. Without this bridge,
+  // Whole-array copies are positional (leftmost-to-leftmost). Two memories
+  // whose dimensions run the same way hold the same entries in the same order,
+  // so the copy keeps the aggregate identity. Any other pair goes through the
+  // Verilog value: a memory with an ascending range orders its entries the
+  // other way (exchange_entry_order), a flat bus does not. Without this,
   // `logic [W-1:0] d [N]; d = q; d[i] = x; q <= d;` updates N-1-i after a
   // Slang -> Pyrope round trip.
   if (!lmi.is_tuple) {
     const int total_bits = static_cast<int>(lmi.size * lmi.elem_bits);
-    const bool lhs_flat = flat_port_syms_.contains(&lsym);
-    const bool rhs_flat = flat_port_syms_.contains(&rsym);
-    const bool lhs_reversed = !lhs_flat && !lmi.descending;
-    const bool rhs_reversed = !rhs_flat && !rmi.descending;
+    const bool both_memories = !flat_port_syms_.contains(&lsym) && !flat_port_syms_.contains(&rsym) && !rmi.is_tuple;
+    if (both_memories && entry_order_differs(lsym) == entry_order_differs(rsym)) {
+      const auto current = blocking_values_.find(&rsym);
+      const auto& entries = current != blocking_values_.end() ? current->second : rname;
+      builder_.create_assign_stmts(lname, packed_mem_regs_.contains(&rsym) ? builder_.create_get_mask_stmts(entries, "0", std::to_string(total_bits))
+                                                                           : to_pattern(entries, total_bits, false));
+      return true;
+    }
     auto packed_rhs = to_pattern(read_symbol(rsym, rhs->sourceRange), total_bits, false);
-
-    if (lhs_reversed != rhs_reversed) {
-      std::string reordered;
-      for (int64_t dst = 0; dst < lmi.size; ++dst) {
-        const int64_t src = lmi.size - 1 - dst;
-        auto lane = extract_field(packed_rhs, src * lmi.elem_bits, lmi.elem_bits);
-        if (dst != 0) {
-          lane = builder_.create_shl_stmts(lane, std::to_string(dst * lmi.elem_bits));
-        }
-        reordered = reordered.empty() ? lane : builder_.create_bit_or_stmts({reordered, lane});
-      }
-      packed_rhs = std::move(reordered);
+    if (entry_order_differs(lsym)) {
+      packed_rhs = exchange_entry_order(lmi, packed_rhs);
     }
     builder_.create_assign_stmts(lname, packed_rhs);
     return true;
@@ -637,8 +630,27 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
         // whole. A plain array store broadcasts the scalar into every element
         // (and rejects values wider than one element). Preserve the packed
         // assignment with the same whole-bit view used by lower_named_value.
-        const auto& mi = mem_info_.at(&sym);
-        builder_.create_set_mask_stmts(wname, to_int_value(rhs), "0", std::to_string(mi.size * mi.elem_bits));
+        const auto mi = mem_info_.at(&sym);
+        const int total_bits = static_cast<int>(mi.size * mi.elem_bits);
+        auto value = to_int_value(rhs);
+        if (entry_order_differs(sym)) {
+          value = exchange_entry_order(mi, to_pattern(value, total_bits, tinfo(sym.getType()).is_signed));
+        }
+        builder_.create_set_mask_stmts(wname, value, "0", std::to_string(total_bits));
+      } else if (rhs != "0" && mem_syms_.contains(&sym) && !flat_port_syms_.contains(&sym)) {
+        const auto mi = mem_info_.at(&sym);
+        const int total_bits = static_cast<int>(mi.size * mi.elem_bits);
+        auto value = to_pattern(to_int_value(rhs), total_bits, false);
+        if (entry_order_differs(sym)) {
+          value = exchange_entry_order(mi, value);
+        }
+        // Lnast gives a constant store to every entry, and constant propagation
+        // can turn this value into one: write the bits of the register instead.
+        if (!mi.is_tuple && current_assign_nonblocking_ && reg_syms_.contains(&sym)) {
+          builder_.create_set_mask_stmts(wname, value, "0", std::to_string(total_bits));
+        } else {
+          builder_.create_assign_stmts(wname, value);
+        }
       } else {
         builder_.create_assign_stmts(wname, to_int_value(rhs));
       }

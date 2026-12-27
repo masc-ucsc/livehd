@@ -251,20 +251,21 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
 
 // Whether any state of the design has an ASYNC-marked reset. A step and its
 // phases differ on it only inside a phase schedule (see encode.cpp).
-bool has_async_reset(hhds::Graph* g, const auto* collapsed) {
+bool has_async_reset(const hhds::Occurrence_node& state) {
+  auto async = graph_util::get_driver_of_sink_name(state, "async");
+  return async.is_const() && !graph_util::const_of(async).is_known_false();
+}
+
+// The kinds of memory reset in a design: bit 0 = some memory without an asynchronous one, bit 1 = some with one.
+int memory_async_reset(hhds::Graph* g, const auto* collapsed) {
+  int kinds = 0;
   for (auto node : g->occurrences(collapsed).nodes(hhds::Node_order::forward)) {
-    const auto op = graph_util::type_op_of(node);
-    if (op == Ntype_op::Flop || op == Ntype_op::Latch) {
-      if (auto async = graph_util::get_driver_of_sink_name(node, "async"); async.is_const() && !graph_util::const_of(async).is_known_false()) {
-        return true;
-      }
-    } else if (op == Ntype_op::Memory) {
-      if (auto async = node.base_node().attr(livehd::attrs::memory_async_reset); async.has() && async.get() != 0) {
-        return true;
-      }
+    if (graph_util::type_op_of(node) == Ntype_op::Memory) {
+      auto async = node.base_node().attr(livehd::attrs::memory_async_reset);
+      kinds |= async.has() && async.get() != 0 ? 2 : 1;
     }
   }
-  return false;
+  return kinds;
 }
 
 // Says in the detail how many values Encoded::free_undef left open.
@@ -300,6 +301,34 @@ std::string display_name(std::string_view name) {
 // reversible correspondence claim rather than a structural guess.
 std::optional<std::string> decode_cgen_memory_correspondence(std::string_view name) {
   return state_match::memory_storage_key(canon_flop_name(name), '_', canon_flop_name);
+}
+
+// Whether anything but the flop's own next state reads its value. Stops at the
+// first output, state cell or instance it reaches.
+bool flop_value_is_read(const hhds::Occurrence_node& flop) {
+  const auto self = flop.get_occurrence_index();
+  absl::flat_hash_set<std::string> seen;
+  std::vector<hhds::Occurrence_node> work{flop};
+  while (!work.empty()) {
+    const auto node = work.back();
+    work.pop_back();
+    for (const auto& edge : node.out_edges()) {
+      if (graph_util::is_graph_output_pin(edge.sink)) {
+        return true;
+      }
+      const auto sink = edge.sink.get_master_node();
+      if (sink.get_occurrence_index() == self) {
+        continue;
+      }
+      if (!Ntype::is_comb(graph_util::type_op_of(sink))) {
+        return true;
+      }
+      if (seen.insert(box_node_key(sink)).second) {
+        work.push_back(sink);
+      }
+    }
+  }
+  return false;
 }
 
 bool is_cgen_memory_storage_name(std::string_view name) { return decode_cgen_memory_correspondence(name).has_value(); }
@@ -1898,6 +1927,7 @@ Query_result finish_packed_base(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
   Lec_options base = opts;
   base.engine = "bmc";
   base.bound = 1;
+  base.second_reset = false;  // the base is a state that the first reset reaches
   auto bmc = safe_prove_equal(ref, impl, base, sub_lib);
   Query_result proof;
   if (try_packed_scalar_proven(ind, bmc, proof)) {
@@ -2963,6 +2993,44 @@ std::vector<Port_bundle> detect_port_bundles(hhds::Graph* ref, hhds::Graph* impl
   match_bundles_oriented(r_out, r_in, i_out, i_in, /*flat_in_ref=*/true, /*is_input=*/false, out);   // ref flat out
   match_bundles_oriented(i_out, i_in, r_out, r_in, /*flat_in_ref=*/false, /*is_input=*/false, out);  // impl flat out
   return out;
+}
+
+// Whether a register, latch or memory of `g` takes a value that one of the top inputs `resets` has a part in, by any pin: a
+// synchronous reset may have no reset pin (`if (rst) m <= 16'h5678` is a whole-array write). A box passes it on.
+bool reset_reaches_state(hhds::Graph* g, const Io_name_map<bool>& resets, const auto* collapsed) {
+  absl::flat_hash_set<std::string> reached;  // combinational nodes
+  const auto reads_reset = [&](const hhds::Occurrence_node& node) {
+    for (auto sink : node.inp_sorted_pins()) {
+      for (auto drv : sink.get_driver_pins()) {
+        if (drv.is_const()) {
+          continue;
+        }
+        if (graph_util::is_graph_input_pin(drv) ? drv.get_graph() == g && resets.contains(std::string(graph_util::pin_name_of(drv)))
+                                                : reached.contains(std::string(drv.get_master_node().get_hier_name()))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  const auto is_state = [](const hhds::Occurrence_node& node) {
+    const auto op = graph_util::type_op_of(node);
+    return op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Memory;
+  };
+  for (size_t before = 1; before != reached.size();) {
+    before = reached.size();
+    for (auto node : g->occurrences(collapsed).nodes(hhds::Node_order::forward)) {
+      if (!is_state(node) && reads_reset(node)) {
+        reached.emplace(node.get_hier_name());
+      }
+    }
+  }
+  for (auto node : g->occurrences(collapsed).nodes(hhds::Node_order::forward)) {
+    if (is_state(node) && reads_reset(node)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Longest flop-weighted path from a primary input/constant to any node. State
@@ -4749,6 +4817,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     std::string name;   // hier name
     bool named;         // the node carries its own name
     bool uninit;        // a port-written memory with no initial contents, reset arm or $readmem image
+    int origin;         // what defines the contents: bit 0 = an initial value, bit 1 = a reset arm, bit 2 = whole-array writes
     Mem_sig sig;
   };
   auto mem_census = [&](hhds::Graph* g) {
@@ -4759,15 +4828,19 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       auto sig = read_mem_sig(node);
       const auto mtype = graph_util::get_driver_of_sink_name(node, "type");
-      const bool uninit = sig.n_wr > 0 && !(mtype.is_const() && graph_util::const_of(mtype).to_just_i64() == 2)
-                          && graph_util::get_driver_of_sink_name(node, "update").is_invalid()
-                          && graph_util::get_driver_of_sink_name(node, "initial").is_invalid()
-                          && graph_util::get_driver_of_sink_name(node, "reset").is_invalid() && !graph_util::memory_image_of(node);
+      int origin = 0;
+      for (int bit = 0; const char* pin : {"initial", "reset", "update"}) {
+        origin |= graph_util::get_driver_of_sink_name(node, pin).is_invalid() ? 0 : 1 << bit;
+        ++bit;
+      }
+      const bool uninit
+          = sig.n_wr > 0 && !(mtype.is_const() && graph_util::const_of(mtype).to_just_i64() == 2) && origin == 0 && !graph_util::memory_image_of(node);
       out.push_back(Mem_census_entry{.nk = box_node_key(node),
                                      .shape = std::to_string(sig.size) + "x" + std::to_string(sig.bits),
                                      .name = std::string(node.get_hier_name()),
                                      .named = !node.get_name().empty(),
                                      .uninit = uninit,
+                                     .origin = origin,
                                      .sig = sig});
     }
     return out;
@@ -4815,9 +4888,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
     }
+    Io_name_map<std::array<std::vector<const Mem_census_entry*>, 2>> rest;  // per shape and side, in walk order
     for (const auto* census : {&ref_mem_census, &impl_mem_census}) {
       auto& keys = census == &ref_mem_census ? ref_mem_cut_keys : impl_mem_cut_keys;
-      Io_name_map<int> ordinal;
       for (const auto& e : *census) {
         const auto cname = memory_correspondence_name(e.name);
         if (name_paired(e, cname)) {
@@ -4833,7 +4906,27 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             continue;
           }
         }
-        keys[e.nk] = mem_state_key(e.sig, ordinal[e.shape]++);
+        rest[e.shape][census == &ref_mem_census ? 0 : 1].push_back(&e);
+      }
+    }
+    // The others pair by their order in the shape. Contents and resets come first: an array that has them is not the
+    // counterpart of one that has none, unless the two designs differ in how many there are.
+    for (auto& [shape, sides] : rest) {
+      const auto kinds_of = [](const auto& side, int mask) {
+        std::array<int, 8> count{};
+        for (const auto* e : side) {
+          ++count[static_cast<size_t>(e->origin & mask)];
+        }
+        return count;
+      };
+      int mask = 7;
+      for (; mask != 0 && kinds_of(sides[0], mask) != kinds_of(sides[1], mask); mask = mask == 7 ? 1 : 0) {
+      }
+      for (size_t side = 0; side < 2; ++side) {
+        std::ranges::stable_sort(sides[side], {}, [&](const auto* e) { return e->origin & mask; });
+        for (int ordinal = 0; const auto* e : sides[side]) {
+          (side == 0 ? ref_mem_cut_keys : impl_mem_cut_keys)[e->nk] = mem_state_key(e->sig, ordinal++);
+        }
       }
     }
   }
@@ -5805,6 +5898,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // Without an actual reset, flushing an initialized pipeline can erase the
     // only observable difference: an unconditional first write replaces s0.
     // Compare its specified power-on state before advancing a clock instead.
+    if (phase_run && has_power_on && !has_state_reset && !reset_negset.empty()) {
+      has_state_reset = reset_reaches_state(ref, reset_negset, collapse_gids_ptr) || reset_reaches_state(impl, reset_negset, collapse_gids_ptr);
+    }
     const bool check_power_on = phase_run && has_power_on && !has_state_reset;
     int reset_hold = phase_run && !check_power_on ? (opts.reset_cycles > 0 ? opts.reset_cycles : 1) : 0;
     if (phase_run && !check_power_on) {
@@ -5823,7 +5919,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
     }
-    const int total_cyc = N + reset_hold;  // run: prologue + checked window
+    int total_cyc = N + reset_hold;  // run: prologue + checked window (and a second reset, see below)
 
     // state[0]: reset initial per flop (shared equal across designs). In `run`
     // phase we instead start from a FRESH arbitrary equal state and let the
@@ -5841,6 +5937,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // a reset pin. See `adopt_flops` below.
     absl::flat_hash_set<std::string> ref_uninit_flops;
     absl::flat_hash_set<std::string> impl_reset_pin_flops;
+    // Some state resets asynchronously on one side and not on the other, as far as the two correspond. The second one: they may,
+    // because state without a counterpart resets in both ways.
+    bool async_resets_differ = opts._async_resets_differ;
+    bool async_resets_mixed = false;
     // The implementation's free power-on values (formal.lec.impl_x=free).
     std::vector<cvc5::Term> impl_free_power_on;
     // The constant `initial` of each implementation flop that HAS a reset pin
@@ -5866,6 +5966,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // Per side: flops with a constant `initial` (reset or power-on value)
       // and flops with a reset pin.
       absl::flat_hash_set<std::string> side_initial[2], side_reset[2];
+      Io_name_map<bool> side_async[2];  // state key -> it resets asynchronously
       int side_ix = 0;
       // A flop's own power-on value. Under formal.lec.impl_x=free the '?' bits
       // of an implementation one are free values.
@@ -5921,6 +6022,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             fw_side[side_ix][key] = w;  // min-wins, exactly like `fw` below
           }
           fw_raw[side_ix].try_emplace(key, node.get_hier_name());
+          side_async[side_ix][key] |= has_async_reset(node);
           if (auto lsb = node.base_node().attr(attrs::packed_lsb); side_ix == 0 && lsb.has()) {
             fw_ref_lsb.emplace(key, lsb.get());
           }
@@ -6053,6 +6155,31 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
       unpaired_state_n = unpaired_state.size();
+      {
+        // State without a counterpart cannot be compared one by one: an implementation splits, copies and renames it. It is
+        // fine when all of it resets the same way, or when both sides have as many asynchronous bits.
+        bool unpaired_kind[2] = {false, false};
+        int64_t unpaired_async_bits[2] = {0, 0};
+        for (int side = 0; side < 2; ++side) {
+          for (const auto& [key, async] : side_async[side]) {
+            if (auto other = side_async[1 - side].find(key); other != side_async[1 - side].end()) {
+              async_resets_differ |= other->second != async;
+            } else if (unpaired_state.contains(key)) {
+              unpaired_kind[async] = true;
+              unpaired_async_bits[side] += async ? fw_side[side].at(key) : 0;
+            }
+          }
+        }
+        for (const auto& [key, bits] : bitblast) {
+          for (const auto& bit : bits) {
+            async_resets_differ |= !bit.empty() && side_async[1][bit] != side_async[0][key];
+          }
+        }
+        async_resets_mixed = unpaired_kind[0] && unpaired_kind[1] && unpaired_async_bits[0] != unpaired_async_bits[1];
+        const int ref_mem_reset = memory_async_reset(ref, collapse_gids_ptr);
+        const int impl_mem_reset = memory_async_reset(impl, collapse_gids_ptr);
+        async_resets_differ |= ref_mem_reset != impl_mem_reset && ((ref_mem_reset | impl_mem_reset) & 2) != 0;
+      }
       if (livehd::debug::env<"LHD_LEC_DUMP_FLOPS">() != nullptr) {
         auto dump_keys = [&](hhds::Graph* g, const char* tag) {
           std::set<std::string> keys;
@@ -6163,15 +6290,6 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       for (const auto& [key, value] : power_init[1]) {
         impl_state[key] = value;
       }
-      // Without a reset sequence a register starts at its reset value, shared
-      // above by both sides: not the free bits of an implementation '?'.
-      if (impl_x_free && !phase_run) {
-        for (const auto& [key, value] : impl_reset_flop_init) {
-          if (!value.x_mask.isNull()) {
-            impl_state[key] = value;
-          }
-        }
-      }
       // Candidates for the refinement rule: an uninitialized reference flop
       // (no `initial`, no reset pin) paired by key with an equally wide
       // implementation flop. A bridged key (bit-blast, packed/scalar, state
@@ -6265,6 +6383,19 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (!power_init[1].contains(bits[i])) {
             impl_state[bits[i]] = bv;
           }
+        }
+      }
+      // Without a reset sequence a register starts at its reset value. The one shared above is the reference's: an
+      // implementation that stores the register inverted has its own. A '?' in it is free bits, or the shared value.
+      if (!phase_run) {
+        for (const auto& [key, value] : impl_reset_flop_init) {
+          auto it = impl_state.find(key);
+          if (it == impl_state.end() || it->second.width != value.width || state_windows.contains(key) || (!value.x_mask.isNull() && !impl_x_free)) {
+            continue;
+          }
+          const bool is_signed = it->second.is_signed;
+          it->second = value;
+          it->second.is_signed = is_signed;
         }
       }
       // Matched-reset shared init for each STATEFUL collapsed leaf: both designs
@@ -6433,8 +6564,37 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // other (require uniqueness so an arbitrary width collision does not mis-pair
       // — sound either way, but a mis-pair would leave the block REFUTED, no worse
       // than today's independent-init behavior).
+      // A flop nobody reads (a clocked block's blocking temporary: `n = z; ...;
+      // z <= n;`) holds no storage, so it is no candidate: tying the memory to
+      // it leaves the real storage free and refutes equal designs.
+      // Width alone does not make a register the storage (a data path next to an
+      // array split into registers has its width too). So a reference that is
+      // unknown at the start is tied by name only: without the tie its unknown
+      // bits are don't-cares, which needs no counterpart at all.
+      const auto same_storage = [](const std::string& flop_key, const std::string& mem_name) {
+        return !mem_name.empty() && memory_correspondence_name(flop_key) == memory_correspondence_name(mem_name);
+      };
+      const auto unwritten_mems = [&](hhds::Graph* g) {
+        absl::flat_hash_set<std::string> out;
+        for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
+          if (graph_util::type_op_of(node) == Ntype_op::Memory && node.has_out_edges() && !graph_util::memory_image_of(node)
+              && graph_util::get_driver_of_sink_name(node, "initial").is_invalid()) {
+            out.insert(mem_cut_key(g, node));
+          }
+        }
+        return out;
+      };
+      auto is_storage = [&](hhds::Graph* g, const std::string& flop_key) {
+        for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
+          if (graph_util::type_op_of(node) == Ntype_op::Flop && eff(node.get_hier_name()) == flop_key && flop_value_is_read(node)) {
+            return true;
+          }
+        }
+        return false;
+      };
       auto try_bridge = [&](const Io_name_map<Mem_cut>& mem_side, const Io_name_map<Mem_cut>& other_mem_side, const Io_name_map<int>& mem_side_flops,
-                            const Io_name_map<int>& other_side_flops, Io_name_map<std::string>* storage_flop) {
+                            const Io_name_map<int>& other_side_flops, hhds::Graph* other_side, const absl::flat_hash_set<std::string>* ref_unwritten,
+                            Io_name_map<std::string>* storage_flop) {
         for (const auto& [mkey, mc] : mem_side) {
           const Mem_sig& sig = mc.sig;
           if (other_mem_side.count(mkey)) {
@@ -6448,8 +6608,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           std::string cand;
           int n_cand = 0;
           for (const auto& [fk, fw] : other_side_flops) {
-            if (fw != total || mem_side_flops.count(fk)) {
-              continue;  // width mismatch, or a flop shared with the memory side
+            if (fw != total || mem_side_flops.count(fk) || !is_storage(other_side, fk)) {
+              continue;  // width mismatch, a flop shared with the memory side, or no storage
             }
             cand = fk;
             ++n_cand;
@@ -6459,6 +6619,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
           auto fvit = ref_state.find(cand);
           if (fvit == ref_state.end() || fvit->second.width != total) {
+            continue;
+          }
+          if (opts.gold_x != "zero" && !same_storage(cand, mc.name)
+              && (ref_unwritten != nullptr ? ref_unwritten->contains(mkey) : !fvit->second.x_mask.isNull())) {
             continue;
           }
           cvc5::Term bus = fvit->second.term;  // the flop's free init symbol (s0_<flop>)
@@ -6476,8 +6640,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
         }
       };
-      try_bridge(ref_mem_keys, impl_mem_keys, ref_flop_w, impl_flop_w, &ref_mem_storage_flop);  // ref memory <-> impl wide flop
-      try_bridge(impl_mem_keys, ref_mem_keys, impl_flop_w, ref_flop_w, nullptr);                // impl memory <-> ref wide flop
+      const auto ref_unwritten = unwritten_mems(ref);
+      try_bridge(ref_mem_keys, impl_mem_keys, ref_flop_w, impl_flop_w, impl, &ref_unwritten, &ref_mem_storage_flop);  // ref memory <-> impl wide flop
+      try_bridge(impl_mem_keys, ref_mem_keys, impl_flop_w, ref_flop_w, ref, nullptr, nullptr);                        // impl memory <-> ref wide flop
 
       // ── Memory <-> storage-flop bank init bridge ────────────────────────
       // The pass.abc memory=true shape (find_mem_entry_bank): the other design
@@ -6601,7 +6766,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       return arr;
     };
-    auto collect_memory_sigs = [&](hhds::Graph* g) {
+    // `written`: the memories that the design writes, by a port or as a whole (`update`, which is no port and leaves n_wr at 0).
+    auto collect_memory_sigs = [&](hhds::Graph* g, absl::flat_hash_set<std::string>& written) {
       Io_name_map<Mem_sig> out;
       for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
         if (graph_util::type_op_of(node) != Ntype_op::Memory || !node.has_out_edges()) {
@@ -6611,7 +6777,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (sig.bits <= 0 || sig.size <= 0) {
           continue;
         }
-        out.emplace(mem_cut_key(g, node), sig);
+        const auto key = mem_cut_key(g, node);
+        if (sig.n_wr > 0 || !graph_util::get_driver_of_sink_name(node, "update").is_invalid()) {
+          written.insert(key);
+        }
+        out.emplace(key, sig);
       }
       return out;
     };
@@ -6641,8 +6811,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     };
     const auto ref_mem_init = collect_memory_inits(ref);
     const auto impl_mem_init = collect_memory_inits(impl);
-    const auto ref_mem_sig = collect_memory_sigs(ref);
-    const auto impl_mem_sig = collect_memory_sigs(impl);
+    absl::flat_hash_set<std::string> ref_mem_written, impl_mem_written;
+    const auto ref_mem_sig = collect_memory_sigs(ref, ref_mem_written);
+    const auto impl_mem_sig = collect_memory_sigs(impl, impl_mem_written);
     const auto ref_mem_type = collect_memory_types(ref);
     const auto impl_mem_type = collect_memory_types(impl);
     // A reference image against an implementation memory with no image: the
@@ -6670,8 +6841,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       auto rg = ref_mem_sig.find(key);
       auto ig = impl_mem_sig.find(key);
       const bool unspecified_writable_pair = rs != ref_mem.end() && is != impl_mem.end() && rg != ref_mem_sig.end() && ig != impl_mem_sig.end()
-                                             && rg->second.n_wr > 0 && ig->second.n_wr > 0 && ref_mem_type.contains(key) && impl_mem_type.contains(key)
-                                             && ref_mem_type.at(key) != 2 && impl_mem_type.at(key) != 2 && !ref_only_images.contains(key);
+                                             && ref_mem_written.contains(key) && impl_mem_written.contains(key) && ref_mem_type.contains(key)
+                                             && impl_mem_type.contains(key) && ref_mem_type.at(key) != 2 && impl_mem_type.at(key) != 2
+                                             && !ref_only_images.contains(key);
       if (ri != ref_mem_init.end() && ii != impl_mem_init.end() && rs != ref_mem.end() && is != impl_mem.end() && rg != ref_mem_sig.end()
           && ig != impl_mem_sig.end()) {
         // Two specified initial states are independently observable: preserve
@@ -6710,32 +6882,35 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
 
     // The memory twin of `adopt_flops` (see the reset probe below): a writable
     // reference memory with no power-on contents, no reset arm and no image,
-    // against the same-keyed implementation memory that a reset arm defines.
+    // against the same-keyed implementation memory that a reset defines.
     // The reference's contents after the reset sequence are X, so the checked
     // window starts it at the implementation's contents (owner ruling
     // 2026-10-16). The opposite direction (reset or initialized reference,
     // uninitialized implementation) is untouched and refutes.
-    absl::flat_hash_set<std::string> adopt_mems;
-    if (phase_run && reset_hold > 0 && !reset_negset.empty() && P == 1 && opts.gold_x != "zero") {
-      auto reset_arms = [&](hhds::Graph* g) {
+    absl::flat_hash_set<std::string> adopt_mems, impl_rst_mems;
+    if (((phase_run && reset_hold > 0) || phase_reset) && !reset_negset.empty() && P == 1 && opts.gold_x != "zero") {
+      auto mems_with = [&](hhds::Graph* g, std::string_view pin) {
         absl::flat_hash_set<std::string> out;
         for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
-          if (graph_util::type_op_of(node) == Ntype_op::Memory && node.has_out_edges() && !graph_util::get_driver_of_sink_name(node, "reset").is_invalid()) {
+          if (graph_util::type_op_of(node) == Ntype_op::Memory && node.has_out_edges() && !graph_util::get_driver_of_sink_name(node, pin).is_invalid()) {
             out.insert(mem_cut_key(g, node));
           }
         }
         return out;
       };
-      const auto ref_rst = reset_arms(ref);
-      const auto impl_rst = reset_arms(impl);
-      for (const auto& key : impl_rst) {
+      const auto ref_rst = mems_with(ref, "reset");
+      impl_rst_mems = mems_with(impl, "reset");
+      // An array written as a whole has its reset in the update; the reset probe below looks for a constant one.
+      auto candidates = mems_with(impl, "update");
+      candidates.insert(impl_rst_mems.begin(), impl_rst_mems.end());
+      for (const auto& key : candidates) {
         // The arrays themselves may not exist yet: an uncollapsed pair's
         // private arrays are minted by the first encode and threaded from
         // there, so the shapes decide here and the step loop checks the sorts.
         auto rg = ref_mem_sig.find(key);
         auto ig = impl_mem_sig.find(key);
         if (rg == ref_mem_sig.end() || ig == impl_mem_sig.end() || rg->second.size != ig->second.size || rg->second.bits != ig->second.bits
-            || rg->second.addr_w != ig->second.addr_w || rg->second.n_wr <= 0 || ref_rst.contains(key) || ref_mem_init.contains(key)
+            || rg->second.addr_w != ig->second.addr_w || !ref_mem_written.contains(key) || ref_rst.contains(key) || ref_mem_init.contains(key)
             || memory_image_keys.contains(key) || !ref_mem_type.contains(key) || ref_mem_type.at(key) == 2 || !impl_mem_type.contains(key)
             || impl_mem_type.at(key) == 2) {
           continue;
@@ -6759,7 +6934,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // unknown as an unmatched memory's.
     for (const auto& [key, sig] : ref_mem_sig) {
       const bool shared = impl_mem_sig.contains(key) && ref_mem.contains(key) && !positional_mem_keys.contains(key);
-      if (shared || bridged_mem_keys.contains(key) || initialized_mem_keys.contains(key) || memory_image_keys.contains(key) || sig.n_wr == 0
+      if (shared || bridged_mem_keys.contains(key) || initialized_mem_keys.contains(key) || memory_image_keys.contains(key) || !ref_mem_written.contains(key)
           || !ref_mem_type.contains(key) || ref_mem_type.at(key) == 2) {
         continue;
       }
@@ -6774,7 +6949,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // The '?' bits of a reference memory's stated power-on contents.
     for (const auto& [key, bin] : ref_mem_init) {
       const auto rg = ref_mem_sig.find(key);
-      if (opts.gold_x == "zero" || !bin.contains('?') || rg == ref_mem_sig.end() || rg->second.n_wr == 0 || !ref_mem_type.contains(key)
+      if (opts.gold_x == "zero" || !bin.contains('?') || rg == ref_mem_sig.end() || !ref_mem_written.contains(key) || !ref_mem_type.contains(key)
           || ref_mem_type.at(key) == 2) {
         continue;
       }
@@ -6862,7 +7037,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // masked afterwards. The opposite direction (reset-defined reference,
     // uninitialized implementation) is untouched and refutes.
     absl::flat_hash_set<std::string> adopt_flops;
-    if (phase_run && !reset_negset.empty() && P == 1 && opts.gold_x != "zero") {
+    if ((phase_run || phase_reset) && !reset_negset.empty() && P == 1 && opts.gold_x != "zero") {
       Io_name_map<Val> dry;
       for (const auto& [name, info] : ins) {
         if (bundle_in_leaves.count(name) > 0) {
@@ -6894,46 +7069,129 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         dry_bbox[bk]
             = bv.term.isBitVectorValue() ? bv : Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(bv.width)), "rdry_bb:" + bk), bv.width, bv.is_signed};
       }
-      // Keys whose first-reset-cycle next-state rewrites to a constant.
-      auto reset_written
-          = [&](hhds::Graph* g, const Io_name_map<Val>& state, const Io_name_map<std::string>& box_keys, const Io_name_map<std::string>& mem_cut_keys,
-                const Phase_plan& plan, const Io_name_map<cvc5::Term>& mems, const Io_name_map<Val>& reads, const char* prefix) {
-              absl::flat_hash_set<std::string> out;
-              Io_name_map<Val> side_dry = dry;
-              for (const auto& [k, v] : state) {
-                side_dry[k] = Val{v.term, v.width, v.is_signed};  // value only: the probe asks what reset writes
+      // The state a probe starts from: any value (a counter that starts at a constant is not written by reset), but the known
+      // position of the edge-normalization divider. Each probe runs once per position: a register commits in one of them only.
+      const auto probe_state = [&](const Io_name_map<Val>& state, const Io_name_map<cvc5::Term>& divider, Io_name_map<Val>& out, bool any_start = true) {
+        for (const auto& [k, v] : state) {
+          auto at = divider.find(k);
+          out[k] = Val{at != divider.end()                      ? at->second
+                       : any_start && v.term.isBitVectorValue() ? tm.mkConst(v.term.getSort(), "rdry_s_" + k)
+                                                                : v.term,
+                       v.width, v.is_signed};
+        }
+      };
+      const auto divider_start = [&](const Io_name_map<Val>& state) {
+        Io_name_map<cvc5::Term> at;
+        for (const auto& [k, v] : state) {
+          if (graph_util::is_single_edge_phase_key(k)) {
+            at[k] = v.term;
+          }
+        }
+        return at;
+      };
+      constexpr int kMaxDividerSlots = 8;
+      // Advances the divider. False = it is back at its start, or unknown.
+      const auto divider_next = [&](const Encoded& e, const Io_name_map<Val>& state, Io_name_map<cvc5::Term>& at) {
+        bool moved = false;
+        for (auto& [k, t] : at) {
+          auto next = e.outputs.find("\x01nxt:" + k);
+          if (next == e.outputs.end()) {
+            return false;
+          }
+          t = solver.simplify(next->second.term);
+          if (!t.isBitVectorValue() || t.getSort() != state.at(k).term.getSort()) {
+            return false;
+          }
+          moved = moved || t != state.at(k).term;
+        }
+        return moved;
+      };
+      // What the first reset cycle defines whatever the inputs are, from any state or from the stated power-on one.
+      struct Reset_written {
+        absl::flat_hash_set<std::string> flops;        // the next state rewrites to a constant
+        Io_name_map<cvc5::Term> mems;                  // the whole array is written with this constant ...
+        absl::flat_hash_set<std::string> mem_entries;  // ... or some entry of it with one
+        Io_name_map<Mem_x_state> mem_x;                // the unknown bits of `mems`, when asked for
+      };
+      const auto is_const = [&](const cvc5::Term& t) { return !t.isNull() && solver.simplify(t).isBitVectorValue(); };
+      auto reset_written = [&](hhds::Graph* g, const Io_name_map<Val>& state, const Io_name_map<std::string>& box_keys,
+                               const Io_name_map<std::string>& mem_cut_keys, const Phase_plan& plan, const Io_name_map<cvc5::Term>& mems,
+                               const Io_name_map<Val>& reads, const Io_name_map<Mem_sig>& sigs, const char* prefix, bool any_start,
+                               const Io_name_map<Mem_x_state>* mem_x = nullptr, const Io_name_map<Val>* inputs = nullptr) {
+        Reset_written out;
+        auto divider = divider_start(state);
+        bool more = true;
+        for (int slot = 0; more && slot < kMaxDividerSlots; ++slot) {
+          Io_name_map<Val> side_dry = inputs != nullptr ? *inputs : dry;
+          probe_state(state, divider, side_dry, any_start);
+          enc.set_shared_bbox(&dry_bbox);
+          enc.set_emit_props(false);
+          enc.set_x_dontcare(mem_x != nullptr);
+          enc.set_box_keys(&box_keys);
+          enc.set_mem_keys(&mem_cut_keys);
+          const bool dry_use_plan = use_plan && (use_phase || plan.needs_plan());
+          enc.set_phase_plan(dry_use_plan ? &plan : nullptr, steps[0]);
+          enc.set_memory_x_state(mem_x);
+          Encoded dre = enc.encode(g, &side_dry, prefix, &mems, &reads);
+          enc.set_x_dontcare(false);
+          enc.set_memory_x_state(nullptr);
+          enc.set_shared_bbox(&shared_bbox);
+          if (!dre.ok) {
+            return out;
+          }
+          for (const auto& [name, nv] : dre.outputs) {
+            if (name.rfind("\x01nxt:", 0) != 0) {
+              continue;
+            }
+            const std::string key = name.substr(5);
+            if (key.empty() || key[0] == '\x01' || divider.contains(key)) {
+              continue;  // box state cut
+            }
+            if (is_const(nv.term)) {
+              out.flops.insert(key);
+            }
+          }
+          const auto writes_nothing
+              = [&](const auto& wp) { return !wp.wmask.isNull() && solver.simplify(wp.wmask) == tm.mkBitVector(wp.wmask.getSort().getBitVectorSize(), 0); };
+          for (const auto& [key, whole] : dre.mem_whole) {
+            const auto sig = sigs.find(key);
+            if (whole.cond.isNull() || whole.bus.isNull() || solver.simplify(whole.cond) != tm.mkTrue() || sig == sigs.end()) {
+              continue;
+            }
+            const auto bus = solver.simplify(whole.bus);
+            const auto ports = dre.mem_wr.find(key);
+            if (bus.isBitVectorValue() && (ports == dre.mem_wr.end() || std::ranges::all_of(ports->second, writes_nothing))) {
+              out.mems.insert_or_assign(key, bus);
+              if (const auto x = dre.next_mem_x.find(key); x != dre.next_mem_x.end() && !x->second.is_null()) {
+                out.mem_x.insert_or_assign(key, x->second);
               }
-              enc.set_shared_bbox(&dry_bbox);
-              enc.set_emit_props(false);
-              enc.set_x_dontcare(false);
-              enc.set_box_keys(&box_keys);
-              enc.set_mem_keys(&mem_cut_keys);
-              const bool dry_use_plan = use_plan && (use_phase || plan.needs_plan());
-              enc.set_phase_plan(dry_use_plan ? &plan : nullptr, steps[0]);
-              enc.set_memory_x_state(nullptr);
-              Encoded dre = enc.encode(g, &side_dry, prefix, &mems, &reads);
-              enc.set_shared_bbox(&shared_bbox);
-              if (!dre.ok) {
-                return out;
+            }
+            constexpr int kMaxEntries = 4096;
+            const auto bits = static_cast<uint32_t>(sig->second.bits);
+            for (int i = 0; i < std::min(sig->second.size, kMaxEntries) && !out.mem_entries.contains(key); ++i) {
+              const auto lsb = static_cast<uint32_t>(i) * bits;
+              if (is_const(tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {lsb + bits - 1, lsb}), {bus}))) {
+                out.mem_entries.insert(key);
               }
-              for (const auto& [name, nv] : dre.outputs) {
-                if (name.rfind("\x01nxt:", 0) != 0) {
-                  continue;
-                }
-                const std::string key = name.substr(5);
-                if (key.empty() || key[0] == '\x01') {
-                  continue;  // box state cut
-                }
-                if (solver.simplify(nv.term).isBitVectorValue()) {
-                  out.insert(key);
-                }
-              }
-              return out;
-            };
-      const auto ref_written = reset_written(ref, ref_state, ref_box_keys, ref_mem_cut_keys, ref_plan, ref_mem, ref_reads, "rdry_");
-      for (const auto& key : ref_written) {
-        if (ref_power_init_keys.contains(key)) {
-          continue;  // an explicit power-on value (already known)
+            }
+          }
+          for (const auto& [key, ports] : dre.mem_wr) {
+            if (std::ranges::any_of(ports,
+                                    [&](const auto& wp) { return is_const(wp.wmask) && !writes_nothing(wp) && is_const(wp.addr) && is_const(wp.din); })) {
+              out.mem_entries.insert(key);
+            }
+          }
+          more = divider_next(dre, state, divider);
+        }
+        return out;
+      };
+      const auto ref_reset_written = [&](const char* prefix, bool any_start) {
+        return reset_written(ref, ref_state, ref_box_keys, ref_mem_cut_keys, ref_plan, ref_mem, ref_reads, ref_mem_sig, prefix, any_start);
+      };
+      const auto ref_written = ref_reset_written("rdry_", true);
+      for (const auto& key : ref_written.flops) {
+        if (phase_reset || ref_power_init_keys.contains(key)) {
+          continue;  // no step before the reset, or an explicit power-on value (already known)
         }
         auto it = ref_state.find(key);
         if (it == ref_state.end() || !it->second.x_mask.isNull()) {
@@ -6950,6 +7208,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // under reset is reset too. Probe the same first cycle once more with
       // every reset input a fresh symbol, and keep the candidates whose
       // next-state (flop) or write ports (memory) do not depend on one.
+      Reset_written impl_written;
+      if (phase_reset || !ref_uninit_flops.empty() || !adopt_mems.empty()) {
+        impl_written = reset_written(impl, impl_state, impl_box_keys, impl_mem_cut_keys, impl_plan, impl_mem, impl_reads, impl_mem_sig, "idry_", true);
+      }
+      // The reference may define the state itself without any reset: a constant, or a start-up counter that clears an array.
+      // That does not wait for the reset to end, so the implementation has to agree with it.
+      Reset_written ref_starts;
       if (!ref_uninit_flops.empty() || !adopt_mems.empty()) {
         Io_name_map<Val> rst_probe = dry;
         std::unordered_set<cvc5::Term> reset_syms;
@@ -6960,19 +7225,6 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             reset_syms.insert(t);
           }
         }
-        for (const auto& [k, v] : ref_state) {
-          rst_probe[k] = Val{v.term, v.width, v.is_signed};
-        }
-        enc.set_shared_bbox(&dry_bbox);
-        enc.set_emit_props(false);
-        enc.set_x_dontcare(false);
-        enc.set_box_keys(&ref_box_keys);
-        enc.set_mem_keys(&ref_mem_cut_keys);
-        const bool probe_use_plan = use_plan && (use_phase || ref_plan.needs_plan());
-        enc.set_phase_plan(probe_use_plan ? &ref_plan : nullptr, steps[0]);
-        enc.set_memory_x_state(nullptr);
-        Encoded pre = enc.encode(ref, &rst_probe, "rprb_", &ref_mem, &ref_reads);
-        enc.set_shared_bbox(&shared_bbox);
         std::unordered_map<cvc5::Term, bool> memo;  // term -> reaches a reset symbol
         auto reaches_reset = [&](const cvc5::Term& root) {
           if (root.isNull()) {
@@ -7008,30 +7260,57 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
           return memo.at(root);
         };
-        absl::flat_hash_set<std::string> keep_flops, keep_mems;
-        if (pre.ok) {
-          for (const auto& key : ref_uninit_flops) {
-            auto it = pre.outputs.find("\x01nxt:" + key);
-            if (it != pre.outputs.end() && !reaches_reset(it->second.term)) {
-              keep_flops.insert(key);
-            }
+        auto divider = divider_start(ref_state);
+        bool more = true;
+        for (int slot = 0; more && slot < kMaxDividerSlots; ++slot) {
+          probe_state(ref_state, divider, rst_probe);
+          enc.set_shared_bbox(&dry_bbox);
+          enc.set_emit_props(false);
+          enc.set_x_dontcare(false);
+          enc.set_box_keys(&ref_box_keys);
+          enc.set_mem_keys(&ref_mem_cut_keys);
+          const bool probe_use_plan = use_plan && (use_phase || ref_plan.needs_plan());
+          enc.set_phase_plan(probe_use_plan ? &ref_plan : nullptr, steps[0]);
+          enc.set_memory_x_state(nullptr);
+          Encoded pre = enc.encode(ref, &rst_probe, "rprb_", &ref_mem, &ref_reads);
+          enc.set_shared_bbox(&shared_bbox);
+          if (!pre.ok) {
+            ref_uninit_flops.clear();
+            adopt_mems.clear();
+            break;
           }
-          for (const auto& key : adopt_mems) {
-            auto it = pre.mem_wr.find(key);
-            if (it == pre.mem_wr.end() || it->second.empty()) {
-              continue;  // its writes were not found: keep the conservative pairing
+          absl::erase_if(ref_uninit_flops, [&](const std::string& key) {
+            auto it = pre.outputs.find("\x01nxt:" + key);
+            return it == pre.outputs.end() || reaches_reset(it->second.term);
+          });
+          absl::erase_if(adopt_mems, [&](const std::string& key) {
+            const auto ports = pre.mem_wr.find(key);
+            const auto whole = pre.mem_whole.find(key);
+            const bool has_ports = ports != pre.mem_wr.end() && !ports->second.empty();
+            if (!has_ports && whole == pre.mem_whole.end()) {
+              return true;  // its writes were not found: keep the conservative pairing
             }
-            bool reset_free = true;
-            for (const auto& wp : it->second) {
-              reset_free = reset_free && !reaches_reset(wp.addr) && !reaches_reset(wp.wmask) && !reaches_reset(wp.din);
+            // `if (rst) m <= 8'h11` is a whole-array write under the reset, not a reset arm.
+            if (whole != pre.mem_whole.end()
+                && (whole->second.cond.isNull() || whole->second.bus.isNull() || reaches_reset(whole->second.cond) || reaches_reset(whole->second.bus))) {
+              return true;
             }
-            if (reset_free) {
-              keep_mems.insert(key);
-            }
+            return has_ports && std::ranges::any_of(ports->second, [&](const auto& wp) {
+                     return reaches_reset(wp.addr) || reaches_reset(wp.wmask) || reaches_reset(wp.din);
+                   });
+          });
+          more = divider_next(pre, ref_state, divider);
+        }
+        absl::erase_if(adopt_mems, [&](const std::string& key) { return !impl_rst_mems.contains(key) && !impl_written.mems.contains(key); });
+        if (!ref_uninit_flops.empty() || !adopt_mems.empty()) {
+          ref_starts = ref_reset_written("rpwr_", false);
+        }
+        for (const auto& key : adopt_mems) {
+          if (!ref_mem_x.contains(key)) {  // unknown until the first write or the first checked step
+            ref_mem_x[key] = mem_x_fresh(tm, ref_mem_sig.at(key), true, "m0_" + key + ":xep");
           }
         }
-        ref_uninit_flops = std::move(keep_flops);
-        adopt_mems = std::move(keep_mems);
+        absl::erase_if(adopt_mems, [&](const std::string& key) { return ref_starts.mem_entries.contains(key); });
         if (livehd::debug::env<"LHD_LEC_DUMP_MEMS">() != nullptr) {
           for (const auto& key : adopt_mems) {
             std::fprintf(stderr,
@@ -7042,37 +7321,135 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
       if (!ref_uninit_flops.empty()) {
-        const auto impl_written = reset_written(impl, impl_state, impl_box_keys, impl_mem_cut_keys, impl_plan, impl_mem, impl_reads, "idry_");
         for (const auto& key : ref_uninit_flops) {
-          if (!ref_written.contains(key) && (impl_reset_pin_flops.contains(key) || impl_written.contains(key))) {
-            adopt_flops.insert(key);
+          if (!ref_written.flops.contains(key) && (impl_reset_pin_flops.contains(key) || impl_written.flops.contains(key))) {
+            if (!ref_starts.flops.contains(key)) {
+              adopt_flops.insert(key);
+            }
             if (livehd::debug::env<"LHD_LEC_DUMP_FLOPS">() != nullptr) {
               std::fprintf(stderr,
                            "[LEC_RESET_REFINE] %s: uninitialized on the reference, reset on the implementation; the checked "
                            "window starts at the implementation's value\n",
                            key.c_str());
             }
+            // Until then it is unknown, and so is what other state captures from it during the reset.
+            if (auto it = ref_state.find(key); it != ref_state.end() && it->second.x_mask.isNull()) {
+              it->second.x_mask = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {tm.mkBitVector(static_cast<uint32_t>(it->second.width), 0)});
+            }
+          }
+        }
+      }
+      if (phase_reset) {
+        // A run under reset starts where the reset has acted: a register at its reset value, and an array at the contents the
+        // reset writes, not at the power-on ones that no register shows either. An array that takes the same contents without a
+        // reset is not reset by it, and a register like that does not start at them.
+        auto any_reset = dry;
+        for (auto& [name, v] : any_reset) {
+          if (reset_negset.contains(name)) {
+            v.term = tm.mkConst(v.term.getSort(), "rany_" + std::string(name));
+          }
+        }
+        // Bits the reset writes as unknown are unknown in the reference and any value in the implementation.
+        const auto start_at = [&](hhds::Graph* g, const Reset_written& written, const Io_name_map<Val>& state, const Io_name_map<std::string>& box_keys,
+                                  const Io_name_map<std::string>& mem_cut_keys, const Phase_plan& plan, const Io_name_map<Val>& reads,
+                                  const Io_name_map<Mem_sig>& sigs, const std::string& prefix, Io_name_map<cvc5::Term>& mems) {
+          Reset_written out;
+          if (written.mems.empty()) {
+            return out;
+          }
+          const auto always = reset_written(g, state, box_keys, mem_cut_keys, plan, mems, reads, sigs, (prefix + "a_").c_str(), true, nullptr, &any_reset);
+          const Io_name_map<Mem_x_state> all_known;
+          const auto unknown = reset_written(g, state, box_keys, mem_cut_keys, plan, mems, reads, sigs, prefix.c_str(), true, &all_known).mem_x;
+          for (const auto& [key, bus] : written.mems) {
+            if (always.mems.contains(key)) {
+              continue;
+            }
+            const auto& sig = sigs.at(key);
+            const auto addr = static_cast<uint32_t>(sig.addr_w);
+            const auto bits = static_cast<uint32_t>(sig.bits);
+            const auto x = unknown.find(key);
+            auto arr = tm.mkConst(tm.mkArraySort(tm.mkBitVectorSort(addr), tm.mkBitVectorSort(bits)), "m0r_" + key);
+            for (uint32_t i = 0; i < static_cast<uint32_t>(sig.size); ++i) {
+              const auto at = tm.mkBitVector(addr, uint64_t{i});
+              auto word = tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {(i + 1) * bits - 1, i * bits}), {bus});
+              if (x != unknown.end()) {
+                const auto any = tm.mkConst(tm.mkBitVectorSort(bits), "m0r" + prefix + key + ":" + std::to_string(i));
+                word = tm.mkTerm(cvc5::Kind::BITVECTOR_OR, {word, tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {mem_x_read(tm, x->second, at), any})});
+              }
+              arr = tm.mkTerm(cvc5::Kind::STORE, {arr, at, word});
+            }
+            mems[key] = arr;
+            out.mems[key] = bus;
+            if (x != unknown.end()) {
+              out.mem_x[key] = x->second;
+            }
+          }
+          return out;
+        };
+        const auto ref_started = start_at(ref, ref_written, ref_state, ref_box_keys, ref_mem_cut_keys, ref_plan, ref_reads, ref_mem_sig, "rrst_", ref_mem);
+        start_at(impl, impl_written, impl_state, impl_box_keys, impl_mem_cut_keys, impl_plan, impl_reads, impl_mem_sig, "irst_", impl_mem);
+        for (const auto& [key, bus] : ref_started.mems) {
+          ref_mem_x.erase(key);
+          if (const auto x = ref_started.mem_x.find(key); x != ref_started.mem_x.end() && opts.gold_x != "zero") {
+            ref_mem_x[key] = x->second;
           }
         }
       }
     }
 
-    // formal.lec.second_reset. A mismatch is a counterexample, so the pairs on
-    // which the rulings above would make it a false one keep the released window.
-    std::string held_why;
-    if (opts.second_reset && phase_run && !sample_effort && free_resets.size() < reset_negset.size()) {
-      if (!adopt_flops.empty() || !adopt_mems.empty()) {
-        // The reference keeps its contents through a second reset, the implementation clears them.
-        held_why = "; second reset not checked: the implementation resets state the reference leaves uninitialized";
-      } else if (P > 1 && (has_async_reset(ref, collapse_gids_ptr) || has_async_reset(impl, collapse_gids_ptr))) {
-        held_why = "; second reset not checked: under a phase schedule an asynchronous reset lands in another phase than a synchronous one";
-      } else {
+    // formal.lec.second_reset: reset, N steps, a second reset, N steps. The resets are free in the first N steps, which adds a
+    // reset of any length at any of them. The steps of a reset are compared too, except where an asynchronous reset stands
+    // against a synchronous one: under a phase schedule they land in different phases, so such a pair agrees again only once the
+    // reset is over. It sees the second reset as it sees the first one: not compared, as long, and at no other step.
+    const absl::flat_hash_set<std::string> always_free_resets = free_resets;
+    const int second_reset_at = total_cyc;
+    int second_reset_len = 0;  // 0 = no second reset
+    const bool second_reset = opts.second_reset && phase_run && !sample_effort && !reset_negset.empty();
+    const bool compare_in_reset = P == 1 || !async_resets_differ;
+    if (second_reset && async_resets_mixed && !async_resets_differ && !opts._async_resets_equal) {
+      // An asynchronous reset is no difference from a synchronous one (lec.md), and here the two may stand against each other.
+      // Taken as equal kinds first, which is exact for a design that kept them; a mismatch has to survive the other reading too.
+      Lec_options reading = opts;
+      reading._final_query = false;
+      reading._async_resets_equal = true;
+      auto equal = prove_equal_impl(ref, impl, reading, sub_lib, acc);
+      if (equal.verdict != Verdict::Refuted) {
+        return equal;
+      }
+      reading._async_resets_equal = false;
+      reading._async_resets_differ = true;
+      auto differ = prove_equal_impl(ref, impl, reading, sub_lib, acc);
+      return differ.verdict == Verdict::Refuted ? equal : differ;
+    }
+    Query_result first_window;  // under assumptions: the first N steps by themselves
+    if (second_reset && opts._second_reset_tail && (opts.assumptions != nullptr || opts.design_assumes)) {
+      // An assumption can tie the two: under `assume (!(running && rst))` a second reset at a fixed step leaves only the runs that
+      // never leave the first one, or none. So the first N steps are proven without it before they are extended.
+      Lec_options first = opts;
+      first._second_reset_tail = false;
+      first._final_query = false;
+      first_window = prove_equal_impl(ref, impl, first, sub_lib, acc);
+      if (first_window.verdict != Verdict::Proven) {
+        return first_window;
+      }
+    }
+    if (second_reset) {
+      if (compare_in_reset) {
         for (const auto& [name, low] : reset_negset) {
           (void)low;
           free_resets.emplace(name);
         }
       }
+      if (opts._second_reset_tail) {
+        second_reset_len = std::max({1, opts.reset_cycles, compare_in_reset ? 0 : reset_hold});
+        total_cyc += second_reset_len + N;
+      }
     }
+    // The state after the first N steps (prove_packed_scalar_base below).
+    Io_name_map<Val> first_window_ref, first_window_impl;
+    // Whether one of the resets that the first window would hold released was asserted in the previous step. Null = no.
+    cvc5::Term reset_before;
+    const auto in_second_reset = [&](int cyc) { return cyc >= second_reset_at && cyc < second_reset_at + second_reset_len; };
 
     const auto unroll_wall = std::chrono::steady_clock::now();  // STATS (LHD_LEC_SAMPLE_TRACE) only
     // One sampler pass over the unrolling built so far (`cycles` checked steps): the preset's vector count with its
@@ -7140,6 +7517,37 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // it precedes share ONE snapshot (rise and fall get independent ones, which
     // is what lets the two batches legitimately sample different `d`).
     Io_name_map<Val> snap_ins;
+    // One side of a step. A register shows an asynchronous reset in the step that asserts it, not in the next one as its
+    // next-state term has it: `rst ? 0 : q` is `q` for a register that resets to 0. The loop settles the resets that such
+    // registers drive in turn; one that clears itself never repeats a term, hence the limit.
+    constexpr int kMaxResetRounds = 4;
+    const auto encode_step = [&](hhds::Graph* g, const std::string& prefix, bool settle, Io_name_map<Val>& state, Io_name_map<Val>& shared,
+                                 const Io_name_map<cvc5::Term>& mems, const Io_name_map<Val>& reads) {
+      Encoded out = enc.encode(g, &shared, prefix, &mems, &reads);
+      Io_name_map<cvc5::Term> settled;
+      for (int round = 0; settle && out.ok && round < kMaxResetRounds; ++round) {
+        settle = false;
+        for (const auto& [key, reset] : out.async_resets) {
+          auto it = state.find(key);
+          if (it == state.end() || it->second.width != reset.shown.width) {
+            continue;
+          }
+          auto& active = settled[key];
+          if (active == reset.active) {
+            continue;
+          }
+          active = reset.active;
+          it->second = reset.shown;
+          shared[key] = reset.shown;
+          settle = true;
+        }
+        if (settle) {
+          out = enc.encode(g, &shared, prefix, &mems, &reads);
+        }
+      }
+      return out;
+    };
+    int64_t first_second_reset_diff = -1;  // the decomp_diffs before it are those of the first N steps
     for (int step = 0; step < total_cyc * P; ++step) {
       const int cyc = step / P;                         // SOURCE period: bounds, reset counts and witness indices stay in these
       const size_t si = static_cast<size_t>(step % P);  // index into the ACTIVE microstep list
@@ -7147,7 +7555,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // `run` phase: the first `reset_hold` cycles hold reset asserted and are
       // NOT mitered (prologue); the rest are the checked window. `reset` phase:
       // reset asserted on every cycle and every cycle is checked.
-      const bool checking = phase_run ? (cyc >= reset_hold) : true;
+      const bool checking = phase_run ? cyc >= reset_hold && (compare_in_reset || !in_second_reset(cyc)) : true;
+      if (cyc == second_reset_at && first_second_reset_diff < 0) {
+        first_second_reset_diff = static_cast<int64_t>(decomp_diffs.size());
+        if (!bmc_packed_scalar.empty()) {
+          first_window_ref = ref_state;
+          first_window_impl = impl_state;
+        }
+      }
       // A new symbolic input snapshot at each EDGE HALF: the close-low microstep
       // and the rise batch share one, the close-high microstep and the fall
       // batch share the next. With P == 1 that is every step, unchanged.
@@ -7197,15 +7612,25 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
 
         // First checked cycle: the reference's uninitialized state that the
         // implementation's reset defined starts at the implementation's value
-        // (adopt_flops / adopt_mems above).
-        if (step == reset_hold * P) {
+        // (adopt_flops / adopt_mems above). With a second reset it takes that
+        // value again after every step that asserts a reset: the implementation
+        // cleared it, and nothing may capture the difference.
+        const bool first_checked = step == reset_hold * P;
+        if (first_checked || (step > reset_hold * P && !reset_before.isNull())) {
+          const auto adopt = [&](const cvc5::Term& from, const cvc5::Term& own) {
+            return first_checked || own.isNull() ? from : tm.mkTerm(cvc5::Kind::ITE, {reset_before, from, own});
+          };
           for (const auto& key : adopt_flops) {
             auto rit = ref_state.find(key);
             auto iit = impl_state.find(key);
             if (rit == ref_state.end() || iit == impl_state.end() || rit->second.width != iit->second.width) {
               continue;
             }
-            rit->second = Val{iit->second.term, iit->second.width, rit->second.is_signed};
+            const auto own_x = rit->second.x_mask;
+            rit->second = Val{adopt(iit->second.term, rit->second.term), iit->second.width, rit->second.is_signed};
+            if (!first_checked && !own_x.isNull()) {
+              rit->second.x_mask = adopt(tm.mkBitVector(static_cast<uint32_t>(iit->second.width), 0), own_x);
+            }
           }
           for (const auto& key : adopt_mems) {
             auto rit = ref_mem.find(key);
@@ -7213,8 +7638,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             if (rit == ref_mem.end() || iit == impl_mem.end() || rit->second.getSort() != iit->second.getSort()) {
               continue;
             }
-            rit->second = iit->second;
-            ref_mem_x.erase(key);
+            rit->second = adopt(iit->second, rit->second);
+            if (first_checked) {
+              ref_mem_x.erase(key);  // later '?' contents stay unknown: that only compares less
+            }
           }
         }
       }
@@ -7222,6 +7649,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       const std::string in_tag = P == 1 ? ("c" + std::to_string(cyc) + "_") : ("c" + std::to_string(cyc) + "h" + std::to_string(si == obs_a ? 0 : 1) + "_");
       if (new_snapshot) {
         snap_ins.clear();
+        reset_before = {};
         for (const auto& [name, info] : ins) {
           if (bundle_in_leaves.count(name) > 0) {
             continue;  // bound to extracts of its flat base's symbol below, never an independent free
@@ -7230,9 +7658,17 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           // Phase control: pin a primary reset input to its asserted level during
           // the reset phase / run-prologue, and to its deasserted level in the
           // run-checked window. (active-low reset -> asserted=0, deasserted=all-1.)
-          // A free reset is pinned in the prologue only.
-          if (auto rit = reset_negset.find(name); rit != reset_negset.end() && !(checking && free_resets.contains(std::string(name)))) {
-            const bool assert_reset = phase_reset || (phase_run && cyc < reset_hold);
+          // A free reset is pinned in the prologue and in the second reset only, and one that is free for the second reset
+          // alone (formal.lec.second_reset) is released after it.
+          const bool assert_reset = phase_reset || (phase_run && (cyc < reset_hold || in_second_reset(cyc)));
+          const auto& free_now = second_reset_len > 0 && cyc >= second_reset_at ? always_free_resets : free_resets;
+          // A reset that the parent computes is no reset of the whole design: state it does not reach must hold.
+          if (auto rit = reset_negset.find(name); second_reset && rit != reset_negset.end() && !always_free_resets.contains(std::string(name))) {
+            const auto released = rit->second ? top_in_ones(tm, info) : tm.mkBitVector(static_cast<uint32_t>(info.w), 0);
+            const auto asserted = tm.mkTerm(cvc5::Kind::DISTINCT, {t, released});
+            reset_before = reset_before.isNull() ? asserted : tm.mkTerm(cvc5::Kind::OR, {reset_before, asserted});
+          }
+          if (auto rit = reset_negset.find(name); rit != reset_negset.end() && (assert_reset || !free_now.contains(std::string(name)))) {
             const bool negreset = rit->second;
             // asserted level: 0 if active-low else all-ones; deasserted is the dual.
             const bool drive_zero = assert_reset ? negreset : !negreset;
@@ -7327,7 +7763,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       enc.set_phase_plan(ref_use_plan ? &ref_plan : nullptr, ms);
       enc.set_memory_x_state(&ref_mem_x);
       enc.set_initial_read(opts.gold_x == "zero" ? Encoder::Initial_read::zero : Encoder::Initial_read::unknown);
-      Encoded re = enc.encode(ref, &sh_ref, "r" + std::to_string(step) + "_", &ref_mem, &ref_reads);
+      const bool settle_resets = second_reset && !async_resets_differ && new_snapshot && cyc >= reset_hold && cyc < second_reset_at + second_reset_len;
+      Encoded re = encode_step(ref, "r" + std::to_string(step) + "_", settle_resets, ref_state, sh_ref, ref_mem, ref_reads);
       enc.set_x_dontcare(false);
       enc.set_memory_x_state(nullptr);
       if (!re.ok) {
@@ -7347,7 +7784,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       enc.set_phase_plan(impl_use_plan ? &impl_plan : nullptr, ms);
       enc.set_undef_read_free(true);  // the implementation's undefined reads are free values
       enc.set_initial_read(opts.gold_x == "zero" ? Encoder::Initial_read::zero : Encoder::Initial_read::symbolic);
-      Encoded ie = enc.encode(impl, &sh_impl, "i" + std::to_string(step) + "_", &impl_mem, &impl_reads);
+      Encoded ie = encode_step(impl, "i" + std::to_string(step) + "_", settle_resets, impl_state, sh_impl, impl_mem, impl_reads);
       enc.set_undef_read_free(false);
       if (step == 0) {
         ie.free_undef.insert(ie.free_undef.end(), impl_free_power_on.begin(), impl_free_power_on.end());
@@ -7635,13 +8072,27 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     const bool has_state = !ref_state.empty() || !impl_state.empty() || !ref_mem.empty() || !impl_mem.empty() || !ref_reads.empty() || !impl_reads.empty();
     // A reset input held at one level restricts the claim even without state.
     res.bounded = has_state || free_resets.size() < reset_negset.size();
+    const auto second_reset_note = [&]() -> std::string {
+      if (!compare_in_reset) {
+        return std::format(
+            "; {}: every reset at once at step {} for {} step(s), and only the {} step(s) after it compared (under a phase schedule an asynchronous reset lands "
+            "in another phase than a synchronous one)",
+            kSecond_reset_partly_note, N + 1, second_reset_len, N);
+      }
+      const auto adopted = adopt_flops.size() + adopt_mems.size();
+      return std::format("; {} at any step{}{}", adopted == 0 ? kSecond_reset_note : kSecond_reset_partly_note,
+                         second_reset_len == 0 ? "" : std::format(" and at step {} for {} step(s), then {} more", N + 1, second_reset_len, N),
+                         adopted == 0 ? "" : std::format("; not over the {} register(s) or memories that only the implementation resets", adopted));
+    };
     res.detail = std::string{sample_effort ? "solver=cvc5 (sampled, phase=" : "solver=cvc5 (bmc, phase="} + opts.phase + ", " + std::to_string(N)
                  + (sample_effort ? " trace steps" : " checked steps") + (reset_hold ? " after " + std::to_string(reset_hold) + " reset-hold" : "")
                  + (init_no_reset ? (opts.gold_x == "zero" ? "; synthetic zero initialization (no reset)" : "; synthetic ? initialization (no reset)") : "")
                  + (!init_no_reset && unpaired_state_n > 0 ? "; " + std::to_string(unpaired_state_n) + " unmatched state cut(s) synthetically initialized" : "")
                  + (reset_negset.empty() && opts.phase != "free_toreset" ? "; WARNING no primary reset input found" : "")
-                 + (phase_run && !sample_effort && free_resets.size() == reset_negset.size() ? "; " + std::string{kNo_held_reset_note} : "") + held_why + ")"
-                 + bundle_note + free_undef_note(free_undef_n);
+                 + (second_reset_len > 0 || (second_reset && compare_in_reset)                 ? second_reset_note()
+                    : phase_run && !sample_effort && free_resets.size() == reset_negset.size() ? "; " + std::string{kNo_held_reset_note}
+                                                                                               : "")
+                 + ")" + bundle_note + free_undef_note(free_undef_n);
     disclose_reconciled();  // this arm ASSIGNS res.detail, so re-append the note
     // Bound bookkeeping for the auto bounded-Proven policy: N checked cycles and
     // the count of (output,cycle) comparisons actually run (0 => vacuous, no PASS).
@@ -7660,13 +8111,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (bmc_packed_scalar.empty()) {
         return;
       }
+      // A state that the first reset reaches: a second one may establish what the first does not.
+      const auto& base_ref = second_reset_len > 0 ? first_window_ref : ref_state;
+      const auto& base_impl = second_reset_len > 0 ? first_window_impl : impl_state;
       cvc5::Term relation_bad;
       for (const auto& bridge : bmc_packed_scalar) {
         if (bridge.structural_partition) {
           continue;
         }
-        auto wide = ref_state.find(bridge.wide_key);
-        if (wide == ref_state.end() || wide->second.width != bridge.total_width()) {
+        auto wide = base_ref.find(bridge.wide_key);
+        if (wide == base_ref.end() || wide->second.width != bridge.total_width()) {
           res.detail += "; packed/scalar base unavailable (wide state missing)";
           return;
         }
@@ -7685,8 +8139,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             bits.push_back(tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {hi, lo}), {wide->second.term}));
             continue;
           }
-          auto bit = impl_state.find(bridge.bit_keys[i]);
-          if (bit == impl_state.end() || bit->second.width != bridge.width_at(i)) {
+          auto bit = base_impl.find(bridge.bit_keys[i]);
+          if (bit == base_impl.end() || bit->second.width != bridge.width_at(i)) {
             res.detail += "; packed/scalar base unavailable (replica state missing)";
             return;
           }
@@ -7723,6 +8177,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // A sampled mismatch satisfies every assumption itself, and a refutation run claims nothing else.
     if (!opts._refute_only && (opts.assumptions != nullptr || opts.design_assumes)) {
       cvc5::Result ar = solve_check();
+      if (ar.isUnsat() && second_reset_len > 0 && first_window.verdict == Verdict::Proven) {
+        first_window.solve_work += res.solve_work;
+        first_window.detail += std::format("; the active assumptions exclude a reset at step {}", N + 1);
+        return first_window;
+      }
       if (!ar.isSat()) {
         res.verdict = Verdict::Undecided;
         res.detail += ar.isUnsat() ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
@@ -7788,8 +8247,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // the easy outputs discharge instantly and only the genuinely-hard cone is
     // ever the bottleneck. Opt-in via LHD_LEC_DECOMP; on the first SAT/unknown we fall
     // through to the monolithic solve so the existing witness path is unchanged.
+    std::string before_second_reset;  // what is known when only the part after it stays open
     if (sampled_mismatch.isNull() && (lec_decompose_try(opts.decompose) || livehd::debug::env<"LHD_LEC_DECOMP">() != nullptr)) {
       bool all_unsat = true;
+      int64_t proven = 0;
       std::string cut_why;  // why the first non-discharged cut did not discharge
       for (const auto& [dn, dt] : decomp_diffs) {
         solver.push();
@@ -7800,8 +8261,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           all_unsat = false;  // SAT or undecided -> let the monolithic solve decide + build the witness
           cut_why = dr.isSat() ? " (cut " + dn + " DIFFERS; no witness without the monolithic solve)"
                                : " (cut " + dn + " undecided" + cvc5_undecided_detail(dr, opts.work_budget) + ")";
+          if (second_reset_len > 0 && proven >= first_second_reset_diff) {
+            before_second_reset = std::format("; no difference in the {} step(s) before the second reset", N);
+          }
           break;
         }
+        ++proven;
       }
       if (all_unsat) {
         if (blocking_incomplete) {
@@ -7822,7 +8287,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // decompose=true (diagnostic): a cut did not discharge; do NOT spend time on
         // the monolithic solve (this mode exists to isolate the hard cone fast).
         res.verdict = Verdict::Undecided;
-        res.detail += "; decomposed: a cut did not discharge" + cut_why + " (monolithic skipped: formal.lec.decompose=true, escalation disabled)";
+        res.detail += "; decomposed: a cut did not discharge" + cut_why + " (monolithic skipped: formal.lec.decompose=true, escalation disabled)"
+                      + before_second_reset;
         return res;
       }
       // auto: fall through to the monolithic solve for a definitive verdict + witness.
@@ -8022,8 +8488,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           std::string slbl = state_bad < reset_hold ? ("rst" + std::to_string(state_bad)) : ("s" + std::to_string(state_bad - reset_hold + 1));
           root = "earliest diverging STATE cut(s) (root): " + join_ordered(rtoks, 16) + " — state after step " + slbl + " (the diverging output inherits it); ";
         }
-        res.witness = root + "first divergence at checked step " + std::to_string(first_bad - reset_hold + 1) + "/" + std::to_string(N) + ": "
-                      + join_ordered(dtoks, 32);
+        res.witness = root + "first divergence at checked step " + std::to_string(first_bad - reset_hold + 1) + "/"
+                      + std::to_string(second_reset_len > 0 ? total_cyc - reset_hold : N) + ": " + join_ordered(dtoks, 32);
         if (!itoks.empty()) {
           res.witness += " @ inputs " + join_ordered(itoks, 64);
         }
@@ -8040,7 +8506,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         res.trace.diverge_outputs = dtoks;
         res.trace.cycles.assign(static_cast<size_t>(first_bad) + 1, Witness_cycle{});
         for (int c = 0; c <= first_bad; ++c) {
-          res.trace.cycles[static_cast<size_t>(c)].reset_asserted = c < reset_hold;
+          res.trace.cycles[static_cast<size_t>(c)].reset_asserted = c < reset_hold || in_second_reset(c);
         }
         for (const auto& in : wit_ins) {
           if (in.cyc < 0 || in.cyc > first_bad) {
@@ -8063,7 +8529,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     } else {
       res.verdict = Verdict::Undecided;
-      res.detail += "; checkSat undecided" + cvc5_undecided_detail(r, opts.work_budget);
+      res.detail += "; checkSat undecided" + cvc5_undecided_detail(r, opts.work_budget) + before_second_reset;
     }
     deliver_final(opts, res);
     return res;
@@ -8375,6 +8841,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     return true;
   };
   bool ind_power_on_base_shared = true;
+  // Memories (key, entries) whose power-on contents their registers do not share. Encoding the step tells whether the reset
+  // loads them, which makes that the base; until then they have none.
+  std::vector<std::pair<std::string, int>> ind_unshared_mems;
   for (const auto& [key, value] : ind_power_on[0]) {
     bool compatible = false;
     if (const auto it = ind_power_on[1].find(key); it != ind_power_on[1].end()) {
@@ -8413,7 +8882,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
   }
   auto gate_packed_scalar_step = [&]() {
-    if (res.verdict == Verdict::Proven && !ind_power_on_base_shared) {
+    if (res.verdict == Verdict::Proven && (!ind_power_on_base_shared || !ind_unshared_mems.empty())) {
       res.verdict = Verdict::Undecided;
       res.detail += "; the inductive engine cannot check this functionality without a valid power-on base (BMC decides)";
       return;
@@ -8912,6 +9381,64 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         Val cur = Val{fit_to(tm, Val{sel, br.bits, false}, br.flop_w[i]), br.flop_w[i], br.flop_sgn[i]};
         shared[br.flop_keys[i]] = cur;
+      }
+    }
+  }
+
+  // A register tied to a memory shares its base too: the power-on contents that the two state have to agree, as those of two
+  // memories do above.
+  if (!bridges.empty()) {
+    const std::array<Io_name_map<std::string>, 2> mem_inits{collect_memory_inits(ref, true), collect_memory_inits(impl, true)};
+    std::array<absl::flat_hash_set<std::string>, 2> reset_mems;
+    for (size_t side = 0; side < 2; ++side) {
+      hhds::Graph* g = side == 0 ? ref : impl;
+      for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
+        if (graph_util::type_op_of(node) == Ntype_op::Memory && !graph_util::get_driver_of_sink_name(node, "reset").is_invalid()) {
+          reset_mems[side].insert(mem_cut_key(g, node));
+        }
+      }
+    }
+    for (const auto& br : bridges) {
+      const size_t mem_side = br.mem_in_impl ? 1 : 0;
+      // Per side, bit 0 of entry 0 first; '-' = nothing stated, 'r' = `initial` is a reset value, which the step checks.
+      std::array<std::string, 2> stated;
+      const auto add_register = [&](const std::string& key, int width) {
+        const auto it = ind_power_on[1 - mem_side].find(key);
+        const auto& texts = mem_side == 1 ? ind_ref_init_text : ind_impl_init_text;
+        const char none = texts.contains(key) ? 'r' : '-';
+        for (size_t bit = 0; bit < static_cast<size_t>(width); ++bit) {
+          stated[1 - mem_side].push_back(it == ind_power_on[1 - mem_side].end() ? none : initial_bit(it->second, bit));
+        }
+      };
+      if (!br.wide_flop_key.empty()) {
+        add_register(br.wide_flop_key, br.size * br.bits);
+      }
+      for (size_t i = 0; i < br.flop_keys.size(); ++i) {
+        if (i < br.bit_keys.size() && !br.bit_keys[i].empty()) {
+          for (const auto& cell : br.bit_keys[i]) {
+            add_register(cell, 1);
+          }
+        } else {
+          add_register(br.flop_keys[i], br.bits);
+        }
+      }
+      if (reset_mems[mem_side].contains(br.mem_key)) {
+        stated[mem_side].assign(stated[1 - mem_side].size(), 'r');
+      } else if (const auto it = mem_inits[mem_side].find(br.mem_key); it != mem_inits[mem_side].end()) {
+        stated[mem_side].assign(it->second.rbegin(), it->second.rend());
+      }
+      stated[mem_side].resize(stated[1 - mem_side].size(), '-');
+      const bool agree = std::ranges::equal(stated[0], stated[1], [&](char rb, char ib) {
+        if (rb == 'r' || ib == 'r') {
+          return true;
+        }
+        if (rb == '-' || (rb == '?' && opts.gold_x != "zero")) {
+          return rb != '-' || opts.gold_x != "zero" || ib == '-';
+        }
+        return ib != '-' && !(ib == '?' && impl_x_free) && (rb == '1') == (ib == '1');
+      });
+      if (!agree) {
+        ind_unshared_mems.emplace_back(br.mem_key, br.size);
       }
     }
   }
@@ -9704,6 +10231,39 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     return res;
   }
   res.detail += free_undef_note(ie.free_undef.size());
+
+  // `if (rst) m <= '0` loads the array: with the resets asserted the next contents do not depend on the state. The step proves
+  // the registers equal to them from every state, so those are loaded too.
+  if (!ind_unshared_mems.empty()) {
+    std::vector<cvc5::Term> resets, asserted;
+    for (const auto& [name, low] : detect_resets(opts, top_ins, {ref, impl})) {
+      if (const auto it = shared.find(name); it != shared.end() && it->second.term.getKind() == cvc5::Kind::CONSTANT) {
+        const auto zero = tm.mkBitVector(static_cast<uint32_t>(it->second.width), 0);
+        resets.push_back(it->second.term);
+        asserted.push_back(low ? zero : tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {zero}));
+      }
+    }
+    std::erase_if(ind_unshared_mems, [&](const auto& mem) {
+      const auto& [key, size] = mem;
+      const auto& next = re.next_mem.contains(key) ? re.next_mem : ie.next_mem;
+      const auto it = next.find(key);
+      if (resets.empty() || it == next.end() || it->second.isNull()) {
+        return false;
+      }
+      const auto contents = it->second.substitute(resets, asserted);
+      const auto index = it->second.getSort().getArrayIndexSort().getBitVectorSize();
+      for (int i = 0; i < size; ++i) {
+        if (!solver.simplify(tm.mkTerm(cvc5::Kind::SELECT, {contents, tm.mkBitVector(index, static_cast<uint64_t>(i))})).isBitVectorValue()) {
+          return false;
+        }
+      }
+      return true;
+    });
+    for (const auto& [key, size] : ind_unshared_mems) {
+      (void)size;
+      res.detail += "; power-on contents differ (or only the reference has any) between memory " + key + " and its registers (BMC decides)";
+    }
+  }
 
   // ── Narrowed state: removed bits the reference still reads ───────────────
   // A sparse bit-blast group leaves the reference bits the implementation has

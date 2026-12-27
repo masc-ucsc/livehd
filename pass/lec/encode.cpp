@@ -2572,7 +2572,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     // no knowledge array at all (null = every bit known). An always-zero array
     // chain threaded through every BMC step changes nothing semantically but
     // can turn a trivial bounded proof into a solver timeout.
-    if (x_dontcare_ && memory_x_state_ && !mc.is_comb && !mc.is_whole && !mc.is_rom) {
+    if (x_dontcare_ && memory_x_state_ && !mc.is_comb && !mc.is_rom) {
       mc.x_track = true;
       if (auto it = memory_x_state_->find(mc.key); it != memory_x_state_->end()) {
         mc.x_cur = it->second;
@@ -2702,7 +2702,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // The memory's knowledge plane: an entry left unknown by an earlier
       // write (x_cur), or a write this cycle that the read forwards. With
       // neither, every word the read can see is known and no plane is minted.
-      bool fwd_write = mc.x_track && mc.is_comb && n_wr_cells > 0;
+      bool fwd_write = mc.x_track && ((mc.is_comb && n_wr_cells > 0) || (mc.is_whole && mc.fwd && !mc.fwd->is_known_false()));
       if (mc.x_track && mc.fwd) {
         for (size_t w = 0; w < n_wr_cells && !fwd_write; ++w) {
           fwd_write = mc.fwd->bit_test(static_cast<int>(static_cast<size_t>(n_rd_pos) * n_wr_cells + w));
@@ -5288,6 +5288,10 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       }
       std::string key = (k + 1 < depth) ? (nm + "\x02p" + std::to_string(k)) : nm;
       Val nv{nval, w, sgn};
+      Val shown;  // Encoded::async_resets
+      if (has_reset && async_reset) {
+        shown = Val{tm_.mkTerm(Kind::ITE, {rst_hot, initv, self}), w, sgn};
+      }
       if (x_dontcare_) {
         // Mirror the next-state mux over the undef planes so a ?-fed flop's
         // next-state compare can be masked (the write path may carry X; the
@@ -5315,16 +5319,19 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             }
           }
           // Likewise an unknown reset: either its value or the one it overrides.
-          auto reset_plane = [&](const Term& u) {
+          auto reset_plane = [&](const Term& u, const Term& overridden) {
             const Term plane = tm_.mkTerm(Kind::ITE, {rst_hot, ru, u});
             if (rst_unknown.isNull()) {
               return plane;
             }
-            const auto merged = tm_.mkTerm(Kind::BITVECTOR_OR, {tm_.mkTerm(Kind::BITVECTOR_OR, {ru, u}), tm_.mkTerm(Kind::BITVECTOR_XOR, {initv, released})});
+            const auto merged = tm_.mkTerm(Kind::BITVECTOR_OR, {tm_.mkTerm(Kind::BITVECTOR_OR, {ru, u}), tm_.mkTerm(Kind::BITVECTOR_XOR, {initv, overridden})});
             return tm_.mkTerm(Kind::ITE, {rst_unknown, merged, plane});
           };
+          if (!shown.term.isNull()) {
+            shown.x_mask = reset_plane(su, self);
+          }
           if (sync_inside) {
-            nu = reset_plane(nu);
+            nu = reset_plane(nu, released);
           }
           if (!commits.isNull()) {
             const Term held = tm_.mkTerm(Kind::ITE, {commits, nu, su});
@@ -5338,12 +5345,15 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             }
           }
           if (has_reset && !sync_inside) {
-            nu = reset_plane(nu);
+            nu = reset_plane(nu, released);
           }
           nv.x_mask = nu;
         }
       }
       out.outputs[std::string("\x01nxt:") + key] = nv;
+      if (!shown.term.isNull()) {
+        out.async_resets.insert_or_assign(key, Encoded::Async_reset{rst_hot, shown});
+      }
       if (const char* dump_enc = livehd::debug::env<"LHD_LEC_DUMP_ENC">();
           dump_enc != nullptr && dump_enc[0] != '\0' && nm.find(dump_enc) != std::string::npos) {
         std::string ts = nval.toString();
@@ -5769,7 +5779,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
                               + "' has a whole-array update but its port clocks are gated by DIFFERENT Clock_cells; "
                                 "the encoder cannot tell which gate commits the whole array");
     }
-    const Term whole_commit = with_edge(mem_commit, mem_edge).on;
+    const auto whole_level = with_edge(mem_commit, mem_edge);
+    const Term whole_commit = whole_level.on;
 
     // Whole-array bulk `update` is the BASE next-state (lowest priority); per-port
     // writes below STORE on top of it (per-port wins). update_enable gates the
@@ -5794,9 +5805,11 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // consumer reads as "keep the array cut" rather than as "unconditional".
       Encoded::Mem_whole whole;
       whole.bus = upd_bus;
+      Commit_level when = whole_level;
       if (!mc.update_enable.is_invalid()) {
         Val ev = driver_val(mc.update_enable, ok);
         if (ok) {
+          when.require(tm_, gate_level(tm_, ev));
           Term en_hot = tm_.mkTerm(Kind::DISTINCT, {ev.term, bv_const(tm_, ev.width, 0)});
           a_upd = tm_.mkTerm(Kind::ITE, {en_hot, a_upd, mc.a_cur});
           whole.cond = en_hot;
@@ -5822,6 +5835,29 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       }
       out.mem_whole[mc.key] = whole;
       a_next = a_upd;
+      if (mc.x_track) {
+        // The unknown bits move with the update, as for a write port below: a known update of known contents needs no plane.
+        const Term bus_x = plane_of(tm_, uv, mc.sig.size * mc.sig.bits);
+        const Term maybe = when.unknown(tm_);
+        if (!x_next.is_null() || !bus_x.isNull() || !maybe.isNull()) {
+          const Mem_x_state held = x_next.is_null() ? mem_x_fresh(tm_, mc.sig, false, std::string(prefix) + mc.key + ":xep") : x_next;
+          const Term known = bv_const(tm_, mc.sig.bits, 0);
+          x_next = mem_x_restart(tm_, held, mc.sig, whole.cond, known, bus_x);
+          if (!maybe.isNull()) {
+            // Updated or not: a bit stays known where the old and the new contents are known and agree.
+            Term old_bus, old_x;
+            for (int i = 0; i < mc.sig.size; ++i) {
+              const Term at = bv_const(tm_, mc.sig.addr_w, static_cast<uint64_t>(i));
+              const Term word = tm_.mkTerm(Kind::SELECT, {mc.a_cur, at});
+              const Term word_x = mem_x_read(tm_, held, at);
+              old_bus = i == 0 ? word : tm_.mkTerm(Kind::BITVECTOR_CONCAT, {word, old_bus});
+              old_x = i == 0 ? word_x : tm_.mkTerm(Kind::BITVECTOR_CONCAT, {word_x, old_x});
+            }
+            const Term either = or_planes(tm_, or_planes(tm_, old_x, bus_x), tm_.mkTerm(Kind::BITVECTOR_XOR, {old_bus, upd_bus}));
+            x_next = mem_x_restart(tm_, x_next, mc.sig, maybe, known, either);
+          }
+        }
+      }
     } else if (mc.is_comb && !mc.init.is_invalid()) {
       // type==2 combinational array / ROM: the base contents each cycle are the
       // comptime `init` constant, built PER-DESIGN (not the shared free symbol),

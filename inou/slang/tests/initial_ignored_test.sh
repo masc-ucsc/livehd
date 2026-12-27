@@ -125,8 +125,7 @@ check_dropped unknown_value "q = 8'hxx;" "value for 'q' that is not a known cons
 check_dropped system_task "q = 8'h01; \$display(\"q\");" "call to \\\$display"
 check_dropped loop_not_folding "for (k = 0; k < d; k = k + 1) m[k] = 8'h00;" "for loop whose bounds or steps do not fold"
 check_dropped delayed "#5 q = 8'h01;" "Timed statement"
-# A bit of a plain vector is not a memory element: no memory keeps it. The
-# warning points at the vector's declaration (line 3).
-check_dropped vector_bit "q[3] = 1'b1;" "element writes to 'q', which is not lowered as a memory" 3
+# A bit of a plain vector is not a memory element: no memory keeps it.
+check_dropped vector_bit "q[3] = 1'b1;" "a write to part of 'q'"
 
 echo "PASS: initial_ignored"

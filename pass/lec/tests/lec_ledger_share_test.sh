@@ -1,17 +1,15 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# The known-timeout ledger of formal_cache.json and a definition BELOW the top.
-# Such a def only gets half of what is left of formal.work_budget, and the
-# ledger records what it had. A warm run used to ask "is there more than that
-# now?" with the whole rest of the budget: always yes, so every run solved the
-# same hopeless child again.
+# The known-timeout ledger of formal_cache.json and definitions that only had a
+# share of the budget: one below the top gets half of what is left of
+# formal.work_budget, and the in-context attempt that follows gets the rest. The
+# ledger used to record that share, so a rerun, whose cache frees the budget,
+# solved the same hopeless definitions again.
 #
-#   1. cold: the child times out on its half and is ledgered
-#   2. warm: the child is skipped; the budget it leaves goes to the top's
-#      in-context attempt, which had less in the cold run (work still to retry)
-#   3. warm again: nothing is left to try
-#   4. a larger budget is a larger half: the child must be attempted again
+#   1. cold: the child times out on its half, then the top with it inlined
+#   2. unchanged rerun: nothing is solved again
+#   3. formal.retry=all and a larger budget attempt the child again
 # No leg may say more than TIMEOUT-budget.
 
 set -u
@@ -41,23 +39,26 @@ EOF
 gen ref '(a*b)*c'
 gen impl 'a*(b*c)'
 
-run() {  # $1 = formal.work_budget; sets OUT
+run() {  # $1 = formal.work_budget, then more options; sets OUT
+  local budget=$1; shift
   OUT=$("$LHD" --set lhd.jobs=1 lec --ref "lg:$W/ref" --impl "lg:$W/impl" --top top --workdir "$W/wd" --set formal.effort=proof \
-    --set formal.engine=ind --set formal.work_budget=$1 2>&1)
+    --set formal.engine=ind --set formal.work_budget=$budget "$@" 2>&1)
   if ! echo "$OUT" | grep -qE "^lec: '[^']*top' TIMEOUT-budget"; then
-    echo "FAIL: budget $1: want TIMEOUT-budget"; echo "$OUT" | grep "^lec" | tail -4; fail=1
+    echo "FAIL: budget $budget: want TIMEOUT-budget"; echo "$OUT" | grep "^lec" | tail -4; fail=1
   fi
 }
 skipped() { echo "$OUT" | grep -q "lec\[hier\]: '$1' TIMEOUT-budget (skipped: known timeout"; }
 tried() { echo "$OUT" | grep -q "lec\[hier\]: '$1' TIMEOUT ("; }
 
+check() { if [ "$1" = 0 ]; then echo "ok: $2"; else echo "FAIL: $2"; echo "$OUT" | grep "^lec" | tail -8; fail=1; fi; }
 run 2
-if tried mul3 && ! skipped mul3; then echo "ok: cold run attempts the child"; else echo "FAIL: cold run did not attempt the child"; fail=1; fi
+tried mul3 && ! skipped mul3; check $? "the cold run attempts the child"
+cp -r "$W/wd" "$W/wd_cold"
 run 2
-if skipped mul3; then echo "ok: a child that had its half is not solved again"; else echo "FAIL: warm run solved the known timeout again"; fail=1; fi
-if tried top; then echo "ok: the top's attempt got the freed budget"; else echo "FAIL: warm run did not retry the top with the freed budget"; fail=1; fi
-run 2
-if skipped mul3 && skipped top; then echo "ok: third run solves nothing"; else echo "FAIL: third run solved a known timeout again"; fail=1; fi
+skipped mul3 && skipped top && ! tried mul3 && ! tried top; check $? "an unchanged rerun solves no known timeout again"
+run 2 --set formal.retry=all
+tried mul3 && ! skipped mul3; check $? "formal.retry=all attempts the child again"
+rm -rf "$W/wd"; cp -r "$W/wd_cold" "$W/wd"
 run 4
-if tried mul3 && ! skipped mul3; then echo "ok: a larger half retries the child"; else echo "FAIL: a larger budget did not retry the child"; fail=1; fi
+tried mul3 && ! skipped mul3; check $? "a larger budget attempts the child again"
 exit $fail

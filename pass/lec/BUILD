@@ -325,6 +325,20 @@ sh_test(
 )
 
 sh_test(
+    name = "lec_second_reset_test",
+    srcs = ["tests/lec_second_reset_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],  # invokes the in-process cvc5 BMC engine
+)
+
+sh_test(
+    name = "lec_packed_array_test",
+    srcs = ["tests/lec_packed_array_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],  # invokes the in-process cvc5 BMC engine
+)
+
+sh_test(
     name = "lec_gated_preview_test",
     srcs = ["tests/lec_gated_preview_test.sh"],
     data = ["//lhd"],
@@ -737,9 +751,8 @@ sh_test(
     tags = ["no-sandbox"],  # runs the in-process cvc5 solver under a work budget
 )
 
-# The known-timeout ledger of a def below the top, which only gets half of the
-# remaining budget: a warm run must not solve it again, but must give the freed
-# budget to what had less, and a larger budget must retry it.
+# The known-timeout ledger of defs that only had a share of the budget: an
+# unchanged warm run solves none of them again; a larger budget does.
 sh_test(
     name = "lec_ledger_share_test",
     srcs = ["tests/lec_ledger_share_test.sh"],
@@ -747,9 +760,21 @@ sh_test(
     tags = ["no-sandbox"],  # runs the in-process cvc5 solver under a work budget
 )
 
-# formal.retry=own: an edit inside a boxed child does not re-solve a parent that
-# timed out; an edit of the parent, a child that differs, or the confirmation of
-# a refuted child does.
+# A known timeout answers only the same attempt: not another budget, another
+# reading of the children, other solver options, or a design with a verdict.
+sh_test(
+    name = "lec_ledger_key_test",
+    srcs = ["tests/lec_ledger_key_test.sh"],
+    data = ["//lhd"],
+    tags = [
+        "cpu:5",
+        "no-sandbox",  # runs the in-process cvc5 solver under a work budget
+    ],
+)
+
+# formal.retry=own, the default: an edit inside a boxed child does not re-solve a
+# parent that timed out; an edit of the parent, a child that differs, or the
+# confirmation of a refuted child does. formal.retry=changed solves it again.
 sh_test(
     name = "lec_retry_own_test",
     srcs = ["tests/lec_retry_own_test.sh"],

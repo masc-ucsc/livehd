@@ -258,7 +258,8 @@ expect "E hier vs equal ref (ind)" "$(everdict e_hier.v e_ref_ok.v hier_ok_ind "
 # ---- pair F: the implementation lost the register's reset, blocks its writes
 # during reset and powers on at the reset value. Only a reset asserted AFTER a
 # write shows it: the bounded window holds the reset released, so that is what
-# formal.lec.second_reset adds. The partial write keeps induction open.
+# formal.lec.second_reset adds (by itself under formal.phase=full, which asks
+# about the reset). The partial write keeps induction open.
 f_mod() {  # $1=module $2=reset arm $3=declaration
   cat <<EOF
 module $1(input clk, input rst_n, input we, input wa, input [3:0] wd, output [7:0] q);
@@ -296,12 +297,60 @@ grep -q "a second reset and deeper cycles are not checked" "$WORK/f.log" || { ec
 expect "F lost reset, second reset" "$(frun f_lost.v f_ref.v f_reg --set formal.lec.second_reset=true)" "REFUTED-cex"
 expect "F equal pair, second reset" "$(frun f_inv.v f_ref.v f_reg "${f_bmc[@]}" --set formal.lec.second_reset=true)" "PROVEN-bounded(6)"
 grep -q "; deeper cycles are not checked" "$WORK/f.log" || { echo "FAIL: F the headline still excludes a second reset"; fail=1; }
+# phase=full checks a second reset without being asked; it can still be turned off.
+f_full=(--set formal.phase=full)
+expect "F lost reset, full" "$(frun f_lost.v f_ref.v f_reg "${f_full[@]}")" "REFUTED-cex"
+expect "F lost reset, full without a second reset" "$(frun f_lost.v f_ref.v f_reg "${f_full[@]}" --set formal.lec.second_reset=false)" "PROVEN-bounded(6)"
+grep -q "a second reset and deeper cycles are not checked" "$WORK/f.log" || { echo "FAIL: F full hides the second reset"; fail=1; }
+expect "F equal pair, full" "$(frun f_inv.v f_ref.v f_reg "${f_bmc[@]}" "${f_full[@]}")" "PROVEN-bounded(6)"
+grep -q "; deeper cycles are not checked" "$WORK/f.log" || { echo "FAIL: F full still excludes a second reset"; fail=1; }
 # Without state the window is still one with the reset released, never PROVEN-full.
 expect "B forced bmc" "$(frun b2.v b1.v dut "${f_bmc[@]}")" "PROVEN-bounded(6)"
 expect "B forced bmc, second reset" "$(frun b2.v b1.v dut "${f_bmc[@]}" --set formal.lec.second_reset=true)" "REFUTED-cex"
 # A definition proven alone may not assume a computed reset stays released.
 expect "F lost reset under a computed reset" "$(frun f_hlost.v f_href.v f_top)" "REFUTED-cex"
 expect "F equal pair under a computed reset" "$(frun f_hinv.v f_href.v f_top "${f_bmc[@]}")" "PROVEN-bounded(6)"
+
+# ---- pairs G, H, I: the same lost reset where the second reset is harder to see.
+# Every design holds the register of pair F behind `rst`; g_pair writes <tag>_ref.v,
+# <tag>_eq.v (stored complemented) and <tag>_lost.v around the other logic of the design.
+g_pair() {  # $1=tag $2=output ports $3=other logic (reads m) $4=reset edge of the register
+  local ports="input clk, input rst, input we, input wa, input [3:0] wd, output [7:0] q"
+  local arm="else if (we)"
+  { echo "module g_top($ports$2);"; echo "  reg [7:0] m;"; echo "$3"
+    echo "  always @(posedge clk$4) if (rst) m <= 8'hAA; $arm m[wa*4 +: 4] <= wd;"; echo "endmodule"; } > "$WORK/$1_ref.v"
+  { echo "module g_top($ports$2);"; echo "  reg [7:0] n; wire [7:0] m = ~n;"; echo "$3"
+    echo "  always @(posedge clk$4) if (rst) n <= 8'h55; $arm n[wa*4 +: 4] <= ~wd;"; echo "endmodule"; } > "$WORK/$1_eq.v"
+  { echo "module g_top($ports$2);"; echo "  reg [7:0] m = 8'hAA;"; echo "$3"
+    echo "  always @(posedge clk) if (we && !rst) m[wa*4 +: 4] <= wd;"; echo "endmodule"; } > "$WORK/$1_lost.v"
+}
+# G: five stages between the register and the output. The loss reaches it only in
+# the steps after the second reset.
+g_pair g "" "  reg [7:0] p1, p2, p3, p4, p5; assign q = p5;
+  always @(posedge clk) begin p1 <= m; p2 <= p1; p3 <= p2; p4 <= p3; p5 <= p4; end" ""
+expect "G lost reset behind a pipeline" "$(frun g_lost.v g_ref.v g_top "${f_full[@]}")" "REFUTED-cex"
+expect "G equal pair behind a pipeline" "$(frun g_eq.v g_ref.v g_top "${f_bmc[@]}" "${f_full[@]}")" "PROVEN-bounded(6)"
+# H: latches that close on the edge a flop samples keep the phase schedule, and
+# the reset is asynchronous.
+h_logic="  reg [2:0] ll, hl, r, f; assign q = m; assign a = r; assign b = f;
+  always_latch if (!clk) ll <= wd[2:0];
+  always_latch if (clk) hl <= wd[3:1];
+  always_ff @(posedge clk) r <= ll;
+  always_ff @(negedge clk) f <= hl;"
+g_pair h ", output [2:0] a, output [2:0] b" "$h_logic" " or posedge rst"
+expect "H lost asynchronous reset, phase schedule" "$(frun h_lost.v h_ref.v g_top "${f_full[@]}")" "REFUTED-cex"
+grep -q "phase schedule P=\|under a phase schedule" "$WORK/f.log" || { echo "FAIL: H does not run the phase schedule"; fail=1; }
+expect "H equal pair, phase schedule" "$(frun h_eq.v h_ref.v g_top "${f_bmc[@]}" "${f_full[@]}")" "PROVEN-bounded(6)"
+# I: the implementation also resets a register that the reference never resets.
+# Allowed after the first reset, so the second one may not refute it either.
+i_logic() { echo "  reg [7:0] u; assign q = m; assign v = u; always @(posedge clk) $1 if (we) u <= {wd, wd};"; }
+g_pair i ", output [7:0] v" "$(i_logic '')" ""
+mv "$WORK/i_ref.v" "$WORK/i_keep.v"
+g_pair i ", output [7:0] v" "$(i_logic 'if (rst) u <= 0; else')" ""
+mv "$WORK/i_keep.v" "$WORK/i_ref.v"
+i_on=(--set formal.engine=bmc --set formal.lec.second_reset=true)
+expect "I extra reset, equal otherwise" "$(frun i_eq.v i_ref.v g_top "${i_on[@]}")" "PROVEN-bounded(6)"
+expect "I extra reset, lost reset" "$(frun i_lost.v i_ref.v g_top "${i_on[@]}")" "REFUTED-cex"
 
 if [ $fail -ne 0 ]; then echo "lec_phase_test: FAILED"; exit 1; fi
 echo "lec_phase_test: PASSED"

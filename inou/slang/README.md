@@ -247,12 +247,27 @@ Key invariants the lowering maintains:
   The attribute is what gives the reset its control role in synthesis and
   placement (the reset pass builds and pipelines its tree). A constant scalar declaration
   initializer or simple `initial q = CONST` on a register without such a reset
-  becomes the implicit-module-reset value and emits `initial-without-reset`,
-  because formal equivalence can differ from reset-less hardware. A register
-  ARRAY's constant `initial`-block contents are power-on contents only
-  (`initial=<packed contents>` next to `= nil`, docs 08-memories), so no
-  reset is bound. Entry 0 is the element at the array's lower bound (`mem [1:4]`
-  packs `mem[1]` lowest), and each value keeps its element width and sign;
+  is its power-on value only (`initial=` with `reset_pin=false`). The constant
+  contents of an ARRAY, from its declaration (`mem [0:3] = '{1, 2, 3, 4}`), from
+  `initial mem = '{…}` or from entry writes, are power-on contents only
+  (`initial=<packed contents>` next to `= nil`, docs 08-memories; one per field
+  for struct elements), so no reset is bound. An `initial` block overrides the
+  declaration. Entry 0 is the element at the array's lower bound (`mem [1:4]`
+  packs `mem[1]` lowest, dimensions linearize row-major), and each value keeps
+  its element width and sign. A packed array that stays a flat register, and a
+  registered array port, take them as one flat power-on value; an array nothing
+  drives is a constant table. Next to an asynchronous reset the contents must
+  equal the reset contents (`reset-init-mismatch` refuses others); so do those of
+  a flat packed array or a registered array port next to a synchronous reset. An
+  x or z bit of a memory's contents stays unknown (`?` in `initial=`), an entry
+  the source never specifies reads 0 once another entry is specified. Not
+  carried, with a `var-init-ignored` or `initial-ignored` warning: the x and z
+  bits of a constant table (they read 0), a flat register with only some entries
+  specified, contents of more than 2^20 bits (one literal holds less than 2^21),
+  and the initializer of a constant table of more than 2^16 entries. A write
+  dropped from an `initial` block leaves the power-on contents of its array
+  unknown, except that a hierarchical one (`initial u.s[1] = …`) is dropped with
+  the child unchanged;
 - unpacked arrays lower to the `comp_type_array` declare + `store(mem,idx,v)`
   / `tuple_get(d,mem,idx)` memory vocabulary with `fwd=0` (Verilog
   nonblocking reads see old contents). An index whose type can leave the

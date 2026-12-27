@@ -213,8 +213,9 @@ std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, cons
   }
   std::vector<uint32_t> order{0};
   for (size_t i = 0; i < order.size(); ++i) {
-    const auto& children = leaves[order[i]].below;
-    order.insert(order.end(), children.begin(), children.end());
+    for (auto child : leaves[order[i]].below) {
+      order.push_back(child);  // gcc 14 takes a range insert here for an overflow
+    }
   }
   if (order.size() != above.size()) {
     throw std::invalid_argument("clock leaves that drive each other");

@@ -1,12 +1,13 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# formal.retry=own: after an edit inside a child that the parent's proof only
-# sees as a box, a parent that already timed out at this budget is not solved
-# again (the default solves it again: every ancestor's digest changed).
+# formal.retry=own, the default: after an edit inside a child that the parent's
+# proof only sees as a box, a parent that already timed out at this budget is not
+# solved again (formal.retry=changed solves it again: every ancestor's digest
+# changed).
 #
-#   1. the same edit on both sides of the leaf: own skips the top, the default
-#      does not
+#   1. the same edit on both sides of the leaf: own skips the top, changed does
+#      not
 # It must not skip more than that, and never turn a timeout into a proof:
 #   2. an edit of the top itself is attempted again
 #   3. a leaf edited on ONE side is refuted and its parent is attempted with the
@@ -55,25 +56,25 @@ top_word() { echo "$OUT" | grep -oE "^lec: '[^']*' [A-Z]+-[a-z]+" | tail -1 | se
 skipped_top() { echo "$OUT" | grep -q "lec\[hier\]: 'top' TIMEOUT-budget (skipped: known timeout"; }
 tried_top() { echo "$OUT" | grep -qE "lec\[hier\]: 'top' (TIMEOUT|REFUTED|PROVEN) \("; }
 
-run wd ref0 impl0 --set formal.retry=own
+run wd ref0 impl0
 [ "$(top_word)" = TIMEOUT-budget ] && tried_top; say $? "the first run attempts the top"
 cp -r "$W/wd" "$W/wd_changed"; cp -r "$W/wd" "$W/wd_top"; cp -r "$W/wd" "$W/wd_bad"
 
-run wd ref1 impl1 --set formal.retry=own
+run wd ref1 impl1
 [ "$(top_word)" = TIMEOUT-budget ] && skipped_top && ! tried_top && echo "$OUT" | grep -q "only its boxed children changed"
-say $? "own: a leaf edit does not solve the top again"
-run wd_changed ref1 impl1
-[ "$(top_word)" = TIMEOUT-budget ] && tried_top; say $? "the default solves the top again"
+say $? "the default: a leaf edit does not solve the top again"
+run wd_changed ref1 impl1 --set formal.retry=changed
+[ "$(top_word)" = TIMEOUT-budget ] && tried_top; say $? "changed solves the top again"
 
-run wd_top ref2 impl2 --set formal.retry=own
+run wd_top ref2 impl2
 [ "$(top_word)" = TIMEOUT-budget ] && tried_top && ! skipped_top; say $? "own: an edit of the top is attempted"
 
-run wd_bad ref0 impl1 --set formal.retry=own
+run wd_bad ref0 impl1
 echo "$OUT" | grep -q "lec\[hier\]: 'leaf' REFUTED" && tried_top && ! echo "$OUT" | grep -qE "^lec: '[^']*' PROVEN"
 say $? "own: a leaf that differs is refuted and its parent attempted with it inlined"
 
 run wd_bad ref0 impl0 --set formal.retry=sometimes
-[ "$RC" != 0 ] && echo "$OUT" | grep -q "formal.retry expects changed|own|all"; say $? "an unknown policy is refused"
+[ "$RC" != 0 ] && echo "$OUT" | grep -q "formal.retry expects own|changed|all"; say $? "an unknown policy is refused"
 
 # The leaf differs only when b=1, which `rare` never drives: first behind a hard
 # multiply reassociation, then (the same edit on both sides) for an easy reason.
@@ -95,7 +96,7 @@ HARD="(((m*n)*k) & 16'hF0F0) != ((m*(n*k)) & 16'hF0F0)" EASY="(m[1:0] == 2'd3) &
 rare hard_ref '^' "$HARD"; rare hard_impl '|' "$HARD"; rare easy_ref '^' "$EASY"; rare easy_impl '|' "$EASY"
 absorb() {  # REF IMPL; sets OUT
   OUT=$("$LHD" --set lhd.jobs=1 lec --ref "lg:$W/$1" --impl "lg:$W/$2" --top top --workdir "$W/wd_absorb" --set formal.effort=proof \
-    --set formal.engine=bmc --set formal.work_budget=12 --set formal.lec.confirm_work=1 --set formal.simfail_run=false --set formal.retry=own 2>&1)
+    --set formal.engine=bmc --set formal.work_budget=12 --set formal.lec.confirm_work=1 --set formal.simfail_run=false 2>&1)
 }
 absorb hard_ref hard_impl
 tried_top && echo "$OUT" | grep -q "BLOCK REFUTATION 'leaf' stands" && grep -q '"cause": "timeout-budget"' "$W/wd_absorb/formal_cache.json"

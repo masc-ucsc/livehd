@@ -150,6 +150,8 @@ struct uPass_tolg {
   // flag (`upass.reset_style=sync|async`, default sync — target-dependent,
   // FPGA-typical): it decides whether implicit-reset flops tie their `async`
   // pin. A per-reg `:[sync=…]` attr beats the flag.
+  // `keep_unknown_reset`: a Verilog `if (rst) q <= 'x` stays a reset to an
+  // unknown value (a LEC reference) instead of refining to no reset.
   static std::shared_ptr<hhds::Graph> run(const std::shared_ptr<Lnast>& lnast, std::string_view lib_path, const Registry& registry,
-                                          std::string_view reset_style = "sync");
+                                          std::string_view reset_style = "sync", bool keep_unknown_reset = false);
 };

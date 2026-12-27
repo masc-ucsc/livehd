@@ -275,6 +275,13 @@ void Verdict_cache::note_budget_exhausted(const std::string& key, Budget_attempt
   dirty_ = true;
 }
 
+void Verdict_cache::forget_budget_exhausted(const std::string& key) {
+  std::lock_guard lock(mutex_);
+  if (budget_ledger_.erase(key) != 0) {
+    dirty_ = true;
+  }
+}
+
 void Verdict_cache::note_cone_proven(const std::string& digest) {
   std::lock_guard lock(mutex_);
   if (digest.empty()) {

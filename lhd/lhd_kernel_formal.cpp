@@ -365,8 +365,8 @@ static void adopt_cause(livehd::lec::Query_result& dst, const livehd::lec::Query
 
 // formal.retry: which known timeouts a run attempts again.
 enum class Retry_policy : uint8_t {
-  changed,  // a def whose digest, options or budget changed (the default)
-  own,      // same, but a change inside a child its proof only sees as a box does not count
+  own,      // a def whose own logic, options or budget changed (the default); a child its proof only sees as a box does not count
+  changed,  // same, but any change below the def counts too
   all,
 };
 static Retry_policy parse_retry(const std::string& word) {
@@ -377,8 +377,8 @@ static Retry_policy parse_retry(const std::string& word) {
     return Retry_policy::own;
   }
   if (word != "changed") {
-    throw Lhd_error{"usage", std::format("--set formal.retry expects changed|own|all, got '{}'", word),
-                    "changed (default; an unchanged known timeout is skipped) | own (also when only its boxed children changed) | all"};
+    throw Lhd_error{"usage", std::format("--set formal.retry expects own|changed|all, got '{}'", word),
+                    "own (default; a known timeout is skipped until the def itself changes) | changed (or anything below it) | all"};
   }
   return Retry_policy::changed;
 }
@@ -1221,9 +1221,16 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
       sorted_join(o.unobserved_outputs),  // a block proven with a port left out must not replay where it is read
       o.valid_qualified ? 1 : 0,
       sorted_join(vo_pairs),  // a payload output compared only under its valid is a weaker claim
-      sorted_join(guard_pairs), o.hold_input_ranges ? 1 : 0, o.release_unknown ? 1 : 0, o.second_reset ? 1 : 0,
+      sorted_join(guard_pairs), o.hold_input_ranges ? 1 : 0, o.release_unknown ? 1 : 0,
+      o.second_reset ? 2 : 0,                                                     // (1 was a window without the steps after a second reset)
       o._released_resets ? "[" + sorted_join(*o._released_resets) + "]" : "all",  // a reset held released is a weaker claim
       o.phase_sched ? 1 : 0, o.box_seq ? 1 : 0, context);
+}
+
+// The known-timeout ledger's key of the attempt lec_pair_cache_key names: how an attempt searches never changes what a
+// PROVEN means, but it can turn a timeout into a verdict, so the options the user picks it with count here.
+static std::string lec_ledger_key(const std::string& pair_key, const livehd::lec::Lec_options& o) {
+  return std::format("{};ib={};sp={};sd={};pt={}", pair_key, o.int_blast, o.split, o.semdiff, o.partitions);
 }
 
 // Per definition below `top_key`, the input ports every instance (of either library) wires straight to one of
@@ -2900,8 +2907,8 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
   // below it): a composed bounded proof is only as deep as its shallowest leg,
   // and that is the n of the top's PROVEN-bounded(n). 0 = not bounded.
   std::vector<int> own_bounded_steps(order.size(), 0);
-  // Bounded proofs that held a reset released: a second reset is not covered.
-  std::vector<uint8_t> held_reset(order.size(), 0);
+  // What the bounded proofs say about a second reset.
+  std::vector<livehd::lec::Second_reset> second_reset(order.size(), livehd::lec::Second_reset::checked);
   std::vector<int> composed_bounded_steps(order.size(), 0);
   std::vector<std::vector<std::string>> assumed(order.size());
   //   descended[i] children def i DESCENDED because the implementation parent has
@@ -3096,7 +3103,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     const auto unobserved = unobserved_of(name);
     // When this def was dispatched: the known-timeout ledger measures an
     // attempt from here, the same point its skip check reads the clock, so the
-    // seconds recorded and the seconds a later run asks with are comparable
+    // time recorded and the time a later run asks with are comparable
     // (preparation/encoding before the solver's own t0 counts on both sides).
     const auto def_dispatch = livehd::work_clock::now();
 
@@ -3224,7 +3231,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         o._work_end = now + (base._work_end - now) / 2;
       }
     }
-    // The budget the known-timeout ledger is asked about and records: the run's, unless this def is a
+    // The budget the known-timeout ledger is asked with and records: the run's, unless this def is a
     // capped in-context confirmation, which only ever had its cap (a later run with a larger cap or
     // timeout must re-attempt it, not replay "known timeout").
     int ledger_budget_s = base.work_budget;
@@ -3484,6 +3491,12 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     const auto flat_cut_short = ";cut_short" + budget_mark;
     const auto flat_retried = ";retried" + budget_mark;
     std::string ckey;
+    // The same attempt in the known-timeout ledger. The in-context confirmation
+    // of a refuted child has a record of its own (`absorb`): "it did not settle"
+    // makes the design REFUTED, which a timeout of the plain attempt, with
+    // whatever work it got, does not say.
+    static constexpr const char* absorb = ";absorb";
+    std::string ledger_key;  // of the plain attempt
     // formal.retry=own: the def's obligation with each boxed child reduced to
     // its name, ports and connections ("" when that is not a different key).
     // What a proof reads through a box (its state, its dead inputs, its clocks)
@@ -3567,7 +3580,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         cr.checked_steps = hit->bounded ? hit->depth : 0;
         bounded_proof[def_ix] = hit->bounded ? 1 : 0;
         own_bounded_steps[def_ix] = hit->bounded ? hit->depth : 0;
-        held_reset[def_ix] = hit->bounded && !hit->detail.contains(livehd::lec::kNo_held_reset_note) ? 1 : 0;
+        second_reset[def_ix] = hit->bounded ? livehd::lec::second_reset_cover(hit->detail) : livehd::lec::Second_reset::checked;
         cr.engine = "cache";
         cr.elapsed_work = 0;
         cr.detail = lec_cache_hit_detail(ckey, *hit);
@@ -3591,56 +3604,46 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       // only a TIMEOUT-budget result is ever ledgered. A digest/option change, a larger
       // formal.work_budget, a prover change (salt), or --set formal.retry=all
       // re-attempts.
-      // base.work_budget, NOT o.work_budget: the ledger asks "did a run with THIS MUCH
-      // budget already fail here?", and the user's budget is base.work_budget. The
-      // per-def o.work_budget is `base.work_budget - wall spent so far`, a SCHEDULING
-      // artifact -- so a def that dispatched 1s into the cold run recorded 119
-      // while its neighbour recorded 120, and on a warm run (everything ahead of
-      // it now a cache hit, spent~0) both ask for 120: the neighbour skips and it
-      // does not. Self-defeating, too -- the better the cache works, the more
-      // budget is left, the less the ledger fires. Measured on minion: 169/169
-      // verdicts hit, and one 127s def re-ground anyway on sub-second jitter.
-      // Ask with the time this run can still GIVE the def, not the run's
-      // budget: the ledger records the seconds an attempt actually had (see
-      // note_budget_exhausted below), so a def a busy cold run cut short is retried
-      // once the cache frees the budget, while one that already had all the
-      // time this run has left (a top behind fixed load/inline overhead,
-      // xs_rob's Rob: ~95 of 120 s) is skipped instead of re-ground. 10% of
-      // slack absorbs dispatch jitter (the 119-vs-120 case above). The def's own
-      // deadline, not the run's: a def below the top gets half of what is left,
-      // so asking with all of it re-ground on every run each child that had
-      // stopped at its half.
+      // Ask with the RUN's budget (base.work_budget), the one the ledger records:
+      // the per-def o.work_budget is what the def's place in the schedule left of
+      // it, and a rerun whose cache frees most of the run would find every def
+      // with more time than before and grind each known timeout again.
+      //   An in-context confirmation of a refuted child is the exception. A skip
+      // replays "the confirmation did not settle", which makes the design
+      // REFUTED, so it answers only for the time the attempt really had: ask
+      // with what this run can still give the def, less 10% of dispatch jitter.
       int ask_s = ledger_budget_s;
-      if (ask_s > 0 && o._work_end != livehd::work_clock::time_point{}) {
+      if (absorbing && ask_s > 0 && o._work_end != livehd::work_clock::time_point{}) {
         const auto left = o._work_end - livehd::work_clock::now();
         const auto tolerated = std::chrono::ceil<std::chrono::seconds>((left / 11) * 10).count();
         ask_s = static_cast<int>(std::clamp<long long>(tolerated, 1, ask_s));
       }
+      ledger_key = lec_ledger_key(ckey, o);
       own_key.clear();
       // Never for a def that absorbs a refuted child: its flat confirmation read
       // the boxed children too, and "the confirmation did not settle" makes the
       // design REFUTED, so an old timeout may not answer it for new children.
-      if (retry_policy == Retry_policy::own && !coll.empty() && !absorbing) {
+      if (!coll.empty() && !absorbing) {
         const auto own_ref = own_digest(ref_by_name, ref_dres);
         const auto own_impl = own_digest(impl_by_name, impl_dres);
         if (own_ref.valid && own_impl.valid) {
-          own_key = "own:" + lec_pair_cache_key(own_ref, own_impl, o, context);
+          own_key = "own:" + lec_ledger_key(lec_pair_cache_key(own_ref, own_impl, o, context), o);
         }
       }
       if (cache_round && absorbing) {
         return false;  // a known timeout answers nothing: the sample goes first
       }
-      const bool same_design = retry_policy != Retry_policy::all && vcache->skip_budget_exhausted(ckey, ask_s);
-      if (same_design || (!own_key.empty() && vcache->skip_budget_exhausted(own_key, ask_s))) {
+      const bool same_design = retry_policy != Retry_policy::all && vcache->skip_budget_exhausted(ledger_key + (absorbing ? absorb : ""), ask_s);
+      if (same_design || (retry_policy == Retry_policy::own && !own_key.empty() && vcache->skip_budget_exhausted(own_key, ask_s))) {
         livehd::lec::Query_result ur;
         ur.verdict = Verdict::Undecided;
         ur.engine = "cache-skip";
         ur.elapsed_work = 0;
         ur.detail
             = same_design
-                  ? std::format("known timeout at formal.work_budget<={}s with unchanged digest/options; --set formal.retry=all re-attempts", o.work_budget)
+                  ? std::format("known timeout at formal.work_budget<={}s with unchanged digest/options; --set formal.retry=all re-attempts", ledger_budget_s)
                   : std::format("known timeout at formal.work_budget<={}s, only its boxed children changed; --set formal.retry=changed re-attempts",
-                                o.work_budget);
+                                ledger_budget_s);
         std::lock_guard report_lock(report_mutex);
         confirm_failed[def_ix] = force_flat_refuted[def_ix].empty() ? 0 : 1;  // same meaning as a fresh undecided confirmation
         emit_lec_block_progress(name, ur, o, 0);
@@ -3671,6 +3674,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       pairing_key = lec_pair_cache_key(ref_digest[def_ix], impl_digest[def_ix], pass_inputs, "");
       if (auto known = vcache->state_pairing(name, pairing_key); known.has_value() && !(identity_check && known->maybe_identical)) {
         const auto first_key = ckey;
+        const auto first_ledger_key = ledger_key;
         const auto first_own_key = own_key;
         auto mem_match = o.mem_match;
         o.uncertain_match = std::move(known->pairs);
@@ -3681,6 +3685,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         o.uncertain_match.clear();
         o.mem_match = std::move(mem_match);
         ckey = first_key;
+        ledger_key = first_ledger_key;
         own_key = first_own_key;
       }
     }
@@ -4101,6 +4106,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     bool absorb_demoted = false;  // set when that PROVEN is rejected: nothing may restore it
     bool deep_cut_short = false;  // the deeper run of a bounded flat pass gave up
     bool sampled_cex = false;     // the top's sample answered in place of its flat confirmation
+    bool read_boxed = false;      // a flat attempt read the children the collapsed one had boxed
     if (refuted_under_collapse && name == top_key && !top_sampled) {
       auto spare = livehd::work_clock::duration::max();
       if (o._work_end != livehd::work_clock::time_point{}) {
@@ -4116,6 +4122,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       }
     }
     if (!sampled_cex && (refuted_under_collapse || unknown_under_collapse || proven_absorbing)) {
+      read_boxed = !coll.empty();
       {
         std::lock_guard report_lock(report_mutex);
         std::print("lec[hier]: '{}' {} under collapse ({} box def(s)) -> flat {}\n", name,
@@ -4359,7 +4366,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       proven[def_ix] = 1;
       bounded_proof[def_ix] = r.bounded ? 1 : 0;
       own_bounded_steps[def_ix] = r.bounded ? std::max(1, r.checked_steps > 0 ? r.checked_steps : o.bound) : 0;
-      held_reset[def_ix] = r.bounded && !r.detail.contains(livehd::lec::kNo_held_reset_note) ? 1 : 0;
+      second_reset[def_ix] = r.bounded ? livehd::lec::second_reset_cover(r.detail) : livehd::lec::Second_reset::checked;
       if (vcache != nullptr) {
         if (!ckey.empty()) {
           // definitive Proven only (rule F; v1 skips Refuted); a bounded one keeps its depth
@@ -4378,28 +4385,31 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         lec_store_pair_hint(vcache, name, r.uncertain_pairs_used);
       }
     } else {
-      if (is_time_limit(r) && vcache != nullptr && !ckey.empty()) {
+      if (is_time_limit(r) && vcache != nullptr && !ledger_key.empty()) {
         // Ledger the attempt (NOT a verdict): an unchanged re-run at no more
         // budget skips this def instead of re-burning the full solver timeout.
         // Only a TIMEOUT-budget result: any other cause (a refusal, a memory
         // limit, a witness-carrying partial-miter diff) must re-surface on
         // every run, never replay as "known timeout".
-        // The budget this attempt actually HAD. A def the SHARED run deadline
-        // cut short (queued past it, or dispatched late behind its siblings)
-        // did not exhaust its own budget: ledgering the run's budget made every
-        // later run with that budget skip it, so a warm run stopped seconds in
-        // with most of its budget unspent and those defs were never attempted
-        // again (xs_exu: 182 defs skipped, 2.9 s of a 120 s run). Within 10% of
-        // the budget is scheduling jitter (see skip_budget_exhausted above): the full
-        // budget. Under a second is no attempt at all: nothing is ledgered.
+        // The run's budget, whatever share of it this attempt got: a rerun of
+        // the same design then ends like this run instead of spending the budget
+        // its cache freed on every def that timed out. Only an in-context
+        // confirmation of a refuted child counts the time it really had (see
+        // ask_s): within 10% of its budget is all of it, under a work unit is no
+        // attempt.
         const long long spent_ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - def_dispatch).count();
+        const bool all_of_it = spent_ms >= 900LL * ledger_budget_s;  // (also of an unbounded one)
+        const bool absorbing = !force_flat_refuted[def_ix].empty();
         int had_s = ledger_budget_s;
-        if (ledger_budget_s > 0 && spent_ms < 900LL * ledger_budget_s) {
+        if (absorbing && !all_of_it) {
           had_s = static_cast<int>(spent_ms / 1000);
         }
         if (had_s > 0 || ledger_budget_s == 0) {
-          vcache->note_budget_exhausted(ckey, {had_s, ms});
-          if (!own_key.empty()) {
+          vcache->note_budget_exhausted(ledger_key + (absorbing ? absorb : ""), {had_s, ms});
+          // For other contents of the boxed children it stands only when the
+          // attempt did not read them, and was one: the edit may be what takes
+          // the load off a run that left this def a tenth of its budget or less.
+          if (!own_key.empty() && !read_boxed && (all_of_it || spent_ms >= std::max(1000LL, 100LL * ledger_budget_s))) {
             vcache->note_budget_exhausted(own_key, {had_s, ms});
           }
         }
@@ -4429,6 +4439,13 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     // makes that a genuine re-attempt rather than a cache skip).
     if (r.verdict == Verdict::Proven || r.verdict == Verdict::Refuted) {
       settled[def_ix] = 1;
+      // Not a known timeout any more. A refutation is not stored, so the record of an earlier attempt would hide it from
+      // the next run.
+      if (vcache != nullptr && !ledger_key.empty()) {
+        for (const auto& key : {ledger_key, ledger_key + absorb, own_key}) {
+          vcache->forget_budget_exhausted(key);
+        }
+      }
     }
     {
       std::lock_guard report_lock(report_mutex);
@@ -4629,7 +4646,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         // child as an unbounded sequence-transducer contract, is the hole.
         if (bounded_proof[ci->second] != 0) {
           bounded_proof[i] = 1;
-          held_reset[i] |= held_reset[ci->second];
+          second_reset[i] = std::max(second_reset[i], second_reset[ci->second]);
           const int child = composed_bounded_steps[ci->second];
           int& composed = composed_bounded_steps[i];
           if (child > 0 && (composed == 0 || child < composed)) {
@@ -5016,7 +5033,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
   if (have_top && top_result.verdict == Verdict::Proven) {
     if (auto ti = order_ix.find(top_key); ti != order_ix.end() && bounded_proof[ti->second] != 0) {
       top_result.bounded = true;  // some premise in the tree was only bounded
-      top_result.held_reset = held_reset[ti->second] != 0;
+      top_result.second_reset = second_reset[ti->second];
       // PROVEN-bounded(n): n is the shallowest bounded leg of the composition.
       if (composed_bounded_steps[ti->second] > 0 && (top_result.checked_steps <= 0 || composed_bounded_steps[ti->second] < top_result.checked_steps)) {
         top_result.checked_steps = composed_bounded_steps[ti->second];
@@ -6405,6 +6422,12 @@ void lec_command(Options& opts, Result& res) {
     throw Lhd_error{"usage", std::format("--set formal.solver expects cvc5|bitwuzla|lgyosys, got '{}'", requested_solver),
                     "cvc5 (default) | bitwuzla | lgyosys (default native LEC plus lgcheck comparison)"};
   }
+  const std::string second_reset_label = label("second_reset", "auto");
+  if (second_reset_label != "auto" && second_reset_label != "true" && second_reset_label != "1" && second_reset_label != "false" && second_reset_label != "0") {
+    throw Lhd_error{"usage", std::format("--set formal.lec.second_reset expects auto|true|false, got '{}'", second_reset_label),
+                    "auto (default: true for formal.phase=full) | true | false"};
+  }
+  o.second_reset = livehd::lec::parse_second_reset(o, label, formal_boolean);
   const bool yosys_comparison = requested_solver == "lgyosys";
   const std::string solver = yosys_comparison ? "cvc5" : requested_solver;
   livehd::lec::Effort effort;
@@ -6421,7 +6444,7 @@ void lec_command(Options& opts, Result& res) {
   }
   if (!effort_explicit
       && (free_bypass || synth_flop_names || requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc")
-          || formal_boolean(label("cross", "false")) || label("phase", "after_reset") != "after_reset")) {
+          || formal_boolean(label("cross", "false")) || label("phase", "after_reset") != "after_reset" || o.second_reset)) {
     effort = livehd::lec::Effort::Legacy;
   }
   const bool sampled_effort = livehd::lec::is_sampled(effort);
@@ -6436,6 +6459,9 @@ void lec_command(Options& opts, Result& res) {
   }
   if (sampled_effort && (requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc"))) {
     throw Lhd_error{"usage", "sampled effort presets require cvc5 and engine=auto or bmc", "use formal.effort=verify for proof engines"};
+  }
+  if (sampled_effort && o.second_reset) {
+    throw Lhd_error{"usage", "sampled effort presets do not check a second reset (formal.lec.second_reset)", "use formal.effort=proof"};
   }
   if (sampled_effort && formal_boolean(label("cross", "false"))) {
     throw Lhd_error{"usage", "sampled effort presets do not produce a verdict for proof cross-checking", "omit formal.cross"};
@@ -6472,7 +6498,9 @@ void lec_command(Options& opts, Result& res) {
   if (!assume_check) {
     opts.sets.emplace_back("compile.formal.assume_check", "false");
   }
+  opts.keep_unknown_reset = o.second_reset;
   load_side_graphs(opts, res, opts.ref_kind, opts.ref_path, "ref", ref_var);
+  opts.keep_unknown_reset = false;
   load_side_graphs(opts, res, opts.impl_kind, opts.impl_path, "impl", impl_var);
   // The singleton hands both sides the same bodies for --ref lg:X --impl
   // lg:X. Only the reference gets the source names or restored X arms and
@@ -6505,7 +6533,7 @@ void lec_command(Options& opts, Result& res) {
     Phase_timer preparation(res, "lec.fflop");
     std::optional<livehd::formal::Verdict_cache> certificates;
     livehd::lec::Fluid_prover prove;
-    if (workdir_set && opts.incremental && label("retry", "changed") != "all") {
+    if (workdir_set && opts.incremental && label("retry", "own") != "all") {
       prove = [&](hhds::Graph* ref, hhds::Graph* impl, const livehd::lec::Lec_options& options) {
         return prove_fluid_flop(certificates, opts.workdir, ref, impl, options);
       };
@@ -7292,7 +7320,7 @@ void lec_command(Options& opts, Result& res) {
     // Bottom-up: LEC every def leaves-first under `auto`, collapsing proven
     // children. The driver emits a per-def progress line itself; the TOP def's
     // verdict drives the exit policy below (like the single-design path).
-    const auto retry = parse_retry(label("retry", "changed"));
+    const auto retry = parse_retry(label("retry", "own"));
     // DEFAULT: escalate. A module boundary is NOT part of the specification --
     // functionality legitimately moves ACROSS it between the two front-ends --
     // so an intermediate def that refutes is not a disproof of the design. The
@@ -7443,9 +7471,10 @@ void lec_command(Options& opts, Result& res) {
     // encode+solve entirely; an Unknown-ledger hit skips a re-grind that cannot
     // outspend the prior budget. Anonymous-state (undigestable) defs stay
     // uncacheable, exactly as in the hier path.
-    const bool flat_retry_all = parse_retry(label("retry", "changed")) == Retry_policy::all;
+    const bool flat_retry_all = parse_retry(label("retry", "own")) == Retry_policy::all;
     livehd::semdiff::Canonical_digest dref_flat, dimpl_flat;
     std::string flat_ckey;
+    std::string flat_ledger_key;  // apart from the hierarchical driver's: its attempts get what the schedule leaves, this one all
     bool flat_cacheable = false;
     bool settled_by_cache = false;
     if (vcache != nullptr) {
@@ -7487,6 +7516,7 @@ void lec_command(Options& opts, Result& res) {
           context += std::format("{}/{}", assume_stamps(ref_g.get(), rdres, ref_stamps), assume_stamps(impl_g.get(), idres, impl_stamps));
         }
         flat_ckey = lec_pair_cache_key(dref_flat, dimpl_flat, o, context);
+        flat_ledger_key = lec_ledger_key(flat_ckey, o) + ";flat";
         if (auto hit = vcache->lookup(flat_ckey); hit.has_value()) {
           r.verdict = livehd::lec::Verdict::Proven;
           r.bounded = hit->bounded;
@@ -7496,7 +7526,7 @@ void lec_command(Options& opts, Result& res) {
           r.elapsed_work = 0;
           std::print("lec: '{}' {} (cache)\n", impl_g->get_name(), lec_top_outcome(r, engine_forced, lec_single_edge_slots, o.bound).word);
           settled_by_cache = true;
-        } else if (!flat_retry_all && vcache->skip_budget_exhausted(flat_ckey, o.work_budget)) {
+        } else if (!flat_retry_all && vcache->skip_budget_exhausted(flat_ledger_key, o.work_budget)) {
           r.verdict = livehd::lec::Verdict::Undecided;
           r.engine = "cache-skip";
           // The ledger records TIMEOUT-budget results only (an attempt that hit
@@ -7585,11 +7615,14 @@ void lec_command(Options& opts, Result& res) {
         }
       }
     }
-    r.held_reset = !r.detail.contains(livehd::lec::kNo_held_reset_note);
+    r.second_reset = livehd::lec::second_reset_cover(r.detail);
     disclose_lec_helpers(r, o);
     const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
     // Store — only for a freshly-solved verdict (a cache/skip hit is already recorded).
     if (!settled_by_cache && vcache != nullptr) {
+      if (r.verdict == livehd::lec::Verdict::Proven || r.verdict == livehd::lec::Verdict::Refuted) {
+        vcache->forget_budget_exhausted(flat_ledger_key);  // as in the hierarchical driver
+      }
       if (r.verdict == livehd::lec::Verdict::Proven) {
         if (flat_cacheable && !flat_ckey.empty()) {
           // definitive Proven only (rule F); a bounded one keeps its checked depth
@@ -7603,7 +7636,7 @@ void lec_command(Options& opts, Result& res) {
         // A TIMEOUT-budget result, and only that: ledger the attempt. Any other
         // undecided cause (a refusal, a memory limit, a witness-carrying
         // partial-miter diff) must re-surface every run.
-        vcache->note_budget_exhausted(flat_ckey, {o.work_budget, ms});
+        vcache->note_budget_exhausted(flat_ledger_key, {o.work_budget, ms});
       } else if (pairs_from_hint) {
         // Self-heal (mirror of the hier driver): a replayed pair hint that did
         // not end Proven is stale — drop it so the next run pairs fresh.
@@ -7651,7 +7684,8 @@ void lec_command(Options& opts, Result& res) {
   //   PROVEN-full          an unbounded (inductive) proof                      -> exit 0
   //   PROVEN-bounded(n)    no difference for n DESIGN cycles from reset,
   //                        exhaustive over inputs but the reset, released once -> exit 0
-  //                        (over the reset too with formal.lec.second_reset)
+  //                        (over the reset too with formal.phase=full or
+  //                        formal.lec.second_reset=true)
   //   TESTED-sampled(N)    a sampled effort preset: N input vectors agreed     -> exit 0
   //   TIMEOUT-budget/-memory a clock or memory limit stopped it, nothing claimed -> exit 0 + warning
   //   REFUTED-cex          a real counterexample                               -> exit 10
@@ -7706,9 +7740,11 @@ void lec_command(Options& opts, Result& res) {
       case livehd::lec::Outcome::Proven_full: return {};
       case livehd::lec::Outcome::Proven_bounded:
         // The checked window follows the reset (formal.phase): the reset input stays released in it unless
-        // formal.lec.second_reset checked it free too.
-        return std::format("no difference for {} design cycle(s) from reset, exhaustive over inputs; {} not checked", t.n,
-                           r.held_reset && (o.phase == "after_reset" || o.phase == "full") ? "a second reset and deeper cycles are" : "deeper cycles are");
+        // formal.lec.second_reset (part of formal.phase=full) checked a second one too.
+        return std::format("no difference for {} design cycle(s) from reset, exhaustive over inputs; {}deeper cycles are not checked", t.n,
+                           (o.phase != "after_reset" && o.phase != "full") || r.second_reset == livehd::lec::Second_reset::checked ? ""
+                           : r.second_reset == livehd::lec::Second_reset::partly ? "part of a second reset and "
+                                                                                 : "a second reset and ");
       case livehd::lec::Outcome::Refuted_vacuous:
         return lec_contradictory ? "the active assume set is CONTRADICTORY, so the comparison proved nothing"
                                  : "nothing to compare; the comparison proved nothing";

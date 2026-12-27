@@ -240,6 +240,15 @@ struct Encoded {
   // for flop state, applied inside one encode() for memory reads.
   std::vector<std::pair<cvc5::Term, cvc5::Term>> equalities;
 
+  // Asynchronously reset registers, by state key: the reset level of this step, and what the register shows once that reset has
+  // acted. The encode itself reads the state it is given, so it is exact for a reset that starts with this step only when the
+  // caller hands it `shown` (formal.lec.second_reset does).
+  struct Async_reset {
+    cvc5::Term active;
+    Val shown;
+  };
+  Io_name_map<Async_reset> async_resets;
+
   // F7 witness source-map: flop correspondence key (the same key used for the
   // `\x01nxt:` next-state outputs and the wit_state cuts) -> "file:line" of the
   // flop's declaration, resolved from the node's attrs::srcid via the graph's

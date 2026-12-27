@@ -54,7 +54,8 @@ a wrong verdict.
 
 An UNSET effort combined with an option the sampled presets cannot serve
 (a non-cvc5 solver including `lgyosys`, a proof-only engine such as `ind`,
-`formal.cross`, or a phase other than `after_reset`) falls back to `proof`.
+`formal.cross`, `formal.lec.second_reset=true`, or a phase other than
+`after_reset`) falls back to `proof`.
 An EXPLICIT sampled preset with those options is a usage error.
 
 `lhd lec` and `lhd formal verify` print the SAME verdict words and exit with
@@ -64,7 +65,7 @@ the SAME codes (owner rulings 2026-10-14). Every verdict carries a modifier;
 | verdict | meaning | exit | `lec.verdict` |
 |---|---|---|---|
 | PROVEN-full | unbounded (inductive) proof | 0 | `proven-full` |
-| PROVEN-bounded(n) | no difference for n design cycles from reset, with the reset released once (or at any time under `formal.lec.second_reset`; the headline says which); still a proof | 0 | `proven-bounded` (+ `bound`: n) |
+| PROVEN-bounded(n) | no difference for n design cycles from reset, with the reset released once (or asserted again too, under `formal.phase=full` or `formal.lec.second_reset=true`; the headline says which); still a proof | 0 | `proven-bounded` (+ `bound`: n) |
 | TESTED-sampled(N) | a sampled effort preset (`quick-check`/`test`/`long-check`): N input vectors agreed; not a proof | 0 | `tested-sampled` (+ `vectors`: N) |
 | TIMEOUT-budget | a work budget ran out: `formal.work_budget` (cvc5 RESOURCEOUT under `rlimit-per`), a conflict or step count; no proof, no counterexample | 0 + warning | `timeout-budget` |
 | TIMEOUT-memory | out of memory, caught instead of a crash: cvc5 MEMOUT, a forked worker killed at the RLIMIT_AS backstop, `std::bad_alloc` | 0 + warning | `timeout-memory` |
@@ -385,7 +386,9 @@ against an IMPLEMENTATION that initializes or resets the same state is a
 refinement: the reference allows any value, so BMC starts the reference at the
 implementation's value -- at power-on for an `initial` value, and at the first
 checked cycle for state the implementation's reset defines (the reference's
-own writes during the reset prologue do not define it). The opposite
+own writes during the reset prologue do not define it, unless the first of them
+is a constant from its stated power-on state: a start-up counter that clears an
+array defines it without any reset, and the implementation has to agree). The opposite
 direction, a reference with power-on contents or a reset against an
 uninitialized implementation, keeps the implementation's state arbitrary and
 refutes: `initial mem[i] = 8'h5a` against no initializer is REFUTED-cex, and
@@ -1092,10 +1095,25 @@ Two properties carry the weight:
 
 A PROVEN definition replays while its digest (which folds every definition
 below it) and options are unchanged. A TIMEOUT-budget one is skipped
-(`skipped: known timeout`) unless this run can give it more budget than the
-recorded attempt had: a definition below the top gets half of what is left of
-`formal.work_budget`, and that half is what the ledger is asked about. Solved
-again on every run, by design: a REFUTED or unsupported block and the
+(`skipped: known timeout`) until its logic or its options change, or the run
+has a larger `formal.work_budget`: an unchanged rerun ends like the run before
+it, in seconds, and the definition stays undecided. The ledger records the
+budget of the run, not the share of it the attempt got: a definition below the
+top gets half of what is left, and an escalated attempt, which follows all the
+others, sometimes nothing. `formal.retry=all` attempts every known timeout
+again, with the budget the cache now frees.
+
+A record answers the same attempt only. The options that change what an attempt
+can settle are part of its key (`formal.lec.int_blast`, `split`, `semdiff`,
+`partitions`); a confirmation of a refuted child and a run with
+`formal.lec.hier=false` have records of their own. A verdict, PROVEN or REFUTED,
+erases the records of its definition.
+
+The exception is an in-context confirmation of a refuted child, which records
+the time it really had. "It did not settle" makes the design REFUTED, so it is
+attempted again when a run can give it more.
+
+Solved again on every run, by design: a REFUTED or unsupported block and the
 in-context attempts it causes, and a TIMEOUT-memory result.
 
 The key of a definition with renamed registers holds the pairs the tier-2
@@ -1104,14 +1122,17 @@ signature pass found. That pass can cost more than the rest of a warm run, so
 definition's own key. They only name the record to look up: a definition that
 is not settled by it runs the pass again.
 
-An edit changes the digest of every ancestor of the edited definition, so an
-undecided top is solved again after any edit. `formal.retry=own` also skips it
-when the edit is inside a child that the timed-out proof had boxed. That is a
-choice between time and coverage, not a proof: what a proof reads through a box
-(its state, dead inputs and clocks), and the flat retry that reads the child
+An edit changes the digest of every ancestor of the edited definition. The
+default, `formal.retry=own`, still skips an ancestor when the edit is inside a
+child that its timed-out proof had boxed: its own logic did not change. Only an
+attempt that read no boxed child flat, and that got a real part of the budget
+(all of it, or a tenth and at least one unit), leaves such a record. That is
+a choice between time and coverage, not a proof: what a proof reads through a
+box (its state, dead inputs and clocks), and the flat retry that reads the child
 itself, can change with the edit, so this key is used for known timeouts only
-and never for a PROVEN result. It is not used either for a parent that absorbs a
-refuted child: "that confirmation did not settle" is part of the BLOCK
+and never for a PROVEN result. `formal.retry=changed` solves such an ancestor
+again after every edit below it. The key is not used either for a parent that
+absorbs a refuted child: "that confirmation did not settle" is part of the BLOCK
 REFUTATION verdict, so a timeout with other children could refute an equivalent
 design.
 

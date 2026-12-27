@@ -825,6 +825,52 @@ struct Whole_store_collector : public slang::ast::ASTVisitor<Whole_store_collect
   }
 };
 
+// Every variable that running a statement can change: assignment targets (an
+// output argument is one), `++`/`--` operands, and what a called task writes.
+struct Initial_write_collector : public slang::ast::ASTVisitor<Initial_write_collector, slang::ast::VisitFlags::AllGood> {
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> written;
+  absl::flat_hash_set<const slang::ast::SubroutineSymbol*> called;
+
+  void target(const slang::ast::Expression& e) {
+    if (e.kind == ExpressionKind::Conversion) {
+      target(e.as<slang::ast::ConversionExpression>().operand());
+    } else if (e.kind == ExpressionKind::Concatenation) {
+      for (const auto* op : e.as<slang::ast::ConcatenationExpression>().operands()) {
+        target(*op);
+      }
+    } else if (const auto* base = lhs_base_symbol(e)) {
+      written.insert(base);
+    } else {
+      // A pattern or a streaming target: over-approximate with every name in it.
+      struct Names : public slang::ast::ASTVisitor<Names, slang::ast::VisitFlags::AllGood> {
+        absl::flat_hash_set<const slang::ast::ValueSymbol*>* out = nullptr;
+        void handle(const slang::ast::ValueExpressionBase& v) { out->insert(&v.symbol); }
+      } names;
+      names.out = &written;
+      e.visit(names);
+    }
+  }
+  void handle(const slang::ast::AssignmentExpression& a) {
+    target(a.left());
+    visitDefault(a);
+  }
+  void handle(const slang::ast::UnaryExpression& u) {
+    if (slang::ast::OpInfo::isLValue(u.op)) {
+      target(u.operand());
+    }
+    visitDefault(u);
+  }
+  void handle(const slang::ast::CallExpression& c) {
+    if (!c.isSystemCall()) {
+      const auto* sub = std::get<const slang::ast::SubroutineSymbol*>(c.subroutine);
+      if (called.insert(sub).second) {
+        sub->getBody().visit(*this);
+      }
+    }
+    visitDefault(c);
+  }
+};
+
 // True iff every symbol the selector references is statically resolvable once
 // the reader unrolls loops: a for-loop induction var, a genvar, a parameter, or
 // an enum value. A reference to any genuine runtime signal (net / port /
@@ -1392,6 +1438,9 @@ struct Seed_memo {
   bool depth_capped = false;
   // Nets that several writers define: no writer alone gives their value.
   const slang_release::Info* release = nullptr;
+  // Variables an `initial` block writes: their declaration initializer is only
+  // the value they have before it runs.
+  const absl::flat_hash_set<const slang::ast::ValueSymbol*>* initial_written = nullptr;
 };
 
 bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext& ctx, absl::flat_hash_set<const slang::ast::ValueSymbol*>& visiting,
@@ -1420,7 +1469,8 @@ bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext&
   if (ctx.findLocal(&sym) != nullptr) {
     return true;
   }
-  if (memo.failed.contains(&sym) || (memo.release != nullptr && memo.release->shared.contains(&sym))) {
+  if (memo.failed.contains(&sym) || (memo.release != nullptr && memo.release->shared.contains(&sym))
+      || (memo.initial_written != nullptr && memo.initial_written->contains(&sym))) {
     return false;
   }
   if (depth > 64) {
@@ -1490,26 +1540,77 @@ bool visit_generate_scope(const slang::ast::Symbol& member, Fn&& fn) {
   return false;
 }
 
-// A memory's `initial` block contents as the packed `initial=` literal (docs
+// Entries of a (multi-dimensional) unpacked array; 1 for any other type.
+int64_t unpacked_entries(const slang::ast::Type& type) {
+  int64_t entries = 1;
+  for (const auto* t = &type.getCanonicalType(); t->kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType;) {
+    const auto& arr = t->as<slang::ast::FixedSizeUnpackedArrayType>();
+    entries *= static_cast<int64_t>(arr.range.width());
+    t = &arr.elementType.getCanonicalType();
+  }
+  return entries;
+}
+
+// A declaration initializer and the variable it gives a value to. An output
+// port keeps the one of `output reg [7:0] q = 8'h35` on the port, not on its
+// variable. (An input port's is the default of an unconnected port.)
+std::pair<const slang::ast::ValueSymbol*, const slang::ast::Expression*> declaration_initializer(const slang::ast::Symbol& member) {
+  if (member.kind == slang::ast::SymbolKind::Variable) {
+    const auto& var = member.as<slang::ast::VariableSymbol>();
+    return {&var, var.getInitializer()};
+  }
+  if (member.kind == slang::ast::SymbolKind::Port) {
+    const auto& port = member.as<slang::ast::PortSymbol>();
+    if (port.direction == slang::ast::ArgumentDirection::Out && port.internalSymbol != nullptr
+        && port.internalSymbol->kind == slang::ast::SymbolKind::Variable) {
+      return {&port.internalSymbol->as<slang::ast::VariableSymbol>(), port.getInitializer()};
+    }
+  }
+  return {nullptr, nullptr};
+}
+
+// An array's power-on contents as the packed `initial=` literal (docs
 // 08-memories: entry 0 in the low `bits`): entry k fills bits [k*bits,
-// (k+1)*bits), each value resized to `bits` by its OWN sign, and an entry the
-// block never wrote is 0. Built as hex in one linear pass: a Dlop shift/or per
-// entry is quadratic in the memory's size.
-std::string packed_mem_contents(const std::map<int64_t, slang::SVInt>& vals, int64_t size, int bits) {
+// (k+1)*bits), each value resized to `bits` by its OWN sign. An x or z bit is
+// `?`, and an entry the source never specified is 0. `reversed` puts entry 0 in the HIGH bits, where
+// an ascending `[0:N-1]` range packs it. Built as text in one linear pass: a
+// Dlop shift/or per entry is quadratic in the memory's size.
+std::string packed_mem_contents(const std::map<int64_t, slang::SVInt>& vals, int64_t size, int bits, bool reversed = false) {
   const int64_t total = size * bits;
   std::vector<uint64_t> words(static_cast<size_t>((total + 63) / 64), 0);
+  std::vector<int64_t> unknown;
   for (const auto& [k, v] : vals) {
     if (k < 0 || k >= size) {
       continue;  // out of the declared range: a Verilog write that does nothing
     }
-    const auto entry = v.resize(static_cast<slang::bitwidth_t>(bits));
+    auto entry = v.resize(static_cast<slang::bitwidth_t>(bits));
+    if (entry.hasUnknown()) {
+      for (int b = 0; b < bits; ++b) {
+        if (const auto bit = entry[b]; bit.isUnknown()) {
+          unknown.push_back((reversed ? size - 1 - k : k) * bits + b);
+        }
+      }
+      entry.flattenUnknowns();
+    }
     const uint64_t* raw = entry.getRawPtr();
     for (int b = 0; b < bits; ++b) {
       if (((raw[b / 64] >> (b % 64)) & 1) != 0) {
-        const int64_t pos = k * bits + b;
+        const int64_t pos = (reversed ? size - 1 - k : k) * bits + b;
         words[static_cast<size_t>(pos / 64)] |= uint64_t{1} << (pos % 64);
       }
     }
+  }
+  if (!unknown.empty()) {
+    std::string digits(static_cast<size_t>(total), '0');  // most significant first
+    for (int64_t pos = 0; pos < total; ++pos) {
+      if (((words[static_cast<size_t>(pos / 64)] >> (pos % 64)) & 1) != 0) {
+        digits[static_cast<size_t>(total - 1 - pos)] = '1';
+      }
+    }
+    for (const auto pos : unknown) {
+      digits[static_cast<size_t>(total - 1 - pos)] = '?';
+    }
+    return "0ub" + digits;
   }
   static constexpr char kHex[] = "0123456789abcdef";
   std::string hex;
@@ -1525,6 +1626,23 @@ std::string packed_mem_contents(const std::map<int64_t, slang::SVInt>& vals, int
 }
 
 }  // namespace
+
+// Does the constant `image` (packed as packed_mem_contents does) give every bit
+// that `vals` specifies the value it has there?
+bool Slang_context::contents_agree(const std::map<int64_t, slang::SVInt>& vals, std::string_view image, int64_t size, int bits, bool reversed) {
+  const auto whole = Dlop::from_pyrope(image);
+  return whole && !whole->is_invalid() && std::all_of(vals.begin(), vals.end(), [&](const auto& kv) {
+           if (kv.first < 0 || kv.first >= size) {
+             return true;
+           }
+           auto want = kv.second.resize(static_cast<slang::bitwidth_t>(bits));
+           want.setSigned(false);
+           const auto decl = Dlop::from_pyrope(const_text(want));
+           const auto lsb = static_cast<int>((reversed ? size - 1 - kv.first : kv.first) * bits);
+           const auto have = whole->get_mask_op_opt(lsb, lsb + bits);
+           return decl && have && !decl->eq_op(*have)->is_known_false();
+         });
+}
 
 // Fold a constant expression, chasing constant net/var drivers. firtool factors
 // async-reset *values* through named constant wires (`commitStack <=
@@ -1549,6 +1667,7 @@ std::optional<slang::ConstantValue> Slang_context::try_eval_const_net(const slan
   absl::flat_hash_set<const slang::ast::ValueSymbol*> visiting;
   Seed_memo memo;
   memo.release = rel_;
+  memo.initial_written = &initial_written_;
   Named_value_collector col;
   expr.visit(col);
   for (const auto* dep : col.syms) {
@@ -2531,24 +2650,42 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
   // contents before state declarations emit. Scalar initializers become explicit
   // power-on attributes after source reset recognition, without minting a reset.
   // Walk instantiated generate scopes too: cgen_memory_* guards its constant
-  // init loop with `generate if (INIT_EN)`.
+  // init loop with `generate if (INIT_EN)`. All the declarations come first:
+  // SystemVerilog initializes every static variable before any `initial` block
+  // starts, so a block overrides a declaration wherever the two sit.
+  body_drives_.reset();
+  initial_written_.clear();
+  Initial_write_collector initial_writes;
+  std::vector<const slang::ast::ValueSymbol*> partial_decl_inits;  // some x/z bits in the initializer
+  bool harvest_blocks = false;
   std::function<void(const slang::ast::Scope&)> harvest_initial_values = [&](const slang::ast::Scope& scope) {
     for (const auto& member : scope.members()) {
       if (visit_generate_scope(member, harvest_initial_values)) {
         continue;
       }
-      if (member.kind == slang::ast::SymbolKind::Variable) {
-        const auto& var = member.as<slang::ast::VariableSymbol>();
-        const auto* init = var.getInitializer();
-        int64_t n = 0, lo = 0;
-        int w = 0;
-        bool sg = false;
-        if (init != nullptr && reg_syms_.contains(&var) && !latch_syms_.contains(&var) && !var.getType().getCanonicalType().isUnpackedArray()
-            && !is_packed_2d_array(var.getType(), n, w, sg, lo)) {
+      if (const auto [var, init] = declaration_initializer(member); init != nullptr && !harvest_blocks) {
+        if (is_entry_array(var->getType())) {
+          // Contents of a plain combinational array are never observable, and
+          // lower_members reports what is not carried (`var-init-ignored`).
+          // The initializer of a table with more entries than this keeps that warning: the table is logic, slow to build.
+          static constexpr int64_t kMaxTable = int64_t{1} << 16;
+          if (keeps_power_on_contents(*var) && carries_contents(var->getType())
+              && (reg_syms_.contains(var) || !var->getType().getCanonicalType().isUnpackedArray() || unpacked_entries(var->getType()) <= kMaxTable)) {
+            if (const auto cv = try_eval_const_net(*init)) {
+              const auto got = harvest_whole_array(*var, *cv);
+              if (got.some) {
+                array_decl_inits_.insert(var);
+              }
+              if (got.some && !got.all) {
+                partial_decl_inits.push_back(var);
+              }
+            }
+          }
+        } else if (reg_syms_.contains(var) && !latch_syms_.contains(var)) {
           // `isInteger()` is also true for a 4-state pattern: `logic [7:0] q = 8'hxx`
           // is "no specified power-on value", not a request for a reset to `?`.
           if (auto cv = try_eval_const_net(*init); cv && cv->isInteger() && !cv->integer().hasUnknown()) {
-            reg_init_vals_[&var] = const_text(cv->integer());
+            reg_init_vals_[var] = const_text(cv->integer());
           }
         }
         continue;
@@ -2556,14 +2693,24 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       if (member.kind == slang::ast::SymbolKind::ProceduralBlock
           && member.as<slang::ast::ProceduralBlockSymbol>().procedureKind == slang::ast::ProceduralBlockKind::Initial) {
         const auto& pbs = member.as<slang::ast::ProceduralBlockSymbol>();
-        if (!plusarg_blocks_.contains(&pbs)) {
+        if (!harvest_blocks) {
+          pbs.getBody().visit(initial_writes);
+        } else if (!plusarg_blocks_.contains(&pbs)) {
           initial_harvest_cur_ = &initial_harvest_[&pbs];
           collect_initial_values(pbs.getBody());
           initial_harvest_cur_ = nullptr;
+          if (std::exchange(initial_jump_, Initial_jump::none) != Initial_jump::none) {
+            Initial_write_collector writes;  // what the jump skipped is not known
+            pbs.getBody().visit(writes);
+            forget_inits(writes.written);
+          }
         }
       }
     }
   };
+  harvest_initial_values(*body);
+  initial_written_ = std::move(initial_writes.written);
+  harvest_blocks = true;
   harvest_initial_values(*body);
   // Classify array selectors before declarations. Packed 2-D register handling
   // below uses runtime indexing to choose a Memory. For unpacked arrays, state
@@ -2839,6 +2986,13 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
     // element at all, so the split's composite has nowhere to live there.
     packed_mem_regs_.erase(sym);
   }
+  settle_packed_array_contents();
+  for (const auto* var : partial_decl_inits) {
+    if (array_decl_inits_.contains(var) && !keeps_unknown_bits(*var)) {
+      emit_warning(slang::SourceRange(var->location, var->location), "var-init-ignored", "unsupported",
+                   absl::StrCat("the x/z bits in the initializer of '", var->name, "' are not kept: they power on as 0"));
+    }
+  }
   prepare_drive_state();
   // Hoist every state reg's declare to module start: drivers emit in
   // dataflow order, so a comb reader sorted before the owning edge process
@@ -2959,12 +3113,19 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
 // program-order forwarding).
 // Walk an `initial` block body, recording constant scalar-register and
 // `mem[const]` assignments. Direct assignments and constant-bounded for loops
-// are captured; anything else is skipped, and the first thing skipped is noted
-// (note_initial_dropped) for the block's `initial-ignored` warning.
+// are captured. Anything else is skipped: the first thing skipped is noted
+// (note_initial_dropped) for the block's `initial-ignored` warning, and what it
+// writes has no known power-on value any more. Keeping the value from before
+// it would state contents the source replaces.
 void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
   using slang::ast::ExpressionKind;
   using slang::ast::StatementKind;
-  const auto named = [](const slang::ast::Symbol* sym) { return sym == nullptr ? std::string("a concatenation") : absl::StrCat("'", sym->name, "'"); };
+  const auto drop = [&](slang::SourceRange where, std::string what) {
+    note_initial_dropped(where, std::move(what));
+    Initial_write_collector writes;
+    stmt.visit(writes);
+    forget_inits(writes.written);
+  };
   switch (stmt.kind) {
     case StatementKind::Empty              :
     case StatementKind::VariableDeclaration: return;  // no effect of its own (a for header declares its counter so)
@@ -2977,7 +3138,7 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
           collect_initial_values(*branch.ifFalse);
         }
       } else {
-        note_initial_dropped(stmt.sourceRange, "a conditional initializer with a nonconstant guard");
+        drop(stmt.sourceRange, "a conditional initializer with a nonconstant guard");
       }
       return;
     }
@@ -3037,105 +3198,46 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
           reg_syms_.insert(&sym);
           readmem_calls_.insert(&e);
         } else {
-          note_initial_dropped(e.sourceRange, absl::StrCat("a call to ", call.isSystemCall() ? name : call.getSubroutineName()));
+          drop(e.sourceRange, absl::StrCat("a call to ", call.isSystemCall() ? name : call.getSubroutineName()));
         }
         return;
       }
       // `x += 1` reads the power-on value it would define: not an initializer.
       if (e.kind != ExpressionKind::Assignment || e.as<slang::ast::AssignmentExpression>().isCompound()) {
-        note_initial_dropped(e.sourceRange, "an expression that is not a plain assignment");
+        drop(e.sourceRange, "an expression that is not a plain assignment");
         return;
       }
       const auto& as = e.as<slang::ast::AssignmentExpression>();
       const auto& lhs = as.left();
-      if (lhs.kind == ExpressionKind::NamedValue) {
-        const auto* sym = &lhs.as<slang::ast::NamedValueExpression>().symbol;
-        int64_t n = 0, lo = 0;
-        int w = 0;
-        bool sg = false;
-        if (reg_syms_.contains(sym) && !latch_syms_.contains(sym) && !sym->getType().getCanonicalType().isUnpackedArray()
-            && !is_packed_2d_array(sym->getType(), n, w, sg, lo)) {
-          // An x/z pattern is "no specified power-on value" (see the declaration
-          // harvest): do not turn `initial q = 'x` into a reset to `?`.
-          if (auto cv = try_eval_const_net(as.right()); cv && cv->isInteger() && !cv->integer().hasUnknown()) {
-            reg_init_vals_[sym] = const_text(cv->integer());
-          } else {
-            note_initial_dropped(e.sourceRange, absl::StrCat("a value for ", named(sym), " that is not a known constant"));
-          }
-        } else {
-          note_initial_dropped(e.sourceRange, absl::StrCat("a whole write to ", named(sym), ", which is not a plain register"));
-        }
-        return;
-      }
-      if (lhs.kind != ExpressionKind::ElementSelect) {
-        note_initial_dropped(e.sourceRange, absl::StrCat("a write to part of ", named(lhs_base_symbol(lhs))));
-        return;
-      }
-      const auto& es = lhs.as<slang::ast::ElementSelectExpression>();
-      if (es.value().kind != ExpressionKind::NamedValue) {
-        note_initial_dropped(e.sourceRange, absl::StrCat("a write to part of ", named(lhs_base_symbol(lhs))));
-        return;
-      }
-      const auto* sym = &es.value().as<slang::ast::NamedValueExpression>().symbol;
-      auto idx = try_eval_int(es.selector());
-      auto val = try_eval(as.right());
-      if (!val && eval_ctx_) {
+      std::optional<slang::ConstantValue> value;
+      if (lhs.kind == ExpressionKind::NamedValue && !is_entry_array(*lhs.type)) {
+        value = try_eval_const_net(as.right());
+      } else if (carries_contents(*lhs.type)) {
+        value = try_eval(as.right());
         const auto* rhs = &as.right();
         while (rhs->kind == ExpressionKind::Conversion) {
           rhs = &rhs->as<slang::ast::ConversionExpression>().operand();
         }
-        if (rhs->kind == ExpressionKind::Call) {
+        if (!value && eval_ctx_ && rhs->kind == ExpressionKind::Call) {
           const Written_locals locals;
           Initializer_reads reads(locals, initializer_functions_, &*eval_ctx_);
           rhs->visit(reads);
           if (reads.valid) {
             const auto saved_flags = eval_ctx_->flags;
             eval_ctx_->flags |= slang::ast::EvalFlags::RequireConstant;
-            val = try_eval(as.right());
+            value = try_eval(as.right());
             eval_ctx_->flags = saved_flags;
           }
         }
       }
-      if (mem_init_images_.contains(sym)) {
-        emit_unsupported(e.sourceRange, "readmem-mixed-init", "file preload cannot be mixed with indexed initial assignments");
-        return;
-      }
-      // Keyed by the memory ENTRY, the way every access site addresses it
-      // (build_unpacked_address: `index - lower`), so `mem [1:4]` fills entry 0
-      // from `mem[1]`. The value keeps its SVInt (the RHS is already converted
-      // to the element type): an int64 loses the sign of a wide unsigned value
-      // and cannot hold one of 2^64 or more.
-      int64_t lower = 0;
-      if (const auto& ct = sym->getType().getCanonicalType(); ct.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
-        lower = ct.as<slang::ast::FixedSizeUnpackedArrayType>().range.lower();
-      } else {
-        int64_t n = 0;
-        int w = 0;
-        bool sg = false;
-        if (!is_packed_2d_array(sym->getType(), n, w, sg, lower)) {
-          lower = 0;
-        }
-      }
-      // A non-constant write is dropped (the initial-ignored warning on the
-      // block says so), and an x/z pattern is "no specified power-on value"
-      // (see the scalar harvest).
-      if (idx && val && val->isInteger() && !val->integer().hasUnknown()) {
-        mem_init_vals_[sym][*idx - lower] = val->integer();
-        if (initial_harvest_cur_ != nullptr) {
-          initial_harvest_cur_->element_targets.push_back(sym);
-        }
-      } else {
-        note_initial_dropped(e.sourceRange, absl::StrCat("an element write to ", named(sym), " whose index or value is not a known constant"));
-      }
+      harvest_initial_store(lhs, value, e.sourceRange);
       return;
     }
     case StatementKind::ForLoop: {
       if (!eval_ctx_) {
-        note_initial_dropped(stmt.sourceRange, "a for loop");
+        drop(stmt.sourceRange, "a for loop");
         return;
       }
-      const auto saved_inits = mem_init_vals_;
-      const auto saved_reg_inits = reg_init_vals_;
       const auto& loop = stmt.as<slang::ast::ForLoopStatement>();
       std::vector<const slang::ast::ValueSymbol*> locals;
       bool valid = true;
@@ -3192,6 +3294,10 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
           }
         }
         collect_initial_values(loop.body);
+        if (initial_jump_ != Initial_jump::none) {  // what the jump skips is not known
+          valid = false;
+          break;
+        }
         if (loop.stopExpr == nullptr && loop.steps.empty()) {
           valid = false;
           break;
@@ -3210,13 +3316,339 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
         // Never retain a partial loop initialization -- for the SCALAR register
         // values too, or an over-unroll_limit loop leaves a register holding the
         // last walked iteration's value as its power-on/reset state.
-        mem_init_vals_ = saved_inits;
-        reg_init_vals_ = saved_reg_inits;
-        note_initial_dropped(stmt.sourceRange, "a for loop whose bounds or steps do not fold to constants");
+        drop(stmt.sourceRange, "a for loop whose bounds or steps do not fold to constants");
+      }
+      if (initial_jump_ == Initial_jump::loop) {
+        initial_jump_ = Initial_jump::none;
       }
       return;
     }
-    default: note_initial_dropped(stmt.sourceRange, absl::StrCat("a ", slang::ast::toString(stmt.kind), " statement")); return;
+    case StatementKind::Break:
+    case StatementKind::Continue:
+      note_initial_dropped(stmt.sourceRange, absl::StrCat("a ", slang::ast::toString(stmt.kind), " statement"));
+      initial_jump_ = std::max(initial_jump_, Initial_jump::loop);
+      return;
+    case StatementKind::Return:
+    case StatementKind::Disable:
+      note_initial_dropped(stmt.sourceRange, absl::StrCat("a ", slang::ast::toString(stmt.kind), " statement"));
+      initial_jump_ = Initial_jump::block;
+      return;
+    default: drop(stmt.sourceRange, absl::StrCat("a ", slang::ast::toString(stmt.kind), " statement")); return;
+  }
+}
+
+// One assignment of an `initial` block; `value` is empty when it is not a
+// constant. What no register or array takes is noted for the block's warning,
+// and its target has no known power-on value any more.
+void Slang_context::harvest_initial_store(const slang::ast::Expression& lhs, const std::optional<slang::ConstantValue>& value, slang::SourceRange where) {
+  using slang::ast::ExpressionKind;
+  const auto named = [](const slang::ast::Symbol* sym) { return sym == nullptr ? std::string("a concatenation") : absl::StrCat("'", sym->name, "'"); };
+  const auto drop = [&](std::string what) {
+    note_initial_dropped(where, std::move(what));
+    Initial_write_collector writes;
+    writes.target(lhs);
+    forget_inits(writes.written);
+  };
+  if (lhs.kind == ExpressionKind::Concatenation && value && value->isInteger()) {
+    // `{x, y} = 8'h53`: each operand takes its slice, the last one the low bits.
+    const auto ops = lhs.as<slang::ast::ConcatenationExpression>().operands();
+    int32_t lsb = 0;
+    for (auto it = ops.rbegin(); it != ops.rend(); ++it) {
+      const auto width = static_cast<int32_t>((*it)->type->getBitWidth());
+      if (width == 0) {
+        drop(absl::StrCat("a write to part of ", named(nullptr)));
+        return;
+      }
+      auto part = value->integer().slice(lsb + width - 1, lsb);
+      part.setSigned((*it)->type->isSigned());
+      harvest_initial_store(**it, slang::ConstantValue(std::move(part)), where);
+      lsb += width;
+    }
+    return;
+  }
+  if (lhs.kind == ExpressionKind::NamedValue) {
+    const auto* sym = &lhs.as<slang::ast::NamedValueExpression>().symbol;
+    if (is_entry_array(sym->getType()) && keeps_power_on_contents(*sym)) {
+      if (mem_init_images_.contains(sym)) {
+        emit_unsupported(where, "readmem-mixed-init", "file preload cannot be mixed with an initial assignment of the memory");
+        return;
+      }
+      if (initial_harvest_cur_ != nullptr) {
+        initial_harvest_cur_->element_targets.push_back(sym);
+      }
+      const auto got = value ? harvest_whole_array(*sym, *value) : Harvested{.shaped = false};
+      if (!got.shaped) {
+        drop(absl::StrCat("a value for ", named(sym), " that is not a known constant"));
+      } else if (!got.all && !keeps_unknown_bits(*sym)) {
+        note_initial_dropped(where, absl::StrCat("the x/z bits of a value for ", named(sym)));
+      }
+    } else if (reg_syms_.contains(sym) && !latch_syms_.contains(sym) && !is_entry_array(sym->getType())) {
+      // An x/z pattern is "no specified power-on value" (see the declaration
+      // harvest): do not turn `initial q = 'x` into a reset to `?`.
+      if (value && value->isInteger() && !value->integer().hasUnknown()) {
+        reg_init_vals_[sym] = const_text(value->integer());
+      } else {
+        drop(absl::StrCat("a value for ", named(sym), " that is not a known constant"));
+      }
+    } else {
+      drop(absl::StrCat("a whole write to ", named(sym), ", which is not a plain register"));
+    }
+    return;
+  }
+  // `m[i]`, or `m[i][j]` of a multi-dimensional unpacked array: the selectors, outermost dimension first.
+  std::vector<const slang::ast::Expression*> sels;
+  const auto* root = &lhs;
+  while (root->kind == ExpressionKind::ElementSelect) {
+    sels.push_back(&root->as<slang::ast::ElementSelectExpression>().selector());
+    root = &root->as<slang::ast::ElementSelectExpression>().value();
+  }
+  std::reverse(sels.begin(), sels.end());
+  const auto* sym = !sels.empty() && root->kind == ExpressionKind::NamedValue ? &root->as<slang::ast::NamedValueExpression>().symbol : nullptr;
+  // Keyed by the memory ENTRY, the way every access site addresses it
+  // (build_unpacked_address: `index - lower`, row-major), so `mem [1:4]` fills
+  // entry 0 from `mem[1]`.
+  const slang::ast::Type* target = sym == nullptr ? nullptr : &sym->getType();
+  bool selects_entry = sym != nullptr;
+  bool known_index = true;
+  bool in_range = true;
+  int64_t entry = 0;
+  for (size_t i = 0; i < sels.size() && selects_entry; ++i) {
+    const auto& ct = target->getCanonicalType();
+    const auto idx = try_eval_int(*sels[i]);
+    known_index = known_index && idx.has_value();
+    int64_t n = 0;
+    int64_t lower = 0;
+    int w = 0;
+    bool sg = false;
+    if (ct.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
+      const auto& arr = ct.as<slang::ast::FixedSizeUnpackedArrayType>();
+      n = static_cast<int64_t>(arr.range.width());
+      lower = arr.range.lower();
+      target = &arr.elementType;
+      entry *= n;
+    } else if (i > 0) {
+      selects_entry = false;  // bits of one entry
+      break;
+    } else if (is_packed_2d_array(ct, n, w, sg, lower)) {
+      target = &ct.as<slang::ast::PackedArrayType>().elementType;
+    } else {
+      selects_entry = false;  // a bit of a vector
+      break;
+    }
+    const int64_t offset = idx.value_or(0) - lower;
+    in_range = in_range && (n == 0 || (offset >= 0 && offset < n));
+    entry += offset;
+  }
+  if (!selects_entry) {
+    drop(absl::StrCat("a write to part of ", named(lhs_base_symbol(lhs))));
+    return;
+  }
+  if (mem_init_images_.contains(sym)) {
+    emit_unsupported(where, "readmem-mixed-init", "file preload cannot be mixed with indexed initial assignments");
+    return;
+  }
+  entry *= unpacked_entries(*target);  // `m[i] = '{...}` of a multi-dimensional array fills a row
+  // The value keeps its SVInt (it is already converted to the element type): an
+  // int64 loses the sign of a wide unsigned value and cannot hold one of 2^64
+  // or more. A write outside the declared range does nothing.
+  Harvested got;
+  if (known_index && value && in_range) {
+    harvest_array_contents(*sym, *target, *value, entry, got);
+  }
+  if (!known_index || !value || !got.shaped) {
+    drop(absl::StrCat("an element write to ", named(sym), " whose index or value is not a known constant"));
+    return;
+  }
+  if (in_range && !got.all && !keeps_unknown_bits(*sym)) {
+    note_initial_dropped(where, absl::StrCat("the x/z bits of an element write to ", named(sym)));
+  }
+  if (initial_harvest_cur_ != nullptr) {
+    initial_harvest_cur_->element_targets.push_back(sym);
+  }
+}
+
+void Slang_context::set_entry_init(const slang::ast::ValueSymbol& sym, int64_t entry, const slang::SVInt& value) {
+  if (!array_init_unknown_.contains(&sym)) {
+    mem_init_vals_[&sym].insert_or_assign(entry, value);
+  }
+}
+
+// These variables get values the reader does not know: they have no power-on
+// value, rather than the one an earlier initializer gave them.
+void Slang_context::forget_inits(const absl::flat_hash_set<const slang::ast::ValueSymbol*>& syms) {
+  for (const auto* sym : syms) {
+    reg_init_vals_.erase(sym);
+    if (is_entry_array(sym->getType())) {
+      mem_init_vals_.erase(sym);
+      array_init_unknown_.insert(sym);
+    }
+  }
+}
+
+// Contents that ride a memory's `initial=` keep an x bit as `?`.
+bool Slang_context::keeps_unknown_bits(const slang::ast::ValueSymbol& sym) const {
+  return reg_syms_.contains(&sym) && !flat_port_syms_.contains(&sym) && (sym.getType().getCanonicalType().isUnpackedArray() || packed_mem_regs_.contains(&sym));
+}
+
+// An array whose power-on contents are kept per entry (mem_init_vals_): any
+// unpacked array, or a packed one whose elements are wider than one bit.
+bool Slang_context::is_entry_array(const slang::ast::Type& type) {
+  int64_t n = 0;
+  int64_t lower = 0;
+  int w = 0;
+  bool sg = false;
+  return type.getCanonicalType().isUnpackedArray() || is_packed_2d_array(type, n, w, sg, lower);
+}
+
+// Does the hardware ever show the initial contents of this array? State does,
+// and so does an entry nothing drives, up to a whole constant table. A
+// combinational driver replaces the entries it writes at time zero. An undriven
+// PACKED array with a declaration initializer is an ordinary constant
+// (undriven_init_).
+bool Slang_context::keeps_power_on_contents(const slang::ast::ValueSymbol& sym) {
+  if (latch_syms_.contains(&sym) || plusarg_vars_.contains(&sym)) {
+    return false;
+  }
+  if (reg_syms_.contains(&sym)) {
+    return true;
+  }
+  if (input_syms_.contains(&sym) || output_syms_.contains(&sym)) {
+    return false;
+  }
+  const auto* writes = module_writes(sym);
+  if (writes == nullptr) {
+    return true;
+  }
+  // Drivers that name the entries they write can leave some of them alone.
+  const auto& ct = sym.getType().getCanonicalType();
+  return !writes->every && ct.hasFixedRange() && static_cast<int64_t>(writes->entries.size()) < static_cast<int64_t>(ct.getFixedRange().width());
+}
+
+// Record the constant `cv` of type `type` as the contents of `sym` from entry
+// `first` on. Entry k of a dimension is its element of index `lower + k` and
+// the dimensions linearize row-major, as every access site addresses them; the
+// first element of an unpacked array value is the one of the LEFT index. An
+// entry with no known bit specifies nothing, whatever it held before.
+void Slang_context::harvest_array_contents(const slang::ast::ValueSymbol& sym, const slang::ast::Type& type, const slang::ConstantValue& cv, int64_t first,
+                                           Harvested& got) {
+  const auto& ct = type.getCanonicalType();
+  if (ct.kind != slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
+    if (!cv.isInteger()) {
+      got.shaped = false;
+      return;
+    }
+    const auto& value = cv.integer();
+    got.all = got.all && !value.hasUnknown();
+    got.some = got.some || !value.hasUnknown() || value.countXs() + value.countZs() < value.getBitWidth();
+    set_entry_init(sym, first, value);
+    return;
+  }
+  const auto& arr = ct.as<slang::ast::FixedSizeUnpackedArrayType>();
+  const auto width = static_cast<int64_t>(arr.range.width());
+  if (!cv.isUnpacked() || static_cast<int64_t>(cv.elements().size()) != width) {
+    got.shaped = false;
+    return;
+  }
+  const int64_t stride = unpacked_entries(arr.elementType);
+  for (int64_t k = 0; k < width && got.shaped; ++k) {
+    const int64_t entry = arr.range.isDescending() ? width - 1 - k : k;
+    harvest_array_contents(sym, arr.elementType, cv.elements()[static_cast<size_t>(k)], first + entry * stride, got);
+  }
+}
+
+// The contents become one packed literal, and a Dlop holds less than 2^21 bits
+// (its size is a 16-bit count of 64-bit words): a simulation-sized array keeps
+// its warning instead.
+bool Slang_context::carries_contents(const slang::ast::Type& type) {
+  static constexpr uint64_t max_bits = uint64_t{1} << 20;
+  return type.getBitstreamWidth() <= max_bits;
+}
+
+// harvest_array_contents for a constant the source gives to the whole array: it
+// replaces everything the array held. A constant with no known bit leaves no
+// contents, the same as no initializer.
+Slang_context::Harvested Slang_context::harvest_whole_array(const slang::ast::ValueSymbol& sym, const slang::ConstantValue& cv) {
+  const auto& type = sym.getType();
+  int64_t n = 0;
+  int64_t lower = 0;
+  int w = 0;
+  bool sg = false;
+  Harvested got;
+  mem_init_vals_.erase(&sym);
+  array_init_unknown_.erase(&sym);
+  if (!is_packed_2d_array(type, n, w, sg, lower)) {
+    harvest_array_contents(sym, type, cv, 0, got);
+  } else if (!cv.isInteger()) {
+    got.shaped = false;
+  } else {
+    const auto packed = cv.integer().resize(static_cast<slang::bitwidth_t>(n * w));
+    const auto& elem = type.getCanonicalType().as<slang::ast::PackedArrayType>().elementType;
+    const bool descending = type.getCanonicalType().as<slang::ast::PackedArrayType>().range.isDescending();
+    for (int64_t k = 0; k < n; ++k) {
+      const auto lsb = static_cast<int32_t>((descending ? k : n - 1 - k) * w);
+      auto entry = packed.slice(lsb + w - 1, lsb);
+      entry.setSigned(sg);
+      harvest_array_contents(sym, elem, slang::ConstantValue(std::move(entry)), k, got);
+    }
+  }
+  if (!got.shaped || !got.some) {
+    mem_init_vals_.erase(&sym);
+  }
+  return got;
+}
+
+// A packed array that is not lowered as a memory has no per-entry contents:
+// its value is one flat power-on constant (a register) or simply its value (a
+// table nothing drives). Every bit must be specified, because a flat value has
+// no "unspecified" part; an incomplete one is dropped and reported.
+void Slang_context::settle_packed_array_contents() {
+  // Entry writes fill an array of any size.
+  std::vector<const slang::ast::Symbol*> too_large;
+  for (const auto& [sym, vals] : mem_init_vals_) {
+    if (const auto* var = sym->as_if<slang::ast::ValueSymbol>(); var != nullptr && !vals.empty() && !carries_contents(var->getType())) {
+      too_large.push_back(sym);
+    }
+  }
+  std::ranges::sort(too_large, {}, [](const auto* sym) { return sym->location; });
+  for (const auto* sym : too_large) {
+    mem_init_vals_.erase(sym);
+    emit_warning(slang::SourceRange(sym->location, sym->location), "initial-ignored", "unsupported",
+                 absl::StrCat("the power-on contents of '", sym->name, "' are not kept: the array has more than 2^20 bits"));
+  }
+  // Writes of nothing but x specify nothing.
+  absl::erase_if(mem_init_vals_, [](const auto& contents) {
+    return std::all_of(contents.second.begin(), contents.second.end(),
+                       [](const auto& kv) { return kv.second.countXs() + kv.second.countZs() == kv.second.getBitWidth(); });
+  });
+  for (const auto& [asym, vals] : mem_init_vals_) {
+    const auto* sym = asym->as_if<slang::ast::ValueSymbol>();
+    int64_t n = 0;
+    int64_t lower = 0;
+    int w = 0;
+    bool sg = false;
+    if (sym == nullptr || packed_mem_regs_.contains(sym) || !is_packed_2d_array(sym->getType(), n, w, sg, lower) || !keeps_power_on_contents(*sym)) {
+      continue;
+    }
+    if (static_cast<int64_t>(vals.size()) != n || std::any_of(vals.begin(), vals.end(), [](const auto& kv) { return kv.second.hasUnknown(); })) {
+      array_decl_inits_.erase(sym);
+      continue;
+    }
+    std::vector<slang::SVInt> lanes;  // most significant first
+    lanes.reserve(vals.size());
+    for (const auto& [k, v] : vals) {
+      lanes.push_back(v.resize(static_cast<slang::bitwidth_t>(w)));
+    }
+    if (sym->getType().getCanonicalType().as<slang::ast::PackedArrayType>().range.isDescending()) {
+      std::reverse(lanes.begin(), lanes.end());
+    }
+    auto flat = slang::SVInt::concat(lanes);
+    flat.setSigned(sym->getType().isSigned());
+    if (reg_syms_.contains(sym)) {
+      reg_init_vals_[sym] = const_text(flat);
+    } else {
+      undriven_init_[sym] = const_text(flat);
+    }
+    flat_array_inits_.insert(sym);
   }
 }
 
@@ -3235,7 +3667,7 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
   const slang::ast::Type* ep = &ct;
   while (ep->getCanonicalType().kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
     const auto& a = ep->getCanonicalType().as<slang::ast::FixedSizeUnpackedArrayType>();
-    dims.push_back({a.range.lower(), static_cast<int64_t>(a.range.width())});
+    dims.push_back({a.range.lower(), static_cast<int64_t>(a.range.width()), a.range.isDescending()});
     ep = &a.elementType;
   }
   const auto& elem = ep->getCanonicalType();
@@ -3271,10 +3703,16 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
   }
   const bool static_state = is_reg && !has_init && options_.flatten_state_arrays;
   if (dims.size() == 1 && (flat_io_port || static_state || (!is_reg && !has_init)) && flat_bits > 0 && flat_bits <= 65536) {
-    if (has_init) {
-      // The flat branch has no INIT representation (the Memory branch below is
-      // the only one that emits mem_init_vals_). A flat IO port reaches here
-      // even WITH power-on contents, so say so instead of dropping them.
+    // A flat IO port reaches here even WITH power-on contents. A registered
+    // one carries them as the flat register's power-on value, which needs
+    // every bit (see settle_packed_array_contents).
+    const bool every_bit
+        = has_init && static_cast<int64_t>(mem_init_vals_.at(&sym).size()) == total
+          && std::none_of(mem_init_vals_.at(&sym).begin(), mem_init_vals_.at(&sym).end(), [](const auto& kv) { return kv.second.hasUnknown(); });
+    if (every_bit && is_reg) {
+      reg_init_vals_[&sym] = packed_mem_contents(mem_init_vals_.at(&sym), total, ei.bits, /*reversed=*/!arr.range.isDescending());
+      reg_init_applied_.insert(&sym);
+    } else if (has_init) {
       emit_warning(slang::SourceRange(sym.location, sym.location), "mem-init-ignored", "unsupported",
                    std::string("power-on contents of flattened array port '") + std::string(sym.name) + "' are ignored");
     }
@@ -3308,12 +3746,16 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
     return true;
   }
 
+  // A constant table is read only, so its struct elements need no field stores:
+  // it takes the plain vector path below, which carries the contents as the
+  // array's initializer.
+  const bool constant_table = has_init && !is_reg && module_writes(sym) == nullptr;
   // STRUCT-element memory -> a TUPLE-typed memory `reg mem:[N]T`. The reader
   // emits a `type T=(...)` region + a `comp_type_array(ref T,[N])` declare;
   // upass.detuple splits it into per-field scalar memories `mem.field:[N]w`.
   // Every element access (field, and decomposed whole-element) lowers to
   // field-level tuple ops, so detuple only ever sees field-level ops.
-  if (elem.isStruct()) {
+  if (elem.isStruct() && !constant_table) {
     const auto& st = elem.as<slang::ast::PackedStructType>();
     Mem_info mi;
     mi.lower = arr.range.lower();
@@ -3352,11 +3794,21 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
     // not split attr_set, so emit the attr on each post-split `mem.field` name
     // directly (it lands before the per-field declares detuple synthesizes).
     if (is_reg) {
-      for (const auto& f : rec.fields) {
+      auto field_attr = [&](const Mem_info::Field& f, std::string_view key, std::string_view value) {
         auto aidx = builder_.add_child(Lnast_ntype::create_attr_set());
         ln.add_child(aidx, Lnast_node::create_ref(absl::StrCat(name, ".", f.name)));
-        ln.add_child(aidx, Lnast_node::create_const("ordering"));
-        ln.add_child(aidx, Lnast_node::create_const("\"old\""));
+        ln.add_child(aidx, Lnast_node::create_const(key));
+        ln.add_child(aidx, Lnast_node::create_const(value));
+      };
+      for (const auto& f : rec.fields) {
+        field_attr(f, "ordering", "\"old\"");
+        if (has_init) {  // power-on contents, as on a plain memory below: each field memory takes its slice
+          std::map<int64_t, slang::SVInt> part;
+          for (const auto& [k, v] : mem_init_vals_.at(&sym)) {
+            part.emplace(k, v.resize(static_cast<slang::bitwidth_t>(ei.bits)).slice(static_cast<int32_t>(f.off) + f.bits - 1, static_cast<int32_t>(f.off)));
+          }
+          field_attr(f, "initial", packed_mem_contents(part, rec.size, f.bits));
+        }
       }
     }
     auto didx = builder_.add_child(Lnast_ntype::create_declare());
@@ -3415,17 +3867,21 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
     mem_decl_init_.insert_or_assign(&sym, ln.add_child(didx, Lnast_node::create_const("nil")));
   } else if (iit != mem_init_vals_.end() && !iit->second.empty()) {
     const auto& vals = iit->second;
+    const auto text = [](slang::SVInt v) {  // an unspecified bit is 0, like an unspecified entry
+      v.flattenUnknowns();
+      return const_text(v);
+    };
     const bool uniform = std::all_of(vals.begin(), vals.end(), [&](const auto& kv) { return exactlyEqual(kv.second, vals.begin()->second); });
     // Every entry written, none outside [0, size): the map's keys are sorted
     // and unique, so its size and its two ends say so.
     const bool every = static_cast<int64_t>(vals.size()) == mi.size && vals.begin()->first == 0 && vals.rbegin()->first == mi.size - 1;
     if (uniform && every) {
-      ln.add_child(didx, Lnast_node::create_const(const_text(vals.begin()->second)));
+      ln.add_child(didx, Lnast_node::create_const(text(vals.begin()->second)));
     } else {
       auto vidx = ln.add_child(didx, Lnast_ntype::create_tuple_add());
       for (int64_t k = 0; k < mi.size; ++k) {
         auto vit = vals.find(k);
-        ln.add_child(vidx, Lnast_node::create_const(vit != vals.end() ? const_text(vit->second) : "0"));
+        ln.add_child(vidx, Lnast_node::create_const(vit != vals.end() ? text(vit->second) : "0"));
       }
     }
   } else if (is_reg) {
@@ -3654,6 +4110,7 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
     if (is_packed_2d_array(type, n, w, sg, lo)) {
       Mem_info mi;
       mi.lower = lo;
+      mi.descending = type.getCanonicalType().as<slang::ast::PackedArrayType>().range.isDescending();
       mi.elem_bits = w;
       mi.elem_signed = sg;
       mi.size = n;
@@ -4594,6 +5051,131 @@ bool Slang_context::inout_port_driven(const slang::ast::PortSymbol& port) {
   return driven;
 }
 
+// What everything but the `initial` blocks writes of this symbol of the module
+// being lowered; null when nothing drives it. Asked before the declares, so
+// before lower_members takes its own census; a connection whose direction is
+// unknown counts as a driver.
+const Slang_context::Entry_writes* Slang_context::module_writes(const slang::ast::ValueSymbol& sym) {
+  if (!body_drives_) {
+    // Records a write to one constant entry; any other target counts as a
+    // write to every entry.
+    struct Entry_scan : public slang::ast::ASTVisitor<Entry_scan, slang::ast::VisitFlags::AllGood> {
+      Slang_context* self = nullptr;
+      absl::flat_hash_map<const slang::ast::ValueSymbol*, Entry_writes>* out = nullptr;
+      void target(const slang::ast::Expression& e) {
+        if (e.kind == ExpressionKind::Conversion) {
+          target(e.as<slang::ast::ConversionExpression>().operand());
+          return;
+        }
+        if (e.kind == ExpressionKind::Concatenation) {
+          for (const auto* op : e.as<slang::ast::ConcatenationExpression>().operands()) {
+            target(*op);
+          }
+          return;
+        }
+        const auto* base = lhs_base_symbol(e);
+        if (base == nullptr) {
+          return;  // module_writes counts it as a write to every entry
+        }
+        const slang::ast::Expression* selector = nullptr;  // the one next to the variable
+        for (const auto* at = &e; at->kind != ExpressionKind::NamedValue && at->kind != ExpressionKind::HierarchicalValue;) {
+          selector = nullptr;
+          if (at->kind == ExpressionKind::ElementSelect) {
+            selector = &at->as<slang::ast::ElementSelectExpression>().selector();
+            at = &at->as<slang::ast::ElementSelectExpression>().value();
+          } else if (at->kind == ExpressionKind::MemberAccess) {
+            at = &at->as<slang::ast::MemberAccessExpression>().value();
+          } else if (at->kind == ExpressionKind::RangeSelect) {
+            at = &at->as<slang::ast::RangeSelectExpression>().value();
+          } else {
+            break;
+          }
+        }
+        auto& writes = (*out)[base];
+        if (const auto index = selector == nullptr ? std::nullopt : self->try_eval_int(*selector)) {
+          writes.entries.insert(*index);
+        } else {
+          writes.every = true;
+        }
+      }
+      void handle(const slang::ast::AssignmentExpression& a) {
+        target(a.left());
+        visitDefault(a);
+      }
+      void handle(const slang::ast::UnaryExpression& u) {
+        if (slang::ast::OpInfo::isLValue(u.op)) {
+          target(u.operand());
+        }
+        visitDefault(u);
+      }
+    } scan;
+    absl::flat_hash_map<const slang::ast::ValueSymbol*, Entry_writes> writes;
+    scan.self = this;
+    scan.out = &writes;
+    Dep_collector dc;
+    auto note_any = [&](const slang::ast::Expression* expr) {
+      if (expr != nullptr) {
+        expr->visit(dc);
+        expr->visit(scan);
+        dc.note_lhs(*expr);
+        dc.writes.insert(dc.reads.begin(), dc.reads.end());
+        if (expr->kind != ExpressionKind::Assignment) {
+          for (const auto* named : dc.reads) {
+            writes[named].every = true;
+          }
+        }
+      }
+    };
+    std::function<void(const slang::ast::Scope&)> walk = [&](const slang::ast::Scope& scope) {
+      for (const auto& member : scope.members()) {
+        if (visit_generate_scope(member, walk)) {
+          continue;
+        }
+        switch (member.kind) {
+          case SymbolKind::ContinuousAssign:
+            member.as<slang::ast::ContinuousAssignSymbol>().getAssignment().visit(dc);
+            member.as<slang::ast::ContinuousAssignSymbol>().getAssignment().visit(scan);
+            break;
+          case SymbolKind::ProceduralBlock:
+            if (const auto& block = member.as<slang::ast::ProceduralBlockSymbol>(); block.procedureKind != slang::ast::ProceduralBlockKind::Initial) {
+              block.getBody().visit(dc);
+              block.getBody().visit(scan);
+            }
+            break;
+          case SymbolKind::InstanceArray: walk(member.as<slang::ast::InstanceArraySymbol>()); break;
+          case SymbolKind::Instance:
+            for (const auto* conn : member.as<slang::ast::InstanceSymbol>().getPortConnections()) {
+              if (conn->port.kind != SymbolKind::Port || port_is_output(conn->port.as<slang::ast::PortSymbol>())) {
+                note_any(conn->getExpression());
+              }
+            }
+            break;
+          case SymbolKind::PrimitiveInstance:
+            for (const auto* conn : member.as<slang::ast::PrimitiveInstanceSymbol>().getPortConnections()) {
+              note_any(conn);
+            }
+            break;
+          case SymbolKind::UninstantiatedDef:
+            for (const auto* conn : member.as<slang::ast::UninstantiatedDefSymbol>().getPortConnections()) {
+              note_any(unknown_conn_expr(conn));
+            }
+            break;
+          default: break;
+        }
+      }
+    };
+    walk(*body_);
+    for (const auto* written : dc.writes) {
+      if (auto [it, unseen] = writes.try_emplace(written); unseen) {
+        it->second.every = true;
+      }
+    }
+    body_drives_ = std::move(writes);
+  }
+  const auto it = body_drives_->find(&sym);
+  return it == body_drives_->end() ? nullptr : &it->second;
+}
+
 // External nets connected to an instance's PURELY-STATE output ports — an
 // output whose internal driver is a submodule flop/latch q (so it is
 // combinationally independent of every input at the module boundary, exactly
@@ -4738,13 +5320,20 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // LHS writes the split accumulator; see emit_driver below.
   absl::flat_hash_set<const slang::ast::ValueSymbol*> resolved_cont_selfrefs;
   size_t generate_loop_depth = 0;
-  // Variables whose declaration initializer is not a register's power-on value.
-  std::vector<const slang::ast::VariableSymbol*> initialized_vars;
+  // Variables whose declaration initializer is not a register's power-on value, with it.
+  std::vector<std::pair<const slang::ast::ValueSymbol*, const slang::ast::Expression*>> initialized_vars;
 
   std::function<void(const slang::ast::Scope&)> collect = [&](const slang::ast::Scope& sc) {
     for (const auto& member : sc.members()) {
+      if (const auto [vs, init] = declaration_initializer(member);
+          init != nullptr && !reg_init_vals_.contains(vs) && !array_decl_inits_.contains(vs) && !plusarg_vars_.contains(vs)) {
+        // Decided after the driver census below: with no driver at all the
+        // initializer IS the variable's value (undriven_init).
+        initialized_vars.emplace_back(vs, init);
+      }
       switch (member.kind) {
         case SymbolKind::Port             :
+        case SymbolKind::Variable:  // no driver of its own
         case SymbolKind::InterfacePort    :
         case SymbolKind::DefParam         :  // Already applied by slang during instance elaboration.
         case SymbolKind::Parameter        :
@@ -4773,16 +5362,6 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
             d.reads = std::move(dc.reads);
             d.writes.insert(&ns);
             drivers.push_back(std::move(d));
-          }
-          break;
-        }
-
-        case SymbolKind::Variable: {
-          const auto& vs = member.as<slang::ast::VariableSymbol>();
-          if (vs.getInitializer() != nullptr && !reg_init_vals_.contains(&vs) && !plusarg_vars_.contains(&vs)) {
-            // Decided after the driver census below: with no driver at all the
-            // initializer IS the variable's value (undriven_init).
-            initialized_vars.push_back(&vs);
           }
           break;
         }
@@ -5079,10 +5658,10 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // become 1: litedram's `we & (writable | replace)` FIFO write enables and
   // `& ~replace` level counters were synthesized as constants. Plain scalars
   // only, and only a known constant; anything else keeps the old diagnostic.
-  for (const auto* vs : initialized_vars) {
+  for (const auto& [vs, init] : initialized_vars) {
     bool constant = false;
     if (!writers_of.contains(vs) && !reg_syms_.contains(vs) && !input_syms_.contains(vs) && !output_syms_.contains(vs) && is_plain_scalar_net(*vs)) {
-      if (auto cv = try_eval_const_net(*vs->getInitializer()); cv && cv->isInteger() && !cv->integer().hasUnknown()) {
+      if (auto cv = try_eval_const_net(*init); cv && cv->isInteger() && !cv->integer().hasUnknown()) {
         undriven_init_[vs] = const_text(cv->integer());
         constant = true;
       }
@@ -6563,12 +7142,15 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
         where = ignored.empty() ? where : hit->second.where;
         for (const auto* sym : hit->second.element_targets) {
           const auto& ct = sym->getType().getCanonicalType();
-          // declare_unpacked keeps the contents of a 1-D unpacked array unless
-          // its element is a struct; a flattened array PORT reports its own
-          // `mem-init-ignored`. A packed 2-D array keeps them as a memory only.
+          // declare_unpacked keeps the contents of an unpacked array, and
+          // reports a flattened PORT it cannot keep (`mem-init-ignored`); an
+          // output nothing registers and a combinational array of structs have
+          // no place for them. A packed 2-D
+          // array keeps them as a memory, or whole as one flat value.
+          const auto mit = mem_info_.find(sym);
           const bool kept = ct.kind == SymbolKind::FixedSizeUnpackedArrayType
-                                ? !ct.as<slang::ast::FixedSizeUnpackedArrayType>().elementType.getCanonicalType().isStruct()
-                                : packed_mem_regs_.contains(sym);
+                                ? reg_syms_.contains(sym) || (!output_syms_.contains(sym) && (mit == mem_info_.end() || !mit->second.is_tuple))
+                                : packed_mem_regs_.contains(sym) || flat_array_inits_.contains(sym);
           if (ignored.empty() && !kept) {
             ignored = absl::StrCat("the element writes to '", sym->name, "', which is not lowered as a memory");
             where = slang::SourceRange(sym->location, sym->location);
@@ -7749,21 +8331,41 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
   // dropped the a5 here, while the synchronous spelling of the same clash kept
   // the a5 and reset to it instead of to 00 (measured: the source resets to 00,
   // the compiled model to a5). Refuse it rather than pick.
+  // A packed array lowered as a memory keeps its power-on contents per entry.
+  std::string power_on;
+  const std::map<int64_t, slang::SVInt>* contents = nullptr;
   if (auto it = reg_init_vals_.find(&sym); it != reg_init_vals_.end()) {
+    power_on = it->second;
+  } else if (auto mit = mem_init_vals_.find(&sym); reset_ref != "false" && mit != mem_init_vals_.end() && packed_mem_regs_.contains(&sym)) {
+    const auto& mi = mem_info_.at(&sym);
+    contents = &mit->second;
+    power_on = packed_mem_contents(*contents, mi.size, mi.elem_bits, !mi.descending);
+  }
+  if (!power_on.empty()) {
     // A runtime async-LOAD value is never the constant power-on value, so it
     // clashes by construction; two constants clash only when they differ.
     bool agrees = false;
-    if (!initial_is_ref) {
-      auto decl_val = Dlop::from_pyrope(it->second);
+    if (contents != nullptr) {
+      // Only what the source specifies can clash.
+      const auto& mi = mem_info_.at(&sym);
+      agrees = !initial_is_ref && bit < 0 && contents_agree(*contents, initial, mi.size, mi.elem_bits, !mi.descending);
+    } else if (!initial_is_ref) {
+      auto decl_val = Dlop::from_pyrope(power_on);
+      auto reset_val = Dlop::from_pyrope(initial);
       if (bit >= 0 && decl_val && !decl_val->is_invalid()) {
         decl_val = decl_val->get_mask_op_opt(bit, bit + 1);
+      } else if (const auto width = static_cast<int>(sym.getType().getBitstreamWidth()); bit < 0 && decl_val && reset_val && !decl_val->is_invalid()
+                                                                                         && !reset_val->is_invalid() && !decl_val->has_unknowns()
+                                                                                         && !reset_val->has_unknowns()) {
+        // The same register bits, whichever of the two is spelled as a negative number.
+        decl_val = decl_val->get_mask_op_opt(0, width);
+        reset_val = reset_val->get_mask_op_opt(0, width);
       }
-      auto reset_val = Dlop::from_pyrope(initial);
       agrees = decl_val && reset_val && !decl_val->is_invalid() && !reset_val->is_invalid() && decl_val->eq_op(*reset_val)->is_known_true();
     }
     if (!agrees) {
       emit_unsupported(slang::SourceRange(sym.location, sym.location), "reset-init-mismatch",
-                       std::string("register '") + std::string(sym.name) + "' declares the power-on value " + it->second + " but is reset to "
+                       std::string("register '") + std::string(sym.name) + "' declares the power-on value " + power_on + " but is reset to "
                            + std::string(initial) + "; a register has ONE initial value (its power-on value IS its reset value), so the two must agree",
                        "drop the declaration initializer, or give it the same value as the reset");
       // The reg DOES carry an explicit reset -- that is what clashed -- so keep
@@ -7776,10 +8378,10 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
     // design says two things about power-on -- a value that holds before any reset and a reset that sets it.
     // Hardware only honors the reset, so flag it once per register.
     const bool companion = std::any_of(drive_sym_.begin(), drive_sym_.end(), [&](const auto& d) { return d.second == &sym; });
-    if (!companion && init_reset_warned_.insert(&sym).second) {
+    if (!companion && reset_ref != "false" && init_reset_warned_.insert(&sym).second) {
       emit_warning(slang::SourceRange(sym.location, sym.location), "reg-init-and-reset", "unsupported",
-                   std::string("register '") + std::string(sym.name) + "' has both a declaration initializer (" + it->second
-                       + ") and a reset to the same value; LiveHD keeps one power-on value (the reset value)",
+                   std::string("register '") + std::string(sym.name) + "' has both a declaration initializer (" + power_on
+                       + ") and a reset to the same value; LiveHD keeps it as the reset value only, so nothing defines the register before the reset",
                    "drop the declaration initializer and rely on the reset");
     }
   }
@@ -7905,7 +8507,7 @@ void Slang_context::emit_mem_async_reset(const slang::ast::ValueSymbol& sym, con
   const std::string image = packed_mem_contents(entries, mi.size, mi.elem_bits);
   if (auto iit = mem_init_vals_.find(&sym); iit != mem_init_vals_.end() && !iit->second.empty()) {
     const std::string power_on = packed_mem_contents(iit->second, mi.size, mi.elem_bits);
-    if (power_on != image) {
+    if (!contents_agree(iit->second, image, mi.size, mi.elem_bits)) {
       emit_unsupported(slang::SourceRange(sym.location, sym.location),
                        "reset-init-mismatch",
                        std::string("memory '") + std::string(sym.name) + "' has the power-on contents " + power_on
@@ -7920,8 +8522,8 @@ void Slang_context::emit_mem_async_reset(const slang::ast::ValueSymbol& sym, con
                    "reg-init-and-reset",
                    "unsupported",
                    std::string("memory '") + std::string(sym.name)
-                       + "' has both initial-block contents and an asynchronous reset to the same contents; LiveHD keeps "
-                         "one power-on value (the reset contents)",
+                       + "' has both power-on contents and an asynchronous reset to the same contents; LiveHD keeps them "
+                         "as the reset contents only, so nothing defines the memory before the reset",
                    "drop the initial block and rely on the reset");
     }
   }

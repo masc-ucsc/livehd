@@ -11,6 +11,10 @@ namespace livehd::lec {
 // relational query engines or their optional ABC cone implementation.
 enum class Verdict { Proven, Refuted, Undecided };
 
+// What a bounded proof says about a reset that is asserted again after the
+// first one, from the strongest claim to the weakest (a composition takes the max).
+enum class Second_reset : uint8_t { checked, partly, no };
+
 // INTERNAL cause of an undecided BLOCK-level result (hierarchical progress
 // records, premise lists, the escalation driver). Top-level results use
 // Outcome / undecided_outcome() below instead. "unknown" names nothing, so an

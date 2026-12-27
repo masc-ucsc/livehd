@@ -132,8 +132,15 @@ information.
   holds the resets released, so its bounded proof does not cover a reset asserted
   again (a netlist that lost a register's reset but blocks its writes during reset
   and powers on at the reset value passes; induction, where the reset is a free
-  input, does not have the gap). `formal.lec.second_reset=true` leaves the resets
-  free in that window. A definition the hierarchical
+  input, does not have the gap). `formal.lec.second_reset` closes it, and `full`
+  turns it on by itself, because it asks about the reset: the run is then reset,
+  `bound` steps, a second reset of `reset_cycles`, `bound` steps, all compared
+  except the first reset. The resets are free inputs in the first `bound` steps,
+  so the second reset may also come at any of them. The run is about twice as
+  long, and so is its solving time. A Verilog reference that writes
+  `if (rst) q <= 'x` is then read with that unknown, which every implementation
+  value matches (elsewhere the reader refines it to a register without a reset).
+  A definition the hierarchical
   driver proves alone holds a reset released only if every instance wires it
   straight to a held reset of the top: one its parent computes (`rst | clr`) is
   free in the window. Primary resets are auto-detected (inputs that drive a
@@ -498,7 +505,9 @@ information.
   br_ram_flops_tile (16x32, EnableReset=0) refuted both cvc5 obligations at
   checked step 1 on a read of never-written entry 0 and now proves UNBOUNDED
   (ind, ~1 s). The same tie exists for a single packed size*bits flop (the
-  slang const-indexed unpacked array). When that flop is cgen's inline storage
+  slang const-indexed unpacked array), when exactly one flop has that width and
+  something reads it: a clocked block's blocking temporary (`n = z; ...;
+  z <= n;`) is a flop too, but holds no storage. When that flop is cgen's inline storage
   of the memory (`__lhdmem_h<hex>_e_data`, whose name decodes to the memory's)
   and has a reset pin, BMC starts it at its constant `initial`, the way the
   reference memory starts at its initializer: a memory's initializer is its
@@ -695,6 +704,14 @@ step that is not the flop's own edge -- the phase schedule's microsteps and an
 explicit multi-clock commit, where an async reset overrides although the flop's
 clock does not commit and a sync one waits for it (encode.cpp). Under one clock
 with one step per edge the two are the same.
+
+The one place that models the window is a second reset (`formal.lec.second_reset`)
+between two designs whose registers reset in the same way: there a register shows
+an asynchronous reset in the step that asserts it, so `rst ? 0 : q` equals `q` for
+a `q` that resets to 0 (`Encoded::async_resets`). When registers without a
+counterpart reset in both ways, and the two sides differ in how many bits of them
+reset asynchronously, they are read as the same registers first and as different
+ones next, and only a mismatch of both is reported.
 
 **Clock identity across the two designs.** Each flop's clock is traced to the
 clock INPUT that drives it (`flop_clock_input`, through width wrappers). A
@@ -916,7 +933,7 @@ pointer to the new name.
 | `formal.witness` | print the counterexample on `Refuted` (and gate the simfail testbench below) | `true` |
 | `formal.simfail` | with `--workdir`, write a self-contained Pyrope simulation test driving BOTH designs with the counterexample sequence. The filename is derived as `simfail_<resolved-top>.prp` | `true` |
 | `formal.simfail_run` | run the generated test through `lhd sim --set sim.vcd=true` to dump the waveform (same basename, `.vcd`) | `true` |
-| `formal.phase` | BMC reset phase: `after_reset` \| `just_reset` \| `free_toreset` \| `full` | `after_reset` |
+| `formal.phase` | BMC reset phase: `after_reset` \| `just_reset` \| `free_toreset` \| `full` (`just_reset` and `after_reset`, with a second reset) | `after_reset` |
 | `formal.reset_cycles` | `after_reset` phase: reset-hold prologue length | `2` |
 | `formal.reset` | explicit reset inputs `name[:lo\|:hi]`, comma-sep (else auto-detect) | `""` |
 | `formal.lec.collapse` | proven-module collapse: comma-sep def names forced to the sound blackbox | `""` |
@@ -927,7 +944,7 @@ pointer to the new name.
 | `formal.lec.state_pairing` | tier-2 uncertain state correspondence: pair name-unmatched flops via semdiff's full-match signature pass, injected as uncertain (drop-and-retry on REFUTE, no bounded-Proven, an ind proof self-certifies + persists pair hints) | `true` |
 | `formal.lec.gold_x` | a `?` bit of the reference: `ignore` (any implementation value matches it) \| `zero` (reads 0, on both sides) | `ignore` |
 | `formal.lec.impl_x` | a `?` bit or a division by zero of the implementation: `zero` (reads 0) \| `free` (any value, one per use: the reference must accept them all; needs `gold_x=ignore`) | `zero` |
-| `formal.lec.second_reset` | the resets are free in the checked window of `after_reset`, so a bounded proof also covers a reset asserted again. A pair whose implementation resets state the reference leaves uninitialized, and an asynchronous reset under a phase schedule, keep the released window (the detail says so), and so do the sampled efforts | `false` |
+| `formal.lec.second_reset` | a bounded proof of `after_reset` also covers a reset asserted again: reset, `bound` steps, a second reset of `reset_cycles`, `bound` steps, with the resets free in the first `bound` steps. `auto` = `true` under `formal.phase=full`, else `false`. Two kinds of pair check only a part, and the headline says so (`part of a second reset`). State that only the implementation resets takes its value after every reset, as after the first one. Where an asynchronous reset stands against a synchronous one under a phase schedule, the resets stay released in the first `bound` steps, and the second reset asserts all of them, lasts as long as the first one, and is compared only after its end. When the active assumptions exclude a second reset there is none (the detail says so). The sampled efforts have no second reset: `true` without `formal.effort` runs a proof | `auto` |
 | `formal.lec.decompose` | split the miter into per-cut queries: `auto` (sweep, fall back to the monolithic solve on a non-discharging cut) \| `true` (sweep only, report the hard residue, no monolithic solve) \| `false` (monolithic only) | `auto` |
 | `formal.lec.cones` | register-cone (compare-point) decomposition: bit-blast each per-cut obligation into an AIG and discharge it with abc, subtracting every cone abc proves from the cvc5 obligation. `auto` \| `true` (also report each cone's outcome) \| `false` | `auto` |
 | `formal.lec.conelimit` | per-cone abc SAT conflict budget (`0` = abc's own default) | `10000` |

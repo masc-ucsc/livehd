@@ -353,6 +353,7 @@ struct Slang_module_state {
     struct Dim {
       int64_t lower = 0;
       int64_t width = 1;
+      bool descending = true;
     };
     std::vector<Dim> dims;
     size_t           rank() const { return dims.empty() ? 1 : dims.size(); }
@@ -363,16 +364,39 @@ struct Slang_module_state {
   // set of typedef names already emitted into this module's stmts.
   absl::flat_hash_map<const slang::ast::Type*, std::string>                       tuple_type_names_;
   absl::flat_hash_set<std::string>                                                emitted_tuple_types_;
-  // Power-on memory contents harvested from `initial begin mem[k]=v; … end`
+  // Power-on array contents harvested from declaration initializers
+  // (`mem [0:3] = '{1, 2, 3, 4}`) and from `initial begin mem[k]=v; … end`
   // blocks (a pre-pass in lower_module, BEFORE the declares emit). Keyed by the
   // array symbol; the inner map is entry→value, the entry being the 0-based
   // one an access addresses (`index - lower`) and the value an SVInt of the
-  // element type (x/z-free: an unknown pattern specifies nothing). declare_unpacked emits these on
+  // element type. Its x/z bits are the ones the source leaves unspecified, like
+  // an absent entry; both are emitted as 0. declare_unpacked emits these on
   // a reg array as `initial=<packed contents>` next to `= nil` (power-on only:
   // a declaration initializer would also be a reset value), and on a
   // combinational array as its initializer (scalar broadcast if uniform, else a
-  // tuple literal).
+  // tuple literal). settle_packed_array_contents turns the contents of a packed
+  // array that is not lowered as a memory into one flat value.
   absl::flat_hash_map<const slang::ast::Symbol*, std::map<int64_t, slang::SVInt>> mem_init_vals_;
+  // Arrays whose declaration initializer was kept whole, and packed arrays
+  // whose contents became one flat value (reg_init_vals_ or undriven_init_).
+  absl::flat_hash_set<const slang::ast::Symbol*> array_decl_inits_;
+  absl::flat_hash_set<const slang::ast::Symbol*> flat_array_inits_;
+  // Arrays an `initial` statement writes that the reader does not evaluate:
+  // their contents stay unknown until a later write gives the whole array.
+  absl::flat_hash_set<const slang::ast::Symbol*> array_init_unknown_;
+  // Every variable an `initial` block of this module writes. Its declaration
+  // initializer is not its value once those blocks run (seed_const_net).
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> initial_written_;
+  // A jump that ends the harvest of the enclosing `for` loop, or of the whole `initial` block.
+  enum class Initial_jump { none, loop, block };
+  Initial_jump initial_jump_ = Initial_jump::none;
+  // Symbols of the module being lowered that something other than an `initial`
+  // block drives (module_writes), and which of their outermost entries.
+  struct Entry_writes {
+    absl::flat_hash_set<int64_t> entries;  // written at a constant index
+    bool every = false;                    // written some other way, so possibly all of them
+  };
+  std::optional<absl::flat_hash_map<const slang::ast::ValueSymbol*, Entry_writes>> body_drives_;
   // File preload commands retain externally writable state, including read-only RTL memories.
   absl::flat_hash_map<const slang::ast::Symbol*, std::string>                     mem_init_images_;
   // What collect_initial_values could not keep from each `initial` block: the
@@ -924,8 +948,28 @@ private:
   void emit_field_store(const std::string& mem_name, const std::string& idx, const std::string& field_name, const std::string& val);
   std::string            emit_field_read_chain(const std::string& mem_name, const std::string& idx, const std::string& field_name);
   const Mem_info::Field* find_tuple_field(const Mem_info& mi, std::string_view name) const;
-  // Walk an `initial` block body collecting constant scalar-register writes
-  // into reg_init_vals_ and constant memory-element writes into mem_init_vals_.
+  void set_reg_init(const slang::ast::ValueSymbol& sym, std::string value);
+  void set_entry_init(const slang::ast::ValueSymbol& sym, int64_t entry, const slang::SVInt& value);
+  void forget_inits(const absl::flat_hash_set<const slang::ast::ValueSymbol*>& syms);
+  static bool is_entry_array(const slang::ast::Type& type);
+  bool keeps_power_on_contents(const slang::ast::ValueSymbol& sym);
+  const Entry_writes* module_writes(const slang::ast::ValueSymbol& sym);
+  // What a constant gave an array: nothing at all when it has another shape,
+  // and otherwise whether some and whether all of its bits are known.
+  struct Harvested {
+    bool shaped = true;
+    bool some = false;
+    bool all = true;
+  };
+  void harvest_array_contents(const slang::ast::ValueSymbol& sym, const slang::ast::Type& type, const slang::ConstantValue& cv, int64_t first, Harvested& got);
+  static bool carries_contents(const slang::ast::Type& type);
+  bool keeps_unknown_bits(const slang::ast::ValueSymbol& sym) const;
+  static bool contents_agree(const std::map<int64_t, slang::SVInt>& vals, std::string_view image, int64_t size, int bits, bool reversed = false);
+  Harvested harvest_whole_array(const slang::ast::ValueSymbol& sym, const slang::ConstantValue& cv);
+  void harvest_initial_store(const slang::ast::Expression& lhs, const std::optional<slang::ConstantValue>& value, slang::SourceRange where);
+  void settle_packed_array_contents();
+  // Walk an `initial` block body collecting constant register values into
+  // reg_init_vals_ and constant array contents into mem_init_vals_.
   // What it drops goes to initial_harvest_cur_ (note_initial_dropped).
   void                   collect_initial_values(const slang::ast::Statement& stmt);
   void                   note_initial_dropped(slang::SourceRange where, std::string what) {
@@ -1324,6 +1368,10 @@ private:
   std::string                       func_returned_flag_;
   int                               inline_depth_ = 0;
   std::string                       read_symbol(const slang::ast::ValueSymbol& sym, slang::SourceRange range);
+  // The whole value of a memory-lowered array holds entry 0 in its low bits;
+  // the Verilog value holds the LEFTMOST element in its high bits.
+  bool entry_order_differs(const slang::ast::ValueSymbol& sym) const;
+  std::string exchange_entry_order(const Mem_info& mi, const std::string& whole);
   std::string                       booleanize(std::string v);
   std::string                       lower_unpacked_read(const slang::ast::Expression& expr);  // memory/array element read
   std::string read_mem_entry(const Mem_info& mi, const std::string& mem_name, const std::string& index);

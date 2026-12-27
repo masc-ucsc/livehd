@@ -151,6 +151,9 @@ struct Options {
 
   std::string              impl_kind, impl_path, impl_top;  // lec --impl
   std::string              ref_kind, ref_path, ref_top;     // lec --ref
+  // lec, while it lowers a reference whose resets are exercised (formal.lec.second_reset): `if (rst) q <= 'x` stays a reset to
+  // an unknown value. Everywhere else it refines to no reset (uPass_tolg::run).
+  bool                     keep_unknown_reset = false;
   std::string              formal_filter;                   // formal verify / lec: formal-block name glob
   // lec --collapse <def> (repeatable): module-def names the driver has already
   // proven equivalent, forced to the sound black-box path even when --lib could

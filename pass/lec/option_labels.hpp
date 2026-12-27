@@ -48,10 +48,17 @@ inline Lec_options parse_formal_options(const auto& label, const auto& integer, 
   return o;
 }
 
+// formal.lec.second_reset: a check of the reset (formal.phase=full) includes a second one. `lhd lec` needs it before it loads the
+// designs, which is before the other comparison options are read.
+inline bool parse_second_reset(const Lec_options& o, const auto& label, const auto& boolean) {
+  const auto second_reset = label("second_reset", "auto");
+  return second_reset == "auto" ? o.phase == "full" : boolean(second_reset);
+}
+
 inline void parse_comparison_options(Lec_options& o, const auto& label, const auto& integer, const auto& boolean) {
   o.gold_x = label("gold_x", "ignore");
   o.impl_x = label("impl_x", "zero");
-  o.second_reset = boolean(label("second_reset", "false"));
+  o.second_reset = parse_second_reset(o, label, boolean);
   o.decompose = label("decompose", "auto");
   o.cones = label("cones", "auto");
   o.conelimit = integer(label("conelimit", "10000"));

@@ -1684,7 +1684,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
       if (ln->is_graph_restored() || unlowered.contains(ln.get())) {
         continue;  // final post-formal graph already lives in lib_path/var, or not needed
       }
-      if (auto g = uPass_tolg::run(ln, lib_path, var.lnasts, reset_style)) {
+      if (auto g = uPass_tolg::run(ln, lib_path, var.lnasts, reset_style, opts.keep_unknown_reset)) {
         built.insert_or_assign(ln.get(), std::move(g));  // a unit listed twice: the last lowering wins
       }
     }

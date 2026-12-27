@@ -556,6 +556,44 @@ std::string Slang_context::lower_rvalue(const slang::ast::Expression& expr) {
   return "0";
 }
 
+// Does the whole value of `sym`, as its memory keeps it, order the entries
+// differently from the Verilog value? A flat bus is in Verilog order already.
+bool Slang_context::entry_order_differs(const slang::ast::ValueSymbol& sym) const {
+  const auto it = mem_info_.find(&sym);
+  if (it == mem_info_.end() || flat_port_syms_.contains(&sym)) {
+    return false;
+  }
+  const auto& mi = it->second;
+  const bool one_way
+      = mi.dims.empty() ? mi.descending : std::all_of(mi.dims.begin(), mi.dims.end(), [](const auto& d) { return d.descending || d.width == 1; });
+  return !one_way && mi.size > 1;
+}
+
+// Entry k of a dimension is index `lower + k`, whichever way the range is
+// declared, while a Verilog aggregate puts its leftmost element in the high
+// bits. The two run in opposite directions along every ascending dimension, so
+// one exchange turns either order into the other.
+std::string Slang_context::exchange_entry_order(const Mem_info& mi, const std::string& whole) {
+  const auto dims = mi.dims.empty() ? std::vector<Mem_info::Dim>{{mi.lower, mi.size, mi.descending}} : mi.dims;
+  std::vector<Lnast_builder::Concat_lane> lanes;  // most significant first
+  lanes.reserve(static_cast<size_t>(mi.size));
+  const int bits = mi.elem_bits;
+  const auto size = mi.size;  // the builder calls below can rehash mem_info_
+  for (int64_t lane = size; lane-- > 0;) {
+    int64_t rest = lane;
+    int64_t stride = 1;
+    int64_t entry = 0;
+    for (auto d = dims.rbegin(); d != dims.rend(); ++d) {
+      const int64_t digit = rest % d->width;
+      entry += (d->descending ? digit : d->width - 1 - digit) * stride;
+      rest /= d->width;
+      stride *= d->width;
+    }
+    lanes.push_back({extract_field(whole, entry * bits, bits), bits});
+  }
+  return builder_.create_concat_stmts(lanes);
+}
+
 std::string Slang_context::read_symbol(const slang::ast::ValueSymbol& sym, slang::SourceRange range) {
   if (&interface_signal(sym) != &sym) {
     return read_symbol(interface_signal(sym), range);
@@ -568,7 +606,11 @@ std::string Slang_context::read_symbol(const slang::ast::ValueSymbol& sym, slang
   }
 
   if (auto it = blocking_values_.find(&sym); it != blocking_values_.end()) {
-    return it->second;
+    if (!entry_order_differs(sym)) {
+      return it->second;
+    }
+    const auto mi = mem_info_.at(&sym);
+    return exchange_entry_order(mi, builder_.create_get_mask_stmts(it->second, "0", std::to_string(mi.size * mi.elem_bits)));
   }
   // Parameters / enum values / genvars should have folded in tier 1; if eval
   // failed (e.g. inside an uninstantiated context) report cleanly.
@@ -642,9 +684,9 @@ std::string Slang_context::read_symbol(const slang::ast::ValueSymbol& sym, slang
 
   // Whole read of a per-field TUPLE memory (`meta_t x [N]` — detupled into
   // per-field arrays `x.field:[N]`): the flat base net does not exist, so
-  // reassemble element-by-element, field-by-field (element k at bit k*elem_bits,
-  // matching the unpacked flat-port convention). Bounded so a whole-read of a
-  // genuinely large memory does not explode into thousands of nodes.
+  // reassemble element-by-element, field-by-field, in Verilog order. Bounded so
+  // a whole-read of a genuinely large memory does not explode into thousands of
+  // nodes.
   if (auto mit = mem_info_.find(&sym);
       mit != mem_info_.end() && mit->second.is_tuple && !mit->second.fields.empty() && mit->second.size > 0 && mit->second.size <= 64) {
     const auto mi = mit->second;  // copy: builder calls below can rehash mem_info_
@@ -658,7 +700,8 @@ std::string Slang_context::read_symbol(const slang::ast::ValueSymbol& sym, slang
       }
     }
     if (!parts.empty()) {
-      return builder_.create_bit_or_stmts(parts);
+      auto whole = builder_.create_bit_or_stmts(parts);
+      return entry_order_differs(sym) ? exchange_entry_order(mi, whole) : whole;
     }
   }
 
@@ -670,16 +713,21 @@ std::string Slang_context::read_symbol(const slang::ast::ValueSymbol& sym, slang
   // unit, `q#[0..=N*W-1]`) sees one N*W-bit integer, never the array shape.
   if (packed_mem_regs_.contains(&sym)) {
     if (auto mit = mem_info_.find(&sym); mit != mem_info_.end() && mit->second.size > 0) {
-      return builder_.create_get_mask_stmts(name, "0", std::to_string(mit->second.size * mit->second.elem_bits));
+      const auto mi = mit->second;
+      auto whole = builder_.create_get_mask_stmts(name, "0", std::to_string(mi.size * mi.elem_bits));
+      return entry_order_differs(sym) ? exchange_entry_order(mi, whole) : whole;
     }
   }
 
+  if (!declared_.contains(&sym) && !input_syms_.contains(&sym) && !reg_syms_.contains(&sym) && !proc_blocking_written_.contains(&sym)) {
+    declare_value_symbol(sym, /*force_reg=*/false);
+  }
+  if (entry_order_differs(sym)) {
+    const auto mi = mem_info_.at(&sym);
+    return exchange_entry_order(mi, builder_.create_get_mask_stmts(name, "0", std::to_string(mi.size * mi.elem_bits)));
+  }
   if (input_syms_.contains(&sym) || reg_syms_.contains(&sym) || proc_blocking_written_.contains(&sym)) {
     return name;
-  }
-
-  if (!declared_.contains(&sym)) {
-    declare_value_symbol(sym, /*force_reg=*/false);
   }
 
   // Drivers emit in dataflow dependency order (lower_members), so most reads are

@@ -67,10 +67,11 @@ void Pass_lec::setup() {
                        "each division by zero is any value: the reference must accept them all)",
                        "zero");
   m.add_label_optional("second_reset",
-                       "a bounded proof (phase after_reset) also covers a reset asserted again: true (after the reset "
-                       "prologue the reset inputs are free) | false (default; they stay released in the checked window, and "
-                       "the headline says that a second reset is not checked)",
-                       "false");
+                       "a bounded proof (phase after_reset or full) also covers a reset asserted again: true (reset, `bound` "
+                       "steps, a second reset, `bound` steps; the second reset may also come at any of the first steps) | "
+                       "false (the resets stay released after the first one, and the headline says that a second reset is not "
+                       "checked) | auto (true for phase=full, false otherwise)",
+                       "auto");
   m.add_label_optional("bound", "BMC / induction depth bound k", "6");
   m.add_label_optional("work_budget",
                        "deterministic work allowance for LEC and explicit property proof effort, in work units (0 = "
@@ -98,7 +99,7 @@ void Pass_lec::setup() {
   m.add_label_optional("phase",
                        "bmc reset phase: after_reset (default; hold reset N cycles, deassert, check "
                        "free-running) | just_reset (hold reset asserted, check during reset) | "
-                       "free_toreset (reset input unconstrained) | full (just_reset AND after_reset)",
+                       "free_toreset (reset input unconstrained) | full (just_reset AND after_reset, with a second reset: formal.lec.second_reset)",
                        "after_reset");
   m.add_label_optional("reset_cycles", "after_reset phase: reset-hold prologue length before checking", "2");
   m.add_label_optional("reset", "explicit reset inputs: name[:lo|:hi], comma-separated (else auto-detect)", "");
@@ -216,7 +217,7 @@ void Pass_lec::setup() {
   m.add_label_optional("effort",
                        "LEC effort preset: quick-check (256 input vectors), test "
                        "(2048, the default) or long-check (16384); verify (proof-only, no default work_budget); proof "
-                       "(proof-only, work_budget default 120). Unset with a non-cvc5 solver, a proof-only engine or a "
+                       "(proof-only, work_budget default 120). Unset with a non-cvc5 solver, a proof-only engine, lec.second_reset=true or a "
                        "phase other than after_reset falls back to proof. Sampled presets immediately "
                        "check random input vectors against the miter, bounded by work_budget, and report TESTED <level>, "
                        "never PROVEN",
@@ -287,11 +288,11 @@ void Pass_lec::setup() {
                        "and proven once beside them (default); false looks inside",
                        "true");
   m.add_label_optional("retry",
-                       "verdict-cache TIMEOUT policy: changed (default; an unchanged def that already came back "
-                       "TIMEOUT-budget at this budget skips the re-attempt, reported \"TIMEOUT-budget (skipped: known "
-                       "timeout)\") | own (hierarchical lhd lec: also skip one when only children its proof saw as boxes changed) | "
-                       "all (re-attempt every known timeout)",
-                       "changed");
+                       "verdict-cache TIMEOUT policy: own (default; a def that came back TIMEOUT-budget at this budget is "
+                       "not attempted again until its own logic, the options or a larger budget changes; reported "
+                       "\"TIMEOUT-budget (skipped: known timeout)\") | changed (hierarchical lhd lec: also attempt it again when "
+                       "only children its proof saw as boxes changed) | all (re-attempt every known timeout)",
+                       "own");
   m.add_label_optional("cross", "also run lgcheck and assert agreement (bring-up only)", "false");
   m.add_label_optional("decompose",
                        "split the cut/output miter into per-cut focused queries: auto (default; sweep, then "

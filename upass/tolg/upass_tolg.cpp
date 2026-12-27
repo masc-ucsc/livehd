@@ -3675,9 +3675,9 @@ class Tolg {
 public:
   // `registry`/`lib` resolve pipe/mod call sites to Sub instances.
   // `async_default` is the upass.reset_style=async elaboration flag;
-  // a per-reg `:[sync=…]` attr beats it.
+  // a per-reg `:[sync=…]` attr beats it. `keep_unknown_reset`: see uPass_tolg::run.
   Tolg(const std::shared_ptr<Lnast>& lnast, hhds::Graph* g, Io_setup io_setup, const uPass_tolg::Registry* registry, hhds::GraphLibrary* lib,
-       bool async_default)
+       bool async_default, bool keep_unknown_reset)
       : lnast_(lnast)
       , g_(g)
       , registry_(registry)
@@ -3688,6 +3688,7 @@ public:
       , reset_minted_(io_setup.reset_minted)
       , reset_neg_(io_setup.reset_neg)
       , reset_async_default_(async_default)
+      , keep_unknown_reset_(keep_unknown_reset && lnast->is_verilog_origin())
       , valid_name_(std::move(io_setup.valid_name))
       , valid_minted_(io_setup.valid_minted)
       , valid_active_(io_setup.valid_active)
@@ -6363,7 +6364,8 @@ private:
         }
       }
       const std::string init = !info.initial_txt.empty() ? info.initial_txt : info.init_txt;
-      if (is_dont_care_init(init)) {
+      const bool keep_unknown = keep_unknown_reset_ && !info.reset_pin_name.empty() && info.reset_pin_name != "false" && !info.is_latch;
+      if (is_dont_care_init(init) && !keep_unknown) {
         // Owner ruling R-C (2026-11-29): `reg x:T:[reset_pin=false] = 0sb?` is
         // the explicit raw register: no reset of any kind, an unknown power-on
         // value, always valid (what a bare `reg x:T` meant before it became
@@ -6372,7 +6374,9 @@ private:
         // has nothing to restore, so binding one is an error rather than a
         // reset input left dangling without a word. A Verilog-origin unit's
         // `if (rst) q <= 'x` (slang: `reset_pin=rst` with `0ub??…`) is a
-        // reset to an unknown, which refines to no reset: raw, no error.
+        // reset to an unknown, which refines to no reset: raw, no error. A
+        // LEC reference keeps it (keep_unknown_reset): an implementation may
+        // refine it to any value.
         if (!info.reset_pin_name.empty() && info.reset_pin_name != "false" && !lnast_->is_verilog_origin()) {
           error_hint_at(info.decl_nid, {"reset-pin-no-reset", "time"},
                         std::format("reg '{}' names `reset_pin={}` but its initializer `{}` is all unknown, so a reset has "
@@ -19874,6 +19878,7 @@ private:
   bool reset_minted_ = false;
   bool reset_neg_ = false;
   bool reset_async_default_ = false;
+  bool keep_unknown_reset_ = false;
   Pin reset_pin_;
   bool reset_pin_valid_ = false;
   std::string valid_name_;
@@ -27427,7 +27432,7 @@ void uPass_tolg::register_io(const std::shared_ptr<Lnast>& lnast, std::string_vi
 }
 
 std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast, std::string_view lib_path, const Registry& registry,
-                                             std::string_view reset_style) {
+                                             std::string_view reset_style, bool keep_unknown_reset) {
   if (!lnast || lnast->io_meta().empty()) {
     // Not a lowerable module (the file-root tree, or a parameterless `test`
     // block). No lower_cassert will run on it, so discharge-or-fail its
@@ -27523,7 +27528,7 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
     // Lnast::set_lowering_body) for its own graph; every cross-unit scan
     // (ABI flags, lowering order, inlining) keeps reading the shared body.
     Lnast::Lowering_scope lowering_body(*lnast);
-    Tolg builder(lnast, g_shared.get(), std::move(io_setup), &registry, &lib, reset_style == "async");
+    Tolg builder(lnast, g_shared.get(), std::move(io_setup), &registry, &lib, reset_style == "async", keep_unknown_reset);
     builder.build();
     absl::flat_hash_set<uint64_t> tap_uniform;  // the time checker's uniform glue (Stage_tokens::uniform)
 

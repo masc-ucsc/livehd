@@ -57,8 +57,8 @@ struct Strategy_hint {
 // cause as a timeout would turn an exit-7 refusal into an exit-0 warning.
 // Salt-gated with the verdicts (a prover change justifies a retry) and
 // budget-aware (a larger formal.work_budget re-attempts). formal.retry=all forces a full
-// re-grind; formal.retry=own adds a second record ("own:" key) that an edit
-// inside a boxed child does not change. On disk each record names its `cause`; a record without one (the
+// re-grind; formal.retry=own (the default) adds a second record ("own:" key) that
+// an edit inside a boxed child does not change. On disk each record names its `cause`; a record without one (the
 // pre-2026-10-14 "unknowns" ledger, which held every undecided cause) is
 // dropped on load.
 inline constexpr const char* kBudgetLedgerCause = "timeout-budget";
@@ -133,6 +133,8 @@ public:
   // TIMEOUT-budget result.
   bool skip_budget_exhausted(const std::string& key, int budget_units) const;
   void note_budget_exhausted(const std::string& key, Budget_attempt a);
+  // An attempt of this key ended with a verdict.
+  void forget_budget_exhausted(const std::string& key);
 
   // The driver snapshots proven cones before dispatch. Workers share that
   // immutable snapshot and return new proofs in Query_result::cone_proven.

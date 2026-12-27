@@ -107,9 +107,9 @@ struct Query_result {
   // inductive proof. This qualifier must survive cache replay and hierarchical
   // composition: a bounded child makes the composed result bounded too.
   bool bounded = false;
-  // Driver level: the bounded proof, or one it composes, held a reset input
-  // released in the checked window (its detail lacks kNo_held_reset_note).
-  bool held_reset = true;
+  // Driver level: what the bounded proof, and every one it composes, says about
+  // a reset asserted again (second_reset_cover of its detail).
+  Second_reset second_reset = Second_reset::no;
 
   bool tested = false;  // sampled effort level reached; NOT an equivalence theorem
   Sample_report sampling;
@@ -437,6 +437,7 @@ struct Lec_options {
   //   free_toreset : reset input ranges freely; the unrolling mixes both (the
   //           solver may still assert reset, so it explores odd reset patterns).
   //   full : run BOTH just_reset and after_reset and require equivalence in each.
+  //           The after_reset run then has a second reset (second_reset below).
   // A primary reset input is one that drives some flop's reset_pin directly;
   // its asserted level follows the flop's negreset attribute (active-low -> 0).
   std::string phase = "after_reset";  // after_reset | just_reset | free_toreset | full
@@ -455,11 +456,21 @@ struct Lec_options {
   // every reset input RELEASED, so a bounded proof says nothing about a reset
   // asserted again: a netlist that lost a register's reset but blocks its
   // writes while reset is asserted and powers on at the reset value passes.
-  // true: the resets are free inputs in the checked window (asserted in the
-  // prologue only), which covers every trace of the released window too. A pair
-  // on which that would refute falsely keeps them released, and the detail says
-  // why. Sampled efforts always keep them released.
+  // true: reset, `bound` steps, a second reset of `reset_cycles`, `bound` steps.
+  // The resets are free inputs in the first `bound` steps, so a second reset at
+  // any of them counts too. Where an asynchronous reset stands against a
+  // synchronous one under a phase schedule the resets stay released there and the
+  // steps of the second reset are not compared. State that only the
+  // implementation resets takes its value after every reset. The detail and the
+  // headline say so (Second_reset::partly). Sampled efforts have no second reset.
+  // The label's default `auto` is true for phase=full: that asks about the reset.
   bool second_reset = false;
+  // Internal: false = only the first `bound` steps, with their resets as above.
+  bool _second_reset_tail = true;
+  // Internal: state without a counterpart resets in both ways, and this run takes the asynchronous resets of the two designs as
+  // the same registers (_equal), or as standing against synchronous ones (_differ).
+  bool _async_resets_equal = false;
+  bool _async_resets_differ = false;
   // Internal, hierarchical driver: the reset inputs the checked window may hold
   // released. Unset = every one (the design the user names). For a definition
   // proven on its own, the ones every instance wires straight to a held reset
@@ -987,6 +998,16 @@ Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_opti
 // In the detail of a BMC result whose checked window held no reset input
 // released: a second reset is part of what it checked.
 inline constexpr std::string_view kNo_held_reset_note = "no reset input held released";
+// The same for a check with a second reset (formal.lec.second_reset), and for one that compared only a part of it.
+inline constexpr std::string_view kSecond_reset_note = "second reset checked";
+inline constexpr std::string_view kSecond_reset_partly_note = "second reset partly checked";
+// The detail is all that a cached proof keeps.
+[[nodiscard]] inline Second_reset second_reset_cover(std::string_view detail) {
+  if (detail.contains(kSecond_reset_partly_note)) {
+    return Second_reset::partly;
+  }
+  return detail.contains(kNo_held_reset_note) || detail.contains(kSecond_reset_note) ? Second_reset::checked : Second_reset::no;
+}
 
 // The primary reset inputs of the pair the after_reset phase drives.
 std::vector<std::string> held_reset_inputs(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts);
