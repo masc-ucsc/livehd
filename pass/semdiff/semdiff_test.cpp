@@ -579,7 +579,7 @@ TEST(Semdiff, DigestHierarchicalMerkle) {
 
 // Sub_fold::interface folds a Sub as a port-shaped blackbox even WITH a resolver:
 // the parent digest is insensitive to the child body (what abc region reuse
-// needs), unlike the default Merkle fold. It equals the no-resolver blackbox.
+// needs), unlike the default Merkle fold. It never asks for a body.
 TEST(Semdiff, DigestInterfaceModeIgnoresChildBody) {
   using livehd::semdiff::Sub_fold;
   auto build = [&](const std::string& dir, bool child_uses_or) {
@@ -612,16 +612,17 @@ TEST(Semdiff, DigestInterfaceModeIgnoresChildBody) {
     };
     return std::tuple{livehd::semdiff::canonical_digest(pg.get(), resolve, Sub_fold::interface),
                       livehd::semdiff::canonical_digest(pg.get(), resolve, Sub_fold::merkle),
-                      livehd::semdiff::canonical_digest(pg.get())};  // no resolver: blackbox
+                      livehd::semdiff::canonical_digest(pg.get(), {}, Sub_fold::interface)};  // no resolver
   };
 
-  auto [and_if, and_mk, and_bb] = build("lgdb_semdiff_ifm_and", false);
-  auto [or_if, or_mk, or_bb] = build("lgdb_semdiff_ifm_or", true);
+  auto [and_if, and_mk, and_nr] = build("lgdb_semdiff_ifm_and", false);
+  auto [or_if, or_mk, or_nr] = build("lgdb_semdiff_ifm_or", true);
 
   EXPECT_TRUE(and_if.valid && or_if.valid);
   EXPECT_EQ(and_if, or_if);   // interface: child body invisible
   EXPECT_NE(and_mk, or_mk);   // merkle: child edit changes the parent digest
-  EXPECT_EQ(and_if, and_bb);  // interface with a resolver == blackbox (no resolver)
+  EXPECT_EQ(and_if, and_nr);  // the resolver changes nothing here
+  EXPECT_EQ(or_if, or_nr);
 }
 
 // ---- tier-2 full-match state pairing (state_pairing) ------------------------
@@ -874,6 +875,105 @@ TEST(Semdiff, DigestBreaksLoopsThroughInstances) {
   EXPECT_EQ(a, a2);
   EXPECT_NE(a, o);   // the loop logic still reaches the digest
   EXPECT_NE(a, an);  // instance identity is part of it
+}
+
+// Two anonymous instances of one def stay structural, so a loop through each stalls
+// its whole cone. When only an instance reads those cones, nothing else in the
+// digest mentions their wiring: folding "nothing extra" gave the swapped design the
+// digest of the original one, and the verdict cache replayed its PROVEN.
+TEST(Semdiff, DigestRefusesInstanceWithUnsignedOperand) {
+  auto build = [](const std::string& dir, bool swap, int readers) {  // one reader is a named cut, two are anonymous
+    auto& lib = livehd::Hhds_graph_library::instance(dir);
+    auto lane = lib.create_io("lane");
+    lane->add_input("a", 1);
+    lane->add_output("y", 2);
+    auto reader = lib.create_io("reader");
+    reader->add_input("a", 1);
+    reader->add_input("b", 2);
+    reader->add_output("y", 3);
+    auto top = lib.create_io("top");
+    top->add_input("d0", 0);
+    top->add_input("d1", 1);
+    top->add_output("q", 2);
+    auto g = top->create_graph();
+    std::vector<hhds::Node_class> read;
+    for (int i = 0; i < readers; ++i) {
+      read.push_back(create_typed_node(*g, Ntype_op::Sub));
+      read.back().set_subnode(reader);
+    }
+    if (readers == 1) {
+      read[0].set_name("u0");
+      read[0].create_driver_pin(3).connect_sink(g->get_output_pin("q"));
+    } else {
+      g->get_input_pin("d0").connect_sink(g->get_output_pin("q"));  // nothing past the readers tells the loops apart
+    }
+    for (int i = 0; i < 2; ++i) {
+      auto sub = create_typed_node(*g, Ntype_op::Sub);
+      sub.set_subnode(lane);
+      auto gate = create_typed_node(*g, Ntype_op::And);  // the loop: sub.y -> gate -> sub.a
+      sub.create_driver_pin(2).connect_sink(setup_sink_pid(gate, 0));
+      g->get_input_pin((i == 0) != swap ? "d0" : "d1").connect_sink(setup_sink_pid(gate, 0));
+      gate.create_driver_pin(0).connect_sink(setup_sink_pid(sub, 1));
+      for (auto& u : read) {
+        gate.create_driver_pin(0).connect_sink(setup_sink_pid(u, static_cast<hhds::Port_id>(1 + i)));
+      }
+    }
+    livehd::semdiff::Digest_resolver none = [](hhds::Gid) -> hhds::Graph* { return nullptr; };
+    return livehd::semdiff::canonical_digest(g.get(), none, livehd::semdiff::Sub_fold::merkle);
+  };
+  for (const int readers : {1, 2}) {
+    const auto dir = "lgdb_semdiff_unsigned_" + std::to_string(readers);
+    const auto straight = build(dir + "a", false, readers);
+    const auto swapped = build(dir + "b", true, readers);
+    EXPECT_FALSE(straight.valid && swapped.valid && straight == swapped) << readers << " reader(s)";
+  }
+}
+
+// What an instance without a body, a sign and an asynchronous memory reset add to a proof is on no node and no edge.
+TEST(Semdiff, DigestFoldsPortsSignsAndAsyncReset) {
+  auto build = [](const std::string& dir, int width, bool unsign, bool async, bool ports_swapped) {
+    auto& lib = livehd::Hhds_graph_library::instance(dir);
+    auto box = lib.create_io("box");
+    box->add_input("a", 1);
+    box->add_output(ports_swapped ? "z" : "y", 2);
+    box->add_output(ports_swapped ? "y" : "z", 3);
+    box->set_bits("z", static_cast<uint32_t>(width));
+    auto top = lib.create_io("top");
+    top->add_input("d", 1);
+    top->add_output("q", 2);
+    top->add_output("p", 3);
+    auto g = top->create_graph();
+    auto sub = create_typed_node(*g, Ntype_op::Sub);
+    sub.set_subnode(box);
+    sub.set_name("u0");
+    g->get_input_pin("d").connect_sink(setup_sink_pid(sub, 1));
+    sub.create_driver_pin(3).connect_sink(g->get_output_pin("q"));
+    auto flop = create_typed_node(*g, Ntype_op::Flop);
+    flop.set_name("r");
+    g->get_input_pin("d").connect_sink(setup_sink_pid(flop, 3));  // din
+    auto r = flop.create_driver_pin(0);
+    livehd::graph_util::set_pin_name(r, "r");
+    if (unsign) {
+      livehd::graph_util::set_unsign(r);
+    } else {
+      livehd::graph_util::set_sign(r);
+    }
+    r.connect_sink(g->get_output_pin("p"));
+    auto mem = create_typed_node(*g, Ntype_op::Memory);
+    mem.set_name("m");
+    if (async) {
+      mem.attr(livehd::attrs::memory_async_reset).set(uint32_t{1});
+    }
+    livehd::semdiff::Digest_resolver none = [](hhds::Gid) -> hhds::Graph* { return nullptr; };
+    return livehd::semdiff::canonical_digest(g.get(), none);
+  };
+  const auto base = build("lgdb_semdiff_side_a", 4, true, false, false);
+  ASSERT_TRUE(base.valid);
+  EXPECT_EQ(base, build("lgdb_semdiff_side_b", 4, true, false, false));
+  EXPECT_NE(base, build("lgdb_semdiff_side_c", 8, true, false, false));
+  EXPECT_NE(base, build("lgdb_semdiff_side_d", 4, false, false, false));
+  EXPECT_NE(base, build("lgdb_semdiff_side_e", 4, true, true, false));
+  EXPECT_NE(base, build("lgdb_semdiff_side_f", 4, true, false, true));
 }
 
 // A combinational loop through TWO instances of one def: neither Sub's operand ever gets a forward

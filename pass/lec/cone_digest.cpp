@@ -59,7 +59,12 @@ bool node_payload(const cvc5::Term& t, std::string& p, std::unordered_map<std::s
     }
     case cvc5::Kind::CONST_BITVECTOR: p += "|k:" + t.getBitVectorValue(2); break;
     case cvc5::Kind::CONST_BOOLEAN  : p += t.getBooleanValue() ? "|b:1" : "|b:0"; break;
-    default                         : break;
+    case cvc5::Kind::CONST_ARRAY    : p += "|a:" + t.getConstArrayBase().toString(); break;  // the element is no child
+    default:
+      if (t.getNumChildren() == 0) {
+        return false;  // a leaf this table does not know: its value would be missing
+      }
+      break;
   }
   if (t.hasOp()) {  // EXTRACT/ZERO_EXTEND/... indices are part of the operator
     const cvc5::Op op = t.getOp();

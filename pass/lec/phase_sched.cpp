@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +17,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "cell.hpp"
 #include "debug_env.hpp"
+#include "hash_util.hpp"
 #include "inline_sub.hpp"
 #include "latch_contract.hpp"
 #include "node_util.hpp"
@@ -1027,6 +1029,143 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
               plan.error.c_str());
   }
   return plan;
+}
+
+const Clock_context::Info& Clock_context::info_of(hhds::Graph* g) {
+  auto [entry, fresh] = infos.try_emplace(g->get_gid());
+  Info& info = entry->second;
+  if (!fresh) {
+    return info;
+  }
+  absl::flat_hash_set<std::string> ports;
+  std::vector<hhds::Pin_class> work;
+  // A clock wired straight from an input port keeps its edge; one that crosses
+  // any cell may be inverted, gated or divided, so it counts as scheduled.
+  const auto clocked_by = [&](const hhds::Pin_class& driver) {
+    if (driver.is_invalid() || driver.is_const() || !gu::is_graph_input_pin(driver)) {
+      info.implicit = true;
+    }
+    if (driver.is_invalid() || driver.is_const()) {
+      return;
+    }
+    info.scheduled = info.scheduled || !gu::is_graph_input_pin(driver);
+    work.push_back(driver);
+  };
+  for (auto node : g->body().nodes()) {
+    const auto op = gu::type_op_of(node);
+    if (op == Ntype_op::Clock_cell || op == Ntype_op::Latch) {
+      info.scheduled = true;
+    }
+    if (op == Ntype_op::Latch) {
+      clocked_by(gu::get_driver_of_sink_name(node, "enable"));
+    } else if (op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Memory) {
+      const auto posclk = gu::get_driver_of_sink_name(node, "posclk");
+      info.scheduled = info.scheduled || posclk.is_known_false();
+      if (op != Ntype_op::Memory) {
+        clocked_by(gu::get_driver_of_sink_name(node, "clock_pin"));
+        continue;
+      }
+      constexpr auto stride = static_cast<int>(Ntype::Memory_port_stride);
+      const auto clock_pid = static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
+      bool driven = false;
+      for (const auto& sink : node.inp_sorted_pins()) {
+        if (static_cast<int>(sink.get_port_id()) % stride == clock_pid) {
+          for (const auto& driver : sink.get_driver_pins()) {
+            driven = true;
+            clocked_by(driver);
+          }
+        }
+      }
+      info.implicit = info.implicit || !driven;
+    } else if (op == Ntype_op::Sub) {
+      auto* child = resolve ? resolve(node.get_subnode_gid()) : nullptr;
+      if (child == nullptr) {
+        child = node.get_subnode_graph().get();  // the library that owns the instance keeps the body alive
+      }
+      if (child == nullptr) {
+        continue;
+      }
+      if (std::find(info.below.begin(), info.below.end(), child) == info.below.end()) {
+        info.below.push_back(child);
+      }
+      const auto& inside = info_of(child);
+      info.scheduled = info.scheduled || inside.scheduled;
+      const auto io = node.get_subnode_io();
+      for (const auto& port : inside.ports) {
+        if (!io->has_input(port)) {
+          continue;
+        }
+        const auto pid = io->get_input_port_id(port);
+        for (const auto& sink : node.inp_sorted_pins()) {
+          if (sink.get_port_id() == pid) {
+            for (const auto& driver : sink.get_driver_pins()) {
+              clocked_by(driver);
+            }
+          }
+        }
+      }
+    }
+  }
+  absl::flat_hash_set<hhds::Class_index> seen;
+  while (!work.empty()) {
+    const auto pin = work.back();
+    work.pop_back();
+    if (gu::is_graph_input_pin(pin)) {
+      ports.insert(std::string{gu::pin_name_of(pin)});
+      continue;
+    }
+    const auto node = pin.get_master_node();
+    const auto op = gu::type_op_of(node);
+    if (op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Latch || op == Ntype_op::Memory || !seen.insert(node.get_class_index()).second) {
+      continue;  // a register output is a net of this definition, never a port
+    }
+    if (op == Ntype_op::Clock_cell) {  // its enable gates the edge and is never the root
+      if (const auto clock = gu::get_driver_of_sink_name(node, "clk_ref"); !clock.is_invalid() && !clock.is_const()) {
+        work.push_back(clock);
+      }
+      continue;
+    }
+    for (const auto& sink : node.inp_sorted_pins()) {
+      for (const auto& driver : sink.get_driver_pins()) {
+        if (!driver.is_invalid() && !driver.is_const()) {
+          work.push_back(driver);
+        }
+      }
+    }
+  }
+  info.ports.assign(ports.begin(), ports.end());
+  std::sort(info.ports.begin(), info.ports.end());
+  std::sort(info.below.begin(), info.below.end(), [](const hhds::Graph* a, const hhds::Graph* b) { return a->get_name() < b->get_name(); });
+  return info;
+}
+
+std::string Clock_context::key(hhds::Graph* g, const Clock_forest& forest) {
+  if (const auto known = keys.find(g->get_gid()); known != keys.end()) {
+    return known->second;
+  }
+  const auto& info = info_of(g);
+  std::string text;
+  const auto row = [&](std::string_view port) {
+    const auto* root = forest.find(g->get_name(), port);
+    text += std::format("{}\x1f", port);
+    if (root != nullptr) {
+      // A root may name one bit of a clock bus; both tops declare the bus.
+      const auto bus = root->ends_with(']') ? root->substr(0, root->rfind('[')) : *root;
+      text += std::format("{}\x1f{}", *root, forest.top_inputs_both.contains(bus) ? 1 : 0);
+    }
+    text += '\n';
+  };
+  for (const auto& port : info.ports) {
+    row(port);
+  }
+  if (info.implicit) {
+    row("");
+  }
+  for (auto* child : info.below) {
+    text += std::format("{}\x1e{}\n", child->get_name(), key(child, forest));
+  }
+  const auto low = hash_util::fnv1a64(text);
+  return keys.emplace(g->get_gid(), std::format("{:016x}{:016x}", low, hash_util::mix64(hash_util::fnv1a64(text, ~low)))).first->second;
 }
 
 }  // namespace livehd::lec

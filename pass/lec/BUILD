@@ -97,6 +97,7 @@ cc_library(
     deps = [
         "//core",
         "//graph",
+        "@abseil-cpp//absl/container:node_hash_map",
         "@cvc5",
         "@hhds//hhds:graph",
     ],
@@ -655,6 +656,16 @@ filegroup(
 sh_test(
     name = "lec_cache_test",
     srcs = ["tests/lec_cache_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],  # forks the in-process cvc5 solver per def
+)
+
+# A warm run may never report a stronger verdict than a run without a cache: what
+# a proof reads besides the two bodies (the clocks the parents drive in, the
+# active assumes, memory read addresses, a child's bound) must be in its key.
+sh_test(
+    name = "lec_cache_context_test",
+    srcs = ["tests/lec_cache_context_test.sh"],
     data = ["//lhd"],
     tags = ["no-sandbox"],  # forks the in-process cvc5 solver per def
 )

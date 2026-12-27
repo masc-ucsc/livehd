@@ -367,6 +367,12 @@ uint64_t node_kind_key(const hhds::Node_class& node) {
   if (node.is_loop_subnode()) {
     h = hcombine(h, loop_descriptor_key(node));
   }
+  // An asynchronous memory reset is an attribute, not a pin as on a flop: it acts without a clock edge.
+  if (gu::type_op_of(node) == Ntype_op::Memory) {
+    if (const auto async = node.attr(livehd::attrs::memory_async_reset); async.has() && async.get() != 0) {
+      h = hcombine(h, hstr("\x01masync"));
+    }
+  }
   return h;
 }
 
@@ -1884,6 +1890,7 @@ struct Side {
   hhds::Graph* g = nullptr;
   bool matching_io_names = true;
   bool blackbox_subs = false;
+  bool edge_signs = false;
   std::vector<hhds::Node_class> order;  // forward_class order
   // Identity Get_mask nodes are representation-only boundaries. They are not
   // members of the structural node bijection; signatures walk through them.
@@ -1949,6 +1956,9 @@ void collect_structural_sinks(const hhds::Pin_class& sink, std::vector<hhds::Pin
   }
 }
 
+// The sign a reader extends `drv` by. A constant carries its own.
+uint64_t edge_sign_key(const hhds::Pin_class& drv, uint64_t h) { return drv.is_const() ? h : hcombine(h, gu::is_unsign(drv) ? hstr("\x01u") : hstr("\x01s")); }
+
 // The forward pass's operand rule, factored out so the compare-point obligation
 // below folds operands EXACTLY the way the signatures did. Returns false when the
 // driver has no forward signature yet (i.e. it is past a frontier).
@@ -1957,10 +1967,12 @@ void collect_structural_sinks(const hhds::Pin_class& sink, std::vector<hhds::Pin
 // e.g. a get_mask's mask) is not a forward_class node, so an obligation that
 // only consulted fsig would miss a changed constant entirely.
 bool resolve_driver(const Side& s, const hhds::Pin_class& drv, uint64_t& out) {
+  // An identity Get_mask still restates the sign, so read it before skipping one.
+  const auto signed_edge = [&](uint64_t h) { return s.edge_signs ? edge_sign_key(drv, h) : h; };
   auto structural_drv = skip_identity_get_masks(drv);
   if (gu::is_graph_input_pin(structural_drv)) {
-    out = hcombine(hstr("\x01in"),
-                   s.matching_io_names ? hstr(structural_drv.get_pin_name()) : static_cast<uint64_t>(static_cast<uint32_t>(structural_drv.get_port_id())));
+    out = signed_edge(hcombine(hstr("\x01in"), s.matching_io_names ? hstr(structural_drv.get_pin_name())
+                                                                   : static_cast<uint64_t>(static_cast<uint32_t>(structural_drv.get_port_id()))));
     return true;
   }
   if (structural_drv.is_const()) {
@@ -1975,7 +1987,7 @@ bool resolve_driver(const Side& s, const hhds::Pin_class& drv, uint64_t& out) {
   if (it == s.fsig.end()) {
     return false;
   }
-  out = hcombine(it->second, static_cast<uint64_t>(static_cast<uint32_t>(structural_drv.get_port_id())));
+  out = signed_edge(hcombine(it->second, static_cast<uint64_t>(static_cast<uint32_t>(structural_drv.get_port_id()))));
   return true;
 }
 
@@ -2017,6 +2029,7 @@ Side analyze(hhds::Graph* g, const Semdiff_options& opts, const absl::flat_hash_
   s.g = g;
   s.matching_io_names = opts.matching_io_names;
   s.blackbox_subs = opts.blackbox_subs;
+  s.edge_signs = opts.edge_signs;
 
   // Seed persistent state cells (cut points). Type-2 Memory is a combinational
   // array read/update: state pairing does not seed it, so it must propagate
@@ -2687,23 +2700,24 @@ uint64_t driver_desc(const hhds::Pin_class& drv, bool a_side, const Bimap& ab, c
 // every caller now walks sorted sink pins and the drivers of each, so the
 // (sink, driver) pair IS the operand, one-driver sink and two-driver compact
 // loop carry-in alike.
-uint64_t operand_desc(const hhds::Pin_class& sink, const hhds::Pin_class& driver, bool sink_is_sub, bool a_side, const Bimap& ab, const Bimap& ba, bool& ok) {
+uint64_t operand_desc(const hhds::Pin_class& sink, const hhds::Pin_class& driver, bool sink_is_sub, bool a_side, const Bimap& ab, const Bimap& ba, bool signs,
+                      bool& ok) {
   uint64_t sink_port = sink_is_sub ? hstr(sink.get_pin_name()) : static_cast<uint64_t>(static_cast<uint32_t>(sink.get_port_id()));
   bool resolved;
   uint64_t d = driver_desc(driver, a_side, ab, ba, resolved);
   ok = resolved;
-  return hcombine(sink_port, d);
+  return hcombine(sink_port, signs ? edge_sign_key(driver, d) : d);
 }
 
 // The multiset of a node's input-edge descriptors (sorted), a-space canonical.
 // `ok` is cleared if any driver is unresolved.
-std::vector<uint64_t> input_descs(const hhds::Node_class& node, bool a_side, const Bimap& ab, const Bimap& ba, bool& ok) {
+std::vector<uint64_t> input_descs(const hhds::Node_class& node, bool a_side, const Bimap& ab, const Bimap& ba, bool signs, bool& ok) {
   ok = true;
   bool sink_sub = gu::type_op_of(node) == Ntype_op::Sub;
   std::vector<uint64_t> v;
   for_each_inp_operand(node, [&](const hhds::Pin_class& sink, const hhds::Pin_class& driver) {
     bool eok;
-    v.push_back(operand_desc(sink, driver, sink_sub, a_side, ab, ba, eok));
+    v.push_back(operand_desc(sink, driver, sink_sub, a_side, ab, ba, signs, eok));
     ok = ok && eok;
     return true;
   });
@@ -3764,8 +3778,8 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
       return fail(std::format("width mismatch at ref node {}", na.get_debug_nid()));
     }
     bool oka, okb;
-    auto da = input_descs(na, true, ab, ba, oka);
-    auto db = input_descs(nb, false, ab, ba, okb);
+    auto da = input_descs(na, true, ab, ba, opts.edge_signs, oka);
+    auto db = input_descs(nb, false, ab, ba, opts.edge_signs, okb);
     if (!oka || !okb || da != db) {
       return fail(std::format("input-edge mismatch at ref node {}", na.get_debug_nid()));
     }
@@ -3778,8 +3792,8 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
   // through the node bijection.
   {
     bool oka, okb;
-    auto da = input_descs(a->get_output_node(), true, ab, ba, oka);
-    auto db = input_descs(b->get_output_node(), false, ab, ba, okb);
+    auto da = input_descs(a->get_output_node(), true, ab, ba, opts.edge_signs, oka);
+    auto db = input_descs(b->get_output_node(), false, ab, ba, opts.edge_signs, okb);
     if (!oka || !okb || da != db) {
       return fail("graph-output edge mismatch");
     }
@@ -3802,6 +3816,7 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
   Semdiff_options opts;
   opts.matching_names = true;  // state cells keyed by hierarchical name — lec's
   opts.matching_io_names = matching_io_names;
+  opts.edge_signs = sub_fold == Sub_fold::merkle;
   // correspondence basis, so digest-equal transfers
   //
   // A NAMED Sub instance is a cut point, seeded by its instance
@@ -3878,6 +3893,7 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
   // pass/submatch's convention: sort the constituent hashes, then mix.
   std::vector<uint64_t> toks;
   toks.reserve(s.order.size() + 16);
+  absl::flat_hash_map<hhds::Gid, uint64_t> bodyless;  // declared ports of an instantiated def without a body
   for (const auto& node : s.order) {
     auto ci = node.get_class_index();
     uint64_t f = 0;
@@ -3905,13 +3921,16 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
       tok = hcombine(hcombine(tok, hstr("\x01cut")), cs);
     } else if (named_cuts.contains(ci)) {
       // A seeded instance's fsig is its name; its operands live here. One that
-      // is still unsigned (an anonymous comb loop) folds nothing extra -- the
-      // same information an unseeded stalled instance contributed before.
+      // is still unsigned (a comb loop through anonymous instances) hides how the
+      // whole loop cone is wired, so a proof digest refuses it like an unsigned
+      // state operand. The interface fold keeps the instance without them.
       if (uint64_t cs = 0; cut_signature(s, node, cs)) {
         tok = hcombine(hcombine(tok, hstr("\x01instcut")), cs);
-      } else if (snapshot || node.is_loop_subnode()) {
-        return {};  // every snapshot or loop cut must account for all its operands
+      } else if (snapshot || node.is_loop_subnode() || sub_fold == Sub_fold::merkle) {
+        return {};
       }
+    } else if (f == 0 && sub_fold == Sub_fold::merkle && gu::type_op_of(node) == Ntype_op::Sub) {
+      return {};  // one of several anonymous instances of a def, in or behind such a loop: the same refusal
     }
     // interface mode: a Sub folds ONLY its def identity (the gid in node_kind_key)
     // and its boundary connectivity (already in f/b) -- exactly a bodyless
@@ -3940,6 +3959,20 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
             return {};  // an undigestable child poisons every ancestor
           }
           tok = hcombine(hcombine(tok, cd.h0), cd.h1);
+        } else if (auto io = node.get_subnode_io(); io) {
+          // No body to fold: the declared ports are all a proof knows about the instance. The port ids tie the names
+          // to the edges, as for a body.
+          auto [it, fresh] = bodyless.try_emplace(gid, 0);
+          if (fresh) {
+            it->second = sub_iface_key(node);
+            for (const auto& p : io->get_input_pin_decls()) {
+              it->second = hcombine(it->second, hcombine(hstr(p.name), static_cast<uint64_t>(p.port_id)));
+            }
+            for (const auto& p : io->get_output_pin_decls()) {
+              it->second = hcombine(it->second, hcombine(hstr(p.name), static_cast<uint64_t>(p.port_id)));
+            }
+          }
+          tok = hcombine(tok, it->second);
         }
       }
     }

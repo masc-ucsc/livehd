@@ -87,4 +87,21 @@ TEST(ConeExpand, DefinitionChangesParticipateInProofCacheKeys) {
                                                           {root})[0];
   EXPECT_NE(livehd::lec::cone_digest(before), livehd::lec::cone_digest(after));
 }
+
+// A constant array keeps its element outside its children, so a digest over kind,
+// sort and children gave every fill value one key.
+TEST(ConeExpand, ConstantArrayElementParticipatesInProofCacheKeys) {
+  cvc5::TermManager tm;
+  const auto index = tm.mkBitVectorSort(2);
+  const auto element = tm.mkBitVectorSort(8);
+  const auto address = tm.mkConst(index, "address");
+  const auto cone = [&](uint32_t fill) {
+    const auto array = tm.mkConstArray(tm.mkArraySort(index, element), tm.mkBitVector(8, fill));
+    return tm.mkTerm(Kind::DISTINCT, {tm.mkTerm(Kind::SELECT, {array, address}), tm.mkBitVector(8, 0)});
+  };
+  EXPECT_FALSE(livehd::lec::cone_digest(cone(0)).empty());
+  EXPECT_EQ(livehd::lec::cone_digest(cone(0)), livehd::lec::cone_digest(cone(0)));
+  EXPECT_NE(livehd::lec::cone_digest(cone(0)), livehd::lec::cone_digest(cone(1)));
+}
+
 }  // namespace

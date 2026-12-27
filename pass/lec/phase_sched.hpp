@@ -2,12 +2,15 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/container/node_hash_map.h"
 #include "hhds/graph.hpp"  // also brings in ankerl::unordered_dense (the Gid set below)
 
 // The HIERARCHY-AWARE FORMAL PHASE SCHEDULE.
@@ -236,6 +239,43 @@ struct Clock_forest {
     return p == d->second.end() ? nullptr : &p->second;
   }
   [[nodiscard]] bool empty() const { return port_root.empty(); }
+};
+
+// What the proof of one definition can read from a clock forest, as text for the
+// verdict-cache key. The forest comes from the PARENTS, so the definition's own
+// digest says nothing about it: a child proven while its parent tied two clock
+// ports together replayed after the parent drove them from two clocks.
+//
+// Only the schedule reads the forest, so `scheduled` is false for a subtree
+// plan_phases rejects outright (plain rising-edge registers). Such a definition
+// needs no forest at all, and an edit of its parents keeps its verdicts.
+class Clock_context {
+public:
+  // A Sub's body by gid, the same resolver the definition's digest uses.
+  using Resolver = std::function<hhds::Graph*(hhds::Gid)>;
+  explicit Clock_context(Resolver resolver) : resolve(std::move(resolver)) {}
+
+  // A superset of the subtrees plan_phases does not reject. Not thread safe.
+  [[nodiscard]] bool scheduled(hhds::Graph* g) { return info_of(g).scheduled; }
+
+  // The roots of every clock port in `g`'s subtree, and which of them both tops
+  // declare. `g`'s own name stays out: two equal definitions reached by the same
+  // clocks share a verdict. Not thread safe.
+  // One object serves one forest.
+  [[nodiscard]] std::string key(hhds::Graph* g, const Clock_forest& forest);
+
+private:
+  struct Info {
+    bool scheduled = false;           // holds state that does not simply commit at its clock's rise
+    bool implicit = false;            // holds state whose clock is not one of its input ports
+    std::vector<std::string> ports;   // sorted input ports in the fan-in of a clock or a latch enable
+    std::vector<hhds::Graph*> below;  // instantiated definitions, sorted by name
+  };
+  const Info& info_of(hhds::Graph* g);
+
+  Resolver resolve;
+  absl::node_hash_map<hhds::Gid, Info> infos;
+  absl::flat_hash_map<hhds::Gid, std::string> keys;
 };
 
 // `sub_lib` (the `--lib` cell models, by gid) lets the schedule look inside a

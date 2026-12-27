@@ -12127,17 +12127,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
     }
-    if (direct_merge != nullptr) {
-      for (const size_t parent : entry_proven) {
-        merge_assisted[parent] = true;  // the entry proofs assumed the discharged dout merges
-      }
+    for (const size_t parent : entry_proven) {
+      merge_assisted[parent] = true;  // the entry proofs inlined read definitions and assumed the discharged dout merges
     }
-    if (!first_direct_merge.empty() || !direct_coherence.empty()) {
-      for (size_t k = 0; k < n_direct; ++k) {
-        if (verdicts[try_ix[k]] == Cone_verdict::Proven && direct_merge_touched[try_ix[k]]) {
-          merge_assisted[try_ix[k]] = true;
-          ++merged_proven;
-        }
+    // Any rewrite counts, also one that only substituted a side's own reads: the
+    // cut was then proven for THESE addresses, which its digest does not hold.
+    for (size_t k = 0; k < n_direct; ++k) {
+      if (verdicts[try_ix[k]] == Cone_verdict::Proven && direct_merge_touched[try_ix[k]]) {
+        merge_assisted[try_ix[k]] = true;
+        ++merged_proven;
       }
     }
 

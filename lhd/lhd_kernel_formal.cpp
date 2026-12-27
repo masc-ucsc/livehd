@@ -22,6 +22,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/container/node_hash_map.h"
 #include "absl/strings/str_join.h"
 #include "cone_abc.hpp"
 #include "debug_env.hpp"
@@ -1171,8 +1172,10 @@ static void emit_lec_block_progress(std::string_view block, const livehd::lec::Q
 // split / semdiff (effort and strategy — they change how fast, never what is
 // claimed) and witness (reporting). The engine-identity salt is applied
 // cache-wide by Verdict_cache, not per key.
+// `context` is what the two bodies and the options do not say but the proof still
+// reads: the clocks the parents drive in and the assumes stamped as hypotheses.
 static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& dref, const livehd::semdiff::Canonical_digest& dimpl,
-                                      const livehd::lec::Lec_options& o) {
+                                      const livehd::lec::Lec_options& o, std::string_view context) {
   auto sorted_join = [](std::vector<std::string> v) {
     std::sort(v.begin(), v.end());
     std::string s;
@@ -1217,7 +1220,7 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
   // under another.
   return std::format(
       "{:016x}{:016x}:{:016x}{:016x}|e={};gx={};ix={};b={};dc={};ph={};rc={};r={};m=[{}];um=[{}];c=[{}];ac={};da={};a={};sv={};"
-      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}];sg=[{}];ir={};ru={};sr={};rr={}",
+      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}];sg=[{}];ir={};ru={};sr={};rr={};ps={};bs={};{}",
       dref.h0, dref.h1, dimpl.h0, dimpl.h1, o.engine, o.gold_x, o.impl_x, o.bound, o.decompose, o.phase, o.reset_cycles, o.reset, sorted_join(match_pairs),
       sorted_join(um_pairs), sorted_join(o.collapse), o.assume_check ? 1 : 0, o.design_assumes ? 1 : 0, o.assumption_key, o.solver,
       sorted_join(o.ignore_memory), sorted_join(o.trust), sorted_join(mem_pairs), o.ignore_assumes ? 1 : 0, o.profile, o.portfolio,
@@ -1225,7 +1228,8 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
       o.valid_qualified ? 1 : 0,
       sorted_join(vo_pairs),  // a payload output compared only under its valid is a weaker claim
       sorted_join(guard_pairs), o.hold_input_ranges ? 1 : 0, o.release_unknown ? 1 : 0, o.second_reset ? 1 : 0,
-      o._released_resets ? "[" + sorted_join(*o._released_resets) + "]" : "all");  // a reset held released is a weaker claim
+      o._released_resets ? "[" + sorted_join(*o._released_resets) + "]" : "all",  // a reset held released is a weaker claim
+      o.phase_sched ? 1 : 0, o.box_seq ? 1 : 0, context);
 }
 
 // Per definition below `top_key`, the input ports every instance (of either library) wires straight to one of
@@ -1387,7 +1391,7 @@ static livehd::lec::Query_result prove_fluid_flop(std::optional<livehd::formal::
     std::filesystem::create_directories(dir, ec);
     certificates.emplace(dir, livehd::fold_salt_mix(livehd::kFormalSrcSalt));
   }
-  const auto key = lec_pair_cache_key(ref_digest, impl_digest, options);
+  const auto key = lec_pair_cache_key(ref_digest, impl_digest, options, "");
   if (const auto hit = certificates->lookup(key); hit && !hit->bounded) {
     livehd::lec::Query_result result;
     result.verdict = livehd::lec::Verdict::Proven;
@@ -1816,6 +1820,46 @@ static Design_assumes design_assume_occurrences(hhds::Graph* top) {
     ++(unchecked ? active.unchecked : active.proven);
   }
   return active;
+}
+
+// Which assumes below `g` are hypotheses, for the verdict-cache key. pass.formal
+// decides it with a stamp, not in the body, so the digest cannot see it: a child
+// proven while its assume was active replayed for a build that left it unproven.
+// Empty when no assume lies below `g`.
+static const std::string& assume_stamps(hhds::Graph* g, const livehd::semdiff::Digest_resolver& resolve, absl::node_hash_map<hhds::Gid, std::string>& memo) {
+  namespace gu = livehd::graph_util;
+  auto [entry, fresh] = memo.try_emplace(g->get_gid());
+  std::string& stamps = entry->second;
+  if (!fresh) {
+    return stamps;
+  }
+  std::string text;
+  std::map<std::string, hhds::Graph*, std::less<>> below;
+  int position = 0;
+  for (auto node : g->body().nodes()) {
+    if (gu::type_op_of(node) != Ntype_op::Sub) {
+      continue;
+    }
+    const auto io = node.get_subnode_io();
+    if (io != nullptr && io->get_name() == gu::fproperty_module_name) {
+      if (const std::string_view name = gu::node_name_of(node); name.starts_with("assume")) {
+        text += std::format("{}\x1f{}\x1f{}\x1f{}\n", position++, name, gu::has_proven(node) ? static_cast<int>(gu::proven_of(node)) : -1,
+                            gu::has_runtime_check(node) ? 1 : 0);
+      }
+    } else if (auto* child = resolve(node.get_subnode_gid()); child != nullptr) {
+      below.emplace(child->get_name(), child);
+    }
+  }
+  for (const auto& [name, child] : below) {
+    if (const auto& inside = assume_stamps(child, resolve, memo); !inside.empty()) {
+      text += std::format("{}\x1e{}\n", name, inside);
+    }
+  }
+  if (!text.empty()) {
+    const auto low = livehd::hash_util::fnv1a64(text);
+    stamps = std::format("{:016x}{:016x}", low, livehd::hash_util::mix64(livehd::hash_util::fnv1a64(text, ~low)));
+  }
+  return stamps;
 }
 
 // Bottom-up hierarchical LEC driver (formal.lec.hier=true). Build the module-def
@@ -2655,11 +2699,12 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       }
     }
   };
-  // A verdict-cache hit returns before phase planning, so it never consumes a
-  // clock forest. Building both forests eagerly made an all-hit incremental run
-  // rescan both complete libraries for data that was then discarded. Tasks may
-  // miss concurrently; call_once keeps the first miss responsible for the
-  // shared build while every later miss reads the completed immutable maps.
+  // Building both forests eagerly made an all-hit incremental run rescan both
+  // complete libraries for data that was then discarded, so only a definition the
+  // phase schedule can touch builds them before its cache lookup; any other waits
+  // for a miss. Tasks may ask concurrently; call_once keeps the first one
+  // responsible for the shared build while every later one reads the completed
+  // immutable maps.
   livehd::lec::Clock_forest ref_forest;
   livehd::lec::Clock_forest impl_forest;
   std::once_flag forest_once;
@@ -2731,6 +2776,42 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     }
   }
 
+  // What a verdict also rests on besides the two bodies (lec_pair_cache_key's
+  // `context`). The clock part needs the forests, so it is filled on first use.
+  livehd::lec::Clock_context ref_clocks(ref_dres), impl_clocks(impl_dres);
+  std::vector<uint8_t> clock_scheduled(order.size(), 0);
+  std::vector<std::string> clock_keys(order.size()), assume_keys(order.size());
+  std::once_flag clock_keys_once;
+  if (vcache != nullptr) {
+    absl::node_hash_map<hhds::Gid, std::string> ref_stamps, impl_stamps;
+    for (size_t i = 0; i < order.size(); ++i) {
+      if (!ref_digest[i].valid || !impl_digest[i].valid) {
+        continue;
+      }
+      auto* ref_def = ref_by_name[order[i]];
+      auto* impl_def = impl_by_name[order[i]];
+      clock_scheduled[i] = ref_clocks.scheduled(ref_def) || impl_clocks.scheduled(impl_def) ? 1 : 0;
+      if (base.design_assumes) {
+        assume_keys[i] = std::format("{}/{}", assume_stamps(ref_def, ref_dres, ref_stamps), assume_stamps(impl_def, impl_dres, impl_stamps));
+      }
+    }
+  }
+  auto key_context = [&](size_t def_ix) {
+    if (clock_scheduled[def_ix] != 0) {
+      std::call_once(clock_keys_once, [&] {
+        ensure_forests();
+        // An empty impl forest falls back to the ref one (query.cpp).
+        const auto& impl_roots = impl_forest.empty() ? ref_forest : impl_forest;
+        for (size_t i = 0; i < order.size(); ++i) {
+          if (clock_scheduled[i] != 0) {
+            clock_keys[i] = std::format("{}/{}", ref_clocks.key(ref_by_name.at(order[i]), ref_forest), impl_clocks.key(impl_by_name.at(order[i]), impl_roots));
+          }
+        }
+      });
+    }
+    return std::format("ck={};as={}", clock_keys[def_ix], assume_keys[def_ix]);
+  };
+
   // One task per def. Child->parent edges preserve the exact leaves-first
   // collapse semantics while independent leaves run concurrently.
   absl::flat_hash_map<std::string, size_t> order_ix;
@@ -2787,8 +2868,8 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
   // discharges the assumption from the same pass's other entries. See the
   // closure below and pass/lec/README.md §1.
   //
-  //   assumed[i]   the child keys def i boxed WITHOUT a proof in hand. Empty in
-  //                bottom-up (a box there is always a discharged premise).
+  //   assumed[i]   the child keys def i boxed. Bottom-up boxes only a child it
+  //                already proved, so there it carries only the child's bound.
   //   force_flat[i] children this def must DESCEND rather than box. Seeded by
   //                the escalation rounds: when child C is refuted OR
   //                inconclusive, its parent re-proves with C inlined. This is
@@ -3158,13 +3239,12 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
           }
           o.collapse.push_back(c);
           coll.push_back(c);
-          if (top_down) {
-            // Every box is a PREMISE here, discharged by the closure below.
-            // Recording only the not-yet-proven ones would make the set depend
-            // on which worker finished first (lhd.jobs), and the parallel
-            // determinism gate compares per-def output verbatim.
-            assumed[def_ix].push_back(c);
-          }
+          // Every box is a PREMISE here, discharged by the closure below.
+          // Recording only the not-yet-proven ones would make the set depend
+          // on which worker finished first (lhd.jobs), and the parallel
+          // determinism gate compares per-def output verbatim. Bottom-up boxes
+          // proven children only, but a bounded one still bounds this def.
+          assumed[def_ix].push_back(c);
         } else {
           kids_proven = false;
           // ESCALATION: `c` is being INLINED into this def to absorb its
@@ -3271,6 +3351,13 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     // submodule is instantaneous. Undigestable graphs (anonymous state cell)
     // simply skip the cache. Re-checked after fresh tier-2 pairs change the
     // key (the pair set is inside it).
+    // Key marks of a bounded flat proof the escalation accepted. `flat_settled`: the deeper run agreed, or had nothing
+    // to add. A larger budget can still turn the other two into a counterexample, so they name the budget they had:
+    // `flat_cut_short` (the deeper run gave up) and `flat_retried` (no deeper run; the collapsed attempt was undecided).
+    static constexpr const char* flat_settled = ";settled";
+    const auto budget_mark = std::format(";budget={},{},{},{}", base.work_budget, base.min_work, base.confirm_work, base.compile_resource_limit);
+    const auto flat_cut_short = ";cut_short" + budget_mark;
+    const auto flat_retried = ";retried" + budget_mark;
     std::string ckey;
     auto cache_settles = [&]() -> bool {
       if (vcache == nullptr) {
@@ -3281,16 +3368,35 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       if (!dr.valid || !di.valid) {
         return false;
       }
-      ckey = lec_pair_cache_key(dr, di, o);
+      const auto context = key_context(def_ix);
+      ckey = lec_pair_cache_key(dr, di, o, context);
       // Prefer a proof with no speculative boxes over a conditional one.
       auto flat_options = o;
       flat_options.collapse.assign(base.trust.begin(), base.trust.end());
-      const auto flat_key = lec_pair_cache_key(dr, di, flat_options);
-      auto hit = vcache->lookup(flat_key);
+      const auto flat_key = lec_pair_cache_key(dr, di, flat_options, context);
+      // A child's counterexample is on the table, or may still come: a proof that
+      // never answered it may not stand in for the flat confirmation this def
+      // owes. An unbounded flat proof answers it, and so does a bounded one this
+      // driver settled itself (flat_settled, flat_cut_short); a bounded flat pass
+      // from another mode, or a proof with boxes, does not.
+      const bool absorbing = !force_flat_refuted[def_ix].empty();
+      auto hit = vcache->lookup(flat_key + flat_settled);
+      if (!hit.has_value()) {
+        hit = vcache->lookup(flat_key + flat_cut_short);
+      }
+      if (!hit.has_value() && !absorbing) {
+        hit = vcache->lookup(ckey + flat_retried);  // the same boxes: another set may refute and then ask for the deeper run
+      }
+      if (!hit.has_value()) {
+        hit = vcache->lookup(flat_key);
+        if (hit.has_value() && hit->bounded && (absorbing || !coll.empty())) {
+          hit.reset();
+        }
+      }
       if (hit.has_value()) {
         ckey = flat_key;
         record_flat_result();
-      } else if (flat_key != ckey) {
+      } else if (flat_key != ckey && !absorbing) {
         hit = vcache->lookup(ckey);
       }
       if (hit.has_value()) {
@@ -3437,6 +3543,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       // `match` write grows the shared graph's attr_stores_ under another
       // worker's clone_attr_stores_from. Nothing in this driver reads the mark.
       so.stamp_matches = false;
+      so.edge_signs = true;
       // `kids_proven` is as load-bearing here as it is for the plain structural
       // skip below: the normalization inlines ONLY the lifted loop bodies, so
       // every other child Sub stays an opaque node matched by name/def identity
@@ -3786,6 +3893,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     // reaches the top after that window.
     const bool proven_absorbing = r.verdict == Verdict::Proven && !force_flat_refuted[def_ix].empty();
     bool absorb_demoted = false;  // set when that PROVEN is rejected: nothing may restore it
+    bool deep_cut_short = false;  // the deeper run of a bounded flat pass gave up
     if (refuted_under_collapse || unknown_under_collapse || proven_absorbing) {
       {
         std::lock_guard report_lock(report_mutex);
@@ -3866,6 +3974,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         rd.cvc5 += cand.cvc5;
         rd.solve_work += cand.solve_work;  // the shallow flat leg really ran: the budget must see it
         if (rd.verdict == Verdict::Undecided) {
+          deep_cut_short = true;
           // Keep the shallow PROVEN-bounded result; only the effort and a note
           // carry over. The deepened leg is usually the one that burned the
           // whole per-query cap; dropping its solve_work here would let every
@@ -3975,7 +4084,14 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         record_flat_result();
         if (r.verdict == Verdict::Proven && !ckey.empty()) {
           // A warm hit must recover the same absence of speculative premises.
-          ckey = lec_pair_cache_key(ref_digest[def_ix], impl_digest[def_ix], oflat);
+          if (r.bounded && !refuted_under_collapse && !proven_absorbing && force_flat_refuted[def_ix].empty()) {
+            ckey += flat_retried;
+          } else {
+            ckey = lec_pair_cache_key(ref_digest[def_ix], impl_digest[def_ix], oflat, key_context(def_ix));
+            if (r.bounded) {
+              ckey += deep_cut_short ? flat_cut_short : std::string{flat_settled};
+            }
+          }
         }
       }
     }
@@ -4301,8 +4417,8 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       unconditional[i] = all_kids ? 1 : 0;
     }
   };
+  compute_closure();  // in both orders: a bounded child bounds its parents
   if (top_down) {
-    compute_closure();
     const size_t top_ix = order_ix.at(top_key);
     // Pass A, as it stood before any escalation: which defs proved with every child boxed. The block
     // verdict below needs "everything except the refuted blocks proved".
@@ -4606,7 +4722,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       top_result.detail += std::format("; child '{}' differs at its boundary (a block diagnostic, not the top's answer)", refuted_def);
     }
   }
-  if (have_top && top_result.verdict == Verdict::Proven && top_down) {
+  if (have_top && top_result.verdict == Verdict::Proven) {
     if (auto ti = order_ix.find(top_key); ti != order_ix.end() && bounded_proof[ti->second] != 0) {
       top_result.bounded = true;  // some premise in the tree was only bounded
       top_result.held_reset = held_reset[ti->second] != 0;
@@ -7055,7 +7171,15 @@ void lec_command(Options& opts, Result& res) {
       dimpl_flat = with_release_pairs(livehd::semdiff::canonical_digest(impl_g.get(), idres), *impl_g);
       if (dref_flat.valid && dimpl_flat.valid) {
         flat_cacheable = true;
-        flat_ckey = lec_pair_cache_key(dref_flat, dimpl_flat, o);
+        // This path builds no clock forest: "none" keeps its verdicts apart from
+        // the hierarchical driver's wherever the forest matters.
+        livehd::lec::Clock_context ref_clocks(rdres), impl_clocks(idres);
+        std::string context = ref_clocks.scheduled(ref_g.get()) || impl_clocks.scheduled(impl_g.get()) ? "ck=none;as=" : "ck=;as=";
+        if (o.design_assumes) {
+          absl::node_hash_map<hhds::Gid, std::string> ref_stamps, impl_stamps;
+          context += std::format("{}/{}", assume_stamps(ref_g.get(), rdres, ref_stamps), assume_stamps(impl_g.get(), idres, impl_stamps));
+        }
+        flat_ckey = lec_pair_cache_key(dref_flat, dimpl_flat, o, context);
         if (auto hit = vcache->lookup(flat_ckey); hit.has_value()) {
           r.verdict = livehd::lec::Verdict::Proven;
           r.bounded = hit->bounded;

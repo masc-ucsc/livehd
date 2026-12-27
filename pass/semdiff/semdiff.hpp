@@ -57,6 +57,11 @@ struct Semdiff_options {
   // must not invalidate the parent (mirrors the digest path's interface mode).
   // UNSOUND for general LEC, where a comb Sub's input->output relation matters.
   bool blackbox_subs = false;
+  // The sign a value is read with is part of the edge: the reader extends the
+  // value by it, so `reg [3:0] r` and `reg signed [3:0] r` read into 8 bits are
+  // two functions of one structure. A proof needs it (lec's no-solver skip);
+  // elsewhere the sign is a hint that rebuilds may restate.
+  bool edge_signs = false;
   // When false, structural_match runs the byte-identical analysis and returns the
   // byte-identical Match_result, but writes NO `match` attribute on either graph:
   // the call becomes strictly READ-ONLY on its two inputs. Required by any caller
@@ -388,13 +393,14 @@ struct Canonical_digest {
 //             digest, so an edited child changes every ancestor's digest. A lec
 //             verdict cache REQUIRES this -- the encoder flattens the child into
 //             the parent proof, so a stale child would silently reuse a wrong
-//             verdict.
+//             verdict. A child without a body folds its declared ports, and every
+//             edge the sign its reader extends the value by. A loop through
+//             instances that nothing canonical can name is not digestable.
 //   interface: fold only the Sub's def identity (its gid = FNV-1a of the def
 //             name, already in node_kind_key) and its boundary connectivity, NOT
 //             the child body. abc region reuse wants this: abc maps a Sub as a
 //             port-shaped blackbox, so a child-body edit must NOT invalidate the
-//             parent region's already-mapped netlist. Identical to how a bodyless
-//             blackbox folds today.
+//             parent region's already-mapped netlist.
 // A memo must not mix modes -- one memo per (side, mode).
 enum class Sub_fold { merkle, interface };
 

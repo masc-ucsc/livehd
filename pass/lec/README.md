@@ -520,7 +520,8 @@ refuted" has no meaning when no def waits on a child.
 Both orders discharge **the same set of per-def obligations**, so an all-proven
 run costs the same either way. They must also produce the same verdict for every
 design; an ordering strategy may change cost, never an answer
-(`lec_hier_topdown_test.sh` case 4).
+(`lec_hier_topdown_test.sh` case 4). In both, a child proven only to a depth
+bounds every parent that boxed it (`lec_cache_context_test.sh` case 6).
 
 ## 2. What a proven submodule is
 
@@ -869,6 +870,20 @@ fails were live on minion:
 The implicit-clock rule is deliberately narrow: `clock` joins the unique *other*
 root, so a module with two genuinely unrelated clocks still refuses by name.
 
+The forest comes from the PARENTS, so a def's digest does not cover it. The
+verdict-cache key therefore holds the roots of the def's clock ports
+(`Clock_context`), and only for a def the phase schedule can touch: a subtree of
+plain rising-edge registers never reads the forest, keeps its verdicts across
+any edit of its parents, and does not build one before its cache lookup.
+
+The digest also folds what a body holds on no node and no edge: the sign a reader
+extends each value by, the declared ports of an instance without a body, an
+asynchronous memory reset. The no-solver structural skip compares the signs too.
+A PROVEN-bounded(n) that answered a child's counterexample says in its key
+whether the deeper look finished; one that the budget cut short, or that nobody
+deepened, replays only under the same budget (`lec_cache_context_test.sh` cases 7
+to 10).
+
 ## 6. Trust
 
 `--trust DEF` / `formal.lec.trust` assumes a def equivalent **without proving
@@ -953,7 +968,9 @@ small as boxing can make it.
 A cone's key is `cone_digest(term)` — the canonical structure of the obligation
 itself, so it survives renaming, reordering, and any edit elsewhere in the def.
 That is what makes *partial* hits per module possible, which the def-pair verdict
-cache can never do.
+cache can never do. A cut proven only after a rewrite (memory reads replaced by
+their definitions, a merged read port, an entry proof) is not stored: its digest
+holds the free read symbols and not the addresses the proof used.
 
 ### 8.3 The algorithm
 

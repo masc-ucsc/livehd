@@ -369,7 +369,9 @@ information.
   `Query_result::cone_proven`. Only the driver accesses the cache file.
   A term with no cross-process identity (an unnamed symbol prints as
   `var_<allocation-id>`) is deliberately **undigestable** — it is re-proven every
-  run rather than risk one digest standing for two different obligations.
+  run rather than risk one digest standing for two different obligations. A cut
+  that needed facts from outside its term (the definitions of its memory reads, a
+  merged read port) is proven for this design only and is not stored.
 - **Int-blasting** (`formal.lec.int_blast`, default `auto`): hand cvc5 the same
   BV encoding but have its `solve-bv-as-int` preprocessing translate it to
   *unbounded-integer* arithmetic (VMCAI'22 int-blasting; bitwise ops become

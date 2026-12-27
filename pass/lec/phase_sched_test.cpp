@@ -2,7 +2,10 @@
 
 #include "phase_sched.hpp"
 
+#include <memory>
 #include <string>
+#include <tuple>
+#include <utility>
 
 #include "cell.hpp"
 #include "graph_library_singleton.hpp"
@@ -311,4 +314,94 @@ TEST(PhaseSchedule, DeepClockGatesMatchIndependentRegisterEnables) {
   EXPECT_EQ(good.verdict, lec::Verdict::Proven) << good.detail << " " << good.witness;
   const auto wrong = lec::prove_equal(ref.get(), bad.get(), options);
   EXPECT_EQ(wrong.verdict, lec::Verdict::Refuted) << wrong.detail;
+}
+
+namespace {
+
+enum class Clocking { Plain, Inverted, Falling, Gated };
+
+// parent(c0, c1, d) holds one leaf(ca, cb, d) whose registers sit on `ca` and `cb`.
+std::pair<std::shared_ptr<hhds::Graph>, std::shared_ptr<hhds::Graph>> clocked_pair(hhds::GraphLibrary& lib, Clocking clocking) {
+  auto leaf_io = lib.create_io("leaf");
+  auto top_io = lib.create_io("parent");
+  for (auto& [io, a, b] : {
+           std::tuple{leaf_io, "ca", "cb"},
+           std::tuple{ top_io, "c0", "c1"}
+  }) {
+    io->add_input(a, 1);
+    io->add_input(b, 2);
+    io->add_input("d", 3);
+    io->add_output("q", 4);
+    for (const char* name : {a, b, "d", "q"}) {
+      io->set_bits(name, 1);
+      io->set_unsign(name, true);
+    }
+  }
+  auto leaf = leaf_io->create_graph();
+  auto data = leaf->get_input_pin("d");
+  for (const char* port : {"ca", "cb"}) {
+    auto clock = leaf->get_input_pin(port);
+    if (clocking == Clocking::Inverted) {
+      auto inverter = gu::create_typed_node(*leaf, Ntype_op::Not);
+      clock.connect_sink(gu::setup_sink_pid(inverter, 0));
+      clock = inverter.create_driver_pin(0);
+    } else if (clocking == Clocking::Gated) {
+      auto gate = gu::create_typed_node(*leaf, Ntype_op::Clock_cell);
+      clock.connect_sink(gu::setup_sink_by_name(gate, "clk_ref"));
+      leaf->get_input_pin("d").connect_sink(gu::setup_sink_by_name(gate, "en"));
+      clock = gate.create_driver_pin(0);
+    }
+    auto flop = gu::create_typed_node(*leaf, Ntype_op::Flop);
+    clock.connect_sink(gu::setup_sink_by_name(flop, "clock_pin"));
+    data.connect_sink(gu::setup_sink_by_name(flop, "din"));
+    if (clocking == Clocking::Falling) {
+      gu::create_const(*leaf, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_by_name(flop, "posclk"));
+    }
+    data = flop.create_driver_pin(0);
+  }
+  data.connect_sink(leaf->get_output_pin("q"));
+  auto parent = top_io->create_graph();
+  auto site = gu::create_typed_node(*parent, Ntype_op::Sub);
+  site.set_subnode(leaf_io);
+  parent->get_input_pin("c0").connect_sink(gu::setup_sink_pid(site, 1));
+  parent->get_input_pin("c1").connect_sink(gu::setup_sink_pid(site, 2));
+  parent->get_input_pin("d").connect_sink(gu::setup_sink_pid(site, 3));
+  site.create_driver_pin(4).connect_sink(parent->get_output_pin("q"));
+  return {leaf, parent};
+}
+
+lec::Clock_forest leaf_forest(const std::string& cb, const std::string& d) {
+  lec::Clock_forest forest;
+  forest.port_root["leaf"] = {
+      {"ca", "k0"},
+      {"cb",   cb},
+      { "d",    d}
+  };
+  return forest;
+}
+
+}  // namespace
+
+TEST(ClockContext, OnlyScheduledDefinitionsReadTheForest) {
+  for (const auto clocking : {Clocking::Plain, Clocking::Inverted, Clocking::Falling, Clocking::Gated}) {
+    hhds::GraphLibrary lib;
+    const auto [leaf, parent] = clocked_pair(lib, clocking);
+    lec::Clock_context context([](hhds::Gid) -> hhds::Graph* { return nullptr; });
+    EXPECT_EQ(context.scheduled(leaf.get()), clocking != Clocking::Plain) << static_cast<int>(clocking);
+    EXPECT_EQ(context.scheduled(parent.get()), clocking != Clocking::Plain) << static_cast<int>(clocking);  // through the instance
+  }
+}
+
+TEST(ClockContext, KeyFollowsTheClocksAndNothingElse) {
+  hhds::GraphLibrary lib;
+  const auto [leaf, parent] = clocked_pair(lib, Clocking::Gated);
+  for (auto* def : {leaf.get(), parent.get()}) {
+    const auto key = [&](const lec::Clock_forest& forest) { return lec::Clock_context([](hhds::Gid) -> hhds::Graph* { return nullptr; }).key(def, forest); };
+    const auto tied = key(leaf_forest("k0", "d"));
+    EXPECT_EQ(tied, key(leaf_forest("k0", "other")));  // the gate's enable is no clock
+    EXPECT_NE(tied, key(leaf_forest("k1", "d")));
+    auto declared = leaf_forest("k0", "d");
+    declared.top_inputs_both.insert("k0");
+    EXPECT_NE(tied, key(declared));  // the cross-side root check reads it
+  }
 }
