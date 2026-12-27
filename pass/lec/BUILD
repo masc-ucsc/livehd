@@ -881,6 +881,15 @@ sh_test(
     tags = ["no-sandbox"],
 )
 
+# Removed bits, registers and memories of the reference that only ever hold one
+# constant are held at it and rechecked; state that can change still refutes.
+sh_test(
+    name = "lec_constant_state_smoke",
+    srcs = ["tests/lec_constant_state_smoke.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],
+)
+
 cc_test(
     name = "cone_expand_test",
     srcs = ["cone_expand_test.cpp"],

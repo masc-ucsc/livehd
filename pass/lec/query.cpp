@@ -7904,16 +7904,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   };
   Io_name_map<Scalar_power_on> ind_power_on[2];
   int ind_side_ix = 0;
-  // Reference flops whose `initial` (reset or power-on value) may set a bit:
-  // key -> the positions that may be 1 (every position for a non-constant
-  // value). A removed bit of a sparse bit-blast group is tied to zero only
-  // where this leaves it zero (see the narrowed-state step after encoding).
-  absl::flat_hash_map<std::string, std::vector<bool>> ind_ref_init_ones;
+  // Reference flops with an `initial` driver (reset or power-on value): its
+  // bits as State_word::start spells them ('x' for a non-constant value). The
+  // constant-state step after encoding holds a bit only where this allows it.
+  absl::flat_hash_map<std::string, std::string> ind_ref_start;
   // Reference flops' `initial` driver: the constant's serialization, "?" for a
   // non-constant one (merged-state candidates must agree on it).
   absl::flat_hash_map<std::string, std::string> ind_ref_init_text;
-  // Reference flops with a fully known constant `initial`: its bits, MSB first.
-  absl::flat_hash_map<std::string, std::string> ind_ref_init_bits;
   // Implementation flops' `initial` driver, spelled like ind_ref_init_text (replicated-state candidates must agree).
   absl::flat_hash_map<std::string, std::string> ind_impl_init_text;
   // Input bundles FIRST: one flat symbol per base; the leaves are bound to its
@@ -8056,18 +8053,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (ind_side_ix == 0) {
         if (auto init = graph_util::get_driver_of_sink_name(node, "initial"); !init.is_invalid()) {
           ind_ref_init_text[key] = init.is_const() ? graph_util::const_of(init).serialize() : "?" + key;
-          auto& ones = ind_ref_init_ones[key];
-          ones.assign(static_cast<size_t>(std::max(w, gu::real_width(q))), true);
+          auto& start = ind_ref_start[key];
+          start.assign(static_cast<size_t>(std::max(w, gu::real_width(q))), 'x');
           if (init.is_const()) {
             const auto& c = graph_util::const_of(init);
-            for (size_t i = 0; i < ones.size(); ++i) {
-              ones[i] = c.bit_test(static_cast<int>(i)) && !c.unknown_bit_test(static_cast<int>(i));
-            }
-            if (!c.has_unknowns()) {
-              auto& bits = ind_ref_init_bits[key];  // MSB first, at the register's width
-              for (int i = std::max(w, gu::real_width(q)); i-- > 0;) {
-                bits.push_back(c.bit_test(i) ? '1' : '0');
-              }
+            for (size_t i = 0; i < start.size(); ++i) {
+              const int bit = static_cast<int>(i);
+              start[i] = c.unknown_bit_test(bit) ? (opts.gold_x == "zero" ? '0' : '-') : c.bit_test(bit) ? '1' : '0';
             }
           }
         }
@@ -8791,11 +8783,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // `impl_next(key)` returns the impl's next state for `key`, or nullptr.
   // Empty slots use the reference next-state bit on both sides, so eliminated
   // bits are never constrained by the correspondence hypothesis or its step --
-  // except the slots `zero_holes` marks: the hypothesis held those reference
-  // bits at zero, so the implementation's side of the compare is a zero and
-  // the step re-proves that the reference keeps them zero.
-  auto concat_bit_next = [&](const std::vector<std::string>& bits, const auto& impl_next, const Val& reference,
-                             const std::vector<bool>* zero_holes = nullptr) -> std::optional<Val> {
+  // except the slots `held` gives a value ('0' or '1'): the hypothesis held
+  // those reference bits at it, so the implementation's side of the compare is
+  // that constant and the step re-proves that the reference keeps them there.
+  auto concat_bit_next
+      = [&](const std::vector<std::string>& bits, const auto& impl_next, const Val& reference, const std::string* held = nullptr) -> std::optional<Val> {
     std::vector<cvc5::Term> bt;
     int total_width = 0;
     for (size_t i = bits.size(); i-- > 0;) {
@@ -8804,8 +8796,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           return std::nullopt;
         }
         const auto b = static_cast<uint32_t>(i);
-        if (zero_holes != nullptr && i < zero_holes->size() && (*zero_holes)[i]) {
-          bt.push_back(tm.mkBitVector(1, 0));
+        if (held != nullptr && i < held->size() && (*held)[i] != '-') {
+          bt.push_back(tm.mkBitVector(1, (*held)[i] == '1' ? 1 : 0));
         } else {
           bt.push_back(tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {b, b}), {reference.term}));
         }
@@ -9533,25 +9525,21 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // A sparse bit-blast group leaves the reference bits the implementation has
   // no cell for arbitrary: right for a bit nothing reads (the state sweep
   // dropped it as unobserved), wrong for a bit the reference DOES read but the
-  // implementation dropped because it can only ever hold zero (the sweep
-  // narrows a register whose D is a zero-extended narrow value, and the
-  // readers then see a zero there). Left arbitrary, the reference reads a
-  // value the implementation can never produce and the step fails from an
-  // unreachable state (minimax: `aluA_imm[31:10]` -> a spurious `nxt:addr`).
-  // So hold every removed bit the reference's own obligations demand at zero:
-  // the hypothesis becomes `ref[kept] == impl bits && ref[held] == 0`, and the
-  // step compares the reference's next state of each held bit against zero,
-  // so a removed bit that is not constant (a real narrowing bug) refutes the
-  // step instead of being assumed. A reference initial value that may set a
-  // held bit has no such base, so that bit stays arbitrary.
-  absl::flat_hash_map<std::string, std::vector<bool>> ind_zero_holes;  // ref key -> removed bits held at zero
-  Io_name_map<Val> ref_fix_shared;                                     // the reference's seeds with both fixes below
-  std::string held_note;
+  // implementation dropped because it only ever holds one value (the sweep
+  // narrows a register whose D has constant bits, and the readers then see the
+  // constant there). Left arbitrary, the reference reads a value the
+  // implementation can never produce and the step fails from an unreachable
+  // state (minimax: `aluA_imm[31:10]` -> a spurious `nxt:addr`). So hold every
+  // removed bit the reference's own obligations demand at the constant found
+  // below (constant state): the hypothesis becomes `ref[kept] == impl bits &&
+  // ref[held] == constant`, and the step compares the reference's next state of
+  // each held bit against that constant, so a removed bit that is not constant
+  // (a real narrowing bug) refutes the step instead of being assumed.
+  absl::flat_hash_map<std::string, std::vector<int>> ind_open_holes;  // ref key -> removed bits the reference reads
   if (!ind_sparse_bits.empty()) {
     std::vector<std::string> keys(ind_sparse_bits.begin(), ind_sparse_bits.end());
     std::sort(keys.begin(), keys.end());
     const auto demand = state_bit_demand(re, keys);
-    int held = 0;
     for (const auto& key : keys) {
       auto dit = demand.find(key);
       auto sit = shared.find(key);
@@ -9559,27 +9547,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         continue;
       }
       const auto& bits = ind_bitblast.at(key);
-      const auto iit = ind_ref_init_ones.find(key);
-      std::vector<bool> holes(bits.size(), false);
-      bool any = false;
-      for (size_t i = 0; i < bits.size() && static_cast<int>(i) < sit->second.width; ++i) {
-        if (!bits[i].empty() || !dit->second.test(static_cast<int>(i))) {
-          continue;
+      std::vector<int> holes;
+      for (int i = 0; i < std::min(static_cast<int>(bits.size()), sit->second.width); ++i) {
+        if (bits[static_cast<size_t>(i)].empty() && dit->second.test(i)) {
+          holes.push_back(i);
         }
-        if (iit != ind_ref_init_ones.end() && (i >= iit->second.size() || iit->second[i])) {
-          continue;
-        }
-        holes[i] = true;
-        any = true;
-        ++held;
       }
-      if (any) {
-        ind_zero_holes.emplace(key, std::move(holes));
+      if (!holes.empty()) {
+        ind_open_holes.emplace(key, std::move(holes));
       }
-    }
-    if (!ind_zero_holes.empty()) {
-      held_note = "; narrowed state: " + std::to_string(held) + " removed bit(s) of " + std::to_string(ind_zero_holes.size())
-                  + " register(s) the reference reads held at zero (rechecked each step)";
     }
   }
 
@@ -9599,7 +9575,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // state with P's, so a guess that is not inductive costs only the proof.
   // Initial values must agree (no inductive base otherwise).
   absl::flat_hash_map<std::string, std::string> ind_merged;  // one-sided ref key -> paired ref key holding the same value
-  absl::flat_hash_map<std::string, Val> ind_constant;        // one-sided ref key -> the constant it always holds
+  std::vector<std::string> ind_lonely;                       // one-sided ref registers some obligation reads, sorted
   if (opts.assumptions == nullptr) {
     const std::string nxt_pfx("\x01nxt:");
     std::vector<std::string> lonely;
@@ -9666,7 +9642,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           continue;
         }
         auto sit = shared.find(key);
-        if (sit == shared.end() || sit->second.term.isNull() || sit->second.term.getKind() != cvc5::Kind::CONSTANT || ind_zero_holes.contains(key)
+        if (sit == shared.end() || sit->second.term.isNull() || sit->second.term.getKind() != cvc5::Kind::CONSTANT || ind_open_holes.contains(key)
             || !lonely_shapes.contains(shape(key))) {
           continue;
         }
@@ -9722,88 +9698,217 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           ind_merged.emplace(m.key, it->second);
         }
       }
-      // A one-sided register with no twin may be one the sweep FOLDED: it only
-      // ever holds one constant (its initial value, or the constant its next
-      // state reduces to), and the implementation reads that constant
-      // instead. Hold it at the constant when its next state, with every such
-      // candidate at its constant, rewrites to that same constant -- the
-      // structural form of "constant is inductive" -- and compare its next
-      // state with the constant every step.
-      absl::flat_hash_map<std::string, cvc5::Term> constant;
-      for (const auto& k : lonely) {
-        if (ind_merged.contains(k)) {
-          continue;
+    }
+    ind_lonely = std::move(lonely);
+  }
+
+  // ── Constant state: reference state the implementation reads as a constant ─
+  // The state sweep (and a mapper folding a storage whose every write stores
+  // the same word) removes state that only ever holds one value: a one-sided
+  // register, a removed bit of a narrowed one, or a whole one-sided memory (a
+  // FIFO of a field tied off upstream). They feed each other -- the memory's
+  // word goes to an output register's bit -- so one dataflow over all of them
+  // proposes the constants (constant_state_bits). Each is held in the
+  // hypothesis and its next state is compared with the constant every step. A
+  // value with no power-on state of its own is a reference X, chosen to be it.
+  absl::flat_hash_map<std::string, Val> ind_constant;             // one-sided ref register -> the constant it always holds
+  absl::flat_hash_map<std::string, std::string> ind_held_bits;    // narrowed ref register -> '0'/'1' per held bit, '-' elsewhere
+  std::vector<std::pair<std::string, cvc5::Term>> ind_const_mem;  // one-sided ref memory -> the word every entry always holds
+  Io_name_map<Val> ref_fix_shared;                                // the reference's seeds with these relations
+  Io_name_map<cvc5::Term> ref_fix_mems;
+  const Io_name_map<cvc5::Term>* ind_ref_mems = &shared_mems;
+  {
+    const std::string nxt_pfx("\x01nxt:");
+    const char free_start = opts.gold_x == "zero" ? 'x' : '-';
+    std::vector<State_word> words;
+    std::vector<std::string> regs;  // of words[0..]: the narrowed registers, then the one-sided ones
+    auto add_reg = [&](const std::string& key, bool one_sided) {
+      const auto& sv = shared.at(key);
+      auto cur = re.inputs.find(key);
+      auto nxt = re.outputs.find(nxt_pfx + key);
+      if (sv.term.getKind() != cvc5::Kind::CONSTANT || cur == re.inputs.end() || nxt == re.outputs.end() || cur->second.term != sv.term
+          || nxt->second.width != sv.width || !cur->second.x_mask.isNull()) {
+        return;
+      }
+      auto it = ind_ref_start.find(key);
+      auto start = it == ind_ref_start.end() ? std::string(static_cast<size_t>(sv.width), free_start) : it->second;
+      if (static_cast<int>(start.size()) != sv.width) {
+        return;
+      }
+      if (!one_sided) {
+        std::string only(start.size(), 'x');  // the bits the implementation keeps are the pair's, not free
+        for (const int i : ind_open_holes.at(key)) {
+          only[static_cast<size_t>(i)] = start[static_cast<size_t>(i)];
         }
-        const auto& sv = shared.at(k);
-        auto cur = re.inputs.find(k);
-        auto nxt = re.outputs.find(nxt_pfx + k);
-        if (cur == re.inputs.end() || nxt == re.outputs.end() || cur->second.term != sv.term || nxt->second.width != sv.width || !cur->second.x_mask.isNull()
-            || !nxt->second.x_mask.isNull()) {
-          continue;
+        start = std::move(only);
+      }
+      // An X the reference loads may take any value, so it changes nothing.
+      auto unknown = fit_x_mask_to(tm, nxt->second, sv.width);
+      regs.push_back(key);
+      auto& w = words.emplace_back();
+      w.start = std::move(start);
+      w.reads.push_back(sv.term);
+      w.loads.push_back({.value = nxt->second.term, .mask = unknown.isNull() ? unknown : tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {unknown})});
+    };
+    std::vector<std::string> narrowed;
+    for (const auto& [key, holes] : ind_open_holes) {
+      narrowed.push_back(key);
+    }
+    std::sort(narrowed.begin(), narrowed.end());
+    for (const auto& key : narrowed) {
+      add_reg(key, false);
+    }
+    const size_t n_narrowed = regs.size();
+    for (const auto& key : ind_lonely) {
+      if (!ind_merged.contains(key)) {
+        add_reg(key, true);
+      }
+    }
+    std::vector<std::string> mems;  // of words[regs.size()..]: the one-sided memories, then the combinational ones
+    size_t n_held_mems = 0;
+    if (opts.gold_x != "zero" && opts.assumptions == nullptr) {
+      const auto inits = collect_memory_inits(ref);
+      auto skip = collect_memory_images(ref);
+      for (const auto& br : bridges) {
+        skip.insert(br.mem_key);
+      }
+      for (const auto& [key, ports] : re.mem_wr) {
+        auto arr = shared_mems.find(key);
+        if (!skip.contains(key) && !re.mem_whole.contains(key) && re.next_mem.contains(key) && !ie.next_mem.contains(key) && arr != shared_mems.end()
+            && arr->second.getKind() == cvc5::Kind::CONSTANT) {
+          mems.push_back(key);
         }
-        if (auto it = ind_ref_init_bits.find(k); it != ind_ref_init_bits.end()) {
-          if (static_cast<int>(it->second.size()) == sv.width) {
-            constant.emplace(k, tm.mkBitVector(static_cast<uint32_t>(sv.width), it->second, 2));
+      }
+      n_held_mems = mems.size();
+      for (const auto& [key, ports] : re.mem_rd) {
+        // No state: it only carries what this step stores to its readers.
+        if (!re.next_mem.contains(key) && !skip.contains(key) && (re.mem_wr.contains(key) || re.mem_whole.contains(key))) {
+          mems.push_back(key);
+        }
+      }
+      std::sort(mems.begin(), mems.begin() + static_cast<std::ptrdiff_t>(n_held_mems));
+      std::sort(mems.begin() + static_cast<std::ptrdiff_t>(n_held_mems), mems.end());
+      for (const auto& key : mems) {
+        auto& w = words.emplace_back();
+        auto rd = re.mem_rd.find(key);
+        auto wr = re.mem_wr.find(key);
+        const auto bits = rd != re.mem_rd.end() && !rd->second.empty() ? rd->second.front().dout.getSort().getBitVectorSize()
+                                                                       : wr->second.front().din.getSort().getBitVectorSize();
+        w.start.assign(bits, '-');
+        if (auto init = inits.find(key); init != inits.end()) {  // MSB first, entry 0 lowest: the value all entries share
+          for (size_t i = 0; i < init->second.size(); ++i) {
+            const char c = init->second[init->second.size() - 1 - i];
+            char& b = w.start[i % w.start.size()];
+            b = c == '?' || c == b ? b : b == '-' ? c : 'x';
           }
-        } else if (!ind_ref_init_text.contains(k) && opts.gold_x != "zero") {  // power-on X may be chosen to be it
-          // A swept constant-D flop may also have a write enable. Its
-          // transition selects between the constant and its own Q. Propose
-          // the write value and recheck the entire transition below.
-          auto candidate = nxt->second.term;
-          if (candidate.getKind() == cvc5::Kind::ITE && (candidate[1] == sv.term || candidate[2] == sv.term)) {
-            candidate = candidate[candidate[1] == sv.term ? 2 : 1];
+        }
+        if (wr != re.mem_wr.end()) {
+          for (const auto& p : wr->second) {
+            w.loads.push_back({.value = p.din, .mask = p.wmask});
           }
-          if (const auto v = solver.simplify(candidate); v.isBitVectorValue()) {
-            constant.emplace(k, v);
+        }
+        if (auto whole = re.mem_whole.find(key); whole != re.mem_whole.end() && !whole->second.bus.isNull()) {
+          for (uint32_t lo = 0; lo + bits <= whole->second.bus.getSort().getBitVectorSize(); lo += bits) {
+            w.loads.push_back({.value = tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {lo + bits - 1, lo}), {whole->second.bus}), .mask = {}});
+          }
+        }
+        if (rd != re.mem_rd.end()) {
+          for (const auto& p : rd->second) {
+            if (!p.value.isNull()) {
+              w.reads.push_back(p.dout);
+            }
           }
         }
       }
-      for (bool changed = !constant.empty(); changed;) {
-        changed = false;
-        std::vector<cvc5::Term> from, to;
-        for (const auto& [k, c] : constant) {
-          from.push_back(shared.at(k).term);
-          to.push_back(c);
-        }
-        std::vector<std::string> drop;
-        for (const auto& [k, c] : constant) {
-          const auto v = solver.simplify(re.outputs.at(nxt_pfx + k).term.substitute(from, to));
-          if (v != c) {
-            drop.push_back(k);
+    }
+    std::vector<std::string> held;
+    if (!words.empty()) {
+      // Only whole one-sided registers and memories are held below, so one with
+      // some constant bits must not support another's constant.
+      for (bool settled = false; !settled;) {
+        held = constant_state_bits(words);
+        settled = true;
+        for (size_t i = n_narrowed; i < regs.size() + n_held_mems; ++i) {
+          if (held[i].contains('x') && held[i].find_first_not_of('x') != std::string::npos) {
+            words[i].start.assign(words[i].start.size(), 'x');
+            settled = false;
           }
         }
-        for (const auto& k : drop) {
-          constant.erase(k);
-          changed = true;
+      }
+    }
+    const auto word_value = [&](const std::string& lsb_first) {
+      return tm.mkBitVector(static_cast<uint32_t>(lsb_first.size()), std::string(lsb_first.rbegin(), lsb_first.rend()), 2);
+    };
+    for (size_t i = n_narrowed; i < regs.size(); ++i) {
+      if (!held[i].contains('x')) {
+        const auto& sv = shared.at(regs[i]);
+        ind_constant.emplace(regs[i], Val{word_value(held[i]), sv.width, sv.is_signed});
+      }
+    }
+    for (size_t i = 0; i < n_held_mems; ++i) {
+      if (const auto& word = held[regs.size() + i]; !word.contains('x')) {
+        ind_const_mem.emplace_back(mems[i], word_value(word));
+      }
+    }
+    // A demanded bit the dataflow did not settle is still tried at zero (the
+    // sweep's other narrowings, e.g. an arithmetic result that stays small).
+    for (const auto& key : narrowed) {
+      const auto it = std::find(regs.begin(), regs.begin() + static_cast<std::ptrdiff_t>(n_narrowed), key);
+      const auto* found = it == regs.begin() + static_cast<std::ptrdiff_t>(n_narrowed) ? nullptr : &held[static_cast<size_t>(it - regs.begin())];
+      const auto st = ind_ref_start.find(key);
+      std::string bits(static_cast<size_t>(shared.at(key).width), '-');
+      for (const int i : ind_open_holes.at(key)) {
+        const auto b = static_cast<size_t>(i);
+        if (found != nullptr && (*found)[b] != 'x') {
+          bits[b] = (*found)[b];
+        } else if (st == ind_ref_start.end() || (b < st->second.size() && st->second[b] != '1' && st->second[b] != 'x')) {
+          bits[b] = '0';
         }
       }
-      for (const auto& [k, c] : constant) {
-        ind_constant.emplace(k, Val{c, shared.at(k).width, shared.at(k).is_signed});
+      if (bits.find_first_not_of('-') != std::string::npos) {
+        ind_held_bits.emplace(key, std::move(bits));
       }
-      if (livehd::debug::env<"LHD_LEC_DUMP_OBS">() != nullptr) {
-        for (const auto& k : lonely) {
-          if (ind_constant.contains(k)) {
-            std::fprintf(stderr, "[LEC_MERGE] %s -> constant\n", k.c_str());
-            continue;
-          }
-          auto it = ind_merged.find(k);
-          std::fprintf(stderr, "[LEC_MERGE] %s -> %s\n", k.c_str(), it == ind_merged.end() ? "(no twin among the paired registers)" : it->second.c_str());
-        }
+    }
+    if (livehd::debug::env<"LHD_LEC_DUMP_OBS">() != nullptr) {
+      for (const auto& k : ind_lonely) {
+        auto it = ind_merged.find(k);
+        std::fprintf(stderr, "[LEC_MERGE] %s -> %s\n", k.c_str(),
+                     ind_constant.contains(k) ? "constant"
+                     : it == ind_merged.end() ? "(no twin among the paired registers)"
+                                              : it->second.c_str());
+      }
+      for (size_t i = regs.size(); i < words.size(); ++i) {
+        std::fprintf(stderr, "[LEC_MERGE] mem:%s -> %s\n", mems[i - regs.size()].c_str(), std::string(held[i].rbegin(), held[i].rend()).c_str());
       }
     }
   }
 
-  if (!ind_zero_holes.empty() || !ind_merged.empty() || !ind_constant.empty()) {
+  if (!ind_held_bits.empty() || !ind_merged.empty() || !ind_constant.empty() || !ind_const_mem.empty()) {
     ref_fix_shared = *ind_shared[0];
-    for (const auto& [key, holes] : ind_zero_holes) {
+    int held_bits = 0;
+    bool held_ones = false;
+    for (const auto& [key, held] : ind_held_bits) {
       auto& v = ref_fix_shared.at(key);
-      std::string mask(static_cast<size_t>(v.width), '1');  // MSB first
-      for (size_t i = 0; i < holes.size(); ++i) {
-        if (holes[i]) {
-          mask[static_cast<size_t>(v.width) - 1 - i] = '0';
-        }
+      const auto w = static_cast<uint32_t>(v.width);
+      std::string mask(held.rbegin(), held.rend());  // MSB first: 1 = the bit stays the shared symbol's
+      std::string ones = mask;
+      held_bits += static_cast<int>(std::ranges::count_if(held, [](char c) { return c != '-'; }));
+      held_ones = held_ones || held.contains('1');
+      std::ranges::replace_if(mask, [](char c) { return c == '1'; }, '0');
+      std::ranges::replace(mask, '-', '1');
+      std::ranges::replace(ones, '-', '0');
+      v.term = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {v.term, tm.mkBitVector(w, mask, 2)});
+      if (held.contains('1')) {
+        v.term = tm.mkTerm(cvc5::Kind::BITVECTOR_OR, {v.term, tm.mkBitVector(w, ones, 2)});
       }
-      v.term = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {v.term, tm.mkBitVector(static_cast<uint32_t>(v.width), mask, 2)});
+    }
+    if (!ind_const_mem.empty()) {
+      ref_fix_mems = shared_mems;
+      for (const auto& [key, word] : ind_const_mem) {
+        auto& arr = ref_fix_mems.at(key);
+        arr = tm.mkConstArray(arr.getSort(), word);
+      }
+      ind_ref_mems = &ref_fix_mems;
     }
     for (const auto& [key, partner] : ind_merged) {
       ref_fix_shared[key] = shared.at(partner);
@@ -9815,12 +9920,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     enc.set_box_keys(&ref_box_keys);
     enc.set_mem_keys(&ref_mem_cut_keys);
     enc.set_phase_plan(ind_ref_plan.needs_plan() ? &ind_ref_plan : nullptr, -1);
-    Encoded re2 = enc.encode(ref, &ref_fix_shared, "", &shared_mems);
+    Encoded re2 = enc.encode(ref, &ref_fix_shared, "", ind_ref_mems);
     enc.set_x_dontcare(false);
     if (re2.ok) {
       re = std::move(re2);
       ind_shared[0] = &ref_fix_shared;
-      res.detail += held_note;
+      if (!ind_held_bits.empty()) {
+        res.detail += "; narrowed state: " + std::to_string(held_bits) + " removed bit(s) of " + std::to_string(ind_held_bits.size())
+                      + " register(s) the reference reads held at " + (held_ones ? "the constant they always hold" : "zero") + " (rechecked each step)";
+      }
       if (!ind_merged.empty()) {
         std::vector<std::string> names;
         for (const auto& [key, partner] : ind_merged) {
@@ -9841,10 +9949,21 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         res.detail += "; constant state: " + std::to_string(ind_constant.size())
                       + " one-sided reference register(s) held at the constant they always hold (rechecked each step) {" + join_capped(names) + "}";
       }
+      if (!ind_const_mem.empty()) {
+        std::vector<std::string> names;
+        for (const auto& [key, word] : ind_const_mem) {
+          names.push_back(display_name(key));
+          ind_tied_state.insert("mem:" + display_name(key));
+        }
+        res.detail += "; constant memory: " + std::to_string(ind_const_mem.size())
+                      + " one-sided reference memory(s) held at the one word every write stores (rechecked each step) {" + join_capped(names) + "}";
+      }
     } else {
-      ind_zero_holes.clear();
+      ind_held_bits.clear();
       ind_merged.clear();
       ind_constant.clear();
+      ind_const_mem.clear();
+      ind_ref_mems = &shared_mems;
     }
   }
 
@@ -10111,7 +10230,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         enc.set_box_keys(&ref_box_keys);
         enc.set_mem_keys(&ref_mem_cut_keys);
         enc.set_phase_plan(ind_ref_plan.needs_plan() ? &ind_ref_plan : nullptr, -1);
-        re2 = enc.encode(ref, &side_shared[0], "", &shared_mems);
+        re2 = enc.encode(ref, &side_shared[0], "", ind_ref_mems);
         enc.set_x_dontcare(false);
         reenc_ok = re2.ok;
       }
@@ -10263,6 +10382,21 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     bad = bad.isNull() ? t : tm.mkTerm(cvc5::Kind::OR, {bad, t});
     ind_diffs.push_back({"bridge", t});
   }
+  // A one-sided memory held at one word keeps it iff every write stores that
+  // word in the bits it writes (the chain starts from the held contents).
+  for (const auto& [key, word] : ind_const_mem) {
+    bridged_ref_mem.insert(key);
+    auto wit = re.mem_wr.find(key);
+    if (wit == re.mem_wr.end()) {
+      continue;
+    }
+    for (const auto& p : wit->second) {
+      auto other = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {p.wmask, tm.mkTerm(cvc5::Kind::BITVECTOR_XOR, {p.din, word})});
+      auto t = tm.mkTerm(cvc5::Kind::DISTINCT, {other, tm.mkBitVector(word.getSort().getBitVectorSize(), 0)});
+      bad = bad.isNull() ? t : tm.mkTerm(cvc5::Kind::OR, {bad, t});
+      ind_diffs.push_back({"held:" + display_name(key), t});
+    }
+  }
   // A merged one-sided register's next state is compared with its partner's,
   // a constant one's with its constant.
   for (const auto& [key, partner] : ind_merged) {
@@ -10284,21 +10418,21 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // Recheck the state relation on every retained bit. Holes use the reference
   // next-state bit on both sides of this obligation, imposing no equality on
   // eliminated state. Outputs still read the entire arbitrary reference state.
-  // A hole held at zero (narrowed state above) compares against zero instead.
+  // A hole held at a constant (narrowed state above) compares against it instead.
   for (const auto& [pkey, bits] : ind_bitblast) {
     const std::string rkey = std::string("\x01nxt:") + pkey;
     auto rit = re.outputs.find(rkey);
     if (rit == re.outputs.end() || ie.outputs.contains(rkey)) {
       continue;
     }
-    const auto zit = ind_zero_holes.find(pkey);
+    const auto hit = ind_held_bits.find(pkey);
     auto cat = concat_bit_next(
         bits,
         [&](const std::string& bit) -> const Val* {
           auto it = ie.outputs.find(std::string("\x01nxt:") + bit);
           return it == ie.outputs.end() ? nullptr : &it->second;
         },
-        rit->second, zit == ind_zero_holes.end() ? nullptr : &zit->second);
+        rit->second, hit == ind_held_bits.end() ? nullptr : &hit->second);
     if (!cat || cat->width != rit->second.width) {
       continue;
     }

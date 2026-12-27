@@ -304,10 +304,11 @@ bits, LEC relates only the retained bits to the corresponding slices of the
 source register. It leaves the removed source bits that nothing reads
 arbitrary, proves every retained next-state slice equal, and checks all
 outputs. A removed bit the reference still reads (`synth.state_sweep` narrows a
-register whose D is a zero-extended narrow value, so the implementation reads a
-zero there) is held at zero in the hypothesis, and each step proves the
-reference's next state keeps it zero: a removed bit that is not constant still
-refutes. A reference initial value that may set such a bit leaves it arbitrary.
+register whose D has constant bits, so the implementation reads the constant
+there) is held at that constant in the hypothesis, and each step proves the
+reference's next state keeps it: a removed bit that is not constant still
+refutes. The constant comes from the dataflow described below; a bit it does not
+settle is tried at zero, unless the reference's initial value may set it.
 
 A reference register with no implementation counterpart that the outputs do
 read (`synth.merge_registers` folded it into an equal twin) is matched to a
@@ -318,11 +319,17 @@ computes one next-state term; widths, signs and initial values must agree).
 The one-sided register then shares its twin's current state, and every step
 compares its next state with the twin's, so a register that is not the same
 machine still refutes (`tests/lec_merged_state_smoke.sh`). A one-sided register
-with no twin that only ever holds one constant (`synth.state_sweep` folded it;
-its next state, with every such register at its constant, rewrites to that
-constant, which is its initial value or, with no initial value under the default
-`formal.lec.gold_x=ignore`, its constant next state) is held at the constant and
-its next state is compared with it every step. Duplicate or
+with no twin that only ever holds one constant (`synth.state_sweep` folded it)
+is held at the constant, and its next state is compared with it every step. So is
+a one-sided reference memory with no reset and no whole-array update whose every
+write stores the same word: each of its write ports is checked to store it.
+These constants feed each other (a tied-off field goes through a FIFO's storage
+into its output register), so one forward dataflow over the removed bits, the
+one-sided registers and those memories proposes them all: starting from the
+initial values, which bits can a step load with a 0 and which with a 1. Under the
+default `formal.lec.gold_x=ignore` state with no initial value, and an X that is
+loaded, take whatever constant the other loads agree on. It is only a proposal;
+the step proves it (`tests/lec_constant_state_smoke.sh`). Duplicate or
 out-of-range bit names cannot form a relation. Explicit implementation initial
 values take precedence over a proposed shared initial state. `pass semdiff
 --stats` reports these projected name pairs separately; they cannot justify a

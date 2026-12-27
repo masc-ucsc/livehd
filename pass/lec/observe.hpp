@@ -152,6 +152,29 @@ absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re,
 // a narrower flop's bits inside a wider counterpart (query.cpp state windows).
 absl::flat_hash_map<std::string, Bit_set> state_bit_demand(const Encoded& e, const std::vector<std::string>& keys);
 
+// One word of ONE side's state -- a register, or the common contents of every
+// entry of a memory -- for constant_state_bits.
+struct State_word {
+  struct Load {
+    cvc5::Term value;
+    cvc5::Term mask;  // null: every bit loads
+  };
+  // LSB first: '0'/'1' = that power-on value, '-' = free to choose (a
+  // reference X), 'x' = anything (never constant).
+  std::string start;
+  std::vector<cvc5::Term> reads;  // the symbols that read the word
+  std::vector<Load> loads;        // everything a step may load into it
+};
+
+// For each word and bit, the one value it can ever hold ('0' or '1'), or 'x'.
+// A forward dataflow over the words' loads from their start values: every
+// other symbol may be anything, and a free start takes whatever is loaded into
+// it (0 when nothing ever is). So a constant pushed through a FIFO's storage
+// into its output register is found in one call. The result is closed under a
+// step, but it is only a PROPOSAL: the caller holds the bits in the induction
+// hypothesis and the step re-proves every one of them.
+std::vector<std::string> constant_state_bits(const std::vector<State_word>& words);
+
 // `v` (width v.width) with every bit NOT in `keep` replaced by a fresh symbol
 // named `<tag>` + position. Bits in `keep` must be < v.width.
 Val free_unkept_bits(cvc5::TermManager& tm, const Val& v, int width, const std::vector<int>& keep, const std::string& tag);

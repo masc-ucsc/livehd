@@ -846,6 +846,271 @@ absl::flat_hash_map<std::string, Bit_set> state_bit_demand(const Encoded& e, con
   return out;
 }
 
+namespace {
+
+// What a bit may be: kMay0 and/or kMay1, or nothing yet (no value reaches it).
+constexpr uint8_t kMay0 = 1;
+constexpr uint8_t kMay1 = 2;
+constexpr uint8_t kMayAny = kMay0 | kMay1;
+
+uint8_t may_not(uint8_t a) { return static_cast<uint8_t>(((a & kMay0) << 1) | ((a & kMay1) >> 1)); }
+uint8_t may_and(uint8_t a, uint8_t b) { return static_cast<uint8_t>(((a | b) & kMay0) | (a & b & kMay1)); }
+uint8_t may_xor(uint8_t a, uint8_t b) { return static_cast<uint8_t>(((a & kMay1) != 0 ? may_not(b) : 0) | ((a & kMay0) != 0 ? b : 0)); }
+
+Bits may_node(const cvc5::Term& t, const std::vector<const Bits*>& ch) {
+  using cvc5::Kind;
+  const auto w = static_cast<size_t>(Bit_demand::width_of(t));
+  const Bits any(w, kMayAny);
+  const auto kind = t.getKind();
+  const auto exact = [&]() {
+    std::vector<std::optional<Bits>> vals;
+    vals.reserve(ch.size());
+    for (const auto* c : ch) {
+      auto& v = vals.emplace_back(std::in_place, *c);
+      for (auto& b : *v) {
+        b = b == kMay1 ? 1 : 0;
+      }
+    }
+    std::vector<const std::optional<Bits>*> ptrs;
+    for (const auto& v : vals) {
+      ptrs.push_back(&v);
+    }
+    auto r = eval_node(t, ptrs);
+    if (!r || r->size() != w) {
+      return any;
+    }
+    for (auto& b : *r) {
+      b = b != 0 ? kMay1 : kMay0;
+    }
+    return *r;
+  };
+  const auto bitwise = [&](auto op, bool negate) {
+    Bits r = *ch[0];
+    for (size_t k = 1; k < ch.size(); ++k) {
+      if (ch[k]->size() != r.size()) {
+        return any;
+      }
+      for (size_t i = 0; i < r.size(); ++i) {
+        r[i] = op(r[i], (*ch[k])[i]);
+      }
+    }
+    if (negate) {
+      std::ranges::transform(r, r.begin(), may_not);
+    }
+    return r;
+  };
+  const auto may_or = [](uint8_t a, uint8_t b) { return may_not(may_and(may_not(a), may_not(b))); };
+  switch (kind) {
+    case Kind::CONST_BITVECTOR:
+    case Kind::CONST_BOOLEAN   : return exact();
+    case Kind::NOT             :
+    case Kind::BITVECTOR_NOT   : return bitwise(may_and, true);
+    case Kind::AND             :
+    case Kind::BITVECTOR_AND   : return bitwise(may_and, false);
+    case Kind::BITVECTOR_NAND  : return bitwise(may_and, true);
+    case Kind::OR              :
+    case Kind::BITVECTOR_OR    : return bitwise(may_or, false);
+    case Kind::BITVECTOR_NOR   : return bitwise(may_or, true);
+    case Kind::XOR             :
+    case Kind::BITVECTOR_XOR   : return bitwise(may_xor, false);
+    case Kind::BITVECTOR_XNOR  : return bitwise(may_xor, true);
+    case Kind::BITVECTOR_CONCAT: {
+      Bits r;
+      for (size_t k = ch.size(); k-- > 0;) {  // the last operand is the low part
+        r.insert(r.end(), ch[k]->begin(), ch[k]->end());
+      }
+      return r;
+    }
+    case Kind::BITVECTOR_EXTRACT    : return Bits(ch[0]->begin() + t.getOp()[1].getUInt32Value(), ch[0]->begin() + t.getOp()[0].getUInt32Value() + 1);
+    case Kind::BITVECTOR_ZERO_EXTEND:
+    case Kind::BITVECTOR_SIGN_EXTEND: {
+      Bits r = *ch[0];
+      r.resize(w, kind == Kind::BITVECTOR_SIGN_EXTEND ? r.back() : kMay0);
+      return r;
+    }
+    case Kind::ITE: {
+      Bits r(w, 0);
+      if (ch[1]->size() != w || ch[2]->size() != w) {
+        return any;
+      }
+      for (size_t i = 0; i < w; ++i) {
+        r[i] = static_cast<uint8_t>((((*ch[0])[0] & kMay1) != 0 ? (*ch[1])[i] : 0) | (((*ch[0])[0] & kMay0) != 0 ? (*ch[2])[i] : 0));
+      }
+      return r;
+    }
+    case Kind::EQUAL:
+    case Kind::DISTINCT: {
+      if (ch.size() != 2 || t[0].getSort().isArray() || ch[0]->size() != ch[1]->size()) {
+        return any;
+      }
+      uint8_t eq = kMay1;
+      for (size_t i = 0; i < ch[0]->size(); ++i) {
+        const auto a = (*ch[0])[i];
+        const auto b = (*ch[1])[i];
+        if (a != 0 && b != 0 && (a & b) == 0) {
+          eq = kMay0;  // these bits always differ
+          break;
+        }
+        if (eq != 0) {
+          eq = a == 0 || b == 0 ? 0 : a == kMayAny || b == kMayAny ? kMayAny : eq;
+        }
+      }
+      return Bits{kind == Kind::EQUAL ? eq : may_not(eq)};
+    }
+    case Kind::BITVECTOR_SHL:
+    case Kind::BITVECTOR_LSHR:
+    case Kind::BITVECTOR_ASHR: {
+      if (!std::ranges::all_of(*ch[1], [](uint8_t b) { return b == kMay0 || b == kMay1; })) {
+        return any;
+      }
+      Bits by = *ch[1];
+      for (auto& b : by) {
+        b = b == kMay1 ? 1 : 0;
+      }
+      const auto n = static_cast<size_t>(amount_of(by, static_cast<int>(w)));
+      Bits r(w, kind == Kind::BITVECTOR_ASHR ? ch[0]->back() : kMay0);
+      for (size_t i = n; i < w; ++i) {
+        (kind == Kind::BITVECTOR_SHL ? r[i] : r[i - n]) = (*ch[0])[kind == Kind::BITVECTOR_SHL ? i - n : i];
+      }
+      return r;
+    }
+    default: break;
+  }
+  const auto known = [](const Bits* c) { return std::ranges::all_of(*c, [](uint8_t b) { return b == kMay0 || b == kMay1; }); };
+  return !ch.empty() && std::ranges::all_of(ch, known) ? exact() : any;
+}
+
+}  // namespace
+
+std::vector<std::string> constant_state_bits(const std::vector<State_word>& words) {
+  std::vector<std::string> out;
+  std::vector<Bits> state;  // per word: what each bit may hold
+  std::unordered_map<cvc5::Term, size_t> reader;
+  for (size_t i = 0; i < words.size(); ++i) {
+    out.emplace_back(words[i].start.size(), 'x');
+    auto& s = state.emplace_back();
+    for (const char c : words[i].start) {
+      s.push_back(c == '0' ? kMay0 : c == '1' ? kMay1 : c == '-' ? 0 : kMayAny);
+    }
+    for (const auto& r : words[i].reads) {
+      reader.emplace(r, i);
+    }
+  }
+  // The loads' cones once, operands first; each round is then a linear pass.
+  struct Node {
+    cvc5::Term term;
+    std::vector<size_t> ops;
+    Bits may;
+    bool live = false;  // depends on a tracked word
+  };
+  std::vector<Node> nodes;
+  std::unordered_map<cvc5::Term, size_t> index;
+  std::vector<std::pair<cvc5::Term, bool>> st;
+  int64_t cone_bits = 0;
+  for (const auto& w : words) {
+    for (const auto& l : w.loads) {
+      st.emplace_back(l.value, false);
+      if (!l.mask.isNull()) {
+        st.emplace_back(l.mask, false);
+      }
+    }
+  }
+  while (!st.empty()) {
+    auto [t, expanded] = st.back();
+    st.pop_back();
+    if (index.contains(t)) {
+      continue;
+    }
+    // An array or function operand is opaque: the reads of a tracked memory
+    // are symbols of their own.
+    const bool leaf = reader.contains(t) || t.getSort().isArray() || t.getSort().isFunction();
+    if (!expanded && !leaf && t.getNumChildren() != 0) {
+      st.emplace_back(t, true);
+      for (const auto& c : t) {
+        st.emplace_back(c, false);
+      }
+      continue;
+    }
+    Node n{.term = t, .ops = {}, .may = Bits(static_cast<size_t>(Bit_demand::width_of(t)), kMayAny)};
+    if (const auto it = reader.find(t); it != reader.end()) {
+      n.live = n.may.size() == state[it->second].size();
+    } else if (!leaf && t.getNumChildren() != 0) {
+      for (const auto& c : t) {
+        n.ops.push_back(index.at(c));
+        n.live = n.live || nodes[n.ops.back()].live;
+      }
+    }
+    if (n.ops.empty() ? t.getKind() == cvc5::Kind::CONST_BITVECTOR || t.getKind() == cvc5::Kind::CONST_BOOLEAN : !n.live) {
+      std::vector<const Bits*> ch;
+      for (const auto op : n.ops) {
+        ch.push_back(&nodes[op].may);
+      }
+      n.may = may_node(t, ch);
+    }
+    cone_bits += n.live ? static_cast<int64_t>(n.may.size()) : 0;
+    index.emplace(t, nodes.size());
+    nodes.push_back(std::move(n));
+  }
+  // A bit only ever gains values, so the rounds end; a design that would need
+  // too many of them gets no proposal.
+  constexpr int64_t kMaxVisitedBits = int64_t{1} << 28;
+  for (int64_t visited = 0;;) {
+    visited += cone_bits + 1;
+    if (visited > kMaxVisitedBits) {
+      return out;
+    }
+    for (auto& n : nodes) {
+      if (!n.live) {
+        continue;
+      }
+      if (const auto it = reader.find(n.term); it != reader.end()) {
+        n.may = state[it->second];
+        continue;
+      }
+      std::vector<const Bits*> ch;
+      ch.reserve(n.ops.size());
+      for (const auto op : n.ops) {
+        ch.push_back(&nodes[op].may);
+      }
+      n.may = may_node(n.term, ch);
+    }
+    bool changed = false;
+    const auto join = [&](uint8_t& b, uint8_t v) {
+      changed = changed || (v & ~b) != 0;
+      b |= v;
+    };
+    for (size_t i = 0; i < words.size(); ++i) {
+      for (const auto& l : words[i].loads) {
+        const auto& v = nodes[index.at(l.value)].may;
+        const auto* m = l.mask.isNull() ? nullptr : &nodes[index.at(l.mask)].may;
+        for (size_t b = 0; b < state[i].size(); ++b) {
+          if (m == nullptr || b >= m->size() || ((*m)[b] & kMay1) != 0) {
+            join(state[i][b], b < v.size() ? v[b] : kMayAny);
+          }
+        }
+      }
+    }
+    if (changed) {
+      continue;
+    }
+    // Nothing ever loads the bits still free: hold them at 0 and settle again.
+    for (auto& s : state) {
+      for (auto& b : s) {
+        join(b, b == 0 ? kMay0 : 0);
+      }
+    }
+    if (!changed) {
+      break;
+    }
+  }
+  for (size_t i = 0; i < words.size(); ++i) {
+    for (size_t b = 0; b < state[i].size(); ++b) {
+      out[i][b] = state[i][b] == kMay0 ? '0' : state[i][b] == kMay1 ? '1' : 'x';
+    }
+  }
+  return out;
+}
+
 Val free_unkept_bits(cvc5::TermManager& tm, const Val& v, int width, const std::vector<int>& keep, const std::string& tag) {
   std::vector<uint8_t> kept(static_cast<size_t>(width), 0);
   for (int b : keep) {
