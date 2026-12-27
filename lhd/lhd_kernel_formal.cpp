@@ -9019,16 +9019,32 @@ void formal_verify_command(Options& opts, Result& res) {
     if (want.empty()) {
       throw Lhd_error{"usage", "formal.refines needs --top: the unit whose versions are compared", ""};
     }
-    const auto product = write_refines_product(path, want.substr(want.rfind('.') + 1), old, workdir(opts) + "/refines");
-    std::print("formal refines: does '{}' refine '{}'? product {}\n  inputs: {}\n", want.substr(want.rfind('.') + 1), product.old_unit, product.file,
-               product.coupling);
+    const auto unit = want.substr(want.rfind('.') + 1);
+    const auto within_text = label("refines_within", "");
+    const int within = within_text.empty() ? -1 : std::atoi(within_text.c_str());
+    if (!within_text.empty() && (within < 0 || !std::ranges::all_of(within_text, [](char c) { return c >= '0' && c <= '9'; }))) {
+      throw Lhd_error{"usage", std::format("formal.refines_within expects a number of cycles, got '{}'", within_text), ""};
+    }
+    // `formal.refines_context=<caller>`: the caller with the new unit against
+    // the caller with the old one, which the run writes itself.
+    const auto caller = label("refines_context", "");
+    const auto dir = workdir(opts) + "/refines";
+    const auto product = caller.empty() ? write_refines_product(path, unit, old, dir, within)
+                                        : write_refines_product(path, caller, write_refines_context(path, caller, unit, old, dir), dir, within);
+    if (caller.empty()) {
+      std::print("formal refines: does '{}' refine '{}'? product {}\n  inputs: {}\n", unit, product.old_unit, product.file, product.coupling);
+    } else {
+      std::print("formal refines: does '{}' with the new '{}' refine it with the old one ({})? product {}\n  inputs: {}\n", caller, unit, old, product.file,
+                 product.coupling);
+    }
     Options v = opts;
     v.files = {"verify", product.file};
     v.top = product.top;
     v.impl_top.clear();
     v.impl_kind.clear();
     v.impl_path.clear();
-    std::erase_if(v.sets, [](const auto& s) { return s.first == "formal.refines"; });
+    std::erase_if(v.sets,
+                  [](const auto& s) { return s.first == "formal.refines" || s.first == "formal.refines_within" || s.first == "formal.refines_context"; });
     // The relation needs an invariant between the two versions, which plain
     // induction rarely finds: PDR searches for one, unless the run says otherwise.
     if (std::ranges::none_of(v.sets, [](const auto& s) { return s.first == "formal.pdr"; })) {

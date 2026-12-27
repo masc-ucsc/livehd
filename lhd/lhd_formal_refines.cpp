@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 
+#include "formal_blocks.hpp"
 #include "lhd.hpp"
 #include "prpparse/ast.hpp"
 #include "prpparse/parser.hpp"
@@ -239,30 +240,135 @@ std::string import_path(const fs::path& from_dir, const std::string& file) {
   return rel.ends_with(".prp") ? rel.substr(0, rel.size() - 4) : rel;
 }
 
+// Where the old version is: its file (a copy when its name is the new file's)
+// and its lambda.
+std::pair<std::string, std::string> old_source(const std::string& new_file, const std::string& top, const std::string& old, const std::string& dir) {
+  if (!old.ends_with(".prp")) {
+    if (old == top) {
+      throw Lhd_error{"usage", "formal.refines names the top itself", "give the old version: another lambda, or a .prp file"};
+    }
+    return {new_file, old};
+  }
+  std::error_code ec;
+  if (fs::equivalent(old, new_file, ec)) {
+    throw Lhd_error{"usage", "formal.refines names the design file itself", "give the file of the old version"};
+  }
+  // Two files with one name would give two units of one name: the old one is
+  // read from a copy with another.
+  if (fs::path(old).stem() == fs::path(new_file).stem()) {
+    const auto copy = (fs::path(dir) / (fs::path(old).stem().string() + "_old.prp")).string();
+    fs::copy_file(old, copy, fs::copy_options::overwrite_existing);
+    return {copy, top};
+  }
+  return {old, top};
+}
+
+// How a point is seen from outside the unit.
+enum class Side { input, output, internal };
+
 }  // namespace
 
-Refines_product write_refines_product(const std::string& new_file, const std::string& top, const std::string& old, const std::string& dir) {
+std::string write_refines_context(const std::string& new_file, const std::string& caller, const std::string& unit, const std::string& old,
+                                  const std::string& dir) {
+  fs::create_directories(dir);
+  const auto [old_file, old_name] = old_source(new_file, unit, old, dir);
+  const auto src = read_file(new_file);
+  std::string caller_text;
+  std::set<std::string> lambdas;
+  std::vector<std::pair<std::string, std::string>> imports;  // name, spec
+  try {
+    prpparse::Source_buffer buf(new_file, src);
+    prpparse::Parser parser(buf);
+    while (const Ast* top = parser.parse_next()) {
+      if (const Ast* id = top->kind == Kind::lambda ? kid(top, Field::f_name) : nullptr; id != nullptr) {
+        const std::string name(str_tools::canonical_escaped_ident(bytes(src, id)));
+        lambdas.insert(name);
+        if (name == caller) {
+          caller_text = bytes(src, top);
+        }
+        continue;
+      }
+      // `const name = import("spec")`
+      const auto text = bytes(src, top);
+      const auto eq = text.find('=');
+      const auto imp = text.find("import(\"");
+      if (eq == std::string::npos || imp == std::string::npos || imp < eq) {
+        continue;
+      }
+      auto lhs = text.substr(0, eq);
+      for (const auto* kw : {"pub ", "const ", "let "}) {
+        if (const auto at = lhs.find(kw); at != std::string::npos) {
+          lhs = lhs.substr(at + std::string_view(kw).size());
+        }
+      }
+      lhs.erase(std::remove_if(lhs.begin(), lhs.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }), lhs.end());
+      const auto from = imp + 8;
+      const auto to = text.find('"', from);
+      if (!lhs.empty() && to != std::string::npos) {
+        imports.emplace_back(lhs, text.substr(from, to - from));
+      }
+    }
+  } catch (const prpparse::Parse_error&) {
+    throw Lhd_error{"usage", std::format("formal.refines_context: {} does not parse", new_file), "compile it alone to see the error"};
+  }
+  if (caller_text.empty()) {
+    throw Lhd_error{"usage", std::format("formal.refines_context: no lambda '{}' in {}", caller, new_file),
+                    "name a lambda of the design file that calls the unit"};
+  }
+  const auto mentions = [&](const std::string& name) {
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+    for (size_t i = caller_text.find(name); i != std::string::npos; i = caller_text.find(name, i + 1)) {
+      if ((i == 0 || !word(caller_text[i - 1])) && (i + name.size() == caller_text.size() || !word(caller_text[i + name.size()]))) {
+        return true;
+      }
+    }
+    return false;
+  };
+  std::string head;
+  bool bound = false;
+  for (const auto& [name, spec] : imports) {
+    if (!mentions(name)) {
+      continue;
+    }
+    if (name == unit) {
+      head += std::format("const {} = import(\"{}.{}\")\n", name, import_path(dir, old_file), old_name);
+      bound = true;
+      continue;
+    }
+    const auto [file, lambda] = livehd::formal_blocks::resolve_import(new_file, spec);
+    if (file.empty()) {
+      throw Lhd_error{"usage", std::format("formal.refines_context: the import `{}` of {} does not resolve", spec, new_file), ""};
+    }
+    head += std::format("const {} = import(\"{}.{}\")\n", name, import_path(dir, file), lambda);
+  }
+  for (const auto& name : lambdas) {
+    if (name == caller || !mentions(name)) {
+      continue;
+    }
+    if (name == unit) {
+      head += std::format("const {} = import(\"{}.{}\")\n", name, import_path(dir, old_file), old_name);
+      bound = true;
+    } else {
+      head += std::format("const {} = import(\"{}.{}\")\n", name, import_path(dir, new_file), name);
+    }
+  }
+  if (!bound) {
+    throw Lhd_error{"usage", std::format("formal.refines_context: '{}' does not call '{}'", caller, unit), "name the caller of the unit"};
+  }
+  const auto path = (fs::path(dir) / std::format("ctx_{}_old.prp", caller)).string();
+  std::ofstream f(path);
+  f << std::format("// Generated by `lhd formal verify --set formal.refines_context`: `{}` of {} with the old `{}`.\n{}\n{}\n", caller,
+                   fs::path(new_file).filename().string(), unit, head, caller_text);
+  if (!f) {
+    throw Lhd_error{"config", std::format("could not write {}", path), ""};
+  }
+  return path;
+}
+
+Refines_product write_refines_product(const std::string& new_file, const std::string& top, const std::string& old, const std::string& dir, int within) {
   fs::create_directories(dir);
   const auto now = read_lambda(new_file, top);
-  std::string old_file = new_file;
-  std::string old_name = old;
-  if (old.ends_with(".prp")) {
-    old_file = old;
-    old_name = top;
-    std::error_code ec;
-    if (fs::equivalent(old_file, new_file, ec)) {
-      throw Lhd_error{"usage", "formal.refines names the design file itself", "give the file of the old version"};
-    }
-    // Two files with one name would give two units of one name: the old one is
-    // read from a copy with another.
-    if (fs::path(old_file).stem() == fs::path(new_file).stem()) {
-      const auto copy = (fs::path(dir) / (fs::path(old_file).stem().string() + "_old.prp")).string();
-      fs::copy_file(old_file, copy, fs::copy_options::overwrite_existing);
-      old_file = copy;
-    }
-  } else if (old_name == top) {
-    throw Lhd_error{"usage", "formal.refines names the top itself", "give the old version: another lambda, or a .prp file"};
-  }
+  const auto [old_file, old_name] = old_source(new_file, top, old, dir);
   const auto was = read_lambda(old_file, old_name);
   const auto ports = [](const std::vector<Port>& ps) {
     std::string out;
@@ -293,70 +399,91 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
     out_names.insert(p.name);
     type_of[p.name] = p.type;
   }
-  const auto only = [&](const Token& t, const Point& p, std::string_view field, const std::set<std::string>& side, std::string_view what) {
-    const auto it = p.fields.find(std::string(field));
-    if (it == p.fields.end()) {
-      return;
-    }
-    for (const auto& [at, n] : it->second.names) {
-      if (!side.contains(n) && (in_names.contains(n) || out_names.contains(n))) {
-        throw Lhd_error{"unsupported", std::format("formal.refines: `{}` of point `{}` of token '{}' reads {}, not {}", field, p.name, t.name, n, what),
-                        "the first point of a token is where it comes in: valid and data are inputs, retry reads outputs; the last point is where "
-                        "it leaves: valid and data are outputs, retry reads inputs"};
-      }
-    }
+  const auto fail_point = [](const Token& t, const Point& p, const std::string& why, const std::string& hint) {
+    throw Lhd_error{"unsupported", std::format("formal.refines: point `{}` of token '{}' {}", p.name, t.name, why), hint};
   };
-  // An input that is a token's `valid` or `data` at its first point belongs to
-  // the token's stream; every other input is the same for both versions.
+  const auto reads = [&](const Point& p, const char* f, const std::set<std::string>& side) {
+    const auto it = p.fields.find(f);
+    return it != p.fields.end() && std::ranges::any_of(it->second.names, [&](const auto& n) { return side.contains(n.second); });
+  };
+  const auto parts = [](const Point& p, const char* f) {
+    const auto it = p.fields.find(f);
+    return it == p.fields.end() ? std::vector<std::string>{} : it->second.parts;
+  };
+  // Each point is an input (where tokens come in: its valid is an input), an
+  // output (its valid and data are outputs, its retry inputs) or inside the
+  // unit (no port at all), which neither version shows.
+  std::map<std::string, std::vector<Side>> sides;
   std::map<std::string, std::string> stream_port;  // input -> its token
-  const auto claim = [&](const std::string& port, const std::string& tok) {
-    if (!in_names.contains(port)) {
-      return;
-    }
-    if (const auto [it, fresh] = stream_port.emplace(port, tok); !fresh) {
-      throw Lhd_error{"unsupported", std::format("formal.refines: input '{}' belongs to tokens '{}' and '{}'", port, it->second, tok),
-                      "each input stream belongs to one token"};
-    }
-  };
   for (const auto& t : now.tokens) {
-    if (t.by_tag) {
-      throw Lhd_error{"unsupported", std::format("formal.refines: token '{}' leaves by tag, in any order", t.name),
-                      "the relation is on streams in order; a `tag` token is not covered"};
-    }
     if (t.points.size() < 2) {
       throw Lhd_error{"usage", std::format("formal.refines: token '{}' has fewer than two points", t.name), ""};
     }
-    const auto& first = t.points.front();
-    const auto& last = t.points.back();
-    for (const auto* p : {&first, &last}) {
-      for (const auto* f : {"drop", "beats", "tag", "when", "port"}) {
-        if (p->fields.contains(f)) {
-          throw Lhd_error{"unsupported", std::format("formal.refines: point `{}` of token '{}' has `{}`", p->name, t.name, f),
-                          "a point of the relation has valid, retry and data only"};
+    auto& sv = sides[t.name];
+    for (size_t i = 0; i < t.points.size(); ++i) {
+      const auto& p = t.points[i];
+      if (p.fields.contains("port")) {
+        fail_point(t, p, "is a fluid port", "write the point as `name=(valid=…, retry=…, data=…)`");
+      }
+      if (!p.fields.contains("valid")) {
+        fail_point(t, p, "has no `valid`", "");
+      }
+      const bool vin = reads(p, "valid", in_names);
+      const bool vout = reads(p, "valid", out_names);
+      Side s = Side::internal;
+      if (vin && !vout) {
+        const auto& v = p.fields.at("valid");
+        if (i != 0 || !v.plain || v.parts.size() != 1) {
+          fail_point(t, p, "has an input `valid` and is not where the token comes in", "a token comes in at its first point, whose valid is one input port");
         }
+        s = Side::input;
+        if (p.fields.contains("drop")) {
+          fail_point(t, p, "drops a token where it comes in",
+                     "the environment offers a token until each version takes it; a token withdrawn at one cycle would be taken by one version "
+                     "and not the other");
+        }
+        if (reads(p, "data", out_names) || reads(p, "tag", out_names) || reads(p, "retry", in_names)) {
+          fail_point(t, p, "mixes inputs and outputs", "where a token comes in, valid, data and tag are inputs and retry reads outputs");
+        }
+        for (const auto* f : {"data", "tag"}) {
+          if (const auto it = p.fields.find(f); it != p.fields.end() && !it->second.plain) {
+            fail_point(t, p, std::format("has a `{}` that is not a port or a tuple of ports", f), "name the ports the token carries");
+          }
+        }
+      } else if (vout) {
+        s = Side::output;
+        if (vin || reads(p, "data", in_names) || reads(p, "tag", in_names) || reads(p, "retry", out_names)) {
+          fail_point(t, p, "mixes inputs and outputs", "where a token leaves, valid, data and tag read outputs and retry reads inputs");
+        }
+        for (const auto* f : {"data", "tag"}) {
+          if (const auto it = p.fields.find(f); it != p.fields.end() && !it->second.plain) {
+            fail_point(t, p, std::format("has a `{}` that is not a port or a tuple of ports", f), "name the ports the token carries");
+          }
+        }
+        if (t.by_tag && parts(p, "tag").size() != 1) {
+          fail_point(t, p, "leaves by tag and has no `tag` port", "a token that leaves by tag names its tag: `tag=port`");
+        }
+      } else if (std::ranges::any_of(p.fields, [&](const auto& f) { return reads(p, f.first.c_str(), in_names) || reads(p, f.first.c_str(), out_names); })) {
+        fail_point(t, p, "reads ports but its valid reads none", "a point inside the unit reads no port; one at its border has its valid on a port");
       }
-      if (!p->fields.contains("valid")) {
-        throw Lhd_error{"unsupported", std::format("formal.refines: point `{}` of token '{}' has no `valid`", p->name, t.name), ""};
-      }
-      if (const auto it = p->fields.find("data"); it != p->fields.end() && !it->second.plain) {
-        throw Lhd_error{"unsupported", std::format("formal.refines: `data` of point `{}` of token '{}' is not a port or a tuple of ports", p->name, t.name),
-                        "name the ports the token carries: `data=x` or `data=(x, y)`"};
-      }
+      sv.push_back(s);
     }
-    const auto& valid = first.fields.at("valid");
-    if (!valid.plain || valid.parts.size() != 1 || !in_names.contains(valid.parts.front())) {
-      throw Lhd_error{"unsupported", std::format("formal.refines: `valid` of point `{}` of token '{}' is not an input", first.name, t.name),
-                      "the first point of a token is where it comes in: its valid is an input port"};
+    if (std::ranges::none_of(sv, [](Side s) { return s == Side::output; })) {
+      throw Lhd_error{"unsupported", std::format("formal.refines: token '{}' never leaves at an output", t.name),
+                      "the relation compares what the versions deliver: one point of the token has its valid on an output"};
     }
-    only(t, first, "data", in_names, "an input");
-    only(t, first, "retry", out_names, "an output");
-    only(t, last, "valid", out_names, "an output");
-    only(t, last, "data", out_names, "an output");
-    only(t, last, "retry", in_names, "an input");
-    claim(valid.parts.front(), t.name);
-    if (const auto it = first.fields.find("data"); it != first.fields.end()) {
-      for (const auto& d : it->second.parts) {
-        claim(d, t.name);
+    if (sv.front() == Side::input) {
+      const auto& first = t.points.front();
+      for (const auto& n : std::vector<std::string>{first.fields.at("valid").parts.front()}) {
+        stream_port[n] = t.name;
+      }
+      for (const auto* f : {"data", "tag"}) {
+        for (const auto& n : parts(first, f)) {
+          if (const auto [it, fresh] = stream_port.emplace(n, t.name); !fresh && it->second != t.name) {
+            throw Lhd_error{"unsupported", std::format("formal.refines: input '{}' belongs to tokens '{}' and '{}'", n, it->second, t.name),
+                            "each input stream belongs to one token"};
+          }
+        }
       }
     }
   }
@@ -376,21 +503,17 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
   std::map<std::string, std::string> side_old;  // what the old version reads for each port
   std::map<std::string, std::string> side_new;
   for (const auto& p : now.ins) {
+    add_port(sig_in, p.name, p.type);
     const auto s = stream_port.find(p.name);
     if (s == stream_port.end()) {
-      add_port(sig_in, p.name, p.type);
       side_old[p.name] = p.name;
       side_new[p.name] = p.name;
-      continue;
-    }
-    const auto& t = *std::ranges::find_if(now.tokens, [&](const Token& k) { return k.name == s->second; });
-    if (t.points.front().fields.at("valid").parts.front() == p.name) {
-      add_port(sig_in, p.name, p.type);  // a token arrives
-      side_old[p.name] = std::format("rf_{}_ov", t.name);
-      side_new[p.name] = std::format("rf_{}_nv", t.name);
+    } else if (std::ranges::find_if(now.tokens, [&](const Token& k) { return k.name == s->second; })->points.front().fields.at("valid").parts.front()
+               == p.name) {
+      side_old[p.name] = std::format("rf_{}_ov", s->second);  // a token arrives
+      side_new[p.name] = std::format("rf_{}_nv", s->second);
     } else {
-      add_port(sig_in, p.name, p.type);  // the data of the arriving token
-      side_old[p.name] = std::format("rf_old_{}", p.name);
+      side_old[p.name] = std::format("rf_old_{}", p.name);  // the data of the arriving token
       side_new[p.name] = std::format("rf_new_{}", p.name);
     }
   }
@@ -409,10 +532,6 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
     const auto it = p.fields.find(f);
     return it == p.fields.end() ? std::string(none) : rewrite(it->second, side);
   };
-  const auto parts = [](const Point& p, const char* f) {
-    const auto it = p.fields.find(f);
-    return it == p.fields.end() ? std::vector<std::string>{} : it->second.parts;
-  };
   const auto pick = [](const std::string& index, int n, const std::function<std::string(int)>& entry) {
     if (n == 1) {
       return entry(0);
@@ -423,22 +542,30 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
     }
     return std::format("match {} {{ {}else {{ {} }} }}", index, arms, entry(n - 1));
   };
-  // Each queue is a ring of `max` entries: `h` is the oldest, `l` how many.
-  // `ring(q, offset)` names the entry `offset` places after the oldest.
+  // Each queue is a ring of `max` entries: `_h` is the oldest, `_l` how many.
   const auto index_bits = [](int max) { return std::max(1, static_cast<int>(std::bit_width(static_cast<unsigned>(max - 1)))); };
   const auto ring = [&](const std::string& q, const std::string& offset, int max, const std::string& name) {
     const int ib = index_bits(max);
     say(std::format("const {0}_s = {1}_h + {2}", name, q, offset));
     say(std::format("const {0} = if {0}_s >= {1} {{ ({0}_s - {1})#[0..<{2}] }} else {{ {0}_s#[0..<{2}] }}", name, max, ib));
   };
+
   // The input side: the tokens that arrived and that a version did not take
   // yet, oldest first; each version reads the oldest it did not take.
   for (const auto& t : now.tokens) {
+    if (sides[t.name].front() != Side::input) {
+      continue;
+    }
     const auto n = "rf_" + t.name;
     const int bits = std::bit_width(static_cast<unsigned>(t.max));
     const auto& first = t.points.front();
     const auto arrive = first.fields.at("valid").parts.front();
-    const auto data = parts(first, "data");
+    auto data = parts(first, "data");
+    for (const auto& g : parts(first, "tag")) {
+      if (std::ranges::find(data, g) == data.end()) {
+        data.push_back(g);
+      }
+    }
     say(std::format("// token `{}`: what arrived at `{}` and is not taken by both versions, oldest first", t.name, first.name));
     say(std::format("reg {}_i_h:Unsigned(bits={}) = 0", n, index_bits(t.max)));
     say(std::format("reg {}_il:Unsigned(bits={}) = 0", n, bits));
@@ -463,7 +590,41 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
     }
     say("// the environment holds at most `max` tokens a version did not take");
     say(std::format("assume_nocheck(!({0}_il == {1} and {2}), \"refines.{3}.arrive\")", n, t.max, arrive, t.name));
+
+    // The queue moves after every read: an arrival goes in after the newest;
+    // the oldest leaves once both versions took it.
+    const auto& retry_old = field(first, "retry", side_old, "false");
+    const auto& retry_new = field(first, "retry", side_new, "false");
+    writes.push_back(std::format("const {0}_ot = {0}_ov and !{1}", n, retry_old));
+    writes.push_back(std::format("const {0}_nt = {0}_nv and !{1}", n, retry_new));
+    writes.push_back(std::format("const {0}_io1 = {0}_io + (if {0}_ot {{ 1 }} else {{ 0 }})", n));
+    writes.push_back(std::format("const {0}_in1 = {0}_in + (if {0}_nt {{ 1 }} else {{ 0 }})", n));
+    writes.push_back(std::format("const {0}_ipop = {0}_io1 != 0 and {0}_in1 != 0", n));
+    writes.push_back(std::format("const {0}_ipush = {1} and !({0}_ipop and {0}_il == 0)  // both took it as it arrived: never stored", n, arrive));
+    if (!data.empty()) {
+      writes.push_back(std::format("const {0}_iw_s = {0}_i_h + {0}_il", n));
+      writes.push_back(
+          std::format("const {0}_iw = if {0}_iw_s >= {1} {{ ({0}_iw_s - {1})#[0..<{2}] }} else {{ {0}_iw_s#[0..<{2}] }}", n, t.max, index_bits(t.max)));
+      std::string push;
+      for (int e = 0; e < t.max; ++e) {
+        std::string slot;
+        for (const auto& d : data) {
+          slot += std::format("{}{}_i{}_{} = {}", slot.empty() ? " " : "; ", n, e, d, d);
+        }
+        push += std::format("    if {}_iw == {} {{{} }}\n", n, e, slot);
+      }
+      writes.push_back(std::format("if {}_ipush {{\n{}  }}", n, push));
+    }
+    writes.push_back(std::format("const {0}_inext_s = {0}_i_h + 1", n));
+    writes.push_back(std::format("const {0}_inext = if {0}_inext_s >= {1} {{ ({0}_inext_s - {1})#[0..<{2}] }} else {{ {0}_inext_s#[0..<{2}] }}", n, t.max,
+                                 index_bits(t.max)));
+    writes.push_back(std::format("if {0}_ipop and {0}_il != 0 {{ {0}_i_h = {0}_inext }}", n));
+    writes.push_back(
+        std::format("{0}_il = ({0}_il + (if {0}_ipush {{ 1 }} else {{ 0 }}) - (if {0}_ipop and {0}_il != 0 {{ 1 }} else {{ 0 }}))#[0..<{1}]", n, bits));
+    writes.push_back(std::format("{0}_io = if {0}_ipop {{ ({0}_io1 - 1)#[0..<{1}] }} else {{ {0}_io1#[0..<{1}] }}", n, bits));
+    writes.push_back(std::format("{0}_in = if {0}_ipop {{ ({0}_in1 - 1)#[0..<{1}] }} else {{ {0}_in1#[0..<{1}] }}", n, bits));
   }
+
   std::string args_old;
   std::string args_new;
   for (const auto& p : now.ins) {
@@ -477,84 +638,147 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
     say(std::format("old_{0} = rf_o.{0}", p.name));
     say(std::format("new_{0} = rf_n.{0}", p.name));
   }
-  for (const auto& t : now.tokens) {
-    const auto n = "rf_" + t.name;
-    const int bits = std::bit_width(static_cast<unsigned>(t.max));
-    const int ib = index_bits(t.max);
-    const auto& first = t.points.front();
-    const auto& last = t.points.back();
-    const auto arrive = first.fields.at("valid").parts.front();
-    const auto in_data = parts(first, "data");
-    const auto out_data = parts(last, "data");
-    say(std::format("// token `{}`: each version takes at `{}` and delivers at `{}`", t.name, first.name, last.name));
-    say(std::format("const {0}_ot = {0}_ov and !{1}", n, field(first, "retry", side_old, "false")));
-    say(std::format("const {0}_nt = {0}_nv and !{1}", n, field(first, "retry", side_new, "false")));
-    say(std::format("const {}_od = {} and !{}", n, field(last, "valid", side_old, "false"), field(last, "retry", side_old, "false")));
-    say(std::format("const {}_nd = {} and !{}", n, field(last, "valid", side_new, "false"), field(last, "retry", side_new, "false")));
-    say(std::format("// what the old version delivered at `{}` and the new one did not yet, oldest first", last.name));
-    say(std::format("reg {}_o_h:Unsigned(bits={}) = 0", n, ib));
-    say(std::format("reg {}_ol:Unsigned(bits={}) = 0", n, bits));
-    for (int e = 0; e < t.max; ++e) {
-      for (const auto& d : out_data) {
-        say(std::format("reg {}_o{}_{}:{} = nil", n, e, d, type_of.at(d)));
-      }
-    }
-    std::string head;
-    std::string now_both;
-    for (const auto& d : out_data) {
-      head += std::format(" and rf_n.{1} == {2}", n, d, pick(n + "_o_h", t.max, [&](int e) { return std::format("{}_o{}_{}", n, e, d); }));
-      now_both += std::format(" and rf_n.{0} == rf_o.{0}", d);
-    }
-    say("// the new version delivers the token the old one delivered first, never before it");
-    say(std::format("const {0}_same = !{0}_nd or ({0}_ol != 0{1}) or ({0}_ol == 0 and {0}_od{2})", n, head, now_both));
-    say(std::format("assert({}_same, \"refines.{}\")", n, t.name));
-    say(std::format("assert(!({0}_ol == {1} and {0}_od and !{0}_nd), \"refines.{2}.lag\")", n, t.max, t.name));
-    goals.push_back(std::format("refines.{}", t.name));
-    goals.push_back(std::format("refines.{}.lag", t.name));
 
-    // The input queue: an arrival goes in after the newest; the oldest leaves
-    // once both versions took it.
-    say(std::format("const {0}_io1 = {0}_io + (if {0}_ot {{ 1 }} else {{ 0 }})", n));
-    say(std::format("const {0}_in1 = {0}_in + (if {0}_nt {{ 1 }} else {{ 0 }})", n));
-    say(std::format("const {0}_ipop = {0}_io1 != 0 and {0}_in1 != 0", n));
-    say(std::format("const {0}_ipush = {1} and !({0}_ipop and {0}_il == 0)  // both took it as it arrived: never stored", n, arrive));
-    if (!in_data.empty()) {
-      ring(n + "_i", n + "_il", t.max, n + "_iw");
+  // The output side: per point a token leaves at, the queue of what one
+  // version delivered there and the other did not yet.
+  for (const auto& t : now.tokens) {
+    if (t.by_tag) {
+      const auto& out = *std::ranges::find_if(t.points, [&](const Point& p) { return sides[t.name][&p - t.points.data()] == Side::output; });
+      const auto tag = parts(out, "tag").front();
+      say(std::format("// token `{}` leaves by tag: one arbitrary tag, never written, stands for every tag", t.name));
+      say(std::format("reg rf_{}_g:{} = nil", t.name, type_of.at(tag)));
+    }
+    for (size_t pi = 0; pi < t.points.size(); ++pi) {
+      if (sides[t.name][pi] != Side::output) {
+        continue;
+      }
+      const auto& p = t.points[pi];
+      const auto n = std::format("rf_{}_{}", t.name, p.name);
+      const int bits = std::bit_width(static_cast<unsigned>(t.max));
+      const int ib = index_bits(t.max);
+      const bool drops = p.fields.contains("drop");
+      const bool beats = p.fields.contains("beats");
+      const auto data = parts(p, "data");
+      say(std::format("// token `{}` at `{}`: each version's event is a delivery{}{}", t.name, p.name, drops ? " or a drop" : "",
+                      beats ? ", one per beat" : ""));
+      for (const auto& [v, side] : {
+               std::pair{std::string{"o"}, &side_old},
+               std::pair{std::string{"n"}, &side_new}
+      }) {
+        const auto valid = field(p, "valid", *side, "false");
+        const auto retry = field(p, "retry", *side, "false");
+        const auto drop = field(p, "drop", *side, "false");
+        say(std::format("const {}_{}d = {} and ({} or !{})", n, v, valid, drop, retry));
+        if (t.by_tag) {
+          say(std::format("const {0}_{1}e = {0}_{1}d and {2} == rf_{3}_g", n, v, rewrite(p.fields.at("tag"), *side), t.name));
+        } else {
+          say(std::format("const {0}_{1}e = {0}_{1}d", n, v));
+        }
+        if (drops) {
+          say(std::format("const {}_{}_drop = {}", n, v, drop));
+        }
+        if (beats) {
+          // A burst is one token: its beats in order, the last one marked.
+          say(std::format("reg {}_{}bc:U16 = 0", n, v));
+          say(std::format("const {0}_{1}_last = ({0}_{1}bc + 1) == {2}", n, v, field(p, "beats", *side, "1")));
+          writes.push_back(std::format("if {0}_{1}d {{ {0}_{1}bc = if {0}_{1}_last {{ 0 }} else {{ ({0}_{1}bc + 1)#[0..<16] }} }}", n, v));
+        }
+      }
+      // The values an event carries, by version.
+      std::vector<std::pair<std::string, std::string>> carried;  // name, type
+      for (const auto& d : data) {
+        carried.emplace_back(d, type_of.at(d));
+      }
+      if (drops) {
+        carried.emplace_back("_drop", "Bool");
+      }
+      if (beats) {
+        carried.emplace_back("_last", "Bool");
+      }
+      const auto cur = [&](const std::string& v, const std::string& c) {
+        return c.starts_with("_") ? std::format("{}_{}{}", n, v, c) : std::format("{}.{}", v == "o" ? "rf_o" : "rf_n", c);
+      };
+      const auto slot = [&](int e, const std::string& c) { return std::format("{}_q{}{}", n, e, c.starts_with("_") ? c : "_" + c); };
+      say(std::format("reg {}_q_h:Unsigned(bits={}) = 0", n, ib));
+      say(std::format("reg {}_ql:Unsigned(bits={}) = 0", n, bits));
+      if (t.by_tag) {
+        say(std::format("reg {}_qn:Bool = false  // the queue holds the new version's events", n));
+      }
+      for (int e = 0; e < t.max; ++e) {
+        for (const auto& [c, type] : carried) {
+          say(std::format("reg {}:{} = nil", slot(e, c), type));
+        }
+      }
+      std::string eq_head_o;
+      std::string eq_head_n;
+      std::string eq_both;
+      for (const auto& [c, type] : carried) {
+        const auto head = pick(n + "_q_h", t.max, [&](int e) { return slot(e, c); });
+        eq_head_o += std::format(" and {} == {}", cur("o", c), head);
+        eq_head_n += std::format(" and {} == {}", cur("n", c), head);
+        eq_both += std::format(" and {} == {}", cur("n", c), cur("o", c));
+      }
+      const auto qn = t.by_tag ? n + "_qn" : std::string{"false"};
+      if (t.by_tag) {
+        say("// an event of the version that is behind is the oldest one of the other, for the followed tag");
+        say(
+            std::format("const {0}_same = (!({0}_oe and {0}_ql != 0 and {1}) or (true{2})) and (!({0}_ne and {0}_ql != 0 and !{1}) or (true{3}))"
+                        " and (!({0}_oe and {0}_ne and {0}_ql == 0) or (true{4}))",
+                        n, qn, eq_head_o, eq_head_n, eq_both));
+      } else {
+        say("// the new version's event is the one the old version had first, never before it");
+        say(std::format("const {0}_same = !{0}_ne or ({0}_ql != 0{1}) or ({0}_ql == 0 and {0}_oe{2})", n, eq_head_n, eq_both));
+      }
+      const auto goal = std::format("refines.{}{}", t.name, pi + 1 == t.points.size() ? std::string{} : "." + p.name);
+      say(std::format("assert({}_same, \"{}\")", n, goal));
+      goals.push_back(goal);
+      say(std::format("const {0}_pop = ({0}_ne and {0}_ql != 0 and !{1}) or ({0}_oe and {0}_ql != 0 and {1})", n, qn));
+      say(std::format("const {0}_push = if {0}_ql == 0 {{ {0}_oe != {0}_ne }} else {{ ({0}_oe and !{1}) or ({0}_ne and {1}) }}", n, qn));
+      say(std::format("const {0}_pn = if {0}_ql == 0 {{ {0}_ne }} else {{ {1} }}  // the pushed event is the new version's", n, qn));
+      say(std::format("assert(!({0}_ql == {1} and {0}_push and !{0}_pop), \"{2}.lag\")", n, t.max, goal));
+      goals.push_back(goal + ".lag");
+      if (within >= 0) {
+        // Bounded response: an event of the old version is matched within
+        // `within` cycles in which the point's retry is low.
+        const int kb = static_cast<int>(std::bit_width(static_cast<unsigned>(within + 1))) + 1;
+        say(std::format("reg {}_rc:Unsigned(bits={}) = 0  // the cycles the point's retry was low", n, kb));
+        say(std::format("const {}_ready = !{}", n, field(p, "retry", side_old, "false")));
+        say(std::format("const {0}_rc1 = ({0}_rc + (if {0}_ready {{ 1 }} else {{ 0 }}))#[0..<{1}]", n, kb));
+        for (int e = 0; e < t.max; ++e) {
+          say(std::format("reg {}:Unsigned(bits={}) = nil", slot(e, "_stamp"), kb));
+        }
+        const auto stamp = pick(n + "_q_h", t.max, [&](int e) { return slot(e, "_stamp"); });
+        if (within == 0) {
+          say(std::format("assert(!({0}_push and !{0}_pn), \"{1}.within\")", n, goal));
+        } else {
+          say(std::format("const {0}_age = ({0}_rc1 - {1})#[0..<{2}]", n, stamp, kb));
+          say(std::format("assert(!({0}_ready and {0}_ql != 0 and !{1} and {0}_age >= {2} and !{0}_pop), \"{3}.within\")", n, qn, within, goal));
+        }
+        goals.push_back(goal + ".within");
+        writes.push_back(std::format("{0}_rc = {0}_rc1", n));
+      }
+      say(std::format("const {0}_qw_s = {0}_q_h + {0}_ql", n));
+      say(std::format("const {0}_qw = if {0}_qw_s >= {1} {{ ({0}_qw_s - {1})#[0..<{2}] }} else {{ {0}_qw_s#[0..<{2}] }}", n, t.max, ib));
+      say(std::format("const {0}_qnext_s = {0}_q_h + 1", n));
+      say(std::format("const {0}_qnext = if {0}_qnext_s >= {1} {{ ({0}_qnext_s - {1})#[0..<{2}] }} else {{ {0}_qnext_s#[0..<{2}] }}", n, t.max, ib));
       std::string push;
       for (int e = 0; e < t.max; ++e) {
-        std::string slot;
-        for (const auto& d : in_data) {
-          slot += std::format(" {0}_i{1}_{2} = {2}", n, e, d);
+        std::string s;
+        for (const auto& [c, type] : carried) {
+          s += std::format("{}{} = if {}_pn {{ {} }} else {{ {} }}", s.empty() ? " " : "; ", slot(e, c), n, cur("n", c), cur("o", c));
         }
-        push += std::format("    if {}_iw == {} {{{} }}\n", n, e, slot);
-      }
-      writes.push_back(std::format("if {}_ipush {{\n{}  }}", n, push));
-    }
-    ring(n + "_i", "1", t.max, n + "_inext");
-    writes.push_back(std::format("if {0}_ipop and {0}_il != 0 {{ {0}_i_h = {0}_inext }}", n));
-    writes.push_back(
-        std::format("{0}_il = ({0}_il + (if {0}_ipush {{ 1 }} else {{ 0 }}) - (if {0}_ipop and {0}_il != 0 {{ 1 }} else {{ 0 }}))#[0..<{1}]", n, bits));
-    writes.push_back(std::format("{0}_io = if {0}_ipop {{ ({0}_io1 - 1)#[0..<{1}] }} else {{ {0}_io1#[0..<{1}] }}", n, bits));
-    writes.push_back(std::format("{0}_in = if {0}_ipop {{ ({0}_in1 - 1)#[0..<{1}] }} else {{ {0}_in1#[0..<{1}] }}", n, bits));
-    // The output queue: what the old version delivers goes in, what the new one
-    // delivers comes out.
-    say(std::format("const {0}_opop = {0}_nd and {0}_ol != 0", n));
-    say(std::format("const {0}_opush = {0}_od and !({0}_nd and {0}_ol == 0)", n));
-    if (!out_data.empty()) {
-      ring(n + "_o", n + "_ol", t.max, n + "_ow");
-      std::string push;
-      for (int e = 0; e < t.max; ++e) {
-        std::string slot;
-        for (const auto& d : out_data) {
-          slot += std::format(" {0}_o{1}_{2} = rf_o.{2}", n, e, d);
+        if (within >= 0) {
+          s += std::format("{}{} = {}_rc1", s.empty() ? " " : "; ", slot(e, "_stamp"), n);
         }
-        push += std::format("    if {}_ow == {} {{{} }}\n", n, e, slot);
+        push += std::format("    if {}_qw == {} {{{} }}\n", n, e, s);
       }
-      writes.push_back(std::format("if {}_opush {{\n{}  }}", n, push));
+      writes.push_back(std::format("if {}_push {{\n{}  }}", n, push));
+      writes.push_back(std::format("if {0}_pop {{ {0}_q_h = {0}_qnext }}", n));
+      writes.push_back(std::format("{0}_ql = ({0}_ql + (if {0}_push {{ 1 }} else {{ 0 }}) - (if {0}_pop {{ 1 }} else {{ 0 }}))#[0..<{1}]", n, bits));
+      if (t.by_tag) {
+        writes.push_back(std::format("{0}_qn = {0}_pn", n));
+      }
     }
-    ring(n + "_o", "1", t.max, n + "_onext");
-    writes.push_back(std::format("if {0}_opop {{ {0}_o_h = {0}_onext }}", n));
-    writes.push_back(std::format("{0}_ol = ({0}_ol + (if {0}_opush {{ 1 }} else {{ 0 }}) - (if {0}_opop {{ 1 }} else {{ 0 }}))#[0..<{1}]", n, bits));
   }
   say("// the queues move, after every read");
   for (const auto& w : writes) {
@@ -565,8 +789,13 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
   std::string arrivals;
   std::string shared;
   for (const auto& t : now.tokens) {
-    arrivals += std::format("{}`{}` arrives when {} is 1, with {}", arrivals.empty() ? "" : "; ", t.name, t.points.front().fields.at("valid").parts.front(),
-                            parts(t.points.front(), "data").empty() ? std::string{"no data"} : t.points.front().fields.at("data").text);
+    if (sides[t.name].front() != Side::input) {
+      arrivals += std::format("{}`{}` starts inside the unit", arrivals.empty() ? "" : "; ", t.name);
+      continue;
+    }
+    const auto& first = t.points.front();
+    arrivals += std::format("{}`{}` arrives when {} is 1, with {}", arrivals.empty() ? "" : "; ", t.name, first.fields.at("valid").parts.front(),
+                            parts(first, "data").empty() ? std::string{"no data"} : first.fields.at("data").text);
   }
   for (const auto& p : now.ins) {
     if (!stream_port.contains(p.name)) {
@@ -580,10 +809,16 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
   out.goals = goals;
   out.coupling = std::format("{}; each version takes it when its own retry allows; the same {} for both, cycle by cycle", arrivals,
                              shared.empty() ? std::string{"nothing else"} : shared);
+  if (within >= 0) {
+    out.coupling += std::format(
+        "; each token the old version delivers, the new one delivers within {} cycle(s) in which the point's retry is low (cycles the receiver "
+        "holds retry high do not count)",
+        within);
+  }
   std::ofstream f(out.file);
   f << std::format(
       "/*\n  Generated by `lhd formal verify --set formal.refines`: does `{0}` of {1} refine\n  `{2}` of {3}? Both versions see the same environment: {4}.\n"
-      "  The new version must deliver the tokens the old one delivers, in order, never before it.\n*/\n"
+      "  The new version must deliver the tokens the old one delivers, in order (per tag for a token that leaves by tag), never before it.\n*/\n"
       "const rf_old = import(\"{5}.{2}\")\nconst rf_new = import(\"{6}.{0}\")\n\n"
       "pub mod {7}({8}) -> ({9}) {{\n{10}}}\n",
       top, fs::path(new_file).filename().string(), old_name, fs::path(old_file).filename().string(), out.coupling, import_path(dir, old_file),

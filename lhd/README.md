@@ -1042,17 +1042,38 @@ solver's verdict stays trusted.
 `lhd formal verify new.prp --top U --set formal.refines=old.prp` checks a change of `U`
 instead of its contract (lhd/lhd_formal_refines.hpp). The old version is a .prp file that
 declares a lambda of the same name, or another lambda of the design file with the same ports.
-The relation is on the tokens `U` declares: the first point of a token is where it comes in,
-and the last point is where it leaves.
+The relation is on the tokens `U` declares. A point whose `valid` is an input is where tokens
+come in (only the first point may be one). A point whose `valid` and `data` are outputs, and
+whose `retry` reads inputs, is where tokens leave: every such point is compared. A point that
+reads no port is inside the unit, and a token whose first point is one starts inside the unit.
 
 - **Input coupling.** A token arrives when the first point's `valid` input is 1, with its
-  `data` inputs, and stays offered to each version until that version takes it (`valid` and
-  not `retry`). At most `max` arrived tokens stay untaken by a version: an `assume_nocheck`,
-  `refines.<t>.arrive`. Every other input, the `retry` of the last point included, is the
-  same for both versions in every cycle.
-- **Relation.** The new version delivers at the last point the tokens the old one delivers, in
-  the same order, each in the same cycle or later (`refines.<t>`), and is never more than `max`
-  tokens behind (`refines.<t>.lag`). `max` is the token's `::[max=N]`, 8 by default.
+  `data` and `tag` inputs, and stays offered to each version until that version takes it
+  (`valid` and not `retry`). At most `max` arrived tokens stay untaken by a version: an
+  `assume_nocheck`, `refines.<t>.arrive`. Every other input, the `retry` of a point where
+  tokens leave included, is the same for both versions in every cycle.
+- **Relation.** At each point where tokens leave, the new version delivers the tokens the old
+  one delivers, in the same order, each in the same cycle or later (`refines.<t>`, with
+  `.<point>` for a point that is not the last), and is never more than `max` tokens behind
+  (`.lag`). `max` is the token's `::[max=N]`, 8 by default.
+  - A token that leaves by tag (`pair=tag`) is compared per tag: one arbitrary tag, a register
+    that is never written, is followed in both versions; its tokens come in the same order,
+    either version first, and the order across tags is free.
+  - A `drop` where tokens leave is an event like a delivery: the versions drop the same tokens.
+    A `drop` where tokens come in is refused: the environment offers a token until each
+    version takes it, so a token withdrawn in one cycle would be taken by one version only.
+  - A burst (`beats`) is one token: its beats in order, its last beat marked.
+  - A `when` sends a token on to one point or lets it finish at the one before; each point
+    where tokens leave is compared, so both outcomes are.
+- **Bounded response.** `--set formal.refines_within=N` also proves (`.within`) that each
+  token the old version delivers at a point, the new one delivers within N cycles in which
+  that point's `retry` is low. Cycles in which the receiver holds `retry` high do not count:
+  this is the fairness the bound needs. With `retry` low at least once every K cycles it is a
+  bound of N·K cycles; with `retry` high forever it says nothing. N=0 is lockstep.
+- **Context.** `--set formal.refines_context=Caller` compares a caller instead: the run writes
+  the caller as it is with the old `U` (`refines/ctx_Caller_old.prp`, the caller's text with
+  `U` bound to the old version and every other lambda it calls to the design file's) and
+  checks the caller with the new `U` against it, on the caller's tokens.
 
 The run writes a product of the two versions, `refines/refines_U.prp` in the workdir, sets the
 contracts of both aside, and proves it as any other unit, with `formal.pdr` on unless the run
@@ -1061,10 +1082,9 @@ check because it needs nothing written for the pair; LiveHD's refinement checker
 (`sym_refmap`) needs a refinement map and an invariant for each pair.
 
 A caller that only passes tokens sees no difference between the versions. A caller that looks
-at when `U` takes a token, such as an arbiter that grants by `retry`, may: run the same check on
-the caller, `--top Caller` with the caller's old file. Not covered: liveness (a version that
-never delivers refines everything), tokens that leave by `tag`, points with `drop`, `beats`,
-`when` or `port`, and a first point whose `valid` is not an input.
+at when `U` takes a token, such as an arbiter that grants by `retry`, may: check it with
+`formal.refines_context`. Not covered: liveness without the bounded response, points named by a
+fluid `port`, and a point that mixes inputs and outputs.
 
 ## Inspecting simulator code
 

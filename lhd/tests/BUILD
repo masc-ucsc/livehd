@@ -668,6 +668,16 @@ sh_test(
     data = ["//lhd"],
 )
 
+# `formal.refines` beyond plain streams: a bounded response, tokens that leave
+# by tag, drop, beats and when points, a token made inside the unit, and the
+# caller compared with the old unit by the run (formal.refines_context).
+sh_test(
+    name = "lhd_formal_refines_more_test",
+    size = "large",
+    srcs = ["lhd_formal_refines_more_test.sh"],
+    data = ["//lhd"],
+)
+
 # `past(x, n)` in a formal block: the first temporal operator. History is
 # resolved by the ENGINE indexing the unroll (Monitor::Bind::delay), so the
 # monitor stays combinational and the "property holds STATE" refusal must not

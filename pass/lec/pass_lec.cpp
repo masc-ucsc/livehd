@@ -304,6 +304,14 @@ void Pass_lec::setup() {
                        "formal verify: the old version of the top, a .prp file or another lambda of the design: prove that, in the same "
                        "environment, the top delivers the tokens the old version delivers, in order, never before it",
                        "");
+  m.add_label_optional("refines_within",
+                       "formal verify with formal.refines: also prove that each token the old version delivers, the new one delivers within this many "
+                       "cycles in which the point's retry is low (empty: no bound)",
+                       "");
+  m.add_label_optional("refines_context",
+                       "formal verify with formal.refines: a lambda of the design file that calls the top; compare it with the new top against it with "
+                       "the old one, which the run writes",
+                       "");
   m.add_label_optional("closed",
                        "formal verify: a unit with an `ensures` or a `token` in its signature is seen by its callers through that contract only, "
                        "and proven once beside them (default); false looks inside",

@@ -11,15 +11,25 @@ namespace lhd {
 // of the same lambda (the old revision of the file), or the name of another
 // lambda of the design file with the same ports.
 //
-// The relation is on the tokens the unit declares (`token t(...)`): its first
-// point is where tokens come in, its last point where they leave. Both versions
+// The relation is on the tokens the unit declares (`token t(...)`). A point
+// whose valid is an input is where tokens come in (only the first point may
+// be one); a point whose valid and data are outputs is where tokens leave,
+// and every such point is compared (a `when` sends a token to one point or
+// another, so both are); a point that reads no port is inside the unit. A
+// token whose first point is not an input starts inside the unit. Both versions
 // see the same environment: a token arrives at the first point when the point's
 // `valid` input is 1, with the point's `data` inputs, and stays offered to each
 // version until that version takes it (its `retry` allows); every other input,
 // the `retry` of the last point included, is the same for both, cycle by cycle.
-// The new version refines the old one when it delivers at the last point the
+// The new version refines the old one when it delivers at each such point the
 // tokens the old one delivers, in the same order, each at the same cycle or
-// later, never before. A caller that only exchanges tokens with the unit sees
+// later, never before. A token that leaves by tag (`pair=tag`) is compared per
+// tag: one arbitrary tag, a register never written, is followed in both
+// versions, its tokens in order, either version first, and the order across
+// tags is free. A `drop` at a point where tokens leave is an event too: the
+// versions drop the same tokens. A burst (`beats`) is one token: its beats in
+// order, the last one marked. A `drop` where tokens come in is refused: the
+// environment offers a token until each version takes it. A caller that only exchanges tokens with the unit sees
 // no difference; a caller that looks at when the unit takes a token (an
 // arbiter that grants by `retry`) may: check the caller with this mode too.
 //
@@ -43,6 +53,19 @@ struct Refines_product {
 // Writes the product of the old and new versions of `top` (a lambda of
 // `new_file`) to `dir`. Throws Lhd_error when the two do not have the same
 // ports, or when a token has a point that cannot be compared.
-[[nodiscard]] Refines_product write_refines_product(const std::string& new_file, const std::string& top, const std::string& old, const std::string& dir);
+// `within` >= 0 adds a bounded response (`formal.refines_within`): each token
+// the old version delivers, the new one delivers within `within` cycles in
+// which the point's retry is low; cycles the receiver holds retry high do not
+// count, so with retry low at least once every K cycles the bound is
+// `within`*K cycles, and with retry high forever it says nothing.
+[[nodiscard]] Refines_product write_refines_product(const std::string& new_file, const std::string& top, const std::string& old, const std::string& dir,
+                                                    int within = -1);
+
+// `formal.refines_context=<caller>`: the caller as it is with the old version
+// of `unit` (a copy of the caller's text, with `unit` bound by import to the
+// old version and every other lambda it calls to the design file's). Returns
+// the copy's file, whose lambda has the caller's name, for write_refines_product.
+[[nodiscard]] std::string write_refines_context(const std::string& new_file, const std::string& caller, const std::string& unit, const std::string& old,
+                                                const std::string& dir);
 
 }  // namespace lhd
