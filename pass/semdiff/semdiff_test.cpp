@@ -1888,6 +1888,19 @@ TEST(Semdiff, SingleEntryAndInlineArrayStorageNamesPairWithTheMemory) {
   ASSERT_EQ(lowered.memory_projections.size(), 1U);
   EXPECT_EQ(lowered.memory_projections.front().bank.entry_keys[0], "m.data");
   EXPECT_EQ(lowered.state.b_bank_bits, 8U);
+  EXPECT_EQ(lowered.state.a_lowered_mems, 1U);
+  EXPECT_EQ(lowered.state.a_other, 0U);
+  EXPECT_EQ(lowered.state.b_other, 0U);
+
+  // The bank is one 8-bit cell. Its width must not hide a register that has no counterpart.
+  auto stray = create_typed_node(*impl, Ntype_op::Flop);
+  stray.set_name("stray");
+  auto stray_q = stray.create_driver_pin(0);
+  livehd::graph_util::set_ubits(stray_q, 1);
+  livehd::graph_util::set_pin_name(stray_q, "stray");
+  const auto extra = livehd::semdiff::structural_match(one.get(), impl.get(), options);
+  EXPECT_EQ(extra.state.b_unpaired, 2U);
+  EXPECT_EQ(extra.state.b_other, 1U);
 }
 
 // An integrated clock gate that replaced a source latch keys as that latch (`<latch>__icg.IQ`); a gate synthesis
@@ -1914,4 +1927,14 @@ TEST(Semdiff, ClockGateCellsKeyAsTheLatchTheyRealize) {
   EXPECT_EQ(r.state.a_unpaired, 0U);
   EXPECT_EQ(r.state.b_unpaired, 1U);
   EXPECT_EQ(r.state.b_clock_gates, 1U);
+
+  // The latch of an inserted gate whose AND sits in another region keeps its own cell. A source latch of that name
+  // still pairs, and a latch that only contains the word is not a gate.
+  const auto split = latches("lgdb_semdiff_icg_split", {"cg.en_latch", "r_clkgate", "q_clkgate.IQ", "s_clkgate_en"});
+  const auto s     = livehd::semdiff::structural_match(ref.get(), split.get(), options);
+  EXPECT_EQ(s.state.name_pairs, 1U);
+  EXPECT_EQ(s.state.b_unpaired, 3U);
+  EXPECT_EQ(s.state.b_clock_gates, 2U);
+  const auto named = latches("lgdb_semdiff_icg_named", {"r_clkgate"});
+  EXPECT_EQ(livehd::semdiff::structural_match(named.get(), named.get(), options).state.name_pairs, 1U);
 }

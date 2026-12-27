@@ -587,13 +587,6 @@ Semdiff_pairing pair_semdiff_definitions(const Options& opts, const Eprp_var& re
   return out;
 }
 
-// Unpaired state that is neither storage of a memory the other side keeps nor a
-// clock gate synthesis inserted: the state whose name was lost, or that has no
-// counterpart.
-static uint64_t unexplained_state(uint64_t unpaired, uint64_t bank_bits, uint64_t gates) {
-  return unpaired > bank_bits + gates ? unpaired - bank_bits - gates : 0;
-}
-
 // `lhd pass semdiff --ref lg:A --impl lg:B [--top m]`: structural LEC. Mirrors
 // lec_command (two sides, per-side top pick) but instead of an SMT proof it
 // calls semdiff::structural_match to stamp corresponding nodes/pins of both
@@ -788,18 +781,18 @@ void semdiff_command(Options& opts, Result& res) {
           "a name relation, not a correspondence\n",
           st.memory_partial_candidates, st.memory_partial_kept_bits, st.memory_partial_removed_bits);
     }
-    // What the unpaired state of each side is: storage bits of a memory the other side keeps (a lowered memory, named
-    // after it), clock-gate latches synthesis inserted, and the rest -- the state whose name was lost or that has no
+    // What the unpaired state of each side is: a memory the other side holds as registers, the storage bits of a memory
+    // the other side keeps (both named after it), clock-gate latches synthesis inserted, and the rest -- the state whose name was lost or that has no
     // source counterpart. Only the last is a naming gap.
-    const auto explain = [](std::string_view side, uint32_t unpaired, uint64_t bank_bits, uint32_t gates) {
-      if (bank_bits == 0 && gates == 0) {
+    const auto explain = [](std::string_view side, uint32_t memories, uint64_t bank_bits, uint32_t gates, uint32_t other) {
+      if (memories == 0 && bank_bits == 0 && gates == 0) {
         return;
       }
-      std::print("semdiff[stats]: {} unpaired state: {} lowered-memory bit(s) in banks, {} inserted clock gate(s), {} other\n", side, bank_bits, gates,
-                 unexplained_state(unpaired, bank_bits, gates));
+      std::print("semdiff[stats]: {} unpaired state: {} lowered memory(ies), {} lowered-memory bit(s) in banks, {} inserted clock gate(s), {} other\n",
+                 side, memories, bank_bits, gates, other);
     };
-    explain("ref ", st.a_unpaired, st.a_bank_bits, st.a_clock_gates);
-    explain("impl", st.b_unpaired, st.b_bank_bits, st.b_clock_gates);
+    explain("ref ", st.a_lowered_mems, st.a_bank_bits, st.a_clock_gates, st.a_other);
+    explain("impl", st.b_lowered_mems, st.b_bank_bits, st.b_clock_gates, st.b_other);
     const bool clean = a_matched == a_total && b_matched == b_total && st.a_unpaired == 0 && st.b_unpaired == 0 && st.projected_name_pairs == 0
                        && st.projection_candidates == 0 && st.memory_projection_candidates == 0 && st.memory_partial_candidates == 0 && ref_only == 0;
     std::print("semdiff[stats]: => {}\n",
@@ -827,17 +820,19 @@ void semdiff_command(Options& opts, Result& res) {
       side("impl", b_done, b_all);
       w.EndObject();
     };
-    const auto unpaired = [&w](const char* name, uint32_t total, uint64_t bank_bits, uint32_t gates, uint32_t ambiguous) {
+    const auto unpaired = [&w](const char* name, uint32_t total, uint32_t memories, uint64_t bank_bits, uint32_t gates, uint32_t other, uint32_t ambiguous) {
       w.Key(name);
       w.StartObject();
       w.Key("total");
       w.Uint(total);
+      w.Key("lowered_memories");
+      w.Uint(memories);
       w.Key("lowered_memory_bits");
       w.Uint64(bank_bits);
       w.Key("inserted_clock_gates");
       w.Uint(gates);
       w.Key("other");
-      w.Uint64(unexplained_state(total, bank_bits, gates));
+      w.Uint(other);
       w.Key("ambiguous");
       w.Uint(ambiguous);
       w.EndObject();
@@ -851,8 +846,8 @@ void semdiff_command(Options& opts, Result& res) {
     pair("memories", st.a_paired_mems, st.a_mems, st.b_paired_mems, st.b_mems);
     w.Key("unpaired");
     w.StartObject();
-    unpaired("ref", st.a_unpaired, st.a_bank_bits, st.a_clock_gates, st.a_ambiguous);
-    unpaired("impl", st.b_unpaired, st.b_bank_bits, st.b_clock_gates, st.b_ambiguous);
+    unpaired("ref", st.a_unpaired, st.a_lowered_mems, st.a_bank_bits, st.a_clock_gates, st.a_other, st.a_ambiguous);
+    unpaired("impl", st.b_unpaired, st.b_lowered_mems, st.b_bank_bits, st.b_clock_gates, st.b_other, st.b_ambiguous);
     w.EndObject();
     w.EndObject();
     res.qor_json = buffer.GetString();

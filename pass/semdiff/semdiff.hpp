@@ -117,6 +117,10 @@ struct State_stats {
   uint64_t a_bank_bits = 0, b_bank_bits = 0;
   // Integrated clock-gate latches synthesis inserted (`<gate>__icg`): state with no source counterpart by design.
   uint32_t a_clock_gates = 0, b_clock_gates = 0;
+  // Unpaired memories whose registers the other side holds (a bank above, total or partial).
+  uint32_t a_lowered_mems = 0, b_lowered_mems = 0;
+  // Unpaired cells none of the above explains: a lost name, or state only this side has.
+  uint32_t a_other = 0, b_other = 0;
   uint32_t projection_candidates = 0;  // renamed packed/bit relations needing a solver
   uint32_t projected_name_pairs = 0;   // name-paired registers with eliminated bits
   uint32_t full_pairs = 0;             // tier-2 full-match pairs (state_pairing)
@@ -157,6 +161,10 @@ struct State_stats {
     b_bank_bits += o.b_bank_bits;
     a_clock_gates += o.a_clock_gates;
     b_clock_gates += o.b_clock_gates;
+    a_lowered_mems += o.a_lowered_mems;
+    b_lowered_mems += o.b_lowered_mems;
+    a_other += o.a_other;
+    b_other += o.b_other;
     full_pairs += o.full_pairs;
     name_pairs_mem += o.name_pairs_mem;
     full_pairs_mem += o.full_pairs_mem;
