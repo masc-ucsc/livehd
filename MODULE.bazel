@@ -91,7 +91,7 @@ bazel_dep(name = "zlib", version = "1.4")
 # Native CPU placement; the repository uses LiveHD's HHDS/HLOP repositories.
 git_repository(
     name = "dreamplace",
-    commit = "20f99132f14ed42ce3f40b94c0c329d34ee3c34a",
+    commit = "2723b4a856fb23d340fe5e7f49ba7aa5ffd87706",
     remote = "https://github.com/masc-ucsc/DREAMPlace.git",
 )
 # For local co-development swap the git_repository above for:

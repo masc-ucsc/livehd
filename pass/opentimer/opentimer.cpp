@@ -3186,7 +3186,7 @@ void Pass_opentimer::compute_power(const std::shared_ptr<hhds::Graph>& g) {
 
   std::cout << "================================\n";
   for (auto& pvcd : vcd_list) {
-    pvcd.compute(odir);
+    pvcd.compute(power_dir_);
     std::print("AVG power:{} for {}\n", pvcd.get_power_average(), pvcd.get_filename());
   }
 
