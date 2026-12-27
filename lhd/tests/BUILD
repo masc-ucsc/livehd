@@ -4379,6 +4379,17 @@ py_test(
     ],
 )
 
+py_test(
+    name = "wire_repeaters_smoke",
+    size = "small",
+    srcs = ["wire_repeaters_smoke.py"],
+    legacy_create_init = 0,
+    data = [
+        "//lhd",
+        "//tech/lhdfake2n:base",
+    ],
+)
+
 sh_test(
     name = "lhd_synth_sram_smoke",
     size = "small",

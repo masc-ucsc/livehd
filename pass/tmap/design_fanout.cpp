@@ -24,6 +24,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "attr_carry.hpp"
+#include "bus_bits.hpp"
 #include "cell.hpp"
 #include "cell_netlist.hpp"
 #include "hhds/attrs/name.hpp"
@@ -2660,25 +2661,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         width = std::max<int>(1, static_cast<int>(decl.bits));
       }
     }
-    const auto lane = [&](int lo, int hi) {
-      if (width == 1) {
-        return from;
-      }
-      auto value = gu::create_get_mask(graph, from, lo, hi).create_driver_pin(0);
-      gu::set_ubits(value, hi - lo);
-      return value;
-    };
-    std::vector<std::pair<hhds::Pin_class, int>> lanes;  // least significant first, with their widths
-    for (int bit = 0; bit < width;) {
-      const auto at = bits.find(bit);
-      if (at == bits.end()) {
-        const auto next = bits.lower_bound(bit);
-        const int end = next == bits.end() ? width : next->first;
-        lanes.emplace_back(lane(bit, end), end - bit);
-        bit = end;
-        continue;
-      }
-      const auto& type = cells.cells().type(at->second);
+    const auto value = with_bits(graph, from, width, bits, [&](int bit, const auto& take, uint32_t gate) {
+      const auto& type = cells.cells().type(gate);
       const auto decl = synth::declare_cell(library, type);
       auto node = gu::create_typed_node(graph, Ntype_op::Sub);
       node.set_subnode(decl.io);
@@ -2686,27 +2670,14 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         gu::set_color(node, owner);
       }
       node.attr(hhds::attrs::name).set(std::format("xo_{}_{}", name, bit));
-      lane(bit, bit + 1).connect_sink(node.create_sink_pin(decl.input_names.front()));
+      take().connect_sink(node.create_sink_pin(decl.input_names.front()));
       auto output = node.create_driver_pin(decl.output_name);
       gu::set_ubits(output, 1);
-      lanes.emplace_back(output, 1);
       stats.tree_area += type.area;
       ++stats.outputs;
-      ++bit;
-    }
+      return output;
+    });
     port.del_sink(from);
-    if (width == 1) {
-      lanes.front().first.connect_sink(port);
-      continue;
-    }
-    auto bus = gu::create_typed_node(graph, Ntype_op::Concat);
-    for (size_t i = 0; i < lanes.size(); ++i) {  // the most significant lane has the lowest ports
-      const auto pid = static_cast<hhds::Port_id>(2 * (lanes.size() - 1 - i));
-      gu::create_const(graph, *Dlop::create_integer(lanes[i].second)).connect_sink(bus.create_sink_pin(pid + 1));
-      lanes[i].first.connect_sink(bus.create_sink_pin(pid));
-    }
-    auto value = bus.create_driver_pin(0);
-    gu::set_ubits(value, width);
     value.connect_sink(port);
   }
   // The clock pins of a memory that read one net read it from one cell again:

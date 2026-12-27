@@ -387,6 +387,7 @@ private:
     auto* graph = contexts_[ctx].graph;
     context.roles = graph->has_attr(attrs::signal_roles);
     context.published = graph->has_attr(attrs::pcrs_clock_driver);
+    const bool repeaters = graph->has_attr(attrs::wire_span);
     for (auto node : graph->body().nodes(hhds::Node_order::forward)) {
       if (node.get_debug_nid() == hhds::Graph::INPUT_NODE || node.get_debug_nid() == hhds::Graph::OUTPUT_NODE) {
         continue;
@@ -444,6 +445,10 @@ private:
       }
       const auto cell = out_.netlist->add_cell(callee.type);
       add_cell_row(ctx, node);
+      if (repeaters && node.attr(attrs::wire_span).has()) {
+        const auto span = node.attr(attrs::wire_span).get();
+        out_.netlist->set_wire_span(cell, {span.front_um, span.behind_um, true});
+      }
       auto& cells = contexts_[ctx].cells;
       const auto at = Context::place(node.get_debug_nid());
       if (at >= cells.size()) {
@@ -927,6 +932,8 @@ Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash
   Binder(top, types, out, true, constants, fanout, regions).run(aliases);
   return out;
 }
+
+bool Bound_graph::movable(uint32_t cell) const { return target_editable(cell) && !netlist->wire_span(cell).repeater; }
 
 bool Bound_graph::target_editable(uint32_t cell, bool size_explicit_cells) const {
   if (!frozen_editable.empty()) {

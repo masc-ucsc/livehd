@@ -73,7 +73,7 @@ Wire_check check_wires(const hhds::Graph& flat, const Cell_types& types, const p
     *nets << "driver\tfanout\tregions\tregion_um2\tports\tdesign_um2\testimated_um\tplaced_um\tpins_ff\testimated_ps\tplaced_ps\tplaced_max_ps\n";
   }
   const Star_estimate star(netlist, estimate, context);
-  const auto compare = [&](uint32_t net, double length) {
+  const auto compare = [&](uint32_t net, double length, std::span<const double>) {
     const auto driver = netlist.driver_of(net);
     const auto cell = netlist.cell_of(driver);
     const auto label = bound.cell_node[cell].is_valid() ? std::format("{}:{}", bound.name(cell), netlist.pin_type(driver).name) : ports[cell];
@@ -131,7 +131,7 @@ Wire_check check_wires(const hhds::Graph& flat, const Cell_types& types, const p
                            star.regions() ? star.regions()->design : 0, length, wire->second, pins_ff, assumed_ps, measured_ps, measured_max);
     }
   };
-  visit_wire_lengths(netlist, estimate, compare, context);
+  visit_wires(netlist, estimate, compare, context);
   return result;
 }
 

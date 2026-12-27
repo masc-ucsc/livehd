@@ -149,6 +149,7 @@
 #include "pass/tmap/dead_gates.hpp"
 #include "pass/tmap/design_fanout.hpp"
 #include "pass/tmap/design_pairs.hpp"
+#include "pass/tmap/design_repeaters.hpp"
 #include "pass/tmap/design_sizer.hpp"
 #include "pass/tmap/mapper.hpp"
 #include "physical_cache.hpp"
@@ -7500,6 +7501,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const bool repair_fanout = !placer_trees && (design_fanout >= 2 || reset_max >= 2 || icg_fanout >= 2);
     // The logic is mapped, searched and sized against the buffers of the output ports, not against the loads behind them.
     const bool output_buffers = truthy(synth_set(opts, "fanout.output_buffers", "true"));
+    // The long wires to macros and ports. A placement plans its own repeaters.
+    const bool repeat_wires = !run_place && run_sta && realize_trees && !virtual_data && truthy(synth_set(opts, "fanout.repeaters", "true"));
     // The clocks the unplaced BSYN flow works towards while a requested one is out of reach (synth.backsynth.aim).
     livehd::bsyn::Clock_aim aim;
     // An incremental run goes on asking for what the last one did wherever the design measures about the same.
@@ -7629,8 +7632,29 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       livehd::tmap::Dead_gates dead;
       std::vector<livehd::partition::Region_entry> regions;
       livehd::tmap::Design_fanout_stats trees;
+      livehd::tmap::Repeater_stats repeaters;
       std::optional<livehd::tmap::Design_size_stats> sized;
       livehd::tmap::Pair_stats pairs;
+    };
+    const auto add_repeaters = [&](hhds::GraphLibrary& design, bool worker) {
+      auto in = timing_inputs(design, "repeaters");
+      if (worker) {
+        in.threads = 1;
+      }
+      try {
+        return livehd::tmap::add_repeaters(design, top, in, *design_cells("repeaters"));
+      } catch (const std::exception& error) {
+        throw Lhd_error{"unsupported", std::string("repeaters: ") + error.what(), ""};
+      }
+    };
+    const auto publish_repeaters = [&](const livehd::tmap::Repeater_stats& added) {
+      if (added.wires) {
+        res.recipe_steps.emplace_back(std::format("synth.tmap.repeaters.wires={}.buffers={}", added.wires, added.buffers));
+      }
+      if (opts.stats) {
+        std::print("synth[stats]: repeaters: {} wire(s) to macros and ports got {} buffer(s), at most {} in one, area {:.2f}\n", added.wires, added.buffers,
+                   added.longest, added.area);
+      }
     };
     const auto refine = [&](const std::string& dir, bool publish, Refinement& result) {
       auto& trees = result.trees;
@@ -7679,6 +7703,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               "wiring cop(ies), {} bus bit(s) split; {} net(s) still over the cap{}\n",
               trees.nets, trees.inputs, trees.resets, design_fanout, reset_max ? reset_max : design_fanout, trees.entries, trees.buffers, trees.splits,
               trees.bit_splits, trees.over, virtual_data ? "; data nets are virtual trees here and not counted" : "");
+        }
+      }
+      if (repeat_wires) {
+        if (!result.finished) {
+          check_cover_memory(result.worker);
+          Mapping_phase phase(res, result.worker, "pass.tmap.repeaters");
+          result.repeaters = add_repeaters(livehd::Hhds_graph_library::instance(dir), result.worker);
+        }
+        if (publish) {
+          publish_repeaters(result.repeaters);
         }
       }
       if (!size_design) {
@@ -8610,6 +8644,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         std::string report;
         bool holds = same == modules;
         if (!holds && few && !taken.exceeds_area && !settled.empty()) {
+          if (repeat_wires) {  // the wires of the last run have theirs
+            Phase_timer phase(res, "pass.tmap.repeaters");
+            publish_repeaters(add_repeaters(*design, false));
+          }
           goal = end;
           realize(*design, true);
           goal.reset();

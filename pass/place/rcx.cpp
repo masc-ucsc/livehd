@@ -6,7 +6,9 @@
 #include <cmath>
 #include <format>
 #include <iomanip>
+#include <numeric>
 #include <stdexcept>
+#include <utility>
 
 #include "core/hash_util.hpp"
 #include "steiner_net.hpp"
@@ -15,9 +17,10 @@ namespace livehd::rcx {
 namespace ph = physical;
 namespace pl = placement;
 
-ph::Rc_net predict(const ph::Unplaced_wire& wire, double metal_um, const std::string& driver, std::span<const std::string> sinks) {
+ph::Rc_net predict(const ph::Unplaced_wire& wire, double metal_um, const std::string& driver, std::span<const std::string> sinks,
+                   std::span<const double> way_um) {
   const auto count = sinks.size();
-  if (!count || !(metal_um >= 0)) {
+  if (!count || !(metal_um >= 0) || (!way_um.empty() && way_um.size() != count)) {
     throw std::invalid_argument("RC prediction needs a sink and nonnegative length");
   }
   const auto& share = wire.sharing;
@@ -27,22 +30,32 @@ ph::Rc_net predict(const ph::Unplaced_wire& wire, double metal_um, const std::st
   if (count > 1 && share.pins > 0 && share.metal > .5 * share.pins) {
     throw std::invalid_argument("a passive branch requires wire_fit.k_branch <= k_other/2");
   }
-  const ph::Wire_trunk tree(wire.way_resistance(metal_um / share.ways(count), count), metal_um * wire.cap_ff_um, count, share);
   ph::Rc_net out;
   out.driver = driver;
   out.wire_length_um = metal_um;
-  out.nodes.push_back({driver, tree.driver_ff});
-  unsigned junction = 0;
-  if (count > 1 && tree.trunk_ohm > 0) {
-    junction = 1;
-    out.nodes.push_back({{}, tree.junction_ff});
-    out.edges.push_back({0, 1, tree.trunk_ohm});
-  } else {
-    out.nodes.front().capacitance_ff += tree.junction_ff;
+  std::vector<size_t> order(count);
+  std::iota(order.begin(), order.end(), size_t{0});
+  if (!way_um.empty()) {
+    std::ranges::stable_sort(order, {}, [&](size_t i) { return way_um[i]; });
   }
-  for (const auto& pin : sinks) {
-    out.edges.push_back({junction, unsigned(out.nodes.size()), tree.branch_ohm});
-    out.nodes.push_back({pin, tree.reader_ff});
+  // The trunk goes on to the reader with the longest way. One with a shorter way leaves it earlier.
+  unsigned end = 0;
+  double trunk = 0;
+  out.nodes.push_back({driver, 0});
+  for (const auto i : order) {
+    const double way = way_um.empty() ? metal_um / share.ways(count) : way_um[i];
+    const ph::Wire_trunk tree(wire.way_resistance(way, count), metal_um * wire.cap_ff_um, count, share);
+    out.nodes.front().capacitance_ff = tree.driver_ff;
+    if (tree.trunk_ohm > trunk) {
+      out.edges.push_back({end, unsigned(out.nodes.size()), tree.trunk_ohm - std::exchange(trunk, tree.trunk_ohm)});
+      end = unsigned(out.nodes.size());
+      out.nodes.push_back({{}, 0});
+    }
+    out.edges.push_back({end, unsigned(out.nodes.size()), tree.branch_ohm});
+    out.nodes.push_back({sinks[i], tree.reader_ff});
+    if (i == order.back()) {
+      out.nodes[end].capacitance_ff += tree.junction_ff;
+    }
   }
   return out;
 }

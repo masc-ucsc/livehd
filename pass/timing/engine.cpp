@@ -263,6 +263,9 @@ const Ramp_curve &ramp_curve(const Cell_types::Slew_measure &m) {
 
 } // namespace
 
+Wire_response::Wire_response(const Cell_types::Slew_measure &measure) : curve_(&ramp_curve(measure)) {}
+std::pair<float, float> Wire_response::operator()(float slew, float tau) const { return (*curve_)(slew, tau); }
+
 std::optional<float> Constraints::single_period() const {
   // The falling edge of a clock is listed as a clock of its own.
   if (clocks.size() != falling_clocks.size() + 1 || !port_period_ps.empty()) {
@@ -5779,10 +5782,14 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
         "Engine::set_net: connect the inputs of a new cell before its output");
   }
   // Keys first, so that a refusal changes nothing. The pins of a new cell go
-  // between the driver and what followed it.
+  // between the driver and what followed it. Behind a driver without readers
+  // that is unknown, and they stay close to it: a chain of new cells then comes
+  // before what the first of them was put before.
   const uint64_t lo = key_[driver];
-  uint64_t hi = lo + (uint64_t{1} << 24);
-  if (const auto old_net = netlist_->net_of(driver); old_net != no_index) {
+  const auto old_net = netlist_->net_of(driver);
+  const bool followed = old_net != no_index && !netlist_->sinks_of(old_net).empty();
+  uint64_t hi = lo + (uint64_t{1} << (followed ? 24 : 16));
+  if (followed) {
     for (const auto sink : netlist_->sinks_of(old_net)) {
       if (key_[sink] != unset_key && key_[sink] > lo) {
         hi = std::min(hi, key_[sink]);
@@ -5858,8 +5865,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
         // when its output is connected.
         const uint64_t room = uint64_t{1} << 24;
         std::vector<uint64_t> later;
-        if (const auto old_net = netlist_->net_of(driver);
-            old_net != no_index) {
+        if (followed) {
           for (const auto reader : netlist_->sinks_of(old_net)) {
             if (key_[reader] != unset_key && key_[reader] > lo &&
                 key_[reader] - lo < room) {

@@ -98,8 +98,10 @@ Star_estimate::Star_estimate(const Netlist& netlist, const physical::Unplaced_wi
     area_scale = *mid;
   }
   area_.assign(types.types(), wire.reference_area_um2);
+  far_.resize(types.types());
   for (size_t i = 0; i < area_.size(); ++i) {
     const auto& type = types.type(i);
+    far_[i] = i == Cell_types::input_port_type || i == Cell_types::output_port_type || type.memory || wire.macros.contains(type.name);
     if (const auto master = wire.master_area_um2.find(type.name); master != wire.master_area_um2.end()) {
       area_[i] = master->second;
     } else if (area_scale > 0 && type.area > 0) {
@@ -159,7 +161,35 @@ void Star_estimate::inherit_color(uint32_t cell, uint32_t original) {
   context_[cell] = context_.at(original);
 }
 
-double Star_estimate::length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks) {
+Star_estimate::Metal Star_estimate::metal(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks) {
+  Metal result;
+  if (netlist.has_wire_spans() && places_.empty()) {
+    const auto from = netlist.wire_span(netlist.cell_of(driver));
+    result.behind_um = from.behind_um;
+    result.repeated = from.repeater;
+    reached_.clear();
+    for (const auto sink : sinks) {
+      if (const double front = netlist.wire_span(netlist.cell_of(sink)).front_um; front > 0) {
+        result.front_um += front;
+      } else if (!(from.repeater && far(netlist, sink))) {
+        reached_.push_back(sink);
+      }
+    }
+    sinks = reached_;
+  }
+  result.readers = sinks.size();
+  result.tree_um = sinks.empty() ? 0 : tree_length(netlist, driver, sinks);
+  return result;
+}
+
+double Star_estimate::way(const Netlist& netlist, const Metal& metal, uint32_t sink) const {
+  if (const double front = netlist.wire_span(netlist.cell_of(sink)).front_um; front > 0) {
+    return metal.behind_um + front;
+  }
+  return metal.behind_um + (metal.repeated && far(netlist, sink) ? 0 : metal.tree_um / estimate_.sharing.ways(metal.readers));
+}
+
+double Star_estimate::tree_length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks) {
   if (!places_.empty()) {
     // A cell without a place goes next to the others.
     float xl = std::numeric_limits<float>::max(), yl = xl, xh = -xl, yh = -xl;
@@ -228,23 +258,28 @@ double Star_estimate::length(const Netlist& netlist, uint32_t driver, std::span<
   return estimate_.metal_um(std::max(length, spread), sinks.size());
 }
 
-void visit_wire_lengths(const Netlist& netlist, const physical::Unplaced_wire& estimate, const std::function<void(uint32_t, double)>& visit,
-                        std::span<const uint32_t> context) {
+void visit_wires(const Netlist& netlist, const physical::Unplaced_wire& estimate, const std::function<void(uint32_t, double, std::span<const double>)>& visit,
+                 std::span<const uint32_t> context) {
   Star_estimate star(netlist, estimate, context);
+  std::vector<double> ways;
   for (uint32_t net = 0; net < netlist.nets(); ++net) {
     const auto sinks = netlist.sinks_of(net);
     const auto driver = netlist.driver_of(net);
     if (!sinks.empty() && driver != no_index) {
-      visit(net, star.length(netlist, driver, sinks));
+      const auto metal = star.metal(netlist, driver, sinks);
+      ways.clear();
+      for (const auto sink : sinks) {
+        ways.push_back(star.way(netlist, metal, sink));
+      }
+      visit(net, metal.total(), ways);
     }
   }
 }
 
 void Star_estimate::net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> res_kohm) {
-  const double length = this->length(netlist, driver, sinks);
-  // One R and one C per net: the driver sees all of its metal, and without places every sink is at the mean distance.
-  std::ranges::fill(cap_ff, static_cast<float>(length * estimate_.cap_ff_um));
-  const double mean = length / estimate_.sharing.ways(sinks.size());
+  const auto metal = this->metal(netlist, driver, sinks);
+  // One C per net: the driver sees all of its metal. Without places every reader of a tree is at the mean distance.
+  std::ranges::fill(cap_ff, static_cast<float>(metal.total() * estimate_.cap_ff_um));
   const auto place = [&](uint32_t pin) {
     const auto cell = netlist.cell_of(pin);
     return cell < places_.size() ? places_[cell] : physical::Place{kNowhere, kNowhere};
@@ -253,7 +288,7 @@ void Star_estimate::net(const Netlist& netlist, uint32_t driver, std::span<const
   for (size_t i = 0; i < sinks.size(); ++i) {
     const auto to = place(sinks[i]);
     const double way = std::abs(from.x - to.x) + std::abs(from.y - to.y) + estimate_.access_um;
-    res_kohm[i] = static_cast<float>(estimate_.way_resistance(std::isnan(way) ? mean : way, sinks.size()) / 1000);
+    res_kohm[i] = static_cast<float>(estimate_.way_resistance(std::isnan(way) ? this->way(netlist, metal, sinks[i]) : way, sinks.size()) / 1000);
   }
 }
 

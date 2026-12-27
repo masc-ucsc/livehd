@@ -5406,14 +5406,16 @@ void uPass_constprop::check_tuple_access(const std::string& base, const std::str
   if (ec != std::errc{}) {
     return;  // unparseable index — skip
   }
-  if (!base_b->get_attr("__elem_max").is_invalid() && !base_b->get_attr("__array_dim_pending").is_invalid()) {
+  // Record arrays keep their element ranges on individual fields. The
+  // array dimension belongs to the container, including after a copy.
+  if (!base_b->get_attr("__array_dim_pending").is_invalid()) {
     // A DECLARED array whose extent does not fold yet (`mut m:[N]u4 = 0` in a
     // generic template, before N is bound): its lanes are not the entries
     // written so far, so there is nothing to check until the dim folds.
     return;
   }
   const auto& declared_size = base_b->get_attr("__array_size");
-  if (!base_b->get_attr("__elem_max").is_invalid() && declared_size.is_just_i64() && declared_size.to_just_i64() > 0) {
+  if (declared_size.is_just_i64() && declared_size.to_just_i64() > 0) {
     const int64_t size = declared_size.to_just_i64();
     if (idx < 0 || idx >= size) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{

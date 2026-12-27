@@ -654,6 +654,20 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   (`set_driving_cell`) is different. No step can resize that cell, so whatever
   the option says, an output port on such an input gets its buffer after the
   first mapping when the input misses setup and switches earlier without the load.
+- **Long wires** (`synth.fanout.repeaters`, on by default). The pin of a macro
+  can be anywhere on its outline and a port anywhere around the design, so
+  their nets get a [length](../timing/README.md#wire-sdc-and-placement-ranking)
+  that grows with the macro or the design. The delay of a wire grows with the
+  square of its length whatever drives it, and a tree is no help for the one
+  reader that most of these nets have. A synthesis-only run cuts such a wire
+  into parts with a buffer between them (`xr_<instance>_<pin>_<bit>_<n>`)
+  where it costs setup time or breaks a limit of the library. Each reader
+  that is far away gets a wire of its own from the driver. The step runs
+  after the trees and before sizing, for each mapping and cover, and for the
+  new logic of an edited design. It times the design once with every long
+  wire as fast as it gets. Then it takes the smallest repeaters for each wire
+  that keep its paths ahead of the slowest one. `synth.place` plans repeaters
+  from the positions instead.
 
 - **Nets that cross regions.** Count local pins separately. One remote
   color contributes one input load, even if several cells read that bit.

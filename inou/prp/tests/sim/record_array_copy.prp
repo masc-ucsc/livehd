@@ -1,0 +1,25 @@
+pub type Query = (key:U8, valid:U1)
+pub mod record_array_copy<N=4>(keys:U32, mask:U4, suppress:U4) -> (hit:U1@[]) {
+  mut lanes:[N]Query = nil
+  for i in 0..<N {
+    lanes[i] = (key=keys#[8*i..+8], valid=mask#[i])
+  }
+  mut requests = lanes
+  for i in 0..<N {
+    if suppress#[i] != 0 {
+      requests[i].valid = 0
+    }
+  }
+  hit = requests[0].valid
+}
+test record_array_copy.field {
+  mut d = record_array_copy
+  d.keys = 0
+  d.mask = 15
+  d.suppress = 2
+  step
+  assert(d.hit == 1)
+  d.suppress = 1
+  step
+  assert(d.hit == 0)
+}

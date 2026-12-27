@@ -91,6 +91,8 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 | `peephole.{hpp,cpp}` | opt-in rewrites of a mapped region across cover boundaries: small cones to one or two cells, absorbed inverters (`peephole`) |
 | `sizer.{hpp,cpp}` | gate sizing and pin swap of one mapped region against the region budget (`size_netlist`) |
 | `design_fanout.cpp`, `fanout_audit.cpp` | hierarchical tree repair and post-edit sink recount |
+| `design_repeaters.{hpp,cpp}` | buffers along the wires to macros and ports before there is a placement (`add_repeaters`) |
+| `bus_bits.hpp` | cells in the wires of single bits of a bus |
 | `dead_gates.{hpp,cpp}` | removes the gates that no output, register or memory of the mapped design depends on |
 | `synth/ware/paired_cells.cpp`, `design_pairs.cpp` | two-output Liberty inventory and atomic mapped graph replacements |
 | `design_sizer.{hpp,cpp}` | gate sizing and pin swap of the whole mapped design on the native timer, on the cells [the shared selector](../timing/README.md#setup-targets) selects (`size_design`) |

@@ -315,6 +315,15 @@ struct Path_point {
 };
 
 class Ramp_curve; // engine.cpp: a precomputed ramp_through_pole
+// The delay of a wire with the time constant `tau`, and the transition at its end, for one that enters it with `slew`. All ps.
+class Wire_response {
+public:
+  explicit Wire_response(const Cell_types::Slew_measure &measure);
+  [[nodiscard]] std::pair<float, float> operator()(float slew, float tau) const;
+
+private:
+  const Ramp_curve *curve_;  // of the process
+};
 
 class Engine {
 public:
@@ -630,7 +639,8 @@ public:
   // Make the net driven by `driver` have exactly `sinks`, with its wire (as
   // set_net_wire, for all sinks). The pins keep a valid order: a sink must come
   // after the driver in the design's levelized order, a new cell is placed
-  // between the driver and the sinks that used to follow it, and a sink that
+  // between the driver and the sinks that used to follow it (close behind a
+  // driver without any), and a sink that
   // comes before the driver moves behind it when the pins it reaches inside its
   // cell come later (two inputs of a cell that trade nets), a combinational cell
   // that drives nothing yet moves behind the driver with all its pins (the

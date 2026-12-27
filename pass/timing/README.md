@@ -310,6 +310,11 @@ When the library omits area ratios, it estimates relative cell size from the inp
 The node comes from `synth.tech_node_nm` when set, else `technology_node_nm` or `process_node_nm` in the library
 header, else a library name containing an explicit nm value. Without any length scale or characterized curve it reports pin loads only.
 
+**Repeaters.** The buffers of `synth.fanout.repeaters` cut a wire, but they do not make it shorter. `attrs::wire_span` on such a
+buffer has the metal in front of its input and behind its output. A net has the spans of its cells, and a tree of the length
+above over the readers without one. So a chain has as much metal as the wire it replaces, and the SPEF of `synth.map.spef`
+has it too. A placement ignores the spans.
+
 Per-length RC comes from an explicit `synth.wire_rc`, routing-layer characterization, or the Liberty wire-load model. With
 cell and routing LEF the estimate also has the vias of a way. An extraction deck (`synth.rcx_rules`) or the metal of
 `synth.wire_fit` is better than all of these: its resistance and capacitance per track then replace them, with the metal at

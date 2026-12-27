@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "rcx.hpp"
 
+#include <algorithm>
+#include <numeric>
 #include <sstream>
 
 #include "gtest/gtest.h"
@@ -55,6 +57,46 @@ TEST(Rcx, TheTreeHasTheDelaysOfTheEstimate) {
       EXPECT_NEAR(actual.elmore_ps[first + i][0], .001 * way * behind, 1e-9) << readers << " readers, " << i;
     }
   }
+}
+
+// The first repeater of a long wire is close to the driver, and the other readers of its net are not.
+TEST(Rcx, AReaderHasTheDelayOfItsOwnWay) {
+  const auto wire = wire_of(bsyn::Wire_fit{.5, 1, 4, 2, 3});
+  const double metal = 120;
+  std::vector<std::string> sinks{"far:A", "repeater:A"};
+  std::vector<double> ways{20, 2}, pins{1, 4};
+  for (int i = 0; i < 30; ++i) {
+    sinks.push_back("cell" + std::to_string(i) + ":A");
+    ways.push_back(20);
+    pins.push_back(1);
+  }
+  const auto n = sinks.size();
+  auto tree = predict(wire, metal, "d:Y", sinks, ways);
+  double total = 0;
+  for (auto& node : tree.nodes) {
+    total += node.capacitance_ff;
+    if (const auto at = std::ranges::find(sinks, node.pin.str()); at != sinks.end()) {
+      node.capacitance_ff += pins[at - sinks.begin()];
+    }
+  }
+  EXPECT_NEAR(total, metal * wire.cap_ff_um, 1e-9);
+  const double all = std::accumulate(pins.begin(), pins.end(), 0.);
+  const auto actual = placement::late::analyze_rc_tree(tree, 0);
+  size_t found = 0;
+  for (size_t node = 0; node < tree.nodes.size(); ++node) {
+    const auto at = std::ranges::find(sinks, tree.nodes[node].pin.str());
+    if (at == sinks.end()) {
+      continue;
+    }
+    const auto i = at - sinks.begin();
+    const double behind = wire.sharing.metal_behind(metal * wire.cap_ff_um, n) + wire.sharing.pins_behind(pins[i], all);
+    const double expected = .001 * wire.way_resistance(ways[i], n) * behind;
+    // The rest of the trunk does not charge the repeater, which left it already. The timer leaves that out.
+    EXPECT_NEAR(actual.elmore_ps[node][0], expected, i == 1 ? 1e-9 : .1 * expected) << sinks[i];
+    ++found;
+  }
+  EXPECT_EQ(found, n);
+  EXPECT_THROW(predict(wire, metal, "d:Y", sinks, std::vector<double>{5}), std::invalid_argument);
 }
 
 TEST(Rcx, FanoutTurnsAndAccessAgreeWithPerLoadDelay) {

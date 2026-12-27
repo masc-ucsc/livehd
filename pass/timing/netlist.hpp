@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -36,6 +37,12 @@ struct Port {
   uint32_t clock = no_index;  // of such an endpoint: the driver of the clock that samples it, where that is known
 };
 
+// The part of a long wire that belongs to a repeater (attrs::wire_span), um.
+struct Wire_span {
+  float front_um = 0, behind_um = 0;
+  bool repeater = false;
+};
+
 struct Discrete_clock_gate {
   uint32_t clock, control, latch_clock, latch_data;
   bool inverted, enabled_high;
@@ -53,6 +60,13 @@ public:
   void finalize();
   void set_constant(uint32_t pin, bool value) { constants_[pin] = value; }
   const auto& constants() const { return constants_; }
+  // For the wire estimate. A cell that an edit appends has none.
+  void set_wire_span(uint32_t cell, Wire_span span) {
+    spans_.resize(std::max<size_t>(spans_.size(), cell + 1));
+    spans_[cell] = span;
+  }
+  [[nodiscard]] bool has_wire_spans() const { return !spans_.empty(); }
+  [[nodiscard]] Wire_span wire_span(uint32_t cell) const { return cell < spans_.size() ? spans_[cell] : Wire_span{}; }
   // After finalize: the same cell with another type of the same interface (a resize). The pins keep their
   // indices, so the order and the nets stay valid; it throws when the new type has other pins (names, order),
   // other arc connectivity or another untimed class, and the netlist is then unchanged.
@@ -134,6 +148,7 @@ private:
   std::map<uint32_t, bool> constants_;
   const Cell_types* types_;
   std::vector<uint32_t> cell_type_, first_pin_, pin_cell_;
+  std::vector<Wire_span> spans_;  // up to the last cell that has one
   std::vector<Port> ports_;
   std::vector<std::pair<uint32_t, uint32_t>> connections_;  // (driver, sink) while building
   std::vector<uint32_t> pin_net_, net_driver_, net_sink_start_, net_sinks_, order_, level_start_, loop_pins_;

@@ -58,6 +58,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::native_comb_boundary).set(la::native_comb_boundary_t::value_type{});
   src.attr(la::user_cell).set(la::user_cell_t::value_type{});
   src.attr(la::timed_buffers).set(la::timed_buffers_t::value_type{});
+  src.attr(la::wire_span).set({1.5F, 2.5F});
   src.attr(la::place).set(Ann_place{1.0F, 2.0F, 3.0F, 4.0F});
   src.attr(la::coloring_info).set(std::string{"info_blob"});
   src.attr(la::region_nesting).set(std::string{"nesting_blob"});
@@ -93,7 +94,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::held_outputs).set(std::string{"3:h 4:s "});
   src.attr(la::physical_open_inputs).set(std::vector<std::string>{"A", "B2"});
   gu::set_match(src, 9);  // the NODE overload of the dual-role `match`
-  static_assert(kNodeTagsStamped == 49, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  static_assert(kNodeTagsStamped == 50, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_node_attrs(src, dst);
 
@@ -111,6 +112,8 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   EXPECT_TRUE(dst.attr(la::native_comb_boundary).has());
   EXPECT_TRUE(dst.attr(la::user_cell).has());
   EXPECT_TRUE(dst.attr(la::timed_buffers).has());
+  EXPECT_FLOAT_EQ(dst.attr(la::wire_span).get().front_um, 1.5F);
+  EXPECT_FLOAT_EQ(dst.attr(la::wire_span).get().behind_um, 2.5F);
   EXPECT_TRUE(dst.attr(la::place).has());
   EXPECT_EQ(dst.attr(la::place).get(), Ann_place(1.0F, 2.0F, 3.0F, 4.0F));
   EXPECT_EQ(dst.attr(la::coloring_info).get(), "info_blob");
