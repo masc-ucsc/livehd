@@ -631,5 +631,11 @@ int main(int argc, char** argv) {
   if (res.status != "pass") {
     lhd::gui_report_failure(res);
   }
+  // Without --workdir the kernel makes a scratch directory and never names it, so nobody can read or remove it.
+  if (opts.workdir_scratch && opts.dumps.empty()
+      && std::ranges::none_of(res.outputs, [&](const std::string& path) { return path.starts_with(opts.workdir); })) {
+    std::error_code ec;
+    std::filesystem::remove_all(opts.workdir, ec);
+  }
   return res.exit_code;
 }

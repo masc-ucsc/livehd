@@ -1949,6 +1949,13 @@ sh_test(
 )
 
 sh_test(
+    name = "scratch_workdir",
+    size = "small",
+    srcs = ["scratch_workdir.py"],
+    data = ["//lhd"],
+)
+
+sh_test(
     name = "clock_sampled",
     size = "small",
     srcs = ["clock_sampled.py"],
