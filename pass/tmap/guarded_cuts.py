@@ -123,7 +123,7 @@ def main():
             "--set",
             "synth.fanout.audit=true",
             "--set",
-            "synth.place.virtual_buffers.realize=true",
+            "synth.place.virtual_data_buffers.realize=true",
             "--set",
             f"pass.bsyn.cut_limit={budget}",
             *synth[split:],

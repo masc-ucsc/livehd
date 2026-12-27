@@ -832,14 +832,60 @@ bool same_shape(const Dff_cell& a, const Dff_cell& b) {
          && a.en_low == b.en_low && a.power_on == b.power_on;
 }
 
+std::optional<double> positive_number(const std::string& value);
+
+// Keep the ranking data out of the physical cell inventory. Power and drive
+// are compared only within one library, in its own units.
+struct Icg_candidate {
+  Icg_cell cell;
+  size_t library = 0;
+  std::optional<double> drive, max_cap, max_fanout, leakage;
+  std::array<std::optional<double>, 4> energy{};  // CLK rise/fall, GCLK rise/fall
+};
+
+// No activity is known when building the ladder. Sample the center of each
+// table and keep the worst condition per transition. Ignore enable/test arcs.
+void icg_clock_energy(Icg_candidate& gate, const std::string& pin, bool output) {
+  each_own_group(pin, [&](auto kind, auto, size_t from, size_t to) {
+    if (kind != "internal_power") {
+      return;
+    }
+    const auto arc = std::string_view(pin).substr(from + 1, to - from - 1);
+    const auto related = unquote_trim(scalar_attr(top_level_only(arc), "related_pin"));
+    if (!related.empty() && related != gate.cell.clk_pin) {
+      return;
+    }
+    each_own_group(arc, [&](auto table, auto, size_t open, size_t close) {
+      if (table != "rise_power" && table != "fall_power" && table != "power") {
+        return;
+      }
+      const std::string body(arc.substr(open + 1, close - open - 1));
+      auto value = table_entry(body, Table_pick::center);
+      if (!value) {
+        value = positive_number(unquote_trim(complex_attr(body, "values")));  // unquoted scalar
+      }
+      if (!value || !std::isfinite(*value)) {
+        return;
+      }
+      for (size_t edge = 0; edge < 2; ++edge) {
+        if (table == "power" || table == (edge ? "fall_power" : "rise_power")) {
+          auto& sample = gate.energy[(output ? 2 : 0) + edge];
+          sample = std::max(sample.value_or(*value), *value);
+        }
+      }
+    });
+  });
+}
+
 // A `latch_posedge*` integrated clock gate (Icg_cell). The Liberty's
 // clock_gate_*_pin attributes name the pins; the gated-clock output's
 // (state_)function must be the AND of the clock pin and one state variable
 // (`CLK & IQ`, `(CLK*M0)`), which is what makes the posedge flavour a clock that
 // only rises with CLK. Any other input or output (an `_obs` pin, a second
 // enable) is a shape the mapper does not drive: the cell does not qualify.
-std::optional<Icg_cell> parse_icg_cell(const std::string& name, const std::string& body) {
-  const std::string kind = unquote_trim(scalar_attr(top_level_only(body), "clock_gating_integrated_cell"));
+std::optional<Icg_candidate> parse_icg_cell(const std::string& name, const std::string& body, size_t library) {
+  const auto attrs = top_level_only(body);
+  const std::string kind = unquote_trim(scalar_attr(attrs, "clock_gating_integrated_cell"));
   if (!kind.starts_with("latch_posedge") || kind.ends_with("_obs")) {
     return std::nullopt;
   }
@@ -848,7 +894,8 @@ std::optional<Icg_cell> parse_icg_cell(const std::string& name, const std::strin
     std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return v == "true";
   };
-  Icg_cell c;
+  Icg_candidate gate;
+  auto& c = gate.cell;
   std::string out_fn, function, state_function;
   const auto ports = cell_ports(body);
   if (!ports.closed || !ports.error.empty() || ports.any_bus()) {
@@ -874,6 +921,8 @@ std::optional<Icg_cell> parse_icg_cell(const std::string& name, const std::strin
         return std::nullopt;
       }
       slot = &c.out_pin;
+      gate.max_cap = positive_number(scalar_attr(top, "max_capacitance"));
+      gate.max_fanout = positive_number(scalar_attr(top, "max_fanout"));
       function = ports.at_port(scalar_attr(top, "function"), port);
       state_function = ports.at_port(scalar_attr(top, "state_function"), port);
       out_fn = state_function.empty() ? function : state_function;
@@ -930,7 +979,25 @@ std::optional<Icg_cell> parse_icg_cell(const std::string& name, const std::strin
   }
   c.name = name;
   c.area = parse_area(body);
-  return c;
+  gate.library = library;
+  gate.drive = positive_number(scalar_attr(attrs, "drive_strength"));
+  gate.leakage = positive_number(scalar_attr(attrs, "cell_leakage_power"));
+  if (!gate.leakage) {
+    each_own_group(body, [&](auto group, auto, size_t open, size_t close) {
+      if (group == "leakage_power") {
+        const auto state = top_level_only(std::string_view(body).substr(open + 1, close - open - 1));
+        if (auto value = positive_number(scalar_attr(state, "value"))) {
+          gate.leakage = std::max(gate.leakage.value_or(0), *value);
+        }
+      }
+    });
+  }
+  for (const auto& port : ports.ports) {
+    if (port.name == c.clk_pin || port.name == c.out_pin) {
+      icg_clock_energy(gate, port.body(), port.name == c.out_pin);
+    }
+  }
+  return gate;
 }
 
 // A transparent data LATCH cell (Dff_cell::latch): a `latch(IQ,IQN)` group whose data_in and enable are each one pin or its
@@ -1071,8 +1138,7 @@ std::optional<Dff_cell> parse_latch_cell(const std::string& name, const std::str
   return c;
 }
 
-// ICG pick: area first (missing area LAST), then no test pin (nothing to tie
-// off), then the name.
+// ICG drive ladder and fallback order when power models tie or are missing.
 bool icg_rank_less(const Icg_cell& a, const Icg_cell& b) {
   const double aa = a.area > 0 ? a.area : std::numeric_limits<double>::infinity();
   const double ba = b.area > 0 ? b.area : std::numeric_limits<double>::infinity();
@@ -1087,6 +1153,45 @@ bool icg_rank_less(const Icg_cell& a, const Icg_cell& b) {
 
 bool icg_same_shape(const Icg_cell& a, const Icg_cell& b) {
   return a.clk_pin == b.clk_pin && a.en_pin == b.en_pin && a.test_pin == b.test_pin && a.out_pin == b.out_pin;
+}
+
+// Start each rung with the old area pick. Compare exactly the clock
+// transitions modeled there, so missing tables never count as zero energy.
+// Leakage breaks ties and is the primary metric in a leakage-only library.
+// A null result means there was no comparable model at this rung.
+const Icg_candidate* icg_pick(const std::vector<Icg_candidate>& gates, const Icg_candidate& seed, bool first) {
+  const bool dynamic = std::ranges::any_of(seed.energy, [](auto value) { return value.has_value(); });
+  if (!dynamic && !seed.leakage) {
+    return nullptr;
+  }
+  const auto cost = [&](const Icg_candidate& gate) {
+    double energy = 0;
+    for (size_t i = 0; i < seed.energy.size(); ++i) {
+      if (seed.energy[i]) {
+        energy += gate.energy[i].value_or(std::numeric_limits<double>::infinity());
+      }
+    }
+    return std::pair{energy, seed.leakage ? gate.leakage.value_or(std::numeric_limits<double>::infinity()) : 0.0};
+  };
+  const auto* best = &seed;
+  auto best_cost = cost(seed);
+  bool compared = false;
+  for (const auto& gate : gates) {
+    if (&gate == &seed || gate.library != seed.library || gate.cell.area < seed.cell.area || gate.drive < seed.drive || gate.max_cap < seed.max_cap
+        || gate.max_fanout < seed.max_fanout || (!first && !icg_same_shape(gate.cell, seed.cell))) {
+      continue;
+    }
+    const auto candidate_cost = cost(gate);
+    if (!std::isfinite(candidate_cost.first) || (!dynamic && !gate.leakage)) {
+      continue;
+    }
+    compared = true;
+    if (candidate_cost < best_cost) {
+      best = &gate;
+      best_cost = candidate_cost;
+    }
+  }
+  return compared ? best : nullptr;
 }
 
 // The async pick for one reset value: area first (like rank_less), then a
@@ -1130,9 +1235,18 @@ bool cell_is_dont_use(const std::string& body) {
 struct Cell_scan {
   std::vector<Dff_cell> dffs;         // the plain flop cells, dont_use ones excluded
   std::vector<Dff_cell> async;        // the async clear/preset flop cells, dont_use ones excluded
-  std::vector<Icg_cell> icgs;         // the integrated clock-gate cells, dont_use ones excluded
+  std::vector<Icg_candidate> icgs;    // the integrated clock-gate cells, dont_use ones excluded
   std::vector<Dff_cell> latches;      // the transparent data-latch cells, dont_use ones excluded
   std::vector<std::string> dont_use;  // every cell marked `dont_use : true`, in file order
+
+  std::vector<Icg_cell> take_icgs() {
+    std::vector<Icg_cell> cells;
+    cells.reserve(icgs.size());
+    for (auto& gate : icgs) {
+      cells.push_back(std::move(gate.cell));
+    }
+    return cells;
+  }
 };
 
 // The time unit of a cell's tables: the nearest time_unit stated before the
@@ -1223,7 +1337,7 @@ public:
     }
     if (auto dff = parse_cell(name, body, unit_ps)) {
       (dff->is_async() ? out.async : out.dffs).push_back(std::move(*dff));
-    } else if (auto icg = parse_icg_cell(name, body)) {
+    } else if (auto icg = parse_icg_cell(name, body, at.libraries)) {
       out.icgs.push_back(std::move(*icg));
     } else if (auto lat = parse_latch_cell(name, body)) {
       out.latches.push_back(std::move(*lat));
@@ -1749,6 +1863,19 @@ std::vector<Output_drive> scan_output_drives(const std::string& lib_files) {
 }
 
 namespace {
+// Many libraries distinguish clock drivers only by cell_footprint or the cell family.
+// Use that convention only after checking the single-input identity function.
+bool clock_buffer_family(std::string_view name) {
+  std::string family;
+  for (const unsigned char ch : name) {
+    if (ch != '_' && ch != '-') {
+      family.push_back(static_cast<char>(std::toupper(ch)));
+    }
+  }
+  return std::ranges::any_of(std::array{"CLOCKBUF", "CLKBUF", "CKBUF", "BUFCLOCK", "BUFCLK", "BUFCK"},
+                             [&](const auto token) { return family.contains(token); });
+}
+
 class Comb_visitor : public Liberty_visitor {
 public:
   std::vector<Comb_cell> cells;
@@ -1770,6 +1897,7 @@ public:
     cell.area = parse_area(body);
     const auto own = top_level_only(body);
     cell.footprint = scalar_attr(own, "cell_footprint");
+    bool clock = scalar_attr(own, "is_clock_cell") == "true";
     cell.physical_barrier
         = scalar_attr(own, "is_isolation_cell") == "true" || scalar_attr(own, "is_level_shifter") == "true" || scalar_attr(own, "always_on") == "true";
     bool legal = cell.area > 0;
@@ -1780,6 +1908,7 @@ public:
         break;
       }
       const auto attrs = port.attrs();
+      clock |= scalar_attr(attrs, "clock") == "true";
       const auto direction = scalar_attr(attrs, "direction");
       auto name = port.name;
       if (!is_bare_ident(name)) {
@@ -1823,6 +1952,8 @@ public:
       }
     }
     if (legal && !cell.inputs.empty() && cell.inputs.size() <= max_inputs && !cell.output.empty() && !cell.function.empty()) {
+      cell.clock_buffer = cell.inputs.size() == 1 && (clock || clock_buffer_family(cell.footprint) || clock_buffer_family(cell.name))
+                          && cell_truth(cell) == 0xaaaaaaaaaaaaaaaaULL;
       cells.push_back(std::move(cell));
     }
   }
@@ -1845,6 +1976,16 @@ std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files) {
   Comb_visitor scan;
   scan_liberty_files(lib_files, scan);
   return std::move(scan.cells);
+}
+
+std::vector<Comb_cell> scan_buffer_cells(const std::string& lib_files) {
+  return memo_files<std::vector<Comb_cell>>("buffers", lib_files, [&] {
+    Comb_visitor scan;
+    scan.max_inputs = 1;
+    scan_liberty_files(lib_files, scan);
+    std::erase_if(scan.cells, [](const auto& cell) { return cell.physical_barrier || cell_truth(cell) != 0xaaaaaaaaaaaaaaaaULL; });
+    return std::move(scan.cells);
+  });
 }
 
 namespace {
@@ -1983,7 +2124,7 @@ Cell_library::Cell_library(const std::string& lib_files, const std::set<std::str
   dffs = std::move(state.dffs);
   async_dffs = std::move(state.async);
   latches = std::move(state.latches);
-  icgs = std::move(state.icgs);
+  icgs = state.take_icgs();
   combinational = std::move(scan.get<Comb_visitor>().cells);
   constants = std::move(scan.get<Constant_visitor>().result);
   memories = std::move(scan.get<Drive_visitor>().rams.cells);
@@ -2069,8 +2210,8 @@ std::vector<Dff_cell> scan_async_dff_cells(const std::string& lib_files) { retur
 
 std::vector<std::string> scan_dont_use_cells(const std::string& lib_files) { return scan_cells(lib_files).dont_use; }
 
-std::vector<Icg_cell> scan_icg_cells(const std::string& lib_files) { return scan_cells(lib_files).icgs; }
-std::vector<Icg_cell> scan_icg_cells_text(const std::string& contents) { return scan_cells_text(contents).icgs; }
+std::vector<Icg_cell> scan_icg_cells(const std::string& lib_files) { return scan_cells(lib_files).take_icgs(); }
+std::vector<Icg_cell> scan_icg_cells_text(const std::string& contents) { return scan_cells_text(contents).take_icgs(); }
 
 std::vector<Dff_cell> scan_latch_cells(const std::string& lib_files) { return scan_cells(lib_files).latches; }
 
@@ -2079,20 +2220,29 @@ namespace {
 Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
   Dff_selection sel;
   sel.dont_use = std::move(scan.dont_use);
-  if (auto best = std::min_element(scan.icgs.begin(), scan.icgs.end(), icg_rank_less); best != scan.icgs.end()) {
-    std::vector<Icg_cell> same;
-    for (const auto& c : scan.icgs) {
-      if (icg_same_shape(c, *best)) {
-        same.push_back(c);
-      }
+  std::ranges::stable_sort(scan.icgs, icg_rank_less, &Icg_candidate::cell);
+  const Icg_candidate* prev = nullptr;
+  bool compared = false;
+  for (const auto& gate : scan.icgs) {
+    if (prev && !icg_same_shape(gate.cell, prev->cell)) {
+      continue;
     }
-    std::stable_sort(same.begin(), same.end(), icg_rank_less);
-    // A drive ladder only where area strictly grows, and at most five rungs.
-    for (const auto& c : same) {
-      if (sel.icg_ladder.size() == 5 || (!sel.icg_ladder.empty() && !(c.area > sel.icg_ladder.back().area))) {
-        break;
+    if (prev && gate.cell.area <= prev->cell.area) {
+      if (!compared) {
+        break;  // Preserve the area-only ladder's stop at a tie.
       }
-      sel.icg_ladder.push_back(c);
+      continue;  // The previous rung already considered these alternatives.
+    }
+    if (compared && prev->library == gate.library
+        && ((prev->drive && gate.drive && gate.drive <= prev->drive) || gate.max_cap < prev->max_cap || gate.max_fanout < prev->max_fanout)) {
+      continue;
+    }
+    const auto* pick = icg_pick(scan.icgs, gate, prev == nullptr);
+    compared = pick != nullptr;
+    prev = pick ? pick : &gate;
+    sel.icg_ladder.push_back(prev->cell);
+    if (sel.icg_ladder.size() == 5) {
+      break;
     }
   }
   for (int v = 0; v < 2; ++v) {

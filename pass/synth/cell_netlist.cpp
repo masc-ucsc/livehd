@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <tuple>
 #include <utility>
 
 #include "attrs.hpp"
@@ -61,10 +62,16 @@ void keep_mapped_net(const hhds::Pin_class& from, const hhds::Pin_class& to) {
 
 uint32_t Cell_library::add(Cell_type type) {
   const auto id = static_cast<uint32_t>(types_.size());
+  if (type.inputs.size() == 1 && type.truth == kIdentity) {
+    auto& smallest = buffers_[type.clock_buffer];
+    if (!smallest || type.area < types_[*smallest].area) {
+      smallest = id;
+    }
+  }
   if (type.inputs.size() <= 6) {
     const auto key = std::pair<size_t, uint64_t>{type.inputs.size(), type.truth};
     auto it = twin_.find(key);
-    if (it == twin_.end() || type.area < types_[it->second].area) {
+    if (it == twin_.end() || std::tie(type.clock_buffer, type.area) < std::tie(types_[it->second].clock_buffer, types_[it->second].area)) {
       twin_[key] = id;
     }
   }
@@ -77,7 +84,7 @@ void Cell_library::select_fanout_buffer(const std::function<float(uint32_t)>& st
   std::vector<std::pair<uint32_t, float>> candidates;
   fanout_buffer_.reset();
   for (uint32_t id = 0; id < size(); ++id) {
-    if (!is_identity(id)) {
+    if (!tree_buffer(id, false)) {
       continue;
     }
     const float delay = stage_delay(id);
@@ -149,7 +156,7 @@ void Cell_library::characterize_trees(const std::function<float(uint32_t id, flo
   // Of a single-input function, the cells no other one beats, lightest input first.
   const auto worth_using = [&](bool inverting) {
     const auto of_kind
-        = [&](uint32_t id) { return (inverting ? is_inverter(id) : is_identity(id)) && tree_drives_[id].slope > 0 && tree_drives_[id].input_ff > 0; };
+        = [&](uint32_t id) { return (inverting ? is_inverter(id) : tree_buffer(id, false)) && tree_drives_[id].slope > 0 && tree_drives_[id].input_ff > 0; };
     std::vector<uint32_t> candidates;
     for (uint32_t id = 0; id < size(); ++id) {
       if (of_kind(id)) {
@@ -197,7 +204,7 @@ void Cell_library::characterize_trees(const std::function<float(uint32_t id, flo
   for (uint32_t id = 0; id < size(); ++id) {
     const auto& t = types_[id];
     if (t.truth != 0 && tree_drives_[id].slope > 0) {
-      std::string key = std::format("{:x}/{}", t.truth, t.output);
+      std::string key = std::format("{:x}/{}/{}", t.truth, t.clock_buffer, t.output);
       for (const auto& pin : t.inputs) {
         key += "/" + pin;
       }
@@ -208,7 +215,7 @@ void Cell_library::characterize_trees(const std::function<float(uint32_t id, flo
 
 std::span<const uint32_t> Cell_library::tree_sizes(uint32_t id) const {
   const auto& t = types_[id];
-  std::string key = std::format("{:x}/{}", t.truth, t.output);
+  std::string key = std::format("{:x}/{}/{}", t.truth, t.clock_buffer, t.output);
   for (const auto& pin : t.inputs) {
     key += "/" + pin;
   }

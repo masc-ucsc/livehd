@@ -14,7 +14,7 @@ inverter/buffer cells, in synthesis only (no placement) with the virtual buffers
 | constraints | `../lhdsuite/picorv32/synth/constraint.sdc` with `set clk_period 1000` changed to `set clk_period 500` (IO delays stay 20% of the period) |
 | mapper | default (`synth.mapper=abc`), `synth.memory=macro` as in the lhdsuite bench |
 | physical | none: no LEF, so the timer uses pin loads only (no wire model) |
-| buffers | `synth.place.virtual_buffers.realize=true` |
+| buffers | `synth.place.virtual_data_buffers.realize=true` |
 | swept | `synth.fanout.max` = 4, 8, 12, 16 (default), 20, 8192 |
 
 ## Commands
@@ -34,7 +34,7 @@ for fo in 4 8 12 16 20 8192; do
     --set synth.liberty=$OUT/asap7.lib \
     --set synth.sdc=$OUT/picorv32.sdc \
     --set synth.fanout.max=$fo \
-    --set synth.place.virtual_buffers.realize=true \
+    --set synth.place.virtual_data_buffers.realize=true \
     --set lhd.jobs=4 > $d/run.log 2>&1
 done
 ```
@@ -344,7 +344,7 @@ Each native run takes about 130 s; they ran 3 at a time.
   sizes 8 alternative covers and keeps the best slack, `timing_balance` at 16 and `depth_unshared` at
   4/8/12/20/8192.
 - **Gates hold the cap in every native run, design inputs do not (old and new):** `resetn` (a false path in the
-  SDC) drives 311 gates directly at every cap, even with `virtual_buffers.realize=true`; at cap 4, 20
+  SDC) drives 311 gates directly at every cap, even with `virtual_data_buffers.realize=true`; at cap 4, 20
   `mem_rdata` bits also drive 5 loads. The ABC flow buffers `resetn` (no input over the cap).
 
 ## minion (not in the table)

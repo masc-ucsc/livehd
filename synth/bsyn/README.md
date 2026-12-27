@@ -234,7 +234,7 @@ Otherwise search defaults to `off`.
 | Option | Meaning |
 | --- | --- |
 | `seed` | `balanced`: associative balance and shared prefix chains. `clean`: also the SAT sweep, four-input rewriting, per-chain mux balance and resubstitution. `native`: the logic as elaborated, with the configured peephole pass. |
-| `virtual_buffers` | `auto` builds the data trees before sizing, whether or not a placement follows. The last step of the search then adds the stages that shield loaded registers, puts a buffer behind each gate over its transition or capacitance limit, leaves a crossing between regions direct while it is within its limits, and sizes the netlist once more (a stronger gate replaces the buffer where it costs less). Covers are ranked with the area of those repairs, and a passing design with some also tries two mappings that share more logic. A placed run without an SDC, or with `synth.place.virtual_buffers.realize=false`, leaves the trees to the placement. `true` keeps them virtual until placement or the end of synthesis. `false` is the ordinary fanout flow without that last step. |
+| `virtual_buffers` | `auto` builds the data trees before sizing, whether or not a placement follows. The last step of the search then adds the stages that shield loaded registers, puts a buffer behind each gate over its transition or capacitance limit, leaves a crossing between regions direct while it is within its limits, and sizes the netlist once more (a stronger gate replaces the buffer where it costs less). Covers are ranked with the area of those repairs, and a passing design with some also tries two mappings that share more logic. A placed run without an SDC, or with `synth.place.virtual_data_buffers.realize=false`, leaves the trees to the placement. `true` keeps them virtual until placement or the end of synthesis. `false` is the ordinary fanout flow without that last step. |
 | `cone_target` | Defaults to `0.8`: remap the critical regions against the times the design gives them, with this fraction of the longest clock period as the target, and repeat while it pays. A requested clock [within reach](#a-clock-out-of-reach) takes `synth.timing.window_percent` off the period instead when that is less. `0` maps them once against their ordinary budgets. |
 | `aim` | `reachable` by default: while a requested clock is out of reach, the search works towards one that the design can reach, see [below](#a-clock-out-of-reach). `requested` always works towards the clock of the SDC. |
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `upstream` runs the backward search. |
@@ -394,7 +394,7 @@ splits dropped (`priced_out`).
 
 With `--set synth.backsynth.virtual_buffers=true`, synthesis keeps data
 connections intact and times each wide net as a tree. So does a placed run
-that leaves its trees to the placement (`synth.place.virtual_buffers.realize=false`,
+that leaves its trees to the placement (`synth.place.virtual_data_buffers.realize=false`,
 or no SDC). The unplaced run requires a Liberty buffer, fast STA, the usual
 post-mapping fanout policy and a cap of at least two. With placement, use the
 all-data virtual repeater model.
@@ -532,6 +532,12 @@ slack must stay at least as good as before final sizing. A shared
 endpoint keeps a separate guard for each launch group and corner.
 Approximate setup relations still skip relative recovery.
 
+After fanout repair, BSYN runs with realized data trees can also
+[downsize and collapse local data trees](../../pass/tmap/README.md)
+against the achieved delay of each setup relation. This final pass uses
+the same percentage even when the clock passes, keeps late checks from
+losing slack, and leaves the special output drive policy below intact.
+
 Final sizing checks the last buffer on each loaded data output even
 outside that window. It ranks drive strengths by delay at the terminal
 load, accounting for the extra input capacitance seen by the source.
@@ -544,7 +550,7 @@ post-realization sizing step. The BSYN selection report describes the virtual
 design. The final STA report describes the emitted netlist.
 `--stats` prints `synth.fanout.realized` with the cells built beside the estimate. A design that then meets the period it
 works towards, but not the clock, gets [more rounds](#a-clock-out-of-reach) of these trees.
-Set `synth.place.virtual_buffers.realize=false` to write the netlist with virtual
+Set `synth.place.virtual_data_buffers.realize=false` to write the netlist with virtual
 trees.
 
 Explicit mapper-built or synthesis-only realized trees take precedence over

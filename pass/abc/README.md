@@ -289,9 +289,10 @@ gate** (`always_latch if (!clk) en_l = en; assign gclk = clk & en_l;`, minion's
 `prim_clk_gate`) maps too: the gate itself becomes the Liberty's **integrated
 clock-gate cell** (`Dff_selection::icg_ladder`: a `clock_gating_integrated_cell
 : latch_posedge*` cell whose pins come from its `clock_gate_*_pin` attributes
-and whose gated output is `CLK & <state>`, smallest area first, dont_use
-skipped -- a latch-based clock gate cell; a rung per doubling of clocked bits
-past 8), with its test pin tied 0. The blaster recognizes the AND of a region
+and whose gated output is `CLK & <state>`), with its test pin tied 0.
+The [shared Liberty picker](../liberty/README.md) excludes `dont_use` cells
+and prefers lower clock energy and leakage at each drive rung, using one
+rung per doubling of clocked bits past 8. The blaster recognizes the AND of a region
 input (or of another recognized gate's output: a chain) with a 1-bit latch
 transparent exactly while that clock is low, whose Q feeds only the AND; the
 latch and AND are absorbed, the latch's D crosses as an extra ABC PO driving the
@@ -310,7 +311,9 @@ clock fanout tree buffers it like an ICG output. As with BSYN, early realization
 `synth.clock.icg_fanout=auto` to inherit `synth.fanout.clock_max` (default 24).
 When PCRS will build the tree, automatic mode leaves the gated sinks together for placement.
 An explicit zero defers gated clocks, and a value of at least two forces early buffering.
-The primary clock stays whole unless a numeric `synth.clock.icg_input_min` is supplied. It needs a DFF cell and a flow
+The primary clock stays whole by default. A numeric `synth.clock.icg_input_min`
+requests mapper buffering, and `synth.place.virtual_clock_buffers.realize=true`
+requests a primary tree at synthesis-only export. Derived clock mapping needs a DFF cell and a flow
 that keeps every latch as crossed, like the ICG and async cells; a negedge
 register takes the inverted mapped clock net, while a multi-bit clock stays native.
 With `synth.clock.derived=false`, unsupported gates keep their registers native
@@ -627,7 +630,7 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `area_flow` | AREA command string: empty = the former baseline (`&fraig`/`dc2`/`&dch`/`&nf`); used without delay or as a second candidate after meeting a delay budget. Built-ins append `buffer -N {F}; dnsize {B}`, adding `upsize {B}` before `dnsize` for a timed candidate. `none` disables only the second candidate. Custom strings run verbatim (`{D}`/`{L}`/`{F}`/`{B}` substituted, no tail appended); explicit `flow` takes precedence | empty |
 | `reg_margin` | register overhead subtracted from `delay` to form a flop-bearing region's budget: `auto` = the mapped DFF cell's clk→Q + setup read off its Liberty timing tables, a number = that many ps, `0` = no margin — see below | `auto` |
 | `synth.boundary` (shared with BSYN) | size every region against what lies beyond its partition (see "Partition boundaries" above): the static estimate while it maps, the exact re-size once every region exists | `false` |
-| `fanout_trees` | `post` builds data fanout trees after mapping, exempts design primary inputs (their fanout stays a virtual tree unless the INTERNAL `input_trees` label asks for it: `lhd synth` sets it in a synthesis-only run unless `synth.place.virtual_buffers.realize=false`) and keeps deeper paths on shallow branches. The `lhd synth` setting `synth.fanout.trees=auto` selects this mode. `mapper` uses ABC buffering. | `mapper` (standalone pass) |
+| `fanout_trees` | `post` builds data fanout trees after mapping, exempts design primary inputs (their fanout stays a virtual tree unless the INTERNAL `input_trees` label asks for it: `lhd synth` sets it in a synthesis-only run unless `synth.place.virtual_data_buffers.realize=false`) and keeps deeper paths on shallow branches. The `lhd synth` setting `synth.fanout.trees=auto` selects this mode. `mapper` uses ABC buffering. | `mapper` (standalone pass) |
 | `fanout_replicate` | `synth.fanout.replicate`: replicas allowed per register whose Q fans out past `max_fanout` (0 to 64), added before the regions are cut and only when the logic after Q is deeper than the logic before D (see "Fanout buffering and placement" in pass/synth/README.md). Region inputs are always fanout-treed (the former `boundary_buffer` is retired): a crossing net's region keeps its share of `max_fanout`, a primary input's the whole cap | `0` |
 | `boundary_drive` | stand-in Liberty cell driving a region input whose real driver is not a mapped cell (a primary input, a flop, a memory or child output, every input under the estimate): empty = the library's smallest ordinary buffer, `none` = an ideal driver | `` |
 | `boundary_rounds` | rounds of the exact re-size (a path through k regions needs k rounds) | `1` |

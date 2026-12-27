@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <tuple>
 
 #include "pass/liberty/clock_function.hpp"
 #include "pass/liberty/liberty_text.hpp"
@@ -202,6 +203,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     type.inputs = cell.inputs;
     type.output = cell.output;
     type.area = cell.area;
+    type.clock_buffer = cell.clock_buffer && type.truth == kVar[0] && pins == 1;
     lib.cells_.add(std::move(type));
     lib.gates_.push_back(std::move(gate));
   }
@@ -219,7 +221,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
         && (!timing_inverter || gate.area < lib.gates_[*timing_inverter].area)) {
       timing_inverter = id;
     }
-    if (!fresh && gate.area < lib.gates_[it->second].area) {
+    if (!fresh && std::tie(lib.cells_.type(id).clock_buffer, gate.area) < std::tie(lib.cells_.type(it->second).clock_buffer, lib.gates_[it->second].area)) {
       it->second = id;
     }
   }
@@ -267,7 +269,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
       continue;
     }
     auto& rep = classes.at({gate.pins, gate.truth});
-    if (gate.area == lib.gates_[rep].area && pin_delay_sum[id] < pin_delay_sum[rep]) {
+    if (lib.cells_.type(id).clock_buffer == lib.cells_.type(rep).clock_buffer && gate.area == lib.gates_[rep].area && pin_delay_sum[id] < pin_delay_sum[rep]) {
       rep = id;
     }
   }
@@ -278,7 +280,8 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
   }
   // --- the drive strengths of every function ---
   {
-    std::map<std::pair<unsigned, uint64_t>, uint32_t> lists;
+    // A strength change must preserve a clock buffer's role even when its pins and truth match an ordinary buffer.
+    std::map<std::tuple<unsigned, uint64_t, bool>, uint32_t> lists;
     std::map<std::vector<uint64_t>, uint32_t> wide_lists;
     lib.size_list_.resize(lib.gates_.size());
     for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
@@ -297,8 +300,8 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
         const auto [it, fresh] = index.emplace(key, next);
         return std::pair{it->second, fresh};
       };
-      const auto [list, fresh]
-          = gate.pins > kMaxLeaves ? list_id(wide_lists, lib.cells_.type(id).wide_truth) : list_id(lists, std::pair<unsigned, uint64_t>{gate.pins, gate.truth});
+      const auto [list, fresh] = gate.pins > kMaxLeaves ? list_id(wide_lists, lib.cells_.type(id).wide_truth)
+                                                        : list_id(lists, std::tuple{gate.pins, gate.truth, lib.cells_.type(id).clock_buffer});
       if (fresh) {
         lib.size_lists_.emplace_back();
       }
@@ -566,7 +569,8 @@ std::span<const Match> Match_library::tied(uint64_t truth, unsigned leaves) cons
   return {matches_.data() + it->second.begin, it->second.count};
 }
 
-std::shared_ptr<const Match_library> shared_match_library(const std::string& liberty, std::string& why, bool need_pairs) {
+std::shared_ptr<const Match_library> shared_match_library(const std::string& liberty, std::string& why, bool need_pairs,
+                                                          const std::set<std::string>& lef_clock_buffers) {
   namespace fs = std::filesystem;
   struct Cached_library {
     fs::file_time_type modified;
@@ -575,7 +579,7 @@ std::shared_ptr<const Match_library> shared_match_library(const std::string& lib
     std::shared_ptr<const Match_library> library;
   };
   static std::mutex mutex;
-  static std::map<fs::path, Cached_library> libraries;
+  static std::map<std::pair<fs::path, std::set<std::string>>, Cached_library> libraries;
   const std::lock_guard lock(mutex);
   std::error_code ec;
   const auto path = fs::canonical(liberty, ec);
@@ -593,7 +597,8 @@ std::shared_ptr<const Match_library> shared_match_library(const std::string& lib
     why = ec.message();
     return nullptr;
   }
-  if (const auto it = libraries.find(path);
+  const auto key = std::pair{path, lef_clock_buffers};
+  if (const auto it = libraries.find(key);
       it != libraries.end() && it->second.modified == modified && it->second.size == size && (!need_pairs || it->second.has_pairs)) {
     return it->second.library;
   }
@@ -602,7 +607,10 @@ std::shared_ptr<const Match_library> shared_match_library(const std::string& lib
     why = "cannot read the Liberty file";
     return nullptr;
   }
-  const auto cells = liberty::scan_comb_cells_text(*text, kMaxGatePins);
+  auto cells = liberty::scan_comb_cells_text(*text, kMaxGatePins);
+  for (auto& cell : cells) {
+    cell.clock_buffer |= lef_clock_buffers.contains(cell.name);
+  }
   std::optional<liberty::timing::Library> timing;
   try {
     timing = liberty::timing::parse(*text);
@@ -620,7 +628,7 @@ std::shared_ptr<const Match_library> shared_match_library(const std::string& lib
     }
   }
   auto shared = std::make_shared<const Match_library>(std::move(*library));
-  libraries.insert_or_assign(path, Cached_library{modified, size, need_pairs, shared});
+  libraries.insert_or_assign(key, Cached_library{modified, size, need_pairs, shared});
   return shared;
 }
 

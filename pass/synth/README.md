@@ -188,6 +188,14 @@ compared with z, until physical tri-state cells are supported (`todo/livehd/2z-b
    With multiple levels, inference starts with the term covering the most bits and repeats inside each group.
    The mappers implement the shared `Clock_cell` as `clk & latch(en)` and map it onto the Liberty ICG.
    For an early clock tree, a large bank shares one gate and branches on its output.
+   BSYN and ABC prefer dedicated clock buffers over data buffers on clock nets.
+   A candidate must implement a single-input identity function. Liberty can mark
+   it with `is_clock_cell : true` or a pin's `clock : true`, and a unary LEF
+   master can mark a pin `USE CLOCK`. When libraries encode the role in
+   `cell_footprint` or the cell name, the mapper recognizes clock buffer
+   families such as `CLKBUF`, `CKBUF`, and `CLOCK_BUF` in either word order.
+   Sizing keeps clock and data drive strengths separate. A library with only
+   one family uses that family for both roles.
    The mapper divides each level evenly among the minimum number of buffers under
    `synth.clock.icg_fanout`. For example, a 40-bit bank at a cap of 12 uses four
    buffers driving ten clock pins each. The placement of the gate in another
@@ -548,7 +556,7 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   takes the smallest buffers that keep to it, or none.
 - **Primary inputs in a synthesis-only run.** The fanout of a primary data input is a
   virtual buffer tree realized at the last stage the run reaches
-  (`synth.place.virtual_buffers.realize=auto`): a synthesis-only run has no
+  (`synth.place.virtual_data_buffers.realize=auto`): a synthesis-only run has no
   later stage, so synthesis builds it (the mappers' INTERNAL `input_trees`
   label) and the netlist compares directly with another tool's. With
   `realize=false` the netlist keeps the input's loads, and every synthesis
@@ -600,13 +608,23 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   Compare it with `W/synth/place/fanout.json` and, after detail routing,
   `W/synth/place/fanout_routed.json`. Both count DEF contacts by LEF and
   port direction. Inspect `over`, `excess` and `unresolved` separately.
-  Early realization leaves primary clocks ideal up to ICG inputs and
-  ungated registers, including in a synthesis-only export. The audit
-  records their actual loads with `virtual=true`, `limit=0` and a CTS
-  budget of `synth.fanout.clock_max` (24 by default). Clock trees from
-  ICG outputs still follow `synth.clock.icg_fanout`. The existing
-  `synth.clock.icg_input_min` threshold can opt into primary clock
-  buffering at mapping time.
+  In a synthesis-only run, data and clock trees have independent controls.
+  `synth.place.virtual_clock_buffers.realize` defaults to `auto`.
+
+  | Clock setting | From a primary clock pin to ICG, register or memory clock pins | From ICG outputs |
+  | --- | --- | --- |
+  | `auto` | Direct, with no wire RC in `synth.map.spef` | Realize under the gated-clock limit and include RC |
+  | `true` | Build a tree when needed under `synth.fanout.clock_max` and include RC | As in `auto` |
+  | `false` | Direct, with no wire RC | Defer automatic trees and omit their RC |
+
+  The fanout audit records the actual loads of an ideal clock with
+  `virtual=true`, `limit=0` and the CTS budget `synth.fanout.clock_max`
+  (24 by default, range 2–30). A numeric `synth.clock.icg_fanout` overrides
+  automatic gated-clock realization. A numeric `synth.clock.icg_input_min`
+  opts into mapper primary clock buffering at that register-bit threshold.
+  The synthesis estimate and the SPEF use the same RC snapshot. ICG enable
+  pins remain timed data sinks. Imported netlists and runs with placement
+  retain the supplied or physical clock network and RC policy.
 
 - **Reset.** `synth.fanout.reset_max` defaults to 32 loads per driver in
   synthesis and placement, independent of the data limit.
@@ -638,7 +656,7 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   takes the loads that can wait off a slow gate, and the netlist meets its
   clock because of them. The placement keeps these buffers and adds what its
   wires need. In any other placed run, and with
-  `synth.place.virtual_buffers.realize=false`, only the nets over the cap get
+  `synth.place.virtual_data_buffers.realize=false`, only the nets over the cap get
   a tree (`fanout_cap_only`), of buffers alone and with no root copied or
   complemented. The placement then treats each one as a virtual buffer-tree
   node (driver, loads, fanout cap) that it realizes from sink positions after

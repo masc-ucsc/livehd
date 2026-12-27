@@ -61,6 +61,19 @@ cells (`Latch(din=D, enable=CLK)`, through `Not` for an active-low enable or a
 QN output, with the Latch's own `reset_pin` for a clear/preset latch). Every
 other sequential cell is skipped.
 
+Both synthesis mappers use the same integrated clock gate (ICG) drive ladder.
+For each rung, the smallest eligible gate sets the minimum drive strength,
+output capacitance limit and fanout limit where Liberty states them. A gate
+from the same library that meets these limits can win on lower clock energy.
+The estimate sums the center entries of the `internal_power` tables for the
+clock input and the clock-to-output transitions modeled by the initial gate.
+Each transition uses the worst condition because enable activity is unknown.
+Lower `cell_leakage_power` (or the largest `leakage_power` state value when
+the scalar is absent) breaks ties and decides when only leakage is available.
+Missing data never counts as zero. Without comparable power data the order
+is smaller area, no test pin, then cell name. The remaining rungs keep the
+first gate's pin names.
+
 No scan of `liberty_dff.cpp` holds a library in memory. `liberty_stream.hpp` reads a Liberty file (a `.gz` one
 decompressed) a block at a time, drops the comments on the way, and hands a visitor one `cell (name) { body }` at a
 time plus the library text that is not a cell (units, table templates, bus types, wire loads); a library with CCS

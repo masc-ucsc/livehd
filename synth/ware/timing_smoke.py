@@ -73,7 +73,7 @@ def registered(name, *settings):
     return json.loads(report.read_text()), log
 
 
-defer = "synth.place.virtual_buffers.realize=false"
+defer = "synth.place.virtual_data_buffers.realize=false"
 cap = "synth.fanout.max=16"
 auto, log = registered("near", defer, cap)
 slack = float(re.search(r"ware2 _g_add_\S+ slack_ps=([\d.]+)", log)[1])

@@ -590,24 +590,47 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
               "32");
     EXPECT_EQ(merged(
                   {
-                      {"synth.place.virtual_buffers.realize", "false"}
+                      {"synth.place.virtual_clock_buffers.realize", "false"}
     },
                   method)
                   .at("icg_fanout"),
               "0");
     EXPECT_EQ(merged(
                   {
-                      {                        "synth.place", "true"},
-                      {"synth.place.virtual_buffers.realize", "true"}
+                      {"synth.place.virtual_data_buffers.realize", "false"}
     },
                   method)
                   .at("icg_fanout"),
               "24");
     EXPECT_EQ(merged(
                   {
-                      {                        "synth.place", "true"},
-                      {"synth.place.virtual_buffers.realize", "true"},
-                      {                   "synth.clock.tree", "true"}
+                      {                              "synth.place", "true"},
+                      {"synth.place.virtual_clock_buffers.realize", "true"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "0");
+    EXPECT_EQ(merged(
+                  {
+                      {"synth.place.virtual_clock_buffers.realize", "false"},
+                      {                   "synth.clock.icg_fanout",     "6"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "6");
+    EXPECT_EQ(merged(
+                  {
+                      {                             "synth.place", "true"},
+                      {"synth.place.virtual_data_buffers.realize", "true"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "24");
+    EXPECT_EQ(merged(
+                  {
+                      {                             "synth.place", "true"},
+                      {"synth.place.virtual_data_buffers.realize", "true"},
+                      {                        "synth.clock.tree", "true"}
     },
                   method)
                   .at("icg_fanout"),
@@ -649,6 +672,8 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
   }
   EXPECT_TRUE(has("synth.clock.bypass_regs"));
   EXPECT_TRUE(has("synth.clock.bypass_bits"));
+  EXPECT_TRUE(has("synth.place.virtual_data_buffers.realize"));
+  EXPECT_TRUE(has("synth.place.virtual_clock_buffers.realize"));
   // The reset distribution stays with pcrs.
   for (const auto* name : {"synth.place.pcrs", "synth.place.pcrs.reset_pipeline", "synth.place.pcrs.reset_after_gr"}) {
     EXPECT_TRUE(has(name)) << name;
@@ -662,6 +687,7 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
            {         "pcrs.clock_report",               "synth.clock.report"},
            {                "max_fanout",                 "synth.fanout.max"},
            {              "fanout_trees",               "synth.fanout.trees"},
+           {"place.virtual_buffers.realize", "synth.place.virtual_data_buffers.realize"},
            {          "place.pcrs.clock",                 "synth.clock.tree"},
            {   "place.pcrs.clock_layers",          "synth.clock.tree.layers"},
            {    "place.pcrs.leaf_fanout",     "synth.clock.tree.leaf_fanout"},
@@ -793,11 +819,11 @@ TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
   const auto data = "place.virtual_buffers.after_gr";
   opts.sets.emplace_back("synth.place", "true");
   EXPECT_EQ(resolved(data), "false");
-  // Without routing the buffers stay virtual (virtual_buffers.realize=auto): the repeater model estimates their
+  // Without routing the buffers stay virtual (virtual_data_buffers.realize=auto): the repeater model estimates their
   // realization; asking for the realization after GP turns it off again.
   EXPECT_EQ(resolved("place.virtual_buffers.gcell_plan"), "false");
   EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), "true");
-  opts.sets.emplace_back("synth.place.virtual_buffers.realize", "true");
+  opts.sets.emplace_back("synth.place.virtual_data_buffers.realize", "true");
   EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), "false");
   opts.sets.pop_back();
   opts.sets.emplace_back("synth.route", "true");

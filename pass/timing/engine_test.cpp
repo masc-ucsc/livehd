@@ -534,12 +534,20 @@ TEST(FastEngine, SharedEndpointChecksEveryLaunchGuardAfterAnEdit) {
   EXPECT_NEAR(room[x], -11.7, 1e-4);
   EXPECT_NEAR(room[y], 3, 1e-4);
   EXPECT_FLOAT_EQ(room[out], room[x]);
+  // The passing launch has an achieved delay of 87 ps. Final sizing
+  // protects its last 8.7 ps, even though the other launch is worse.
+  fast::Engine::Setup_guards recovery;
+  const auto spare = engine.window_room(10, &recovery);
+  EXPECT_NEAR(spare[x], -11.7, 1e-4);
+  EXPECT_NEAR(spare[y], -8.7, 1e-4);
+  EXPECT_FLOAT_EQ(spare[out], spare[x]);
   EXPECT_TRUE(engine.cell_criticality().empty());
   for (const float delay : {1.f, 5.f}) {
     const auto mark = engine.mark();
     engine.set_net_wire(b.netlist->net_of(sink), std::array{0.f}, std::array{sink}, std::array{delay}, std::array{0.f});
     EXPECT_FLOAT_EQ(engine.wns(), -17);
     EXPECT_EQ(engine.preserves_guards(mark, guards), delay == 1.f);
+    EXPECT_FALSE(engine.preserves_guards(mark, recovery));
     engine.rollback(mark);
   }
   struct Case {

@@ -91,22 +91,17 @@ bazel_dep(name = "zlib", version = "1.4")
 # Native CPU placement; the repository uses LiveHD's HHDS/HLOP repositories.
 git_repository(
     name = "dreamplace",
-    commit = "c5a411d8d67488ffafb65591adf3e93e6699ddbf",
+    commit = "e7201ed50160b8f5ee26cec61e8c601309b592d9",
     remote = "https://github.com/masc-ucsc/DREAMPlace.git",
 )
 # For local co-development swap the git_repository above for:
 # local_repository(name = "dreamplace", path = "../DREAMPlace")
 bazel_dep(name = "openmp", version = "21.1.5.bcr.4")
-# Plain-repository fetch: Bzlmod root-only overrides would break LiveHD consumers.
-http_archive(
-    name = "dreamplace_lemon",
-    urls = ["https://github.com/QuantamHD/lemon/archive/refs/tags/1.3.1.tar.gz"],
-    strip_prefix = "lemon-1.3.1",
-    integrity = "sha256-p/KIIUMbdlBZZumjTJTBgBMPYWLtL8Wa3opoW11dz+s=",
-    patches = ["//packages:lemon-allocator.patch", "//packages:lemon-bcr.patch"],
-    patch_args = ["-p1"],
-    build_file = "//packages:lemon.BUILD",
-)
+
+# DREAMPlace network simplex and routefirst's row solver share abLEMON.
+ablemon = use_repo_rule("@dreamplace//packages:ablemon.bzl", "ablemon_repository")
+ablemon(name = "dreamplace_lemon")
+
 bazel_dep(name = "mimalloc", version = "3.7.2")
 
 bazel_dep(name = "libffi", version = "3.8.0")

@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,6 +54,7 @@ struct Driver_options {
   // thousands of flops is unbuffered and dominates every gate-level timing report
   // (minion: a 1.5-2.5 ns ICG output as the whole critical path). 0 disables.
   uint32_t icg_fanout = 8;
+  std::set<std::string> lef_clock_buffers;  // unary masters carrying LEF USE CLOCK on a pin
   // synth.fanout.trees=post: a mapped region's data nets past this many loads are dealt out through a balanced tree of the
   // library's smallest buffer after mapping (fanout_trees.hpp), and the mapper builds none. 0: the mapper's own buffering.
   uint32_t post_fanout = 0;
@@ -65,7 +67,7 @@ struct Driver_options {
   // instantiates). Off, a primary input keeps its loads: its fanout is a virtual buffer tree that a later stage realizes,
   // and the synthesis timing estimates it as that tree (Report_inputs::virtual_input_buffer). The mappers set it from
   // the INTERNAL `input_trees` label, which `lhd synth` sets in a synthesis-only run (no later stage realizes the
-  // tree) unless synth.place.virtual_buffers.realize=false.
+  // tree) unless synth.place.virtual_data_buffers.realize=false.
   bool primary_input_trees = false;
   // The primary clock port is an ideal driver in a timer, so a tree directly under
   // it only adds launch latency. It pays only when the design's registers are so

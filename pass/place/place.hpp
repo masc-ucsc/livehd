@@ -574,7 +574,7 @@ struct Options {
   bool reset_after_gr = false;
   bool virtual_repeater_model = false;
   bool realizing_buffers = false;
-  // synth.place.virtual_buffers.realize (auto): a full placement with no global-route realization (synth.route off, or
+  // synth.place.virtual_data_buffers.realize (auto): a full placement with no global-route realization (synth.route off, or
   // after_gr off) keeps its buffers virtual to the end -- no expansion after GP, no buffer repair -- and every timing
   // of it, the reports included, uses the virtual-tree model. realize=true restores the expansion after GP.
   bool hold_buffers = false;

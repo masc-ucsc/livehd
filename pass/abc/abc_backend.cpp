@@ -438,7 +438,7 @@ bool Abc_backend::start_session() {
     }
     // The GENLIB as a Cell_library: the read-back's cell types, inverter and
     // inverting twins (the QN absorption), in Mio library order.
-    build_cell_library(mio, cell_library_, gate_type_);
+    build_cell_library(mio, cell_library_, gate_type_, base_.library, base_.lef_clock_buffers);
   }
 
   if (timing_requested_) {

@@ -19,6 +19,12 @@ Technology::Technology(const std::vector<std::string>& paths, const std::string&
     , tie_masters(ties)
     , lef(paths.empty() ? physical::Technology{} : physical::read_lef(paths))
     , cells(lib, {ties[0], ties[1]}) {
+  for (auto& cell : cells.combinational) {
+    if (cell.inputs.size() == 1 && !cell.clock_buffer) {
+      const auto master = lef.macros.find(cell.name);
+      cell.clock_buffer = master != lef.macros.end() && master->second.clock_buffer_candidate() && liberty::cell_truth(cell) == 0xaaaaaaaaaaaaaaaaULL;
+    }
+  }
   for (const auto& gate : cells.icgs) {
     if (const auto macro = lef.macros.find(gate.name); macro != lef.macros.end()) {
       macro->second.clock_gate = true;
@@ -54,6 +60,12 @@ std::shared_ptr<const liberty::timing::Library> Technology::clock_library(std::s
 // insufficient: the timer also needs a propagation arc or a sampling check.
 void Technology::check_clock_sinks(const std::map<std::string, std::string>& instances, std::string extra_liberty) const {
   const auto lib = clock_library(std::move(extra_liberty));
+  std::set<std::string> buffers;
+  for (const auto& cell : cells.combinational) {
+    if (cell.clock_buffer) {
+      buffers.insert(cell.name);
+    }
+  }
   for (const auto& [name, instance] : instances) {
     const auto macro = lef.macros.find(name);
     const auto model = lib->cells.find(name);
@@ -82,7 +94,9 @@ void Technology::check_clock_sinks(const std::map<std::string, std::string>& ins
           if (edge || (check && cell.sequential && !cell.latch)) {
             clocks.insert(arc.related_pin);
           }
-          if (((edge || cell.clock_gate) && (arc.delay[0] || arc.delay[1])) || (check && (arc.constraint[0] || arc.constraint[1]))) {
+          // A dedicated clock buffer can mark its input as a clock. Its propagation arc is combinational.
+          const bool buffer = port.direction == "output" && arc.type.starts_with("combinational") && buffers.contains(name);
+          if (((edge || cell.clock_gate || buffer) && (arc.delay[0] || arc.delay[1])) || (check && (arc.constraint[0] || arc.constraint[1]))) {
             characterized.insert(arc.related_pin);
           }
         }

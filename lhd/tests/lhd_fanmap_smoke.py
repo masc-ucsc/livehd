@@ -48,8 +48,8 @@ for name, op in pairs:
         assert ports["Z0"] != ports["Z1"], ports
         # The XOR reads the nets of both ports, so each of these has a buffer.
         buffers = {}
-        for pins in re.findall(r"^BUFx1\s+\w+\s*\((.*?)\);", text, re.M | re.S):
-            pins = dict(re.findall(r"\.(\w+)\((\w+)\)", pins))
+        for connections in re.findall(r"^BUFx1\s+\w+\s*\((.*?)\);", text, re.M | re.S):
+            pins = dict(re.findall(r"\.(\w+)\((\w+)\)", connections))
             buffers[pins["Y"]] = pins["A"]
         assert len(buffers) == 2, text
         for i in range(16):
@@ -322,7 +322,7 @@ endmodule
 work = root / "clockenable"
 subprocess.run(["lhd/lhd", "synth", str(source), "--top", "clockenable", "--workdir", str(work),
                 "--set", "synth.liberty=lhd/tests/abc_icg_q.lib", "--set", "synth.timing=false", "--set", "synth.covers=false",
-                "--set", "synth.place.virtual_buffers.realize=true",
+                "--set", "synth.place.virtual_data_buffers.realize=true",
                 "--set", "synth.fanout.audit=true", "--emit", f"verilog:{work}/mapped.v", "-q"], check=True)
 audit = json.loads((work / "synth/fanout.json").read_text())
 assert audit["checked"]["over"] == audit["unresolved"] == 0, audit["checked"]
@@ -390,9 +390,15 @@ endmodule
 """)
 work = root / "banks"
 command = ["lhd/lhd", "synth", str(banks), "--top", "banks", "--workdir", str(work),
-           "--set", "synth.timing=false", "--set", "synth.covers=false", "--set", "synth.fanout.clock_max=3",
+           "--set", "synth.covers=false", "--set", "synth.fanout.clock_max=3",
            "--result-json", str(root / "result.json"), "-q"]
-subprocess.run(command + ["--set", f"synth.liberty={library}", "--set", "synth.fanout.audit=true"], check=True)
+# An SDC enables the BSYN cache that restores finished modules before building trees.
+sdc = root / "banks.sdc"
+sdc.write_text("create_clock -name clk -period 3 [get_ports clk]\n")
+spef = root / "banks.spef"
+export = [*command, "--set", f"synth.sdc={sdc}", "--set", f"synth.liberty={library}",
+          "--set", "synth.fanout.audit=true", "--set", f"synth.map.spef={spef}"]
+subprocess.run(export, check=True)
 audit = json.loads((work / "synth/fanout.json").read_text())
 clocks = [n for n in audit["nets"] if n["role"] == "clock"]
 primary, = [n for n in clocks if n["kind"] == "input"]
@@ -401,8 +407,33 @@ gates = [n for n in clocks if n["kind"] == "icg"]
 assert len(gates) == 4 and {s["pin"] for s in primary["sinks"]} == {n["driver"].rsplit(".", 1)[0] + ".CLK" for n in gates}
 assert all(not n["virtual"] and n["loads"] <= n["limit"] == 3 for n in clocks if n["kind"] != "input")
 assert sum(n["loads"] for n in clocks if n["kind"] == "buffer") == 32
+text = spef.read_text()
+assert "*P clk I\n" not in text and text.count(":CLK I\n") == 32
+assert text.count(":GCLK O\n") == text.count(":GATE I\n") == 4
+
+# Reuse the workdir so each change also checks invalidation. Clock realization
+# must still build a primary tree when the user leaves data inputs virtual.
+for mode, data_mode in (("true", "false"), ("false", "true"), ("auto", "true")):
+    subprocess.run([*export, "--set", f"synth.place.virtual_clock_buffers.realize={mode}",
+                    "--set", f"synth.place.virtual_data_buffers.realize={data_mode}"], check=True)
+    report = json.loads((work / "synth/fanout.json").read_text())
+    nets = [n for n in report["nets"] if n["role"] == "clock"]
+    source_net, = [n for n in nets if n["kind"] == "input"]
+    assert report["checked"]["over"] == 0 and source_net["virtual"] == (mode != "true")
+    text = spef.read_text()
+    assert ("*P clk I\n" in text) == (mode == "true")
+    assert text.count(":GATE I\n") == 4
+    assert text.count(":GCLK O\n") == (0 if mode == "false" else 4)
+    assert text.count(":CLK I\n") == {"true": 36, "auto": 32, "false": 0}[mode]
+    if mode == "true":
+        assert all(n["loads"] <= n["limit"] == 3 and not n["virtual"] for n in nets), nets
+    elif mode == "false":
+        assert all(n["virtual"] for n in nets) and not any(n["kind"] == "buffer" for n in nets), nets
+    else:
+        assert nets == clocks
 
 # Without a legal buffer, the gated clocks still fail even with reporting disabled.
+command += ["--set", "synth.timing=false"]
 no_buf = root / "no_buffer.lib"
 text = library.read_text()
 no_buf.write_text(text[:text.index("  cell(BUFx1)")] + text[text.index("  cell(NAND2x1)"):])

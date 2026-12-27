@@ -1049,6 +1049,123 @@ TEST(DesignSizer, ABufferOutsideTheWindowIsDissolved) {
   EXPECT_GT(stats.wns_after_ps, 200);
 }
 
+TEST(DesignSizer, FinalRecoveryProtectsTheAchievedDelayEvenOnARelaxedClock) {
+  // A 420 ps critical path. At 10%, the other path can take 378 ps:
+  // x2 (210 ps) fits but x1 (410 ps) does not. At 60%, only x4 fits.
+  for (const double margin : {0., 10., 60., 100.}) {
+    SCOPED_TRACE(margin);
+    Design d(2000);
+    const auto io = d.library.create_io("top");
+    const auto g = io->create_graph();
+    for (int i = 0; i < 2; ++i) {
+      const auto a = std::format("a{}", i), y = std::format("y{}", i);
+      io->add_input(a, i + 1);
+      io->add_output(y, i + 3);
+      const auto gate = d.cell(*g, i ? "INVx4" : "BUFx1", std::format("g{}_cell", i));
+      g->get_input_pin(a).connect_sink(gate.create_sink_pin("A"));
+      gate.create_driver_pin("Y").connect_sink(g->get_output_pin(y));
+    }
+    const auto result = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 0, .recovery_margin_percent = margin});
+    EXPECT_FALSE(result.reverted);
+    EXPECT_EQ(result.downsized, margin == 10 ? 1u : 0u);
+    EXPECT_EQ(cell_of(*g, "g1_"), margin == 10 ? "INVx2" : "INVx4");
+    EXPECT_FLOAT_EQ(result.wns_after_ps, result.wns_before_ps);
+  }
+}
+
+TEST(DesignSizer, FinalRecoveryCollapsesOnlyLegalDataBranches) {
+  // A late 420 ps path beside a shorter data tree. The four loads fit
+  // directly on its driver except when a lower limit or boundary intervenes.
+  for (const std::string_view scenario :
+       {"direct", "flat", "fanout", "sdc", "liberty", "capacitance", "crossing", "explicit", "clock", "reset", "hold", "masked_hold"}) {
+    SCOPED_TRACE(scenario);
+    Design d(380);
+    const bool hold = scenario == "hold" || scenario == "masked_hold";
+    if (scenario == "sdc") {
+      d.inputs.sdc_text += "set_max_fanout 2 [current_design]\n";
+    } else if (hold) {
+      // Removing both levels shortens the path from 288 to 252 ps. A
+      // separate -50 ps hold miss at y would hide that new -23 ps miss
+      // from a check of the clock's worst hold slack alone.
+      d.inputs.sdc_text += "set_output_delay -clock v -max 0 [all_outputs]\nset_output_delay -clock v -min -275 [get_ports {z0 z1 z2 z3}]\n";
+      if (scenario == "masked_hold") {
+        d.inputs.sdc_text += "set_output_delay -clock v -min -470 [get_ports y]\n";
+      }
+    } else if (scenario == "liberty" || scenario == "capacitance") {
+      auto& lib = d.inputs.liberty_text;
+      lib.insert(lib.find('{', lib.find("pin(Y)", lib.find("cell(INVx1)"))) + 1, scenario == "liberty" ? " max_fanout : 2; " : " max_capacitance : 2; ");
+      d.cells = tmap::test::timed_library_of(lib);
+    }
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_input("b", 2);
+    io->add_output("y", 3);
+    const auto g = io->create_graph();
+    const auto slow = d.cell(*g, "BUFx1", "slow");
+    g->get_input_pin("a").connect_sink(slow.create_sink_pin("A"));
+    slow.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+    const auto driver = d.cell(*g, "INVx1", "source");
+    g->get_input_pin("b").connect_sink(driver.create_sink_pin("A"));
+    const auto parent = driver.create_driver_pin("Y");
+    if (scenario == "reset" || scenario == "clock") {
+      gu::add_signal_roles(parent, scenario == "reset" ? attrs::signal_reset : attrs::signal_clock);
+    }
+    const auto root = d.cell(*g, "BUFx1", "root");
+    parent.connect_sink(root.create_sink_pin("A"));
+    const auto fork = root.create_driver_pin("Y");
+    for (int i = 0; i < 2; ++i) {
+      const auto stage = d.cell(*g, "BUFx1", std::format("stage{}", i));
+      if (scenario == "crossing") {
+        gu::set_color(stage, 7);
+      } else if (scenario == "explicit") {
+        stage.attr(attrs::user_cell).set({});
+      }
+      fork.connect_sink(stage.create_sink_pin("A"));
+      const auto branch = stage.create_driver_pin("Y");
+      for (int j = 0; j < 2; ++j) {
+        const auto n = 2 * i + j;
+        const auto name = std::format("z{}", n);
+        io->add_output(name, 4 + n);
+        const auto leaf = d.cell(*g, hold ? "INVx2" : "INVx4", std::format("g{}_leaf", n));
+        branch.connect_sink(leaf.create_sink_pin("A"));
+        leaf.create_driver_pin("Y").connect_sink(g->get_output_pin(name));
+      }
+    }
+    const auto cap = scenario == "flat" ? 0u : scenario == "fanout" ? 2u : 4u;
+    const auto result
+        = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = cap, .recovery_margin_percent = 10});
+    EXPECT_EQ(result.reverted, hold) << result.lost;
+    EXPECT_TRUE(has(*g, "slow"));
+    EXPECT_LT(result.wns_before_ps, 0);
+    EXPECT_FLOAT_EQ(result.wns_after_ps, result.wns_before_ps);
+    EXPECT_FLOAT_EQ(result.tns_after_ps, result.tns_before_ps);
+    EXPECT_DOUBLE_EQ(result.area_after, area_of(*g, d.cells));
+    if (scenario == "direct" || scenario == "flat") {
+      EXPECT_EQ(result.dissolved, 3u);
+      EXPECT_EQ(result.downsized, 4u);
+      for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(driver_of(*g, std::format("g{}_", i), "A"), "source");
+      }
+    } else if (hold) {
+      EXPECT_EQ(result.lost, "hold");
+      if (scenario == "masked_hold") {
+        timing::fast::Synth_timing timed(*g, d.inputs);
+        EXPECT_NEAR(timed.engine().report().clocks.front().hold_wns_ps, -50, .01f);
+      }
+      EXPECT_TRUE(has(*g, "root"));
+      EXPECT_TRUE(has(*g, "stage0"));
+      EXPECT_TRUE(has(*g, "stage1"));
+    } else if (scenario == "clock" || scenario == "reset" || scenario == "crossing") {
+      EXPECT_EQ(result.dissolved, 0u);
+    } else {
+      EXPECT_LE(result.dissolved, 1u);
+      EXPECT_TRUE(has(*g, "stage0"));
+      EXPECT_TRUE(has(*g, "stage1"));
+    }
+    EXPECT_EQ(timing::fast::Synth_timing(*g, d.inputs).engine().report().capacitance_violations, 0u);
+  }
+}
+
 TEST(DesignSizer, OnlyTheBufferThatMakesAPathLateStays) {
   // Four times an inverter with one load of its own and a tree buffer for six more. Without the buffer it drives all seven,
   // and its own load waits 20 ps longer. Only the path through z1, 12 ps beyond the guard band, has no time for that.

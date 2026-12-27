@@ -612,7 +612,10 @@ public:
   [[nodiscard]] bool preserves_guards(size_t mark, const Setup_guards& guards, float yield_ps = 0);
   // Spare setup slack per pin, taking the minimum across the independent
   // windows of every relation through it. Leaves the critical ranking intact.
-  [[nodiscard]] std::vector<float> window_room(double window_percent);
+  // For final recovery, measure the window from each achieved path delay
+  // even when it beats its budget, and record the corresponding endpoint
+  // floors for checking edits with preserves_guards().
+  [[nodiscard]] std::vector<float> window_room(double window_percent, Setup_guards* recovery = nullptr);
   void rollback(size_t mark);
   // Drop the entries after `mark` that rollback(mark) does not need: of a value
   // stored several times, all but its first entry. Marks taken after `mark` are
@@ -890,7 +893,7 @@ private:
   [[nodiscard]] Launches launches(size_t slot) const;
   void criticality_pass();
   template <bool Room>
-  void walk_windows(const Critical_target_policy& policy, std::span<float> room);
+  void walk_windows(const Critical_target_policy& policy, std::span<float> room, Setup_guards* recovery = nullptr);
   void forward_early(bool trace_origins = false);
   Hold_path hold_path(size_t endpoint,
                       std::array<float, 2> *by_edge = nullptr) const;

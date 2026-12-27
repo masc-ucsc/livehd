@@ -65,6 +65,8 @@ TEST(Flow_steps, OptionReaders) {
   EXPECT_EQ(option_reader("synth.clock.quadratic_seed").first_reader, "fp_plan.boundary_resynth");
   EXPECT_EQ(option_reader("synth.clock.gate").first_reader, "compile");  // synthesis clock gating
   EXPECT_EQ(option_reader("synth.place.utilization").first_reader, "pass.abc");
+  EXPECT_EQ(option_reader("synth.place.virtual_data_buffers.realize").first_reader, "pass.abc");
+  EXPECT_EQ(option_reader("synth.place.virtual_clock_buffers.realize").first_reader, "pass.abc");
   EXPECT_EQ(option_reader("synth.place.area_search.start").first_reader, "pass.abc");
   EXPECT_EQ(option_reader("synth.liberty").first_reader, "compile");  // unlisted: the first step
   EXPECT_EQ(option_reader("lhd.stats").cls, Option_class::nonsemantic);

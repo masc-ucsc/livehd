@@ -86,12 +86,7 @@ Fanout_tree_stats build_trees(Cell_netlist& net, const Cell_library& library, ui
   }
   I(exempt_sources.empty() || exempt_sources.size() == net.sources.size());
   // The backend's tree buffer, else the smallest one (the first listed wins a tie, like the inverting-twin choice).
-  std::optional<uint32_t> buffer = library.fanout_buffer();
-  for (uint32_t id = 0; !library.fanout_buffer() && id < library.size(); ++id) {
-    if (library.is_identity(id) && (!buffer || library.type(id).area < library.type(*buffer).area)) {
-      buffer = id;
-    }
-  }
+  const auto buffer = library.fanout_buffer() ? library.fanout_buffer() : library.smallest_buffer(false);
   if (!buffer) {
     return stats;
   }

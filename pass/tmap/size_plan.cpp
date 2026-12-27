@@ -70,7 +70,7 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
     return;  // the record is of a search over all modules
   }
   if (options.realized || options.size_passing_path || !options.realized_cells.empty() || options.history.empty() || options.admit || options.setup_guard >= 0
-      || groups.empty()) {
+      || options.recovery_margin_percent > 0 || groups.empty()) {
     return;
   }
   path = options.history;

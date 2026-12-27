@@ -111,6 +111,13 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     throw std::runtime_error(std::format("design sizing: no module {}", top));
   }
   const bool realization = options.realized || options.size_passing_path || !options.realized_cells.empty();
+  const bool recovery = options.recovery_margin_percent > 0 && inputs.critical_targets->max_cell_percent > 0;
+  // A zero design cap leaves data flat. Redundant stages can still go in
+  // final recovery, subject to local, SDC and Liberty limits.
+  const bool collapse = options.max_fanout >= 2 || (recovery && !options.max_fanout);
+  // The final delay pass must not hoist critical inputs when a fanout cap
+  // is supplied just for collapsing off-critical trees.
+  const bool hoist_inputs = !recovery && options.max_fanout >= 2;
   fast::Fanout_binding binding;
   fast::Synth_timing session(*io->get_graph(), inputs, &binding);
   const auto &bound = session.bound();
@@ -205,14 +212,14 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   std::map<std::pair<hhds::Gid, hhds::Nid>, std::vector<uint32_t>> register_cells;
   std::map<std::pair<hhds::Gid, hhds::Nid>, uint32_t> register_start;  // the type of each register that changed
 
-  const auto net_limits = fanout_limits(bound, options.max_fanout);
+  const auto net_limits = fanout_limits(bound, recovery && !options.max_fanout ? std::numeric_limits<uint32_t>::max() : options.max_fanout);
   const auto roles = fanout_roles(bound, binding, cells, gate_of);
   // A clock net answers to the clock caps (the stages under a gate, the leaves), which are not the data cap
   // and which the export check holds it to: no move here hands it a load.
   const auto clock_net = [&](uint32_t net) { return net < roles.size() && (roles[net] & attrs::signal_clock); };
   const auto fanout_limit = [&](uint32_t net) {
     const auto sdc = session.engine().constraints().max_fanout;
-    if (realization && sdc >= 1 && sdc < net_limits.at(net) && !(roles[net] & attrs::signal_reset)) {
+    if ((realization || recovery) && sdc >= 1 && sdc < net_limits.at(net) && !(roles[net] & attrs::signal_reset)) {
       return static_cast<uint32_t>(sdc);
     }
     return options.reset_max && net < roles.size() && (roles[net] & attrs::signal_reset) && !(roles[net] & attrs::signal_clock) ? options.reset_max
@@ -264,7 +271,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
             }
           }
         }
-        if (matching_ports[gate_of[type]] && (ladder_of[type] != kNone || !alike.empty() || (options.max_fanout >= 2 && !explicit_cell[c]))) {
+        if (matching_ports[gate_of[type]] && (ladder_of[type] != kNone || !alike.empty() || (collapse && !explicit_cell[c]))) {
           found->second = static_cast<uint32_t>(groups.size());
           groups.emplace_back();
           original.push_back(type);
@@ -343,7 +350,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           continue;
         }
         if (netlist.is_driver(pin)) {
-          if (realization && gate_of[netlist.type_of(c)] != kNone) {
+          if ((realization || recovery) && gate_of[netlist.type_of(c)] != kNone) {
             const auto& fanout = cells.gate(gate_of[netlist.type_of(c)]).max_fanout;
             count += fanout && netlist.sinks_of(net).size() > *fanout;
           }
@@ -646,7 +653,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     return source != binding.sources.end() && source->second.primary;
   };
   const auto local_stage = [&](uint32_t c, bool allow_primary = false) {
-    if (!realization) {
+    if (!realization && !recovery) {
       return true;
     }
     const auto net = input_net(c);
@@ -774,7 +781,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     const auto& wire = engine.wire();
     const bool direct = joint && !fold && options.cross_boundary;
     for (const auto c : groups[group]) {
-      if (tree_kind(c) != (fold ? -1 : 1) || (!direct && !local_stage(c, fold))) {
+      if (tree_kind(c) != (fold ? -1 : 1) || (!direct && !local_stage(c, fold || recovery))) {
         return false;
       }
       const auto gate = gate_of[netlist.type_of(c)];
@@ -794,9 +801,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           return false;
         }
       }
-      // A polarity fold leaves the upstream master unchanged. A buffer
-      // bypass below may instead upsize it as part of the same trial.
-      if (fold) {
+      // A polarity fold and final recovery keep the upstream master.
+      // Realization may instead upsize it as part of the same trial.
+      if (fold || recovery) {
         const auto upstream = gate_of[netlist.type_of(netlist.cell_of(netlist.driver_of(to)))];
         if (upstream != kNone && cells.gate(upstream).max_fanout
             && netlist.sinks_of(to).size() - 1 + netlist.sinks_of(from).size() > *cells.gate(upstream).max_fanout) {
@@ -1086,9 +1093,22 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   // the buffer input, while a bypass alone can overload the weak driver.
   // Work on definition groups so repeated instances agree on the edit.
   std::optional<fast::Report> before_realization;
+  if (recovery || (realization && options.max_fanout >= 2)) {
+    before_realization = session.engine().report();
+  }
+  // The incremental walk updates setup only. The final evaluation uses
+  // the same endpoint pins, so protect every hold check across the batch.
+  std::vector<std::pair<uint32_t, float>> hold_floors;
+  if (recovery) {
+    const auto& engine = session.engine();
+    for (const auto pin : engine.endpoint_pins()) {
+      if (const auto slack = engine.hold_slack(pin); std::isfinite(slack)) {
+        hold_floors.emplace_back(pin, std::min(0.f, slack));
+      }
+    }
+  }
   if (realization && options.max_fanout >= 2) {
     auto& engine = session.engine();
-    before_realization = engine.report();
     // A branch is judged by loads, slews and endpoint slacks. None of them
     // reads a requirement inside the logic: that wave waits for the sweeps.
     engine.defer_required(true);
@@ -1518,8 +1538,10 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   const auto guard = static_cast<float>(period * inputs.critical_targets->window_percent / 100);
   unsigned delay_visits = 0;
   bool joint_gain = false;
+  // Revisit the driver after its tree shrinks.
+  const auto area_sweeps = recovery ? 2u : options.area_sweeps;
   // Leave room for recovery even when the clock is impossible to meet.
-  const auto delay_limit = stats.work_limit - (options.area_sweeps ? stats.work_limit / 8 : 0);
+  const auto delay_limit = stats.work_limit - (area_sweeps ? stats.work_limit / 8 : 0);
   const auto reserve_area = [&] {
     return (joint_gain && options.delay_budget && delay_visits >= options.delay_budget) || exhausted(delay_limit);
   };
@@ -1547,7 +1569,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     engine.defer_required(true);  // most trials are refused
     // A passing design may hoist a critical input for free. The BSYN delay objective can
     // also spend area on a faster driver, so compare the actual slack throughout that sweep.
-    const bool met = options.max_fanout >= 2 && engine.wns() >= 0 && std::isfinite(engine.wns());
+    const bool met = hoist_inputs && engine.wns() >= 0 && std::isfinite(engine.wns());
     const bool speed = met && options.size_passing_path;
     const auto worst = [&] { return speed ? engine.wns() : std::min(0.f, engine.wns()); };
     // Improving one of several tied bits changes neither WNS nor TNS. Count progress
@@ -1874,7 +1896,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       // Then the critical inputs that read a tree cell, each one level up.
       bool flipped = false;
-      if (options.max_fanout >= 2) {
+      if (hoist_inputs) {
         const auto &ports = cells.cells().type(gate_of[current]);
         for (uint8_t i = 0; i < ports.inputs.size(); ++i) {
           const auto pin = netlist.pin(cell, ports.inputs[i]);
@@ -1982,9 +2004,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
 
   // ---- Area: timed cells outside the window, with slack beyond the guard
   // band.
-  for (uint32_t sweep = 0;
-       stats.searched && sweep < options.area_sweeps && !stats.stopped && !out_of_work();
-       ++sweep) {
+  for (uint32_t sweep = 0; stats.searched && sweep < area_sweeps && !stats.stopped && !out_of_work(); ++sweep) {
     evaluate();
     auto &engine = session.engine();
     const auto arcs = engine.cell_criticality();
@@ -1992,11 +2012,18 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     // same boundary as the critical-arc selector for each setup relation.
     // A design that passes uses its own period for each guard band.
     const float worst_slack = engine.wns();
-    const bool relative = options.size_passing_path && !options.area_priority && !(worst_slack >= 0);
+    const bool relative = recovery || (options.size_passing_path && !options.area_priority && !(worst_slack >= 0));
     float area_guard = guard;
     const bool multiple = engine.critical_relations() > 1 && !engine.approximate_criticality();
     fast::Engine::Setup_guards guards;
-    if (multiple) {
+    std::vector<float> room;
+    if (recovery) {
+      if (!engine.critical_relations() || engine.approximate_criticality()) {
+        break;
+      }
+      room = engine.window_room(options.recovery_margin_percent, &guards);
+      area_guard = guards.least_ps;
+    } else if (multiple) {
       guards = engine.setup_guards(inputs.critical_targets->window_percent, relative);
       // Only a prefilter. Every touched launch/capture pair must also
       // pass its own guard before any trial can commit.
@@ -2020,14 +2047,26 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     // An edit can change another path through its input load. Check all
     // affected endpoints, including shared occurrences and passing paths.
     const auto safe_area = [&](size_t mark) {
-      if (multiple && !engine.preserves_guards(mark, guards)) {
+      if ((recovery || multiple) && !engine.preserves_guards(mark, guards)) {
         return false;
+      }
+      if (recovery) {
+        return engine.wns() >= worst_slack - kTie && engine.preserves_setup(mark, 0);
       }
       return !relative || (engine.wns() >= worst_slack - kTie && engine.tns() >= stats.tns_before_ps - kTie
                            && engine.preserves_setup(mark, 0, area_guard));
     };
     const auto can_shrink = [&](uint32_t c) {
       const auto slack = slack_of(engine, c);
+      if (recovery) {
+        const auto out = netlist.pin(c, cells.cells().type(gate_of[netlist.type_of(c)]).output);
+        if (out == kNone || !std::isfinite(room[out]) || room[out] <= kTie || !std::isfinite(slack) || slack <= area_guard) {
+          return false;
+        }
+        const auto net = netlist.net_of(out);
+        return net != kNone && !(roles[net] & (attrs::signal_clock | attrs::signal_reset)) && !engine.clock_network(out) && !engine.timed_as_tree(net)
+               && (!tree_kind(c) || data_stage(c));
+      }
       return (options.area_priority || arcs.empty() || arcs[c].score < 0) && std::isfinite(slack) && slack > area_guard;
     };
     engine.defer_required(true);
@@ -2213,7 +2252,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     // worst path from a slow net stays (picorv32: the same area saved either
     // way, with a clearly shorter worst path when it stays).
     // For area recovery the slack guard already protects the worst path.
-    if (options.max_fanout >= 2) {
+    if (collapse) {
       constexpr size_t kTogether = 256;
       struct Buffer {
         uint32_t group = 0;
@@ -2323,7 +2362,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           clear = clear && can_shrink(c);
           timed = timed && std::isfinite(slack_of(engine, c));
         }
-        if (!timed || (!clear && options.area_priority)) {
+        if (!timed || (!clear && (recovery || options.area_priority))) {
           continue;
         }
         if (clear) {
@@ -2342,8 +2381,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     }
   }
 
-  // Reprice surviving stages against the final source strengths.
-  if (!outputs.empty() && !stats.stopped && !out_of_work()) {
+  // Reprice surviving stages against the final source strengths. The subsequent
+  // recovery pass preserves those loaded outputs without another speed sweep.
+  if (!recovery && !outputs.empty() && !stats.stopped && !out_of_work()) {
     auto& engine = session.engine();
     engine.accept_edits();
     engine.defer_required(true);
@@ -2450,12 +2490,24 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   if (before_realization) {
     const auto& before = *before_realization;
     const auto& after = session.engine().report();
+    for (const auto& [pin, floor] : hold_floors) {
+      if (const auto slack = session.engine().hold_slack(pin); !std::isfinite(slack) || slack + kTie < floor) {
+        stats.lost = "hold";
+        break;
+      }
+    }
     for (size_t i = 0; i < before.clocks.size(); ++i) {
       const auto& a = after.clocks.at(i);
       const auto& b = before.clocks[i];
+      // A fresh wire estimate can differ from the incremental one. Final
+      // recovery must preserve achieved setup time on passing clocks too.
+      if (recovery && (a.wns_ps + kTie < b.wns_ps || a.tns_ps + kTie < b.tns_ps || a.endpoints < b.endpoints)) {
+        stats.lost = "setup";
+      }
       // Unplaced, clocks are ideal: every short path misses hold by a few ps and waits for the clock tree to be padded. Only a
-      // deficit that grows by a real share of the longest path is new.
-      if (constexpr float band = .05F; a.hold_wns_ps + kTie < std::min(0.f, b.hold_wns_ps) - band * (b.period_ps - b.wns_ps)) {
+      // deficit that grows by a real share of the longest path is new during realization. Recovery keeps the existing floor.
+      const float tolerance = recovery ? 0.f : .05F * (b.period_ps - b.wns_ps);
+      if (a.hold_wns_ps + kTie < std::min(0.f, b.hold_wns_ps) - tolerance) {
         stats.lost = "hold";
       }
     }

@@ -127,7 +127,7 @@ struct Clock_plan {
 // designs[0].virtual_buffers ("estimate": true): the figures estimate the design after realization.
 //
 // Unplaced, the fanout of the primary inputs is a virtual buffer tree too until something realizes it (a placement, or
-// a synthesis-only run with synth.place.virtual_buffers.realize=true): with `virtual_input_buffer` named, every net an
+// a synthesis-only run with synth.place.virtual_data_buffers.realize=true): with `virtual_input_buffer` named, every net an
 // input port drives past `virtual_input_fanout` loads is timed as the tree its realization builds
 // (Wire_model::Virtual_tree), and designs[0].virtual_buffers says so ("primary_inputs": true).
 //

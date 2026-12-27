@@ -40,6 +40,8 @@ Prints `ports <reason>` when the two sides have different ports: they cannot be
 compared. Outputs may have different widths, the value counts.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import pathlib

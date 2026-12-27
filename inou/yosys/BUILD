@@ -333,6 +333,7 @@ _SOUNDNESS_MODES = ["split", "slang", "verilog"]
         srcs = ["tests/yosys_proof_soundness_test.sh"],
         args = [mode],
         data = [":scripts"],
+        shard_count = 8,
     )
     for mode in _SOUNDNESS_MODES
 ]

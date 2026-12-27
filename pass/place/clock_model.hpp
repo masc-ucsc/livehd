@@ -11,6 +11,7 @@ struct Clock_planning_model {
   Wire_rc leaf_rc, trunk_rc;
   pcrs::Clock_limits limits;
   std::map<Name, pcrs::Clock_driver> gate_drivers{};
+  std::vector<pcrs::Clock_driver> data_drivers{};  // ordinary hold-repair candidates when drivers contains dedicated clock cells
 };
 Clock_planning_model clock_planning_model(const Options&, const liberty::timing::Library&, const physical::Floorplan&, const Net_wire_rc&);
 struct Clock_chunk_homes {

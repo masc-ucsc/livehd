@@ -116,11 +116,16 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
     return {Tmap_status::invalid, {}, "technology-mapping memory mode must be false|true|auto, got " + request.memory};
   }
   const auto cells = liberty::resolve_dff_cells(request.library, {});
+  Backend_options options;
+  options.library = request.library;
+  if (request.ware_env.wire) {
+    options.lef_clock_buffers = request.ware_env.wire->clock_buffers;
+  }
   std::optional<ware::Generator> generator;
   std::vector<synth::Region_qor> generated;
   if (request.ware_direct && !request.prove_seed) {
     std::string why;
-    auto technology = shared_match_library(request.library, why, true);
+    auto technology = shared_match_library(request.library, why, true, options.lef_clock_buffers);
     if (technology) {
       generator.emplace(
           std::move(technology), cells.base,
@@ -145,8 +150,6 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
     prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
   }
   auto output = std::make_unique<synth::Mapped_design>();
-  Backend_options options;
-  options.library = request.library;
   options.delay = request.delay_ps > 0 ? std::format("{}", std::max(1.0, request.delay_ps)) : "";
   const unsigned threads = request.feedback || request.prove_seed ? 1 : std::max(1u, request.threads);
   std::mutex admission_mutex;
@@ -233,6 +236,9 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
     }
     if (request.seed_prefix) {
       recipe += "|chains=prefix";
+    }
+    for (const auto& name : options.lef_clock_buffers) {
+      recipe += std::format("|clkbuf={}:{}", name.size(), name);
     }
     recipe += std::format("|carry={}", request.seed_sum_min_width);
     recipe += std::format("|arith={}/{}/{}/{}", options.auto_adder ? -1 : static_cast<int>(options.adder),

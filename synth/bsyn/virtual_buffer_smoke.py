@@ -40,7 +40,7 @@ def synth(virtual=True, replay="off", realize=None):
         "--set", f"synth.sdc={sdc}", "--set", "synth.covers=false", "--set", "synth.fanout.audit=true",
         "--set", "synth.fanout.max=4",
         *(["--set", f"synth.backsynth.virtual_buffers={str(virtual).lower()}"] if virtual != "auto" else []),
-        *(["--set", f"synth.place.virtual_buffers.realize={str(realize).lower()}"] if realize is not None else []),
+        *(["--set", f"synth.place.virtual_data_buffers.realize={str(realize).lower()}"] if realize is not None else []),
         "--set", f"synth.backsynth.replay={replay}")
     audit = json.loads((work / "synth/fanout.json").read_text())
     result = json.loads(report.read_text())

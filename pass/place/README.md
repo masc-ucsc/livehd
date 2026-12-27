@@ -255,7 +255,7 @@ physical snapshots use DEF net and instance names. Reusing the routed
 netlist for earlier stages can leave pins unmatched after buffer insertion.
 Only nets with a modeled driver participate.
 For an external placement timing check, use
-`synth.place.virtual_buffers.realize=true` to include the buffers in
+`synth.place.virtual_data_buffers.realize=true` to include the buffers in
 the DEF. An external timer cannot reconstruct LiveHD's virtual repeaters.
 
 All three physical stages can use `synth.route.timing_coupling` for ground
@@ -1088,7 +1088,7 @@ one *virtual node* instead of keeping wide trees whole
 (`buffer_cleanup.max_fanout` then does not apply). This is about trees that only
 keep a fanout limit. The ones that BSYN built for timing stay real cells, and only
 what the placement adds itself is virtual until the global route.
-`synth.place.virtual_buffers.realize=false` keeps those virtual too:
+`synth.place.virtual_data_buffers.realize=false` keeps those virtual too:
 
 - **Representation.** The tree's root driver, its final loads and the mapper's
   fanout cap (`synth.fanout.max`) plus the root buffer's master, keyed by the root
@@ -1135,7 +1135,10 @@ what the placement adds itself is virtual until the global route.
   `LHD_NO_VIRTUAL_TREE_TIMING` restores the direct timing;
   `LHD_VIRTUAL_TREE_DEBUG` writes `virtual_tree_correlation.jsonl` (per root:
   loads, expanded, the estimated and the realized worst root-to-sink delay).
-- **When buffers stay virtual** (`synth.place.virtual_buffers.realize`, default
+- **Clock trees.** `synth.place.virtual_clock_buffers.realize` controls
+  [synthesis-only exports](../synth/README.md). Placement still hands whole
+  clock nets to PCRS and retains physical RC through global routing.
+- **When data buffers stay virtual** (`synth.place.virtual_data_buffers.realize`, default
   `auto`). Realization is late: on the stable global route
   (`virtual_buffers.after_gr`), or on request. A full placement without that
   step (`synth.route` off, or `after_gr` off) keeps every tree virtual to the
@@ -1152,7 +1155,7 @@ what the placement adds itself is virtual until the global route.
   warning says so).
 - **Expansion.** `expand_virtual_buffers()` runs once global placement has
   converged, before timing-driven placement and repair, when the flow realizes
-  the buffers there (`virtual_buffers.realize=true` without the global-route
+  the buffers there (`virtual_data_buffers.realize=true` without the global-route
   realization). A recorded root whose net
   still has more loads than the fanout cap *and* is electrically overloaded
   (placed wire RC plus sink pins against the driver's Liberty max_capacitance and

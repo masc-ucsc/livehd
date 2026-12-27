@@ -79,6 +79,7 @@ struct Comb_cell {
   std::vector<double> input_capacitance_ff;
   std::optional<double> max_capacitance_ff, max_transition_ps, max_fanout;
   double intrinsic_ps = 0, resistance_ohm = 0;
+  bool clock_buffer = false;  // dedicated single-input, positive-polarity clock driver
 };
 // Read-only drive estimates for instantiated outputs, including RAM bus bits, FFs,
 // multi-output cells and the members of an output bundle (its own limits and tables
@@ -98,6 +99,8 @@ std::vector<Output_drive> scan_output_drives(const std::string& lib_files);
 std::optional<uint64_t> cell_truth(const Comb_cell& cell);
 std::optional<Clock_gate_form> clock_gate_form(const Comb_cell& cell);
 std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files);
+// Positive-polarity buffers, including clock cells a mapper may omit from its logic cover.
+std::vector<Comb_cell> scan_buffer_cells(const std::string& lib_files);
 // Parse an owned content snapshot so a cost table and its cache digest cannot
 // observe different bytes if a library file is replaced during an invocation.
 std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents, unsigned max_inputs = 6);
@@ -278,12 +281,12 @@ struct Dff_selection {
   // Empty = the library has no such cell, and those register bits stay native
   // flops. Independent of `prefer` (which names the plain register cell).
   std::vector<Dff_cell> areset_ladder[2];
-  // The integrated clock-gate cells a latch+AND clock gate maps onto: the
-  // smallest-area cell (a test-pin-less one on an area tie), then its
-  // same-pinned drive ladder by strictly increasing area (at most five rungs;
-  // the read-back picks one per doubling of the clocked bits past 8). Empty =
-  // the library has none, and gated
-  // registers stay native flops. Independent of `prefer`.
+  // Integrated clock gates for latch+AND gates. Each rung prefers lower
+  // clock internal energy, then leakage, subject to the area pick's drive
+  // limits. With no comparable power models, area, no test pin and name
+  // decide. At most five same-pinned rungs of increasing area, one per
+  // doubling of clocked bits past 8. Empty if the library has no usable
+  // gate. Independent of `prefer`.
   std::vector<Icg_cell> icg_ladder;
   // The transparent data-latch cells (Dff_cell::latch) a level-sensitive LATCH
   // maps onto: latch_ladder[en_low][kind], kind 0 = a plain latch, 1 = one

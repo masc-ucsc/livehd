@@ -123,7 +123,7 @@ Link each synthesis SPEF against its emitted Verilog, place and GR against
 the matching placed DEF, DR against the routed DEF. Use `read_spef`,
 `report_parasitic_annotation`, `report_worst_slack` and `report_tns`.
 For independent placement of a mapped result set
-`synth.place.virtual_buffers.realize=true`.
+`synth.place.virtual_data_buffers.realize=true`.
 
 ```sh
 python3 synth/bsyn/compare_spef.py frozen.spef place.spef gr.spef dr.spef \

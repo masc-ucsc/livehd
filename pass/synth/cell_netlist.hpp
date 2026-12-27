@@ -6,6 +6,7 @@
 // inputs, latches and outputs), with no backend object in sight. The region
 // writer (region_writer.hpp) turns it into the region body.
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -32,6 +33,7 @@ struct Cell_type {
   // six pins; 0 for a wider cell.
   uint64_t truth = 0;
   std::vector<uint64_t> wide_truth;  // optional, 64 rows per word in input pin order for seven to nine inputs
+  bool clock_buffer = false;
   [[nodiscard]] bool evaluate(unsigned row) const {
     return ((wide_truth.empty() ? truth : wide_truth.at(row / 64)) >> (row % 64)) & 1U;
   }
@@ -128,6 +130,9 @@ public:
   [[nodiscard]] std::span<const uint32_t> tree_sizes(uint32_t id) const;
   // A single-input non-inverting cell (truth 0xAA..): a buffer.
   [[nodiscard]] bool is_identity(uint32_t id) const;
+  // Prefer dedicated clock cells on clocks and ordinary buffers elsewhere. A library with just one kind serves both.
+  [[nodiscard]] std::optional<uint32_t> smallest_buffer(bool clock) const { return buffers_[clock] ? buffers_[clock] : buffers_[!clock]; }
+  [[nodiscard]] bool tree_buffer(uint32_t id, bool clock) const { return is_identity(id) && (!buffers_[clock] || type(id).clock_buffer == clock); }
   [[nodiscard]] bool is_inverter(uint32_t id) const;
   // The cheapest cell computing the complement of `id` over the same pins in
   // the same order (AND2 -> NAND2, AOI21 -> AO21), or nullopt.
@@ -142,6 +147,7 @@ private:
   absl::flat_hash_map<std::pair<size_t, uint64_t>, uint32_t> twin_;  // (pins, truth) -> cheapest, first on ties
   std::optional<uint32_t> inverter_;
   std::optional<uint32_t> fanout_buffer_;
+  std::array<std::optional<uint32_t>, 2> buffers_;  // cheapest data and clock buffers
   std::vector<Tree_drive> tree_drives_;
   Tree_choices tree_buffers_;
   Tree_choices tree_inverters_;

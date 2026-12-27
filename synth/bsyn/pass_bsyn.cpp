@@ -495,7 +495,7 @@ void Pass_bsyn::setup() {
                        "false");
   m.add_label_optional("input_trees",
                        "INTERNAL with fanout_trees=post: also tree the loads of the design's primary inputs (lhd synth sets it in a "
-                       "synthesis-only run unless synth.place.virtual_buffers.realize=false); otherwise their fanout stays a virtual buffer tree",
+                       "synthesis-only run unless synth.place.virtual_data_buffers.realize=false); otherwise their fanout stays a virtual buffer tree",
                        "false");
   m.add_label_optional("icg_fanout",
                        "register clock pins of a derived clock net past which it is dealt out through minimum buffers (0: one net, for a clock tree)", "8");

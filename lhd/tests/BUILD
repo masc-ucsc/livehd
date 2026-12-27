@@ -3589,6 +3589,16 @@ test_suite(
 )
 
 sh_test(
+    name = "lhd_clock_buffer_smoke",
+    size = "small",
+    srcs = ["lhd_clock_buffer_smoke.py"],
+    data = [
+        "abc_icg_q.lib",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "lhd_fanmap_smoke",
     size = "small",
     srcs = ["lhd_fanmap_smoke.py"],

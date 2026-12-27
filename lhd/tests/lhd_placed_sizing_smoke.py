@@ -91,7 +91,7 @@ taken = [step for step in again if step.startswith("synth.backsynth.carried=")]
 assert len(taken) == 1 and taken[0].endswith(".cells=0.fresh=0") and kept == cleanup, (again, kept, cleanup)
 
 # The buffers can also stay a model, or go.
-_, _, virtual = synth("virtual", *placed, "synth.place.virtual_buffers.realize=false")
+_, _, virtual = synth("virtual", *placed, "synth.place.virtual_data_buffers.realize=false")
 assert virtual["kept"] == 0, virtual
 _, _, stripped = synth("stripped", *placed, "synth.place.buffer_cleanup=true")
 assert stripped["kept"] == 0 and stripped["removed"] > 0, stripped

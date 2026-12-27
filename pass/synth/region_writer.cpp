@@ -793,16 +793,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   }
   trace_stage("readback-boundaries");
 
-  // The cheapest identity buffer of the library: the cell of every fanout tree below.
-  std::optional<uint32_t> tree_buf;
-  if (registers.icg_fanout != 0) {
-    for (size_t t = 0; t < lib.size(); ++t) {
-      const auto id = static_cast<uint32_t>(t);
-      if (lib.is_identity(id) && (!tree_buf || lib.type(id).area < lib.type(*tree_buf).area)) {
-        tree_buf = id;
-      }
-    }
-  }
+  const auto tree_buf = registers.icg_fanout ? lib.smallest_buffer(true) : std::nullopt;
   const size_t clock_cap = std::max<size_t>(2, registers.icg_fanout);
   const auto branches = [clock_cap](size_t loads) { return 1 + (loads - 1) / clock_cap; };
 

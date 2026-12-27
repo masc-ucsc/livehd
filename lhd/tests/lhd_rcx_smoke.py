@@ -110,6 +110,7 @@ initial = run("mapped", f"lhd.synth.map.spef={syn}")
 assert disabled["parasitics"]["identity"] == initial["parasitics"]["identity"]
 assert initial["parasitics"]["model"] == "rcpred"
 assert check(syn)[0] == initial["parasitics"]["nets"]
+assert "*P clk I\n" not in syn.read_text()
 
 
 def replay_mapped():
@@ -131,6 +132,9 @@ run("off", "synth.timing=false", f"synth.map.spef={untimed}")
 # Timing-driven mapping can select different buffers. Check each netlist
 # independently and require repeatable estimates for the same mapped input.
 assert check(untimed)[0] > 0
+assert "*P clk I\n" not in untimed.read_text()
+real = run("real", "synth.place.virtual_clock_buffers.realize=true", "synth.fanout.clock_max=4", f"synth.map.spef={untimed}")
+assert "*P clk I\n" in untimed.read_text() and check(untimed)[0] == real["parasitics"]["nets"]
 repeat = root / "repeat.spef"
 run("repeat", f"synth.map.spef={repeat}")
 assert repeat.read_bytes() == syn.read_bytes()
@@ -153,7 +157,8 @@ vias.write_text('{"k_via":3}')
 assert wire("wire_vias", f"synth.wire_fit={vias}") == [cap, res]
 assert wire("wire_slow", f"synth.wire_fit={fit}")[1] > 5 * res
 physical = ["synth.place=true", "synth.place.iterations=80", "synth.place.grid.density=8"]
-placed = run("placed", *physical, f"synth.place.spef={place}")
+placed = run("placed", *physical, "synth.place.virtual_clock_buffers.realize=false", f"synth.map.spef={untimed}", f"synth.place.spef={place}")
+assert "*P clk I\n" in untimed.read_text() and "*P clk I\n" in place.read_text()
 assert placed["parasitics"]["model"] == "placement_flute"
 assert check(place)[0] == placed["parasitics"]["nets"]
 global_only = run("global", *physical, f"synth.gr.spef={gr}")
@@ -292,3 +297,11 @@ endmodule
 regfile = run("regfile", "synth.memory=flops", f"synth.map.spef={repeat}")
 assert check(repeat)[0] == regfile["parasitics"]["nets"]
 assert "__lhdmem_" in repeat.read_text()
+
+# A memory clock can be the only load. The data and enable nets keep their RC.
+memory = ("synth.memory=sram", "synth.memory.max_bits=128", "synth.clock.gate=false")
+ideal = run("sram_ideal", *memory, f"synth.map.spef={syn}")
+real = run("sram_real", *memory, "synth.place.virtual_clock_buffers.realize=true", f"synth.map.spef={repeat}")
+assert "*P clk I\n" not in syn.read_text() and ":clk I\n" not in syn.read_text()
+assert "*P clk I\n" in repeat.read_text() and ":clk I\n" in repeat.read_text()
+assert 0 < ideal["parasitics"]["nets"] == real["parasitics"]["nets"] - 1

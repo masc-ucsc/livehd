@@ -344,6 +344,19 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      The timer judges the cells of one logic level together, and up to 256
      buffers that share no net. When it refuses them, the edit goes on
      without the cells that got late.
+   - *Final synthesis recovery.* After fanout repair and the last cell search, whole-design
+     sizing can downsize data cells and collapse local buffer trees in up
+     to two sweeps. The second sweep can shrink a driver whose load changed.
+     `synth.timing.window_percent` protects the last part of each setup
+     relation's achieved worst delay, even when the clock passes. With the
+     default 10% and a 500 ps worst path, a path shorter than 450 ps may
+     trade speed for area up to 450 ps. Zero disables this extra recovery.
+     Each occurrence must qualify. A trial must keep passing checks passing,
+     preserve the slack of late and protected checks and respect fanout and
+     electrical limits. Clock and reset trees, mandatory region crossings
+     and explicitly instantiated buffers keep their connections. A BSYN
+     netlist handed to placement with its trees already built gets the
+     same cleanup. Deferred trees and approximate timing relations skip it.
    - *Output drive.* At final sizing BSYN also ranks the strengths of
      buffers driving loaded output ports, including ports outside the
      critical window. The source sees the new input capacitance of each
@@ -715,10 +728,12 @@ The independent clock limit is `synth.fanout.clock_max=24` (range 2–30).
 A synthesis-only export realizes the data, reset and gated-clock branches by default.
 `synth.clock.icg_fanout=auto` inherits the clock limit for every stage downstream
 of an ICG or another derived clock. Zero disables that early tree and a numeric
-override of at least two forces it. The primary clock stays ideal before CTS unless
-`synth.clock.icg_input_min` explicitly sets a register-count threshold (zero always).
-With `synth.place.virtual_buffers.realize=false` or a late PCRS tree, automatic
-mode leaves the gated sinks together. PCRS then applies the clock limit to sources
+override of at least two forces it. A synthesis-only run leaves the primary clock
+ideal by default. `synth.place.virtual_clock_buffers.realize=true` builds its tree
+at the final handoff. A numeric `synth.clock.icg_input_min` also enables mapper
+buffering at that register-count threshold (zero always).
+With `synth.place.virtual_clock_buffers.realize=false` or a late PCRS tree,
+automatic mode leaves the gated sinks together. PCRS then applies the clock limit to sources
 and, by inheritance, to leaves and trunks. See [PCRS](../place/pcrs/README.md).
 
 - `W/synth/fanout.json` lists drivers, immediate pin loads, color,

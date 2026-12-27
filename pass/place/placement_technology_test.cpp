@@ -6,6 +6,7 @@
 #include <format>
 #include <fstream>
 
+#include "clock_model.hpp"
 #include "gtest/gtest.h"
 #include "pass/liberty/timing_model.hpp"
 #include "place.hpp"
@@ -81,6 +82,75 @@ TEST(PlacementTechnology, AMacroOutputThatMakesAClockIsNoClockSink) {
   instances["phy"] = "u_phy";
   EXPECT_NO_THROW(technology.check_clock_sinks(instances, liberty("clk")));
   EXPECT_THROW(technology.check_clock_sinks(instances, liberty("aux")), std::invalid_argument) << "a clock input without a LEF pin";
+}
+
+TEST(PlacementTechnology, ClockBuffersNeedAPropagationArc) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR"));
+  const auto lef = root / "pulse.lef", lib = root / "pulse.lib";
+  std::ofstream(lef) << R"(VERSION 5.8 ;
+LAYER M1 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.2 ; WIDTH 0.1 ; END M1
+MACRO Pulse CLASS CORE ; SIZE 1 BY 1 ;
+  PIN A DIRECTION INPUT ; USE CLOCK ; PORT LAYER M1 ; RECT 0 0 0.1 0.1 ; END END A
+  PIN Y DIRECTION OUTPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.5 0 0.6 0.1 ; END END Y
+END Pulse
+END LIBRARY
+)";
+  for (bool timed : {true, false}) {
+    std::ofstream(lib) << R"(library(c) { cell(Pulse) { area : 1; pin(A) { direction : input; }
+        pin(Y) { direction : output; function : "A"; )"
+                       << (timed ? R"(timing() { related_pin : "A"; cell_rise(scalar) { values("0.1"); } cell_fall(scalar) { values("0.1"); } })" : "")
+                       << "} } }";
+    const Technology technology({lef.string()}, lib.string());
+    ASSERT_EQ(technology.cells.combinational.size(), 1u);
+    EXPECT_TRUE(technology.cells.combinational.front().clock_buffer);
+    const std::map<std::string, std::string> instances{
+        {"Pulse", "branch"}
+    };
+    if (timed) {
+      EXPECT_NO_THROW(technology.check_clock_sinks(instances, {}));
+    } else {
+      EXPECT_THROW(technology.check_clock_sinks(instances, {}), std::invalid_argument);
+    }
+  }
+}
+
+TEST(PlacementTechnology, PreferAllowedClockDriversAndKeepDataBuffersForHold) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR"));
+  Options options;
+  options.lefs = {(root / "drivers.lef").string()};
+  options.liberty = (root / "drivers.lib").string();
+  options.clock_tree = true;
+  std::ofstream lef(options.lefs.front()), lib(options.liberty);
+  lef << "VERSION 5.8 ;\n";
+  lib << "library(c) {\n";
+  for (const std::string name : {"Wire", "Pulse"}) {
+    lef << "MACRO " << name << " CLASS CORE ; SIZE 1 BY 1 ;\n"
+        << " PIN A DIRECTION INPUT ; USE " << (name == "Pulse" ? "CLOCK" : "SIGNAL") << " ; END A\n"
+        << " PIN Y DIRECTION OUTPUT ; USE SIGNAL ; END Y\nEND " << name << "\n";
+    lib << "cell(" << name << ") { area : " << (name == "Pulse" ? 4 : 1) << R"(;
+      pin(A) { direction : input; capacitance : 1; }
+      pin(Y) { direction : output; function : "A";
+        timing() { related_pin : "A"; timing_sense : positive_unate;
+          cell_rise(scalar) { values("0.1"); } cell_fall(scalar) { values("0.1"); }
+          rise_transition(scalar) { values("0.1"); } fall_transition(scalar) { values("0.1"); }
+        }
+      }
+    })";
+  }
+  lef << "END LIBRARY\n";
+  lib << "}";
+  lef.close();
+  lib.close();
+  const auto timing = options.technology().clock_library();
+  const auto model = clock_planning_model(options, *timing, {}, {});
+  ASSERT_EQ(model.drivers.size(), 1u);
+  EXPECT_EQ(model.drivers.front().master, "Pulse");
+  ASSERT_EQ(model.data_drivers.size(), 1u);
+  EXPECT_EQ(model.data_drivers.front().master, "Wire");
+  options.clock_tree_cells.insert("Wire");
+  const auto limited = clock_planning_model(options, *timing, {}, {});
+  ASSERT_EQ(limited.drivers.size(), 1u);
+  EXPECT_EQ(limited.drivers.front().master, "Wire");
 }
 
 TEST(PlacementTechnology, InputChangesDoNotMutateOtherSnapshots) {

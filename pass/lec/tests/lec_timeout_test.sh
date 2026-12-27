@@ -24,7 +24,7 @@
 #
 # the fixed 1s per-unit min_timeout bounds that second leg: the retry's whole budget is the
 # min_timeout floor, so leaving it on the 20s default would add ~20s to every
-# case here and crowd the 25s watchdog below.
+# case here and crowd the watchdog below.
 
 set -u
 
@@ -132,15 +132,16 @@ module foo(input clk, input reset, input en, output reg [3:0] q);
   always @(posedge clk) if (reset) q <= 4'd0; else q <= q + {3'd0, en};
 endmodule
 EOF2
-# A registered multiply reassociation: the int-blast retry leg settles it, and
-# LHD_LEC_RACER_STALL_ONLY=1 delays only the bmc racer.
+# A wider product spends the bit-vector work allowance building the multiplier
+# instead of searching its clauses. The int-blast retry settles the same
+# reassociation, and LHD_LEC_RACER_STALL_ONLY=1 delays only the bmc racer.
 cat > "$WORK/ibstall_ref.v" <<'EOF2'
-module foo(input clk, input [15:0] a, input [15:0] b, input [15:0] c, output reg [15:0] z);
+module foo(input clk, input [63:0] a, input [63:0] b, input [63:0] c, output reg [63:0] z);
   always @(posedge clk) z <= (a * b) * c;
 endmodule
 EOF2
 cat > "$WORK/ibstall_impl.v" <<'EOF2'
-module foo(input clk, input [15:0] a, input [15:0] b, input [15:0] c, output reg [15:0] z);
+module foo(input clk, input [63:0] a, input [63:0] b, input [63:0] c, output reg [63:0] z);
   always @(posedge clk) z <= a * (b * c);
 endmodule
 EOF2
@@ -175,7 +176,7 @@ for c in reassoc distrib poly; do
   run_lec "$c" 1 60
   v=$(echo "$OUT" | vword)
   if [ "$HUNG" -eq 1 ]; then
-    echo "FAIL: $c HUNG past the outer 25s watchdog -> formal.work_budget was NOT honored"; fail=1
+    echo "FAIL: $c HUNG past the outer 60s watchdog -> formal.work_budget was NOT honored"; fail=1
   elif [ "${v%%-*}" != "TIMEOUT" ] || [ "$RC" -ne 0 ]; then
     echo "FAIL: $c -> verdict '$v' (want TIMEOUT-*, rc 0); rc=$RC elapsed=${ELAPSED}s"; fail=1
   else

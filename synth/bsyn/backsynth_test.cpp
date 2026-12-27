@@ -1374,6 +1374,17 @@ TEST_F(Finished_cells, TheColorsOfTheLastRunCanComeBackAheadOfTheRounds) {
   const auto first = design(false);
   rounds(*first, 4);
 
+  // The same logic with different clock trees must enter realization again.
+  options.fanout.clock_max = 3;
+  EXPECT_EQ(restored(*design(false)), Names{});
+  options.fanout.clock_max = 0;
+  options.fanout.icg_fanout = 3;
+  EXPECT_EQ(restored(*design(false)), Names{});
+  options.fanout.icg_fanout = 0;
+  auto marked = design(false);
+  marked->f.inputs.wire.clock_buffers.insert("BUFx1");
+  EXPECT_EQ(restored(*marked), Names{});
+
   const auto changed = design(true);
   EXPECT_EQ(restored(*changed), (Names{"one", "top"}));
   EXPECT_EQ(cells(*changed, "one"), Cells{"AO21"});

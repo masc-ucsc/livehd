@@ -330,6 +330,7 @@ struct Split {
 struct Bit_split {
   hhds::Pin_class pin;
   std::map<int, uint32_t> caps;
+  std::set<int> clocks;
   std::map<int, std::vector<size_t>> starts;  // each bit can have a different set of readers
   int width = 0; // of the bus, as the walk read it (a module port's pin carries
                  // no width of its own)
@@ -401,11 +402,13 @@ struct Driver_tree {
                        // the levels above it keep beside it
   uint32_t cell = kNone; // the planned tree buffer
   bool packed = false;
+  bool clock = false;
 
   // All instances get the same branches. Even equal totals can put the heavy loads on different ports.
   // Charge each definition sink (and each copy of a split wire) its largest load in any occurrence.
   void merge(const Driver_tree& other) {
     budget = std::min(budget, other.budget);
+    clock |= other.clock;
     if (other.cap < cap || (other.cap == cap && other.plan_loads > plan_loads)) {
       cap = other.cap;
       plan_loads = other.plan_loads;
@@ -440,8 +443,7 @@ struct Driver_tree {
 // drives a full stage of loads at near the best delay (the rule of
 // synth::Cell_library::select_fanout_buffer), else the smallest one of an
 // untimed library.
-std::optional<uint32_t> tree_cell(const Match_library &cells,
-                                  uint32_t max_fanout, bool inverting) {
+std::optional<uint32_t> tree_cell(const Match_library& cells, uint32_t max_fanout, bool inverting, bool clock = false) {
   const auto &types = cells.cells();
   const float load =
       cells.reference_load_ff() * 0.25F * static_cast<float>(max_fanout);
@@ -449,7 +451,7 @@ std::optional<uint32_t> tree_cell(const Match_library &cells,
   std::vector<std::pair<uint32_t, float>> timed;
   std::optional<uint32_t> smallest, choice;
   for (uint32_t id = 0; id < cells.size(); ++id) {
-    if (inverting ? !types.is_inverter(id) : !types.is_identity(id)) {
+    if (inverting ? !types.is_inverter(id) : !types.tree_buffer(id, clock)) {
       continue;
     }
     if (!smallest || types.type(id).area < types.type(*smallest).area) {
@@ -887,6 +889,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   if (!buffer) {
     return stats;
   }
+  const auto clock_buffer = tree_cell(cells, max_fanout, false, true).value_or(*buffer);
   // A mapper cell's delay as a line over its load.
   const float typical_ff = cells.reference_load_ff() * 0.25F;
   struct Line {
@@ -938,6 +941,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     int sign;
     uint32_t cap;
     std::vector<uint64_t> loads;
+    bool clock = false;
   };
   std::map<Key, Sign_split> sign_splits;
   // Memories whose clock pins read one net, by node, with the driver pin of
@@ -1223,6 +1227,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       // Past the cap on a bus: the bit goes out on its own and back in, one
       // buffer per group of the uses.
       auto &split = bit_splits[key_of(pin)];
+      if (is_clock) {
+        split.clocks.insert(bit);
+      }
       split.pin = pin;
       split.width = std::max(split.width, width_of(pin));
       auto [it, fresh] = split.starts.try_emplace(bit);
@@ -1343,6 +1350,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
             }
             if (!dry) {
               auto [it, fresh] = sign_splits.try_emplace(key_of(edge.driver), edge.driver, bit, net_cap, std::move(per_lane));
+              it->second.clock |= is_clock;
               if (!fresh) {
                 auto& split = it->second;
                 split.cap = std::min(split.cap, net_cap);
@@ -1391,7 +1399,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       if (flat_entry) {
         --budget;
       }
-      Driver_tree tree{pin, {}, max_fanout, 0, std::max<uint64_t>(1, budget), plan_cell, packed};
+      Driver_tree tree{pin, {}, max_fanout, 0, std::max<uint64_t>(1, budget), plan_cell, packed, is_clock};
       uint64_t total = 0;
       std::vector<std::pair<size_t, hhds::Pin_class>>
           ups; // (use, the parent's driver pin) of the graph outputs
@@ -1811,6 +1819,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       const auto driver = netlist.driver_of(net);
       const auto sinks = netlist.sinks_of(net);
       const bool clock = roles[net] & attrs::signal_clock;
+      if (options.virtual_all && !clock) {
+        continue;
+      }
       const bool reset = !clock && (roles[net] & attrs::signal_reset);
       const bool shared = driver != kNone && (in_settled(driver) || std::ranges::any_of(sinks, in_settled));
       if (shared && in_settled(driver) && std::ranges::all_of(sinks, in_settled)) {
@@ -1953,6 +1964,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       if (narrow && wide) {
         plan_cell = widths[net].cell;
       }
+      if (clock) {
+        plan_cell = clock_buffer;
+      }
       // Only a shielded tree can widen at the root. A single receiving
       // color consumes one slot alongside the driver's local loads. Keep
       // the timed tree if those loads already require their own branches.
@@ -2013,6 +2027,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           }
         } else if (!wide) {
           auto& split = bit_splits[driver_key];
+          if (clock) {
+            split.clocks.insert(root_bit);
+          }
           split.pin = root;
           split.width = source_it->second.width;
           split.caps.try_emplace(root_bit, net_cap);
@@ -2313,18 +2330,18 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       ++stats.splits;
     }
   }
-  const auto distribute = [&](hhds::Pin_class value, size_t groups) {
+  const auto distribute = [&](hhds::Pin_class value, size_t groups, uint32_t cell) {
     // Build the distribution levels above the leaf groups without exceeding the root's own budget.
     std::vector<size_t> levels;
     for (size_t count = groups; count > 1; count = 1 + (count - 1) / max_fanout) {
       levels.push_back(count);
     }
-    std::vector<hhds::Pin_class> parents{groups == 1 ? add_cell(value, false) : value};
+    std::vector<hhds::Pin_class> parents{groups == 1 ? add_cell(value, false, cell) : value};
     for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
       std::vector<hhds::Pin_class> next;
       next.reserve(*level);
       for (size_t i = 0; i < *level; ++i) {
-        next.push_back(add_cell(parents[i * parents.size() / *level], false));
+        next.push_back(add_cell(parents[i * parents.size() / *level], false, cell));
       }
       parents = std::move(next);
     }
@@ -2353,7 +2370,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       auto take = gu::create_get_mask(graph, split.pin, bit);
       auto value = take.create_driver_pin(0);
       gu::set_ubits(value, 1);
-      auto parents = distribute(value, starts.size());
+      auto parents = distribute(value, starts.size(), split.clocks.contains(bit) ? clock_buffer : *buffer);
       for (size_t group = 0; group < starts.size(); ++group) {
         const auto last = group + 1 < starts.size() ? starts[group + 1] : first.size() - 1;
         hhds::Pin_class from, updated;
@@ -2390,7 +2407,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     auto sign = gu::create_get_mask(graph, split.word, split.sign).create_driver_pin(0);
     gu::set_ubits(sign, 1);
     const auto starts = group_starts(split.loads, max_fanout);
-    const auto leaves = distribute(add_cell(sign, false), starts.size());
+    const auto cell = split.clock ? clock_buffer : *buffer;
+    const auto leaves = distribute(add_cell(sign, false, cell), starts.size(), cell);
     auto word = split.word;
     for (size_t i = 0; i < starts.size(); ++i) {
       const int lo = split.sign + static_cast<int>(starts[i]);
@@ -2482,6 +2500,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
                 // loads among them
     }
     max_fanout = entry.cap;
+    if (entry.clock) {
+      entry.cell = clock_buffer;
+    }
     ++stats.entries;
     for (const auto &sink : entry.sinks) {
       sink.del_sink(sink.get_driver_pin());
@@ -2568,6 +2589,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       continue;
     }
     max_fanout = tree.cap;
+    if (tree.clock) {
+      tree.cell = clock_buffer;
+    }
     ++stats.drivers;
     for (const auto &use : tree.uses) {
       use.sink.del_sink(tree.root);

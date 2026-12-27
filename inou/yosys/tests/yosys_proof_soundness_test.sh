@@ -30,14 +30,32 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 PORTS='input clk, input clk2, input rst, input en, input en2, input [1:0] d, output [1:0] q, output [1:0] qm'
 cases=()
+# Give each Bazel job one comparison at a time. A direct run keeps the
+# original eight workers and checks every pair.
+shards=${TEST_TOTAL_SHARDS:-1}
+shard=${TEST_SHARD_INDEX:-0}
+if [ -n "${TEST_SHARD_STATUS_FILE:-}" ]; then
+  touch "$TEST_SHARD_STATUS_FILE" || exit 1
+fi
+next_pair=0
+check_helpers=false
 pair() {  # pair <differ|refute|equal|odd> <name> <reference body> <implementation body> [text before both modules]
+  (( next_pair++ % shards == shard )) || return 0
   local c="$1.$2"
+  [ "$c" != equal.copy_same_start ] || check_helpers=true
   mkdir -p "$W/$c"
   printf '%s\nmodule dut(%s);\n%s\nendmodule\n' "${5:-}" "$PORTS" "$3" >"$W/$c/ref.v"
   printf '%s\nmodule dut(%s);\n%s\nendmodule\n' "${5:-}" "$PORTS" "$4" >"$W/$c/impl.v"
   cases+=("$c")
-  check "$W/$c" "$LGCHECK" &
-  [ $((${#cases[@]} % 8)) -ne 0 ] || wait
+  run_check "$W/$c" "$LGCHECK"
+}
+run_check() {
+  if (( shards > 1 )); then
+    check "$@"
+  else
+    check "$@" &
+    [ $((${#cases[@]} % 8)) -ne 0 ] || wait
+  fi
 }
 check() {  # check <directory> <lgcheck>
   # shellcheck disable=SC2086  # READ is a list of options
@@ -226,23 +244,26 @@ WORDS='reg [7:0] w; always @(posedge clk) if (rst) w <= 0; else if (en) w <= {w[
 pair equal index_is_a_product "$WORDS assign qm = w[d * 2 +: 2];" "$WORDS wire [7:0] t = w >> {d, 1'b0}; assign qm = t[1:0];"
 pair differ index_product_outside "$WORDS assign qm = d == 3 ? 0 : w[d * 3 +: 2];" "$WORDS assign qm = w[d * 3 +: 2];"
 
-# An input with fewer bits is a setup failure. An output with fewer is not, its value counts (but the split adapter takes no other width).
-mkdir -p "$W/input_width" "$W/output_width"
-printf 'module dut(input [1:0] a, output [1:0] q); assign q = {1'"'b0"', ^a}; endmodule\n' >"$W/input_width/ref.v"
-printf 'module dut(input a, output [1:0] q); assign q = a; endmodule\n' >"$W/input_width/impl.v"
-printf 'module dut(input a, output [1:0] q); assign q = {1'"'b0"', a}; endmodule\n' >"$W/output_width/ref.v"
-printf 'module dut(input a, output q); assign q = a; endmodule\n' >"$W/output_width/impl.v"
-check "$W/input_width" "$LGCHECK" &
-check "$W/output_width" "$LGCHECK" &
-# A helper that says nothing is no answer.
-for helper in power_on clock_domains; do
-  mkdir -p "$W/$helper/scripts"
-  cp "$(dirname "$LGCHECK")"/*.py "$LGCHECK" "$W/$helper/scripts/"
-  chmod -R u+w "$W/$helper/scripts"
-  : >"$W/$helper/scripts/$helper.py"
-  cp "$W/equal.copy_same_start/"*.v "$W/$helper/"
-  check "$W/$helper" "$W/$helper/scripts/lgcheck" &
-done
+# Keep the control checks with the pair that supplies their input files.
+if "$check_helpers"; then
+  # An input with fewer bits is a setup failure. An output with fewer is not, its value counts (but the split adapter takes no other width).
+  mkdir -p "$W/input_width" "$W/output_width"
+  printf 'module dut(input [1:0] a, output [1:0] q); assign q = {1'"'b0"', ^a}; endmodule\n' >"$W/input_width/ref.v"
+  printf 'module dut(input a, output [1:0] q); assign q = a; endmodule\n' >"$W/input_width/impl.v"
+  printf 'module dut(input a, output [1:0] q); assign q = {1'"'b0"', a}; endmodule\n' >"$W/output_width/ref.v"
+  printf 'module dut(input a, output q); assign q = a; endmodule\n' >"$W/output_width/impl.v"
+  run_check "$W/input_width" "$LGCHECK"
+  run_check "$W/output_width" "$LGCHECK"
+  # A helper that says nothing is no answer.
+  for helper in power_on clock_domains; do
+    mkdir -p "$W/$helper/scripts"
+    cp "$(dirname "$LGCHECK")"/*.py "$LGCHECK" "$W/$helper/scripts/"
+    chmod -R u+w "$W/$helper/scripts"
+    : >"$W/$helper/scripts/$helper.py"
+    cp "$W/equal.copy_same_start/"*.v "$W/$helper/"
+    run_check "$W/$helper" "$W/$helper/scripts/lgcheck"
+  done
+fi
 wait
 bad=0
 for c in "${cases[@]}"; do
@@ -254,12 +275,14 @@ for c in "${cases[@]}"; do
   *) bad=1; cat "$W/$c/log" ;;
   esac
 done
-output_rc=0
-[ "$mode" != split ] || output_rc=5
-for c in input_width.5 output_width.$output_rc power_on.2 clock_domains.2; do
-  rc=$(cat "$W/${c%.*}/rc")
-  echo "${c%.*} rc=$rc"
-  [ "$rc" = "${c#*.}" ] || { bad=1; cat "$W/${c%.*}/log"; }
-done
+if "$check_helpers"; then
+  output_rc=0
+  [ "$mode" != split ] || output_rc=5
+  for c in input_width.5 output_width.$output_rc power_on.2 clock_domains.2; do
+    rc=$(cat "$W/${c%.*}/rc")
+    echo "${c%.*} rc=$rc"
+    [ "$rc" = "${c#*.}" ] || { bad=1; cat "$W/${c%.*}/log"; }
+  done
+fi
 [ "$bad" -eq 0 ] || fail "wrong verdicts (see above)"
 echo "PASS"

@@ -182,7 +182,7 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "false");
   m.add_label_optional("input_trees",
                        "INTERNAL with fanout_trees=post: also tree the loads of the design's primary inputs (lhd synth sets it "
-                       "in a synthesis-only run unless synth.place.virtual_buffers.realize=false); otherwise their fanout stays "
+                       "in a synthesis-only run unless synth.place.virtual_data_buffers.realize=false); otherwise their fanout stays "
                        "a virtual buffer tree",
                        "false");
   // A delay target is a BUDGET. ABC's own `&nf -D` is a no-op for the mapper (giaNf.c reads MapDelayTarget, which `-D` never
@@ -1048,6 +1048,9 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   opts.post_fanout = fanout_trees == "post" ? opts.max_fanout : 0;
   opts.post_cap_only = var.get("fanout_cap_only", "false") == "true";
   opts.icg_fanout = static_cast<uint32_t>(icg_fanout);
+  if (var.ware_wire) {
+    opts.lef_clock_buffers = var.ware_wire->clock_buffers;
+  }
   opts.input_clock_min = input_clock_min;
   opts.area_relax_pct = static_cast<uint32_t>(area_relax_pct);
   opts.area_flow = area_flow;

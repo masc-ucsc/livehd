@@ -1841,7 +1841,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "incremental timing work per bound pin per whole-design sizing pass, auto for BSYN, 0 for unlimited. Final checks always run"},
     {"timing.targets", "false", Synth_set_option::Kind::boolean, "enable the shared native setup criticality selector"},
     {"timing.window_percent", kDefaultTimingWindowPercent, Synth_set_option::Kind::file,
-     "setup target window as a percent of the larger of requested and achieved period per timing relation [0,100]"},
+     "setup target window as a percent of the larger of requested and achieved period per timing relation [0,100]. "
+     "Final synthesis sizing also protects this percentage of each critical path when downsizing and removing buffers (0 disables that recovery)"},
     {"timing.max_cell_percent", "10", Synth_set_option::Kind::file,
      "maximum percent of timed editable mapped combinational occurrences to target (design sizing looks at every cell in "
      "the window and changes at most this many in one sweep, and at least one when the percentage is not 0), and of "
@@ -2175,7 +2176,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.buffer_cleanup", "auto", Synth_set_option::Kind::file,
      "auto|true|false: bypass internal non-inverting synthesis buffers on the physical copy before full placement. auto: "
      "when placement resize or the gcell planner rebuilds the buffer trees, except in a netlist whose timing they are part of "
-     "(BSYN built its trees against the SDC, see virtual_buffers.realize). true: there too"},
+     "(BSYN built its trees against the SDC, see virtual_data_buffers.realize). true: there too"},
     {"place.buffer_cleanup.max_fanout", "256", Synth_set_option::Kind::integer,
      "with buffer_cleanup: keep a synthesis buffer tree whole when its root net reaches more final loads than this (very wide "
      "decode/enable nets that location-based repair does not rebuild); 0 bypasses every tree"},
@@ -2188,8 +2189,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.virtual_buffers", "true", Synth_set_option::Kind::boolean,
      "with buffer_cleanup: every bypassed synthesis buffer tree becomes a virtual node (driver, loads, synth.fanout.max) that "
      "global placement sees as one net and every timing (reports included) estimates as the tree its realization builds; "
-     "realized late (see virtual_buffers.realize); buffer_cleanup.max_fanout then does not apply. false: wide trees stay whole (the cap)"},
-    {"place.virtual_buffers.realize", "auto", Synth_set_option::Kind::auto_boolean,
+     "realized late (see virtual_data_buffers.realize); buffer_cleanup.max_fanout then does not apply. false: wide trees stay whole (the cap)"},
+    {"place.virtual_data_buffers.realize", "auto", Synth_set_option::Kind::auto_boolean,
      "auto: BSYN with an SDC builds the data trees in synthesis, as part of how it meets the clock, and the placement keeps "
      "them. The buffers that the placement adds, and all of them after another mapper, are virtual until the stable global "
      "route (virtual_buffers.after_gr); a run without it (synth.route off, or --until before the gate) keeps them virtual, "
@@ -2197,8 +2198,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "true: also realize them after GP when there is no global-route realization (the earlier flow). false: never (an error "
      "with after_gr), nor in synthesis. A synthesis-only run has no "
      "later stage: auto and true build data and reset trees, including primary inputs, when its netlist is final; "
-     "false keeps them virtual and times them with the same model. Early realization buffers derived clocks under "
-     "clock.icg_fanout and leaves primary clocks for CTS by default"},
+     "false keeps them virtual and times them with the same model. See virtual_clock_buffers.realize for clocks"},
+    {"place.virtual_clock_buffers.realize", "auto", Synth_set_option::Kind::auto_boolean,
+     "In synthesis only, auto leaves primary clocks ideal up to gate, register and memory clock pins and omits their RC "
+     "from map.spef. Gated clocks follow clock.icg_fanout. true also builds primary trees under fanout.clock_max and "
+     "includes their RC. false also defers automatic gated trees. Placement and routing retain their own clock policy"},
     {"place.virtual_buffers.history", "false", Synth_set_option::Kind::boolean, "Reuse buffer counts, flop positions and routing shortages from this workdir."},
     {"place.pcrs.reset_after_gr", "false", Synth_set_option::Kind::boolean, "Realize PCRS reset distribution after data buffers and route reset nets last."},
     {"clock.tree.after_gr", "false", Synth_set_option::Kind::boolean,
@@ -2219,7 +2223,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.virtual_buffers.planned_strengths", "true", Synth_set_option::Kind::boolean,
      "With repeaters and gcell_plan, time each estimated tree with the buffer strength and source shielding the global-route plan will choose."},
     {"place.virtual_buffers.repeaters", "auto", Synth_set_option::Kind::auto_boolean,
-     "auto follows virtual_buffers.after_gr, and is on while virtual_buffers.realize holds the buffers virtual. Model electrical buffering on all data nets, including repeaters on long Steiner branches, before late realization"},
+     "auto follows virtual_buffers.after_gr, and is on while virtual_data_buffers.realize holds the buffers virtual. Model electrical buffering on all data nets, including repeaters on long Steiner branches, before late realization"},
     {"place.virtual_buffers.after_gr", "auto", Synth_set_option::Kind::auto_boolean,
      "auto enables late data buffers in full routing with buffer edits, virtual buffers and a real-capacity gate. Hold data buffer edits until the selected global route passes its real-capacity verdict"},
     {"place.virtual_buffers.route_fanout", "0", Synth_set_option::Kind::integer,
@@ -2366,8 +2370,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads. Post-mapping buffer trees always contribute area"},
     {"backsynth.virtual_buffers", kDefaultBsynVirtualBuffers, Synth_set_option::Kind::auto_boolean,
      "true keeps the data buffers of BSYN virtual through synthesis, charged in timing and area, until placement builds them or a "
-     "synthesis-only run writes its netlist (place.virtual_buffers.realize). auto builds them before sizing, and shields the "
-     "loaded drivers in a last step. A placed run without an SDC, or with place.virtual_buffers.realize=false, then leaves them "
+     "synthesis-only run writes its netlist (place.virtual_data_buffers.realize). auto builds them before sizing, and shields the "
+     "loaded drivers in a last step. A placed run without an SDC, or with place.virtual_data_buffers.realize=false, then leaves them "
      "to the placement. false is auto without that last step. true needs fast timing and post-mapping trees"},
     {"backsynth.cone_target", kDefaultBsynConeTarget, Synth_set_option::Kind::file,
      "remap the critical regions against their measured times with this fraction of the clock period as the target, and repeat while it "
@@ -2444,7 +2448,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "Each recipe preserves colors and respects explicit options. Requires synth.design_size. Disabled for debug flattening"},
     {"fanout.trees", "auto", Synth_set_option::Kind::file,
      "auto|post|mapper: auto selects post. After mapping, synthesis buffers internal data nets, placing sinks with deeper "
-     "downstream logic on shallower branches. Input trees follow place.virtual_buffers.realize in both modes. "
+     "downstream logic on shallower branches. Input trees follow place.virtual_data_buffers.realize in both modes. "
      "Placement can virtualize the trees during buffer "
      "cleanup. Select mapper to use the technology mapper's own buffering"},
     {"reg_margin", "auto", Synth_set_option::Kind::file,
@@ -2562,7 +2566,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "maximum loads per derived clock driver before CTS. auto inherits fanout.clock_max on early realization and "
      "leaves gated clocks whole for late realization. 0 disables early buffering, an explicit cap of at least 2 forces it"},
     {"clock.icg_input_min", "off", Synth_set_option::Kind::file,
-     "opt into a primary clock tree before CTS at this register bit count (0 always, off leaves the primary clock for CTS)"},
+     "opt into a mapper primary clock tree at this register bit count (0 always, off follows place.virtual_clock_buffers.realize)"},
     {"sdc", "", Synth_set_option::Kind::file, "PATH -- optional .sdc timing constraints handed to pass.opentimer"},
     {"map.spef", "", Synth_set_option::Kind::file, "PATH -- write the density-based synthesis prediction as SPEF"},
     {"place.spef", "", Synth_set_option::Kind::file, "PATH -- write placed Steiner RC as SPEF"},
@@ -2631,6 +2635,7 @@ inline constexpr Synth_set_rename kSynthSetRenames[] = {
     {"pcrs.clock_report", "use --set synth.clock.report"},
     {"max_fanout", "use --set synth.fanout.max"},
     {"fanout_trees", "use --set synth.fanout.trees"},
+    {"place.virtual_buffers.realize", "use --set synth.place.virtual_data_buffers.realize for data and synth.place.virtual_clock_buffers.realize for clocks"},
     {"boundary_buffer",
      "region inputs are always fanout-treed now (each under its share of synth.fanout.max, a primary input under the "
      "whole cap); drop the setting"},

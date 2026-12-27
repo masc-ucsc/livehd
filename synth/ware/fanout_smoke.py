@@ -51,7 +51,7 @@ for cap, realize in ((3, False), (3, True), (24, False), (24, True)):
     recipe, _, _, _, _, log = measure(
         "lhd/lhd", root, lib, "bsyn", "mul", 4, True, verify=True,
         extra=["synth.backsynth.virtual_buffers=true", f"synth.fanout.max={cap}", "synth.fanout.audit=true",
-               f"synth.place.virtual_buffers.realize={str(realize).lower()}"])
+               f"synth.place.virtual_data_buffers.realize={str(realize).lower()}"])
     assert "product" in recipe and "virtual_inputs=true" in log, log[-1200:]
     net = (root / "bsyn_mul4_1.mapped.v").read_text()
     assert "_g_input_" not in net

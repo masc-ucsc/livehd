@@ -121,6 +121,9 @@ constexpr Prefix_rule kRules[] = {
     {             "synth.place.calibrate.extra",  true,                  "pass.abc",    Option_class::semantic},
     {                 "synth.place.utilization",  true,                  "pass.abc",    Option_class::semantic},
     {           "synth.place.area_search.start",  true,                  "pass.abc",    Option_class::semantic},
+    // Realization can change the mapped netlist before placement starts.
+    { "synth.place.virtual_data_buffers.realize",  true,                  "pass.abc",    Option_class::semantic},
+    {"synth.place.virtual_clock_buffers.realize",  true,                  "pass.abc",    Option_class::semantic},
     // a windowed macro move applied to the state entering the final clock tree
     {                     "synth.place.window.", false,     "final_plan.clock_tree",    Option_class::semantic},
     // The physical clock options (synth.clock.tree*, the clock-gate flatten of buffer cleanup, the clock weight of the

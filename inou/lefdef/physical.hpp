@@ -175,6 +175,17 @@ struct Macro {
   // Not in the LEF: set by a loader that also read the liberty, for an integrated clock gate. Its enable and test
   // inputs are data, where a flop's inputs of other spellings than D, SI, SE are taken for asynchronous resets.
   bool clock_gate = false;
+  // Only a candidate. The Liberty function decides whether this is a positive-polarity buffer.
+  [[nodiscard]] bool clock_buffer_candidate() const {
+    unsigned inputs = 0, outputs = 0;
+    bool clock = false;
+    for (const auto& [name, pin] : pins) {
+      inputs += pin.direction == "INPUT";
+      outputs += pin.direction == "OUTPUT";
+      clock |= pin.use == "CLOCK";
+    }
+    return clock && inputs == 1 && outputs == 1;
+  }
   void                       for_each_shape(const auto& visit) const {
     for (const auto& shape : obstructions) {
       visit(shape);

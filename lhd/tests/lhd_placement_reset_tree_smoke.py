@@ -65,7 +65,7 @@ def reset_loads(name, pins=('RESET_B',)):
 mapped = root / 'mapped'
 subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'dut', '--workdir', str(mapped),
                 '--set', f'synth.liberty={root}/arst.lib', '--set', f'synth.sdc={sdc}', '--set', 'synth.fanout.max=4',
-                '--set', 'synth.place.virtual_buffers.realize=true', '--set', 'synth.fanout.audit=true', '-q'], check=True)
+                '--set', 'synth.place.virtual_data_buffers.realize=true', '--set', 'synth.fanout.audit=true', '-q'], check=True)
 audit = json.loads((mapped / 'synth/fanout.json').read_text())
 reset = [n for n in audit['nets'] if n['role'] == 'reset']
 # 48 resets under a cap of 32 need the port net and at least one buffered net, whatever the tree's shape.

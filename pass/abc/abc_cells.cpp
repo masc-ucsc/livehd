@@ -1,7 +1,10 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "abc_cells.hpp"
 
+#include <map>
+
 #include "diag.hpp"
+#include "liberty_dff.hpp"
 
 // clang-format off
 extern "C" {
@@ -12,12 +15,20 @@ extern "C" {
 
 namespace livehd::abc {
 
-void build_cell_library(void* mio_library, synth::Cell_library& lib, Gate_types& types) {
+void build_cell_library(void* mio_library, synth::Cell_library& lib, Gate_types& types, const std::string& liberty_path,
+                        const std::set<std::string>& lef_clock_buffers) {
   auto* mio = static_cast<Mio_Library_t*>(mio_library);
   lib = {};
   types.clear();
   if (mio == nullptr) {
     return;
+  }
+  // Mio can retain only the smallest member of a logic class, and carries no clock attributes.
+  std::map<std::string, liberty::Comb_cell> clocks;
+  for (const auto& buffer : liberty::scan_buffer_cells(liberty_path)) {
+    if (buffer.clock_buffer || lef_clock_buffers.contains(buffer.name)) {
+      clocks.emplace(buffer.name, buffer);
+    }
   }
   Mio_Gate_t* g = nullptr;
   Mio_LibraryForEachGate(mio, g) {
@@ -30,7 +41,11 @@ void build_cell_library(void* mio_library, synth::Cell_library& lib, Gate_types&
     t.area = Mio_GateReadArea(g);
     // Mio truth tables are replicated 64-bit words (mioUtils.c); 0 past six pins.
     t.truth = Mio_GateReadPinNum(g) <= 6 ? static_cast<uint64_t>(Mio_GateReadTruth(g)) : 0;
+    t.clock_buffer = clocks.erase(t.name) != 0;
     types.emplace(g, lib.add(std::move(t)));
+  }
+  for (const auto& [name, buffer] : clocks) {
+    lib.add({name, buffer.inputs, buffer.output, buffer.area, 0xaaaaaaaaaaaaaaaaULL, {}, true});
   }
   if (auto* inv = Mio_LibraryReadInv(mio); inv != nullptr) {
     if (auto it = types.find(inv); it != types.end()) {

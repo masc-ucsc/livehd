@@ -627,7 +627,7 @@ livehd::tmap::Fanout_audit settle_design_fanout(hhds::GraphLibrary& library, std
                                                 const auto& repaired) {
   const auto graph = library.find_io(top)->get_graph();
   auto audit = livehd::tmap::check_design_fanout(*graph, inputs, cells, cap, policy);
-  while (audit.over && !policy.virtual_all) {
+  while (audit.over && (!policy.virtual_all || policy.clock_max || policy.icg_fanout)) {
     const auto prior = audit.excess;
     const auto stats = livehd::tmap::bound_design_fanout(library, top, inputs, cells, cap, policy);
     if (!stats.buffers && !stats.splits) {
@@ -1275,6 +1275,26 @@ bool dense_feedback(const Options& opts) {
 
 livehd::physical::Unplaced_wire synth_wire_estimate(const Options& opts, const std::string& liberty, const livehd::rcx::Rules* rules) {
   livehd::physical::Unplaced_wire wire;
+  std::vector<std::string> files;
+  const auto lefs = synth_set(opts, "lef", "");
+  for (const auto f : absl::StrSplit(lefs, ',', absl::SkipEmpty())) {
+    files.emplace_back(f);
+  }
+  livehd::physical::Technology tech;
+  if (!files.empty()) {
+    try {
+      tech = livehd::physical::read_lef(files);
+    } catch (const Lhd_error&) {
+      throw;
+    } catch (const std::exception& error) {
+      throw Lhd_error{"config", std::string("unplaced wire estimation cannot read synth.lef: ") + error.what(), lefs};
+    }
+  }
+  for (const auto& [name, master] : tech.macros) {
+    if (master.clock_buffer_candidate()) {
+      wire.clock_buffers.insert(name);
+    }
+  }
   const auto setting = wire_rc_setting(opts);
   if (setting.res_ohm_um == 0 && setting.cap_ff_um == 0) {
     wire.length_source = wire.rc_source = "disabled";
@@ -1295,21 +1315,6 @@ livehd::physical::Unplaced_wire synth_wire_estimate(const Options& opts, const s
     node_nm = placement_number(opts, "tech_node_nm", "");
     if (*node_nm <= 0) {
       throw Lhd_error{"usage", "synth.tech_node_nm must be positive", "supply the process node in nm or auto"};
-    }
-  }
-  std::vector<std::string> files;
-  const auto lefs = synth_set(opts, "lef", "");
-  for (const auto f : absl::StrSplit(lefs, ',', absl::SkipEmpty())) {
-    files.emplace_back(f);
-  }
-  livehd::physical::Technology tech;
-  if (!files.empty()) {
-    try {
-      tech = livehd::physical::read_lef(files);
-    } catch (const Lhd_error&) {
-      throw;
-    } catch (const std::exception& error) {
-      throw Lhd_error{"config", std::string("unplaced wire estimation cannot read synth.lef: ") + error.what(), lefs};
     }
   }
   std::vector<double> areas;
@@ -3223,9 +3228,9 @@ void purge_synth_products(const std::string& root, const std::string& lg_dir, co
 
 // Buffers stay virtual to the end of a full placement that has no global-route realization step (synth.route off,
 // or virtual_buffers.after_gr off): realization is late (at the stable global route) or on request
-// (synth.place.virtual_buffers.realize=true), and an earlier timing estimate must not force it.
+// (synth.place.virtual_data_buffers.realize=true), and an earlier timing estimate must not force it.
 bool virtual_buffers_held(const Options& opts) {
-  const auto realize = synth_set(opts, "place.virtual_buffers.realize", "auto");
+  const auto realize = synth_set(opts, "place.virtual_data_buffers.realize", "auto");
   return (realize == "auto" || !truthy(realize)) && truthy(synth_set(opts, "place.virtual_buffers", "true")) && synth_set(opts, "place.mode", "full") == "full"
          && !truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto")) && !truthy(synth_set(opts, "place.policy.fast", "false"))
          && !truthy(synth_set(opts, "place.policy.no_buffer_edits", "false"));
@@ -3322,9 +3327,9 @@ std::string synth_set(const Options& opts, std::string_view flag, std::string_vi
       return synth_set(opts, "fanout.clock_max", kDefaultFanoutClockMax);
     }
     if (flag == "clock.icg_fanout") {
-      const auto realize = synth_set(opts, "place.virtual_buffers.realize", "auto");
       const bool place = truthy(synth_set(opts, "place", "false"));
-      // An early export owns the gated branches. PCRS needs whole sink sets to group by position.
+      // Synthesis can export either kind of tree independently. Placement retains its early/late handoff to PCRS.
+      const auto realize = synth_set(opts, place ? "place.virtual_data_buffers.realize" : "place.virtual_clock_buffers.realize", "auto");
       if (place
           && (realize == "auto" || truthy(synth_set(opts, "clock.tree", synth_set(opts, "route", "false")))
               || truthy(synth_set(opts, "clock.tree.after_gr", "false")) || truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto")))) {
@@ -5687,6 +5692,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     throw Lhd_error{"usage", "synth.timing.targets requires timed mapped cells", "enable synth.timing and technology mapping"};
   }
   const bool run_place = truthy(synth_set(opts, "place", "false"));
+  const auto clock_realize = synth_set(opts, "place.virtual_clock_buffers.realize", "auto");
+  const bool realize_primary_clock = !run_place && clock_realize != "auto" && truthy(clock_realize);
+  const auto clock_max = static_cast<uint32_t>(std::stoul(synth_set(opts, "fanout.clock_max", kDefaultFanoutClockMax)));
   auto place_options = run_place ? placement_options(opts) : livehd::placement::Options{};
   std::optional<livehd::physical::Unplaced_wire> unplaced_wire;
   const auto wire_estimate = [&]() -> const livehd::physical::Unplaced_wire& {
@@ -5832,10 +5840,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   if (place_options.virtual_repeater_model && !place_options.buffers_after_gr && !place_options.hold_buffers) {
     throw Lhd_error{"usage", "synth.place.virtual_buffers.repeaters requires buffers realized late",
-                    "set synth.place.virtual_buffers.after_gr=true, or leave synth.place.virtual_buffers.realize at auto"};
+                    "set synth.place.virtual_buffers.after_gr=true, or leave synth.place.virtual_data_buffers.realize at auto"};
   }
-  if (const auto realize = synth_set(opts, "place.virtual_buffers.realize", "auto"); place_options.buffers_after_gr && realize != "auto" && !truthy(realize)) {
-    throw Lhd_error{"usage", "synth.place.virtual_buffers.realize=false contradicts synth.place.virtual_buffers.after_gr",
+  if (const auto realize = synth_set(opts, "place.virtual_data_buffers.realize", "auto"); place_options.buffers_after_gr && realize != "auto" && !truthy(realize)) {
+    throw Lhd_error{"usage", "synth.place.virtual_data_buffers.realize=false contradicts synth.place.virtual_buffers.after_gr",
                     "after_gr realizes the buffers on the stable global route"};
   }
   if (place_options.hold_buffers && synth_set(opts, "timing.engine", "fast") == "opentimer") {
@@ -5843,7 +5851,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         .msg("synth.timing.engine=opentimer times the virtual buffer trees the placement holds as direct drives")
         .hint(
             "the virtual-tree estimate is a fast-engine model: use synth.timing.engine=fast, or realize the buffers "
-            "(synth.place.virtual_buffers.realize=true)")
+            "(synth.place.virtual_data_buffers.realize=true)")
         .emit();
   }
   if (place_options.buffers_after_gr
@@ -6409,7 +6417,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   place_options.automatic_boundary_mesh = !region_requested;
   // BSYN hands over the same netlist whether or not a placement follows. Its buffers are part of how it met the clock: they
   // take the loads that can wait off a slow gate, mostly on nets that no fanout limit would ever make a tree of. So it builds
-  // its trees itself (synth.place.virtual_buffers.realize=auto) and the placement adds, late, what the placed wires need.
+  // its trees itself (synth.place.virtual_data_buffers.realize=auto) and the placement adds, late, what the placed wires need.
   // realize=false defers all data trees, including primary inputs. Any placement plans them, and synthesis times every net
   // past synth.fanout.max as such a tree. Trees that no constraint guides, and those of another mapper, group loads without
   // timing: the placement plans them, unless there is none. Then synthesis builds that of a primary input, so that the
@@ -6417,7 +6425,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const bool fast_sta = run_sta && synth_set(opts, "timing.engine", "fast") == "fast";
   const bool can_defer
       = fast_sta && synth_set(opts, "fanout.trees", "auto") != "mapper" && std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10) >= 2;
-  const auto realize_opt = synth_set(opts, "place.virtual_buffers.realize", "auto");
+  const auto realize_opt = synth_set(opts, "place.virtual_data_buffers.realize", "auto");
   const std::string sdc = synth_set(opts, "sdc", "");
   const bool realize_trees = (realize_opt == "auto" || truthy(realize_opt)) && (!run_place || (bsyn && can_defer && !sdc.empty()));
   const bool defer_to_place = !run_place || (place_options.virtual_buffers && place_options.virtual_repeater_model);
@@ -6439,13 +6447,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   bool trees_built = false;
   const bool realize_input_trees = !virtual_data && !placer_trees && realize_trees;
   const auto timing_libraries = std::make_shared<livehd::timing::fast::Synth_library_cache>();
+  const auto lef_clock_buffers = synth_set(opts, "lef", "").empty() || input_mapped ? std::set<std::string>{} : wire_estimate().clock_buffers;
   const auto add_virtual_inputs = [&](livehd::timing::fast::Report_inputs& in) {
     const auto fanout = std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10);
     if (realize_input_trees || trees_built || fanout < 2 || liberty.empty()) {
       return;
     }
     std::string why;
-    if (const auto cells = livehd::tmap::shared_match_library(liberty, why); cells && cells->buffer()) {
+    if (const auto cells = livehd::tmap::shared_match_library(liberty, why, false, lef_clock_buffers); cells && cells->buffer()) {
       if (virtual_data) {
         in.virtual_data_limits = [cells, fanout, reset_max](const auto& bound, const auto& binding) {
           return livehd::tmap::virtual_data_limits(bound, binding, *cells, static_cast<uint32_t>(fanout), reset_max);
@@ -7435,9 +7444,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         = bsyn && backseed == "balanced" && ware_mode == "auto" && !labels.contains("ware_plan") && !synth_set(opts, "delay", "").empty();
     const auto paired_arithmetic = [&] {
       std::string why;
-      auto cells = livehd::tmap::shared_match_library(liberty, why, true);
+      auto cells = livehd::tmap::shared_match_library(liberty, why, true, lef_clock_buffers);
       return cells && (livehd::ware::find_stage(cells->pairs(), 3).cell || livehd::ware::find_stage(cells->pairs(), 2).cell);
     };
+    if (bsyn || !lef_clock_buffers.empty()) {
+      var.ware_wire = std::make_shared<const livehd::physical::Unplaced_wire>(wire_estimate());
+    }
     if (bsyn) {
       labels["seed"] = backseed;
       labels["prove"] = backsearch == "check" || truthy(synth_set(opts, "backsynth.prove", "false")) ? "true" : "false";
@@ -7450,7 +7462,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                     && (run_place || synth_set(opts, "covers", "auto") == "false" || !synth_set(opts, "delay", "").empty() || labels.contains("ware_plan"))));
       const bool ware_pins = !ware_all && source_ware_pins(lg_dir);
       const auto& wire = wire_estimate();
-      var.ware_wire = std::make_shared<const livehd::physical::Unplaced_wire>(wire);
       if (wire.reference_liberty_area > 0) {
         labels["ware_scale"] = std::format("{}", wire.reference_area_um2 / wire.reference_liberty_area);
       }
@@ -7612,18 +7623,21 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const bool generated_memories = memory_mode == "sram" || memory_mode == "sram_fit";
     // The inputs to time a netlist of `lib`. Its memories keep their bodies to the end: the views of the macros that replace
     // them go along, or the paths through a memory are missing.
-    const auto timing_inputs = [&](hhds::GraphLibrary& lib, std::string_view what) {
-      auto in = design_inputs(what);
+    const auto add_memory_views = [&](hhds::GraphLibrary& lib, auto& in) {
       if (generated_memories) {
         for (const auto& [name, text] : with_sram_model(false, [&](const auto& tech) { return livehd::synth::memory_views(graphs_of(lib), tech); })) {
           in.include_macro(name, text);
         }
       }
+    };
+    const auto timing_inputs = [&](hhds::GraphLibrary& lib, std::string_view what) {
+      auto in = design_inputs(what);
+      add_memory_views(lib, in);
       return in;
     };
     const auto design_cells = [&](std::string_view what) {
       std::string why;
-      auto cells = livehd::tmap::shared_match_library(liberty, why);
+      auto cells = livehd::tmap::shared_match_library(liberty, why, false, lef_clock_buffers);
       if (!cells) {
         throw Lhd_error{"internal", std::string(what) + " cannot read the mapper's cells: " + why, liberty};
       }
@@ -7984,7 +7998,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       auto in = hold_inputs();
       in.clock_plan = clock_plan;
       in.predict_gate_insertion = !clock_plan && truthy(synth_set(opts, "backsynth.predict_clock", "false"));
-      in.clock_fanout = static_cast<uint32_t>(std::stoul(synth_set(opts, "fanout.clock_max", kDefaultFanoutClockMax)));
+      in.clock_fanout = clock_max;
       add_memory_macros(lib, in);
       return in;
     };
@@ -8399,6 +8413,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       auto rounds = backward_limits();
       rounds.mode = livehd::bsyn::Mode::cells;
+      // restore_finished runs before the trees, but its key describes the final netlist.
+      rounds.fanout.clock_max = realize_primary_clock ? clock_max : 0;
       rounds.work = config.cell_work;
       rounds.calls -= calls;
       rounds.rounds = 64;  // a ceiling: the rounds end when no path gains
@@ -8608,12 +8624,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     };
     // What the fanout trees of the finished netlist have to respect.
     const auto fanout_policy = [&] {
-      // Even a final synthesis export leaves the primary clock to CTS. Only derived clocks branch at early realization.
-      const auto clock_max = static_cast<uint32_t>(std::stoul(synth_set(opts, "fanout.clock_max", kDefaultFanoutClockMax)));
+      // A primary clock has a CTS budget even when synthesis leaves it ideal.
       return livehd::tmap::Design_fanout_options{.reset_max = reset_max,
                                                  .icg_fanout = icg_fanout,
                                                  .timing = false,
                                                  .virtual_inputs = !realize_input_trees && !trees_built,
+                                                 .clock_max = realize_primary_clock ? clock_max : 0,
                                                  .deferred_clock_max = clock_max,
                                                  .color_edges = true,
                                                  .direct_data = direct_data,
@@ -8621,7 +8637,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                  .register_ladders = register_ladders};
     };
     const auto finalize = [&](hhds::GraphLibrary& design, livehd::tmap::Design_fanout_options fanout) {
-      if (fanout.virtual_all) {
+      if (fanout.virtual_all && (run_place || (!fanout.clock_max && !fanout.icg_fanout))) {
         return std::string{};
       }
       const auto in = timing_inputs(design, "final fanout");
@@ -8782,7 +8798,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                      return key.starts_with(stage) && (key.size() == stage.size() || key[stage.size()] == '.');
                    });
           });
-          setting += std::format("|trees={}{}{}|density={}", virtual_data, realize_at_end, realize_input_trees, wire_estimate().utilization);
+          setting += std::format("|trees={}{}{}|primary={}|density={}", virtual_data, realize_at_end, realize_input_trees, realize_primary_clock,
+                                 wire_estimate().utilization);
+          for (const auto& master : lef_clock_buffers) {
+            setting += std::format("|clock_buffer={}:{}", master.size(), master);
+          }
           std::ranges::sort(sets);
           for (const auto& [key, value] : sets) {
             setting += std::format("|{}={}", key, option_content(value));
@@ -9188,7 +9208,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (met && single_sum && !has_memory && ware_mode != "false") {
           if (auto native = search->native_logic()) {
             std::string why;
-            if (auto cells = livehd::tmap::shared_match_library(liberty, why, true)) {
+            if (auto cells = livehd::tmap::shared_match_library(liberty, why, true, lef_clock_buffers)) {
               const auto& wire = *var.ware_wire;
               livehd::synth::Ware_environment env;
               env.wire = var.ware_wire;
@@ -10225,6 +10245,31 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           std::print("synth[stats]: {} dead gates at the end, area {:.4f}\n", dead.gates, dead.area);
         }
       }
+      // Run after every cell search, including a restored winner. Feeding smaller drives back into
+      // the search can change its critical paths and undo the saving. Use the actual SDC and both
+      // corners, with the same generated memory models as the final timing report.
+      if (size_design && !policy.virtual_all && (!bsyn || backsearch == "upstream") && target_policy.window_percent > 0 && target_policy.max_cell_percent > 0) {
+        const auto limits = backward_limits();
+        if (!limits.strict && limits.max_area == 0) {
+          auto actual = hold_inputs();
+          add_memory_views(library, actual);
+          actual.setup_periods.clear();
+          actual.critical_targets = target_policy;
+          livehd::tmap::Design_size_options sizing;
+          sizing.work = timing_budget;
+          sizing.delay_sweeps = 0;
+          sizing.recovery_margin_percent = target_policy.window_percent;
+          sizing.size_output_buffers = bsyn;
+          sizing.max_fanout = design_fanout;
+          sizing.reset_max = reset_max;
+          const auto sized = livehd::tmap::size_design(library, top, actual, *cells, sizing);
+          if (opts.stats) {
+            std::print("synth[stats]: final area recovery: {} trials down={} removed={} WNS {:.2f} -> {:.2f} ps area {:.4f} -> {:.4f}{}\n", sized.trials,
+                       sized.reverted ? 0 : sized.downsized, sized.reverted ? 0 : sized.removed, sized.wns_before_ps, sized.wns_after_ps, sized.area_before,
+                       sized.reverted ? sized.area_before : sized.area_after, sized.reverted ? std::format(" reverted: {}", sized.lost) : "");
+          }
+        }
+      }
       const auto io = library.find_io(top);
       auto audit = settle_design_fanout(library, top, in, *cells, design_fanout, policy, [&](const auto& repaired, size_t prior, const auto& now) {
         res.recipe_steps.emplace_back(std::format("synth.fanout.repair.buffers={}.excess={}.remaining={}", repaired.buffers, prior, now.excess));
@@ -10424,7 +10469,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           in.wire = wire_estimate();
           add_virtual_inputs(in);
           std::string why;
-          const auto cells = livehd::tmap::shared_match_library(liberty, why);
+          const auto cells = livehd::tmap::shared_match_library(liberty, why, false, lef_clock_buffers);
           const auto minimum = std::strtoul(synth_set(opts, "clock.gate_min_bits", kDefaultClockGateMinBits).c_str(), nullptr, 10);
           const auto fanout = std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10);
           sram_gates = gate_srams(*io->get_graph(), sram.macros, std::move(in), selection.icg_ladder.front(), cells.get(), static_cast<uint32_t>(minimum),
@@ -10546,7 +10591,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         contents += *text + "\n";
       }
-      auto snapshot = livehd::rcx::synthesis(*io->get_graph(), contents, estimate, fit.ware_stretch);
+      // Keep placement, imported netlists and an explicit mapper clock tree on the physical RC path.
+      std::shared_ptr<const livehd::tmap::Match_library> ideal;
+      if (!run_place && !input_mapped && !realize_primary_clock && synth_set(opts, "clock.icg_input_min", "off") == "off") {
+        std::string why;
+        ideal = livehd::tmap::shared_match_library(liberty, why, false, lef_clock_buffers);
+        if (!ideal) {
+          throw Lhd_error{"internal", "cannot classify synthesis clocks for SPEF", why};
+        }
+      }
+      auto snapshot = livehd::rcx::synthesis(*io->get_graph(), contents, estimate, fit.ware_stretch, {.cells = ideal.get(), .include_derived = !icg_fanout});
       if (rcx_timing && !run_place) {
         auto rc = std::make_shared<livehd::physical::Parasitics>();
         snapshot.apply(*rc, livehd::physical::Parasitics::Stage::synthesis);
@@ -13433,7 +13487,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const bool sizes_placement = terminal_resize && !experimental_repair && native_tmap && fast_sta && !sdc.empty() && wire_estimate().active();
       const auto size_placement = [&](std::optional<livehd::placement::Timing_feedback>& timing, bool finished) {
         std::string why;
-        const auto cells = livehd::tmap::shared_match_library(liberty, why);
+        const auto cells = livehd::tmap::shared_match_library(liberty, why, false, lef_clock_buffers);
         if (!cells) {
           return;
         }
@@ -16285,7 +16339,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             absl::flat_hash_set<std::string_view> cover_gates;
             {
               std::string why;
-              if (const auto gates = livehd::tmap::shared_match_library(liberty, why)) {
+              if (const auto gates = livehd::tmap::shared_match_library(liberty, why, false, lef_clock_buffers)) {
                 for (uint32_t id = 0; id < gates->size(); ++id) {
                   cover_gates.insert(gates->gate(id).name);
                 }

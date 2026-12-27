@@ -48,7 +48,7 @@ def cleanup(name):
     return json.loads(path.read_text().splitlines()[0]) if path.is_file() else None
 
 
-run('uncapped', ['--set', 'synth.fanout.max=0', '--set', 'synth.fanout.audit=true', '--set', 'synth.place.virtual_buffers.realize=true'])
+run('uncapped', ['--set', 'synth.fanout.max=0', '--set', 'synth.fanout.audit=true', '--set', 'synth.place.virtual_data_buffers.realize=true'])
 assert buffers('uncapped') == 0
 for stage in ('synth', 'synth/place'):
     audit = json.loads((root / 'uncapped' / stage / 'fanout.json').read_text())

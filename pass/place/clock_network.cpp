@@ -574,14 +574,15 @@ double max_input_cap(const liberty::timing::Pin& pin) {
   return cap;
 }
 
-std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const liberty::timing::Library& timing, const physical::Floorplan& fp) {
+std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const liberty::timing::Library& timing, const physical::Floorplan& fp,
+                                             std::vector<pcrs::Clock_driver>& data_drivers) {
   const auto& tech = options.technology();
   const routing::Row_pin_access access(tech.lef, options.legroute_options.route_layers);
   Multirow_options controls;
   controls.access = options.row_access ? &*options.row_access : nullptr;
   controls.templates = &options.multirow_templates;
   controls.core_origins = first_core_rows(fp);
-  std::vector<pcrs::Clock_driver> drivers, pairs;
+  std::vector<pcrs::Clock_driver> clocks, drivers, pairs;
   std::string rejected;
   for (const auto& cell : tech.cells.combinational) {
     if (cell.inputs.size() != 1) {
@@ -632,7 +633,7 @@ std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const libe
       continue;
     }
     if (!invert) {
-      drivers.push_back(std::move(driver));
+      (cell.clock_buffer ? clocks : drivers).push_back(std::move(driver));
       continue;
     }
     // A fallback stage is a pair. Charge the first inverter for driving the second, then
@@ -657,6 +658,10 @@ std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const libe
       }
     }
     pairs.push_back(std::move(driver));
+  }
+  if (!clocks.empty()) {
+    data_drivers = std::move(drivers);
+    return clocks;
   }
   if (drivers.empty() && pairs.empty() && options.clock_tree) {
     for (const auto& name : tech.cells.dont_use) {
@@ -1172,7 +1177,8 @@ Clock_planning_model clock_planning_model(const Options& options, const liberty:
   limits.trunk_rc = per_um(trunk_rc);
   limits.dbu_per_um = dbu;
   limits.directional_rc = per_um(rc);
-  auto drivers = clock_drivers(options, timing, fp);
+  std::vector<pcrs::Clock_driver> data_drivers;
+  auto drivers = clock_drivers(options, timing, fp, data_drivers);
   if (!drivers.empty() && !fp.rows.empty() && options.technology().lef.sites.contains(fp.rows.front().site)) {
     // Where the middle of the narrowest buffer cannot stand: on a macro with its margins, and outside the core.
     const auto& tech = options.technology().lef;
@@ -1216,6 +1222,7 @@ Clock_planning_model clock_planning_model(const Options& options, const liberty:
   }
 
   Clock_planning_model result{std::move(drivers), wires, leaf_rc, trunk_rc, limits};
+  result.data_drivers = std::move(data_drivers);
   if (options.clock_gated_leaves && options.clock_balance) {
     const auto& tech = options.technology();
     for (const auto& gate : tech.cells.icgs) {
@@ -1347,7 +1354,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   }
   auto clock_wire = options.net_wire(tech.lef, context);
   clock_wire.clock = Wire_rc(dominant_clock_rc(clock_wire, fp));  // the tree is planned with the clock nets' NDR spacing
-  auto [drivers, wires, leaf_rc, trunk_rc, limits, gate_drivers] = clock_planning_model(options, timing, fp, clock_wire);
+  auto [drivers, wires, leaf_rc, trunk_rc, limits, gate_drivers, data_drivers] = clock_planning_model(options, timing, fp, clock_wire);
   Clock_rc_estimator estimate;
   size_t rcx_fallbacks = 0;
   if (options.clock_rcx && (timer || forecast)) {
@@ -2966,7 +2973,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
         const auto& site = tech.lef.sites.at(fp.rows.front().site);
         std::tie(hold_repair.halo_x_dbu, hold_repair.halo_y_dbu) = placement_cell_halo(options, site, fp.dbu);
       }
-      for (const auto& driver : drivers) {
+      for (const auto& driver : data_drivers.empty() ? drivers : data_drivers) {
         if (driver.paired_input_delay_ps < 0 && !detail::matches_dont_use(driver.master, options)) {
           hold_repair.drivers.push_back(&driver);
         }

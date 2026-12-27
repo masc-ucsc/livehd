@@ -186,6 +186,12 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   if (options.mode == Mode::cells) {
     identity += std::format(" cells={}/{}/{}/{} fanout={}", options.cell_inputs, options.cell_gates, options.rounds, options.cell_trade, options.max_fanout);
   }
+  // Finished modules include physical clock trees. Their caps and eligible masters can change
+  // without changing any logic in the mapped module or even the contents of the Liberty file.
+  identity += std::format(" clocks={}/{}", options.fanout.clock_max, options.fanout.icg_fanout);
+  for (const auto& master : inputs.wire.clock_buffers) {
+    identity += std::format(" clock_buffer={:016x}", fnv1a64(master));
+  }
   if (options.clock_balance) {
     identity += " clock_balance";
   }

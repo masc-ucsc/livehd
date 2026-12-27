@@ -1973,6 +1973,42 @@ TEST(DesignFanout, ResetRoleCrossesRegionsAndInversionEvenWithoutTiming) {
   }
 }
 
+TEST(DesignFanout, SeparatePrimaryClockAndDataTrees) {
+  for (bool defer_data : {false, true}) {
+    Design d;
+    // The data buffer has less area and delay, and exactly the same pin names.
+    auto& lib = d.inputs.liberty_text;
+    lib.insert(lib.rfind('}'), tmap::test::timed_cell("tree_CLKBUF_2", 8, 1, {"A"}, {30}, 6, "A"));
+    d.cells = tmap::test::timed_library_of(lib);
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_input("clk", 2);
+    for (int i = 0; i < 16; ++i) {
+      io->add_output(std::format("y{}", i), i + 3);
+    }
+    const auto top = io->create_graph();
+    const auto clk = top->get_input_pin("clk"), data = top->get_input_pin("a");
+    gu::add_signal_roles(clk, attrs::signal_clock);
+    for (int i = 0; i < 16; ++i) {
+      auto read = d.cell(*top, "NAND2x1", std::format("r{}", i));
+      clk.connect_sink(read.create_sink_pin("A"));
+      data.connect_sink(read.create_sink_pin("B"));
+      read.create_driver_pin("Y").connect_sink(top->get_output_pin(std::format("y{}", i)));
+    }
+    const tmap::Design_fanout_options policy{.timing = false, .clock_max = 3, .virtual_all = defer_data};
+    const auto built = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 3, policy);
+    EXPECT_GT(built.buffers, 3u);
+    EXPECT_LE(clk.out_edges().size(), 3u);
+    EXPECT_EQ(data.out_edges().size() == 16, defer_data);
+    for (auto node : top->body().nodes()) {
+      if (node.get_name().starts_with("xf")) {
+        const bool on_clock = gu::signal_roles_of(node.get_driver_pin("Y")) & attrs::signal_clock;
+        EXPECT_EQ(node.get_subnode_io()->get_name(), on_clock ? "tree_CLKBUF_2" : "BUFx1");
+      }
+    }
+  }
+}
+
 TEST(DesignFanout, GatedClockAcrossRegionsLeavesThePrimaryClockWhole) {
   // The reader definition is instantiated on the gated clock and on the primary clock. With two flops per reader an
   // entry buffer inside it would put a cell on the primary clock too: the gated tree has to stay in the top.
@@ -1980,6 +2016,8 @@ TEST(DesignFanout, GatedClockAcrossRegionsLeavesThePrimaryClockWhole) {
     for (const unsigned count : {7u, 8u, 9u, 65u}) {
       SCOPED_TRACE(std::format("{} flops x {} readers", flops, count));
       Design d;
+      d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), tmap::test::timed_cell("tree_CLKBUF_2", 8, 1, {"A"}, {30}, 6, "A"));
+      d.cells = tmap::test::timed_library_of(d.inputs.liberty_text);
       d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), R"(
         cell(ICG) { area : 2; clock_gating_integrated_cell : latch_posedge;
           latch(IQ, IQN) { enable : "!CK"; data_in : "EN"; }
@@ -2066,6 +2104,7 @@ TEST(DesignFanout, GatedClockAcrossRegionsLeavesThePrimaryClockWhole) {
       EXPECT_LE(stage_loads(gated), 8u);
       for (auto node : top->body().nodes()) {
         if (node.get_name().starts_with("xf")) {
+          EXPECT_EQ(node.get_subnode_io()->get_name(), "tree_CLKBUF_2");
           for (const auto& pin : node.out_pins()) {
             EXPECT_LE(stage_loads(pin), 8u) << node.get_name();
           }

@@ -11,6 +11,7 @@
 #include "pass/liberty/timing_model.hpp"
 #include "pass/timing/bind_graph.hpp"
 #include "pass/timing/report.hpp"
+#include "pass/tmap/design_fanout.hpp"
 #include "synth/ware/identity.hpp"
 
 namespace livehd::rcx {
@@ -53,15 +54,27 @@ public:
 };
 }  // namespace
 
-Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physical::Unplaced_wire& estimate, const bsyn::Ware_stretch& ware_stretch) {
+Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physical::Unplaced_wire& estimate, const bsyn::Ware_stretch& ware_stretch,
+                   Ideal_clocks ideal) {
   using namespace timing::fast;
   Snapshot snapshot;
   Names names;
   const auto library = liberty::timing::parse(liberty_text);
   const auto types = Cell_types::build(std::array{&library}, std::array{std::string("setup")});
   Output_aliases aliases;
-  const auto bound = bind_hier(top, types, nullptr, nullptr, nullptr, &aliases);
+  Fanout_binding binding;
+  const auto bound = bind_hier(top, types, nullptr, ideal.cells ? &binding : nullptr, nullptr, &aliases);
   const auto& nl = *bound.netlist;
+  std::vector<bool> omit;
+  if (ideal.cells) {
+    // Follow transparent hierarchy and polarities up to the first ICG. An enable is still a timed data net.
+    const auto roles = tmap::fanout_roles(bound, binding, *ideal.cells, tmap::gates_of(types, *ideal.cells), &omit);
+    if (ideal.include_derived) {
+      for (size_t i = 0; i < roles.size(); ++i) {
+        omit[i] = roles[i] & attrs::signal_clock;
+      }
+    }
+  }
   // Timing elides transparent wrappers. SPEF must follow the hierarchy
   // of the mapped Verilog, including Cgen's anonymous region instances.
   std::vector<std::string> prefixes(bound.context_paths.size());
@@ -113,6 +126,9 @@ Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physic
   };
   std::vector<double> ways;
   visit_wires(nl, estimate, [&](uint32_t index, double length, std::span<const double> way_um) {
+    if (!omit.empty() && omit[index]) {
+      return;
+    }
     ways.assign(way_um.begin(), way_um.end());
     const auto driver = nl.driver_of(index);
     const auto cell = nl.cell_of(driver);

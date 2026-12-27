@@ -685,6 +685,67 @@ TEST(LibertyDff, Sky130IcgPickSkipsDontUseNegedgeAndOddShapes) {
   }
 }
 
+namespace {
+
+std::string power_gate(const std::string& name, double area, const std::string& attrs, const std::string& clk = "", const std::string& out = "") {
+  auto gate = icg_cell(name, area, "latch_posedge", "E");
+  gate.insert(gate.find("clock_gating_integrated_cell"), attrs + "\n");
+  gate.insert(gate.find("clock_gate_clock_pin"), clk + "\n");
+  gate.insert(gate.find("clock_gate_out_pin"), out + "\n");
+  return gate;
+}
+
+}  // namespace
+
+TEST(LibertyDff, IcgPrefersLowerLeakageAtEachUsableDrive) {
+  const std::string small = "max_capacitance:12; max_fanout:8;";
+  const std::string large = "max_capacitance:24; max_fanout:16;";
+  const auto gates = power_gate("A", 1, "drive_strength:1; cell_leakage_power:5;", "", small)
+                     + power_gate("Disabled", 1, "drive_strength:1; dont_use:true; cell_leakage_power:0;", "", small)
+                     + power_gate("Weak", 1, "drive_strength:1; cell_leakage_power:0;", "", "max_capacitance:9; max_fanout:8;")
+                     + power_gate("Few", 1, "drive_strength:1; cell_leakage_power:0;", "", "max_capacitance:12; max_fanout:6;")
+                     + power_gate("NoModel", 1, "drive_strength:1;", "", small) + power_gate("B", 1.5, "drive_strength:1; cell_leakage_power:1;", "", small)
+                     + power_gate("C", 2, "drive_strength:2; cell_leakage_power:6;", "", large)
+                     + power_gate("D", 2, R"(drive_strength:2; leakage_power(){when:"E";value:3;} leakage_power(){when:"!E";value:2;})", "", large)
+                     + power_gate("E", 2, R"(drive_strength:2; leakage_power(){when:"E";value:5;} leakage_power(){when:"!E";value:0;})", "", large);
+  const auto path = write_lib("icg_leakage.lib", lib(q_cell("F", 1) + gates));
+  const auto sel = livehd::liberty::resolve_dff_cells(path);
+  ASSERT_EQ(sel.icg_ladder.size(), 2U);
+  EXPECT_EQ(sel.icg_ladder[0].name, "B");
+  EXPECT_EQ(sel.icg_ladder[1].name, "D");
+  EXPECT_EQ(livehd::liberty::scan_icg_cells(path).size(), 8U);
+}
+
+TEST(LibertyDff, IcgComparesMatchingClockPowerTablesBeforeLeakage) {
+  const std::string input = R"(internal_power() { rise_power(scalar) { values("2"); } fall_power(scalar) { values("1"); } })";
+  const std::string output = R"(internal_power() { related_pin:"CLK"; power(scalar) { values("4"); } })";
+  const auto gates = power_gate("A", 1, "cell_leakage_power:0.1;", input, output) + power_gate("Incomplete", 1, "cell_leakage_power:0;", input)
+                     + power_gate("CostlyClock", 1, "cell_leakage_power:0;", R"(internal_power() { power(scalar) { values("6"); } })",
+                                  R"(internal_power() { related_pin:"CLK"; power(scalar) { values("0"); } })")
+                     + power_gate("Expensive", 1, "cell_leakage_power:0;", input,
+                                  R"(internal_power() { related_pin:"CLK"; when:"E"; power(scalar) { values("1"); } }
+                                     internal_power() { related_pin:"CLK"; when:"!E"; power(scalar) { values("6"); } })")
+                     + power_gate("Z", 1, "cell_leakage_power:3;", input,
+                                  R"(internal_power() { related_pin:"CLK"; rise_power(t) { values("10,2,10"); } fall_power(scalar) { values(1); } }
+                                     internal_power() { related_pin:"E"; power(scalar) { values("50"); } })");
+  const auto path = write_lib("icg_energy.lib", lib(q_cell("F", 1) + gates));
+  const auto sel = livehd::liberty::resolve_dff_cells(path);
+  ASSERT_EQ(sel.icg_ladder.size(), 1U);
+  EXPECT_EQ(sel.icg_ladder.front().name, "Z");
+  EXPECT_NE(livehd::liberty::dff_selection_descriptor(sel).find("|icg=Z:CLK:E::GCLK"), std::string::npos);
+}
+
+TEST(LibertyDff, IcgIncomparablePowerKeepsAreaLadder) {
+  const auto gates = power_gate("A", 1, "drive_strength:1; cell_leakage_power:2;")
+                     + power_gate("B", 2, "drive_strength:1;", R"(internal_power() { power(scalar) { values("1"); } })")
+                     + power_gate("C", 2, "drive_strength:1;") + power_gate("D", 3, "drive_strength:3;");
+  const auto path = write_lib("icg_partial.lib", lib(q_cell("F", 1) + gates));
+  const auto sel = livehd::liberty::resolve_dff_cells(path);
+  ASSERT_EQ(sel.icg_ladder.size(), 2U);
+  EXPECT_EQ(sel.icg_ladder[0].name, "A");
+  EXPECT_EQ(sel.icg_ladder[1].name, "B");
+}
+
 TEST(LibertyDff, NoIcgCellLeavesTheLadderEmpty) {
   const auto path = write_lib("no_icg.lib", lib(q_cell("DFFx1", 6)));
   auto sel = livehd::liberty::resolve_dff_cells(path);

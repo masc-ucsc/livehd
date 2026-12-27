@@ -10,6 +10,9 @@ effective dimensions and supply pin names.
 See the [placement settings](../README.md#native-power-grid).
 
 LiveHD records each clock net by its driver pin so final DEF export preserves `USE CLOCK` through net renaming.
+PCRS prefers dedicated clock buffers among the masters that pass the cell allowlist, usage, row, pin-access
+and timing checks. The clock designation comes from [Liberty or LEF](../../synth/README.md).
+If no dedicated buffer passes, ordinary buffers remain available, followed by inverter pairs.
 After a source edit, running `lhd synth` again in the same workdir can retain clock-buffer names from the previous
 physical generation. PCRS matches the clock source pin, then matches branch members from leaves to root. It
 recomputes connectivity, placement and electrical sizing for the edited graph. The cache checks the technology,

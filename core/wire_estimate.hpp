@@ -120,6 +120,7 @@ struct Unplaced_wire {
   bool color = false;  // color_wire_length over the region of a net, when it is longer than the footprint estimate
   std::map<std::string, double, std::less<>> master_area_um2;
   std::set<std::string, std::less<>> macros;  // LEF masters that are not placed in rows
+  std::set<std::string> clock_buffers;  // unary LEF masters marked USE CLOCK, subject to Liberty function checks
   double reference_area_um2 = 0, reference_liberty_area = 0;
   std::shared_ptr<const Region_areas> regions;  // of a baseline, for an edit that is compared with it. Empty: measured
   std::shared_ptr<const Places> places;         // of the cells of the netlist: its nets are as long as there

@@ -8,7 +8,7 @@ C: a delay target is accepted and the netlist is still PROVEN-full.
 E: with the shared timing selector on (synth.timing.targets) and a library that has drive strengths, the whole
    design is sized on the native timer after mapping: cells change drive strength, the total negative slack
    improves, the worst slack is no worse than without the step, and the netlist is still PROVEN-full.
-F: synth.clock.icg_fanout: a gated clock on 40 flops is dealt out through buffers at the default cap of 12, stays one
+F: synth.clock.icg_fanout: a gated clock on 40 flops is dealt out through buffers at the default cap of 24, stays one
    net with 0 (for a clock tree built from positions), and a cap of 1 is refused."""
 import json
 import os
@@ -221,10 +221,11 @@ assert len(re.findall(r'^\s*sky130_fd_sc_hd__dfxtp_1\s', text, re.M)) == 40
 # Check every stage, including the driver above two levels of buffers. Neither the primary clock
 # nor the data/reset caps should change the derived-clock budget.
 for tag, extra, cap in [
-    ('gated_early', ['synth.place.virtual_buffers.realize=true', 'synth.fanout.max=16', 'synth.fanout.reset_max=18'], 24),
+    ('gated_early', ['synth.place.virtual_data_buffers.realize=true', 'synth.fanout.max=16', 'synth.fanout.reset_max=18'], 24),
     ('gated_clock', ['synth.fanout.clock_max=4', 'synth.fanout.max=0', 'synth.fanout.reset_max=0'], 4),
     ('gated_override', ['synth.fanout.clock_max=4', 'synth.clock.icg_fanout=10'], 10),
-    ('gated_late', ['synth.place.virtual_buffers.realize=false'], 0),
+    ('gated_late', ['synth.place.virtual_clock_buffers.realize=false'], 0),
+    ('gated_defer_data', ['synth.place.virtual_data_buffers.realize=false'], 24),
 ]:
     code, _, buffers, text = gated(tag, '--set', 'synth.fanout.audit=true', *[a for item in extra for a in ('--set', item)])
     assert code == 0, tag

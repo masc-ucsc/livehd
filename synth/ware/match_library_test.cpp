@@ -49,6 +49,45 @@ TEST(MatchLibrary, EveryMatchComputesTheFunctionItIsIndexedUnder) {
   EXPECT_GT(funcs, 40U);
 }
 
+TEST(MatchLibrary, ClockBufferFamiliesHaveSeparateStrengths) {
+  auto text = test::sized_library();
+  auto pin = test::timed_cell("pulse", 1, 1, {"A"}, {10}, 2, "A");
+  pin.insert(pin.find("direction : input"), "clock : true; ");
+  auto footprint = test::timed_cell("edge", 3, 1, {"A"}, {10}, 2, "A");
+  footprint.insert(footprint.find("area"), "cell_footprint : clock_buf; ");
+  text.insert(text.rfind('}'),
+              pin + footprint + test::timed_cell("net_CLKBUF_4", 4, 1, {"A"}, {10}, 2, "A") + test::timed_cell("CLKBUF_inverted", 1, 1, {"A"}, {10}, 2, "!A"));
+  const auto lib = test::timed_library_of(text);
+  ASSERT_TRUE(lib.buffer());
+  EXPECT_EQ(lib.gate(*lib.buffer()).name, "BUFx1");
+  EXPECT_EQ(lib.sizes(*lib.buffer()).size(), 1u);
+  const auto clock = lib.cells().smallest_buffer(true);
+  ASSERT_TRUE(clock);
+  EXPECT_EQ(lib.gate(*clock).name, "pulse");
+  ASSERT_EQ(lib.sizes(*clock).size(), 3u);
+  for (auto id : lib.sizes(*clock)) {
+    EXPECT_TRUE(lib.cells().tree_buffer(id, true));
+    EXPECT_FALSE(lib.cells().tree_buffer(id, false));
+  }
+}
+
+TEST(MatchLibrary, LefClockPinsDoNotLeakAcrossLibraryReuse) {
+  const auto* tmp = std::getenv("TEST_TMPDIR");
+  const auto file = (tmp ? std::filesystem::path(tmp) : std::filesystem::temp_directory_path()) / "drivers.lib";
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'), test::timed_cell("pulse", 4, 1, {"A"}, {10}, 2, "A"));
+  std::ofstream(file) << text;
+  std::string why;
+  const auto original = shared_match_library(file.string(), why);
+  ASSERT_TRUE(original) << why;
+  const auto marked = shared_match_library(file.string(), why, false, {"pulse"});
+  ASSERT_TRUE(marked) << why;
+  EXPECT_EQ(original->gate(*original->cells().smallest_buffer(true)).name, "BUFx1");
+  EXPECT_EQ(marked->gate(*marked->cells().smallest_buffer(true)).name, "pulse");
+  EXPECT_EQ(marked->gate(*marked->buffer()).name, "BUFx1");
+  EXPECT_EQ(shared_match_library(file.string(), why), original);
+}
+
 TEST(MatchLibrary, TiedPinsCoverOnlyFunctionsWithoutACell) {
   const auto lib = test::library_of(test::compound_library());
   const uint64_t mux = (kVar[0] & kVar[1]) | (~kVar[0] & kVar[2]);

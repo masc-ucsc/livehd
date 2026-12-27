@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -136,7 +137,7 @@ private:
   struct Range {
     uint32_t begin = 0, count = 0;
   };
-  friend std::shared_ptr<const Match_library> shared_match_library(const std::string&, std::string&, bool);
+  friend std::shared_ptr<const Match_library> shared_match_library(const std::string&, std::string&, bool, const std::set<std::string>&);
   std::shared_ptr<const liberty::timing::Library> timing_;
   std::vector<Paired_cell> pairs_;
   std::vector<Gate> gates_;
@@ -154,8 +155,9 @@ private:
   size_t tied_count_ = 0;
 };
 
-// The library of a Liberty file (a .gz is decompressed), cached by canonical path, size and modification time.
+// The library of a Liberty file (a .gz is decompressed), cached by canonical path, size, modification time and LEF clock roles.
 // Null with `why` when the file is unreadable or cannot map.
-std::shared_ptr<const Match_library> shared_match_library(const std::string& liberty, std::string& why, bool need_pairs = false);
+std::shared_ptr<const Match_library> shared_match_library(const std::string& liberty, std::string& why, bool need_pairs = false,
+                                                          const std::set<std::string>& lef_clock_buffers = {});
 
 }  // namespace livehd::tmap

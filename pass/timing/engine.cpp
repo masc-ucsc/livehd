@@ -3677,14 +3677,18 @@ void Engine::criticality_pass() {
   }
 }
 
-std::vector<float> Engine::window_room(double window_percent) {
+std::vector<float> Engine::window_room(double window_percent, Setup_guards* recovery) {
   std::vector<float> room(netlist_->pins(), inf);
-  walk_windows<true>({.window_percent = window_percent}, room);
+  if (recovery) {
+    recovery->least_ps = inf;
+    recovery->floor_ps.assign(endpoints_.size() * slots_, -inf);
+  }
+  walk_windows<true>({.window_percent = window_percent}, room, recovery);
   return room;
 }
 
 template <bool Room>
-void Engine::walk_windows(const Critical_target_policy& policy, std::span<float> room) {
+void Engine::walk_windows(const Critical_target_policy& policy, std::span<float> room, Setup_guards* recovery) {
   const auto percent = [](double value) { return std::isfinite(value) && value >= 0 && value <= 100; };
   if (!percent(policy.window_percent) || !percent(policy.max_cell_percent)) {
     throw std::invalid_argument("critical target percentages must be in [0, 100]");
@@ -3711,8 +3715,15 @@ void Engine::walk_windows(const Critical_target_policy& policy, std::span<float>
     ++relation;
     const auto [slot, capture, budget] = key;
     const auto corner = slot % corners_;
-    const double limit =
-        window_limit(budget, family.worst, policy.window_percent);
+    const double limit = recovery ? family.worst + std::max(0.f, budget - family.worst) * policy.window_percent / 100
+                                  : window_limit(budget, family.worst, policy.window_percent);
+    if (recovery) {
+      recovery->least_ps = std::min(recovery->least_ps, static_cast<float>(limit));
+      for (const auto e : family.endpoints) {
+        // Protect every late check and every check already in the window.
+        recovery->floor_ps[e * slots_ + slot] = std::min(relation_slack(e, slot), std::max(0.f, static_cast<float>(limit)));
+      }
+    }
     // A scale-relative tolerance covers rounding from reassociating float path
     // delays.
     const double tolerance =

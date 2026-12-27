@@ -99,6 +99,10 @@ struct Design_size_options {
   enum class Reach : uint8_t { none, met, always } measure_clocks = Reach::none;
   Timing_budget work{};
   unsigned delay_budget = 0;       // after a joint tree gain, reserve the rest of the admissions for area recovery
+  // Final synthesis sizing only. Protect this percentage of the achieved
+  // worst delay in each setup relation, including a clock that passes.
+  // Zero keeps the ordinary area_sweeps policy.
+  double recovery_margin_percent = 0;
 };
 
 struct Design_size_stats {
