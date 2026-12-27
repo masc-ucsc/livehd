@@ -1527,6 +1527,34 @@ static Encoded::Cone_stats cone_of(const hhds::Occurrence_pin& start, std::vecto
   return cs;
 }
 
+// The modules with no body here (Sub occurrences a walk does not enter) in the
+// cone behind `start`, by box_node_key.
+static std::vector<std::string> cone_boxes(const hhds::Occurrence_pin& start) {
+  std::vector<std::string> out;
+  absl::flat_hash_set<std::string> seen;
+  std::vector<hhds::Occurrence_pin> work{start};
+  while (!work.empty()) {
+    auto pin = work.back();
+    work.pop_back();
+    if (pin.is_invalid() || gu::is_graph_input_pin(pin) || pin.is_const()) {
+      continue;
+    }
+    auto node = pin.get_master_node();
+    if (node.is_invalid() || !seen.insert(box_node_key(node)).second) {
+      continue;
+    }
+    if (gu::type_op_of(node) == Ntype_op::Sub) {
+      out.push_back(box_node_key(node));
+    }
+    for (const auto& sink : node.inp_sorted_pins()) {
+      for (const auto& drv : sink.get_driver_pins()) {
+        work.push_back(drv);
+      }
+    }
+  }
+  return out;
+}
+
 // 128-bit FNV-1a, two lanes; stable across runs and builds.
 static std::string digest128(std::string_view data) {
   uint64_t a = 0xcbf29ce484222325ULL, b = 0x84222325cbf29ce4ULL;
@@ -1540,9 +1568,10 @@ static std::string digest128(std::string_view data) {
 // Structural digest of the cone behind `starts`: Weisfeiler-Lehman refinement
 // over the occurrence graph. A node's label is its op plus, per input port,
 // the labels of its drivers; graph inputs keep their port name and constants
-// their value. Internal names never enter, so a rename keeps the digest, and
-// any change to logic, constants, widths or wiring inside the cone moves it.
-std::string cone_digest_over(const std::vector<hhds::Occurrence_pin>& starts) {
+// their value, and a module with no body its name and `box_context`. Other
+// internal names never enter, so a rename keeps the digest, and any change to
+// logic, constants, widths or wiring inside the cone moves it.
+std::string cone_digest_over(const std::vector<hhds::Occurrence_pin>& starts, const absl::flat_hash_map<std::string, std::string>* box_context) {
   std::vector<hhds::Occurrence_node> nodes;
   absl::flat_hash_map<std::string, int> index;
   std::vector<hhds::Occurrence_pin> work(starts.begin(), starts.end());
@@ -1595,7 +1624,23 @@ std::string cone_digest_over(const std::vector<hhds::Occurrence_pin>& starts) {
       }
       ins[i].push_back(std::move(in));
     }
-    lab[i] = digest128(std::format("op:{}", static_cast<int>(gu::type_op_of(nodes[i]))));
+    // A module with no body here (a closed unit's free outputs, a blackbox) is
+    // known by its name and by the assumes that read it: the free outputs of
+    // two units with the same ports, or of two instances of one unit with
+    // other inputs, are values that different contracts bound, and nothing
+    // else in the cone tells them apart.
+    std::string module;
+    if (gu::type_op_of(nodes[i]) == Ntype_op::Sub) {
+      if (const auto sio = nodes[i].get_subnode_io(); sio != nullptr) {
+        module = std::format(":{}", sio->get_name());
+      }
+      if (box_context != nullptr) {
+        if (const auto it = box_context->find(box_node_key(nodes[i])); it != box_context->end()) {
+          module += "|" + it->second;
+        }
+      }
+    }
+    lab[i] = digest128(std::format("op:{}{}", static_cast<int>(gu::type_op_of(nodes[i])), module));
   }
   const std::vector<std::string> base = lab;
   size_t prev = 0;
@@ -4498,17 +4543,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   // walk-order counter, deterministic across repeated encodes of the same graph,
   // so the engine's per-cycle encodes agree on which property is which.
   if (emit_props_) {
-    int prop_occ = 0;
-    for (auto node : fwd_nodes) {
-      if (gu::type_op_of(node) != Ntype_op::Sub) {
-        continue;
-      }
-      auto sio = node.get_subnode_io();
-      if (sio == nullptr || sio->get_name() != gu::fproperty_module_name) {
-        continue;
-      }
-      // Resolve the cond driver across instance boundaries via the HIER sink
-      // pins (get_driver_of_sink_name stops at a sub's GraphIO pin).
+    // Resolve the cond driver across instance boundaries via the HIER sink
+    // pins (get_driver_of_sink_name stops at a sub's GraphIO pin).
+    const auto cond_of = [](const auto& node, const auto& sio) {
       const auto cond_pid = sio->get_input_port_id("cond");
       hhds::Occurrence_pin cond_drv;
       for (const auto& sink : node.inp_sorted_pins()) {
@@ -4521,6 +4558,55 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         }
         break;  // that `break` left the WHOLE walk
       }
+      return cond_drv;
+    };
+    // The contract of each module with no body: the assumes that read its
+    // outputs, each by its digest with the module known by name alone.
+    auto [bcit, bfresh] = box_context_memo_.try_emplace(std::to_string(reinterpret_cast<uintptr_t>(g)));
+    if (bfresh) {
+      absl::flat_hash_map<std::string, std::vector<std::string>> read_by;
+      for (auto node : fwd_nodes) {
+        const auto sio = gu::type_op_of(node) == Ntype_op::Sub ? node.get_subnode_io() : nullptr;
+        if (sio == nullptr || sio->get_name() != gu::fproperty_module_name) {
+          continue;
+        }
+        const auto nm = gu::node_name_of(node);
+        if (!is_assume_kind(nm.substr(0, nm.find('\x1f')))) {
+          continue;
+        }
+        const auto cond_drv = cond_of(node, sio);
+        if (cond_drv.is_invalid()) {
+          continue;
+        }
+        const auto boxes = cone_boxes(cond_drv);
+        if (boxes.empty()) {
+          continue;
+        }
+        const auto d = cone_digest_over({cond_drv});
+        for (const auto& b : boxes) {
+          read_by[b].push_back(d);
+        }
+      }
+      for (auto& [b, ds] : read_by) {
+        std::sort(ds.begin(), ds.end());
+        std::string text = "read by";
+        for (const auto& d : ds) {
+          text += " " + d;
+        }
+        bcit->second.emplace(b, std::move(text));
+      }
+    }
+    out.box_context = bcit->second;
+    int prop_occ = 0;
+    for (auto node : fwd_nodes) {
+      if (gu::type_op_of(node) != Ntype_op::Sub) {
+        continue;
+      }
+      auto sio = node.get_subnode_io();
+      if (sio == nullptr || sio->get_name() != gu::fproperty_module_name) {
+        continue;
+      }
+      const auto cond_drv = cond_of(node, sio);
       const int occ = prop_occ++;  // count even a skipped prop: keys stay walk-stable
       if (cond_drv.is_invalid()) {
         continue;  // unconnected cond: nothing to prove (tolg never emits this)
@@ -4543,7 +4629,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         out.prop_cone_inputs[occ] = cit->second.second;
         auto [dit, fresh] = digest_memo_.try_emplace(mk);
         if (fresh) {
-          dit->second = cone_digest_over({cond_drv});
+          dit->second = cone_digest_over({cond_drv}, &bcit->second);
         }
         out.prop_cone_digest[occ] = dit->second;
       }

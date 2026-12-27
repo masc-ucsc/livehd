@@ -838,6 +838,17 @@ sh_test(
     tags = ["no-sandbox"],
 )
 
+# The cone cache with closed units: a stored proof is reused only for a goal
+# that reads the same unit, specialization and instance (two units with one
+# output name, a rewiring, two specializations, two instances, a formal block),
+# and an unchanged design or a closed unit's body edit still reuses the caller.
+sh_test(
+    name = "lhd_formal_cone_cache_contracts_test",
+    srcs = ["lhd_formal_cone_cache_contracts_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],
+)
+
 # Cross-version reuse in the ABC pre-pass: equivalence, counterexample replay,
 # PDR invariant (Houdini-filtered).
 # Same-cycle env assumes constrain asserts that come earlier in occurrence order.

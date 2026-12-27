@@ -149,6 +149,9 @@ struct Encoded {
   // Structural digest of each property's cone (see cone_digest_of). Internal
   // names and source lines are left out, so renames and comment edits keep it.
   absl::flat_hash_map<int, std::string> prop_cone_digest;
+  // What a digest knows of a module with no body here (box_node_key -> text):
+  // the assumes that read its outputs, its contract as this instance states it.
+  absl::flat_hash_map<std::string, std::string> box_context;
   // Signal name (port or flop state key) -> the pin that drives it, so a
   // caller can seed a COI walk from a name.
   absl::flat_hash_map<std::string, hhds::Occurrence_pin> cone_seed;
@@ -418,7 +421,9 @@ std::string flop_state_key(const hhds::Graph& g, const hhds::Node_class& node);
 // is counted once.
 Encoded::Cone_stats cone_over(const std::vector<hhds::Occurrence_pin>& seeds);
 // Structural digest of the cone behind `starts` (names ignored, see encode.cpp).
-std::string cone_digest_over(const std::vector<hhds::Occurrence_pin>& starts);
+// `box_context` (Encoded::box_context) tells apart modules with no body that
+// the same contract does not bind.
+std::string cone_digest_over(const std::vector<hhds::Occurrence_pin>& starts, const absl::flat_hash_map<std::string, std::string>* box_context = nullptr);
 
 // Canonicalize a flop's hierarchical name so a HIERARCHICAL stage register on
 // one side pairs with a FLATTENED reimplementation on the other. CIRCT/firtool
@@ -738,6 +743,8 @@ private:
   std::deque<Fwd_view> fwd_cache_;
   // Cone digest per (graph, property occ): the same in every cycle's encode.
   absl::flat_hash_map<std::string, std::string> digest_memo_;
+  // Encoded::box_context per graph: the same in every cycle's encode.
+  absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, std::string>> box_context_memo_;
   // Same key: a property's cone stats and reached inputs (the cone is per graph, not per cycle).
   absl::flat_hash_map<std::string, std::pair<Encoded::Cone_stats, std::vector<std::string>>> cone_memo_;
 
