@@ -1488,7 +1488,82 @@ int pin_cb(lefrCallbackType_e, lefiPin *pin, lefiUserData data) {
   }
   return 0;
 }
+// Some DEF writers put interleaved grids in a quoted design property.
+// Keep them separate until we know which grids have native TRACKS records.
+struct Def_tracks {
+  std::vector<Track> declared, properties;
+
+  bool read_property(const defiProp &prop) {
+    if (std::strcmp(prop.propType(), "design") != 0 ||
+        std::strcmp(prop.propName(), "TRACKPROPERTIES") != 0 ||
+        prop.dataType() != 'Q') {
+      return true;
+    }
+    std::istringstream records(prop.string());
+    for (std::string record; std::getline(records, record, ';');) {
+      std::istringstream in(record);
+      std::string keyword, repeat, step, layer;
+      if (!(in >> keyword)) {
+        continue;
+      }
+      Track t;
+      if (keyword != "TRACKS" ||
+          !(in >> t.axis >> t.start >> repeat >> t.count >> step >> t.step >>
+            layer >> t.layer) ||
+          (t.axis != "X" && t.axis != "Y") || repeat != "DO" ||
+          step != "STEP" || layer != "LAYER" || !t.supported()) {
+        return false;
+      }
+      // WIDTH describes the wire. Track stores only the grid, as in DEF.
+      if (in >> keyword) {
+        int64_t width;
+        if (keyword != "WIDTH" || !(in >> width) || width <= 0 ||
+            (in >> keyword)) {
+          return false;
+        }
+      }
+      properties.push_back(std::move(t));
+    }
+    return true;
+  }
+
+  std::vector<Track> finish() {
+    const auto native = declared.size();
+    for (auto &t : properties) {
+      if (std::none_of(declared.begin(), declared.begin() + native,
+                       [&](const Track &entry) {
+                         return entry.axis == t.axis && entry.layer == t.layer;
+                       })) {
+        declared.push_back(std::move(t));
+      }
+    }
+    return std::move(declared);
+  }
+};
+
+template <typename Context> void register_tracks() {
+  defrSetTrackCbk([](defrCallbackType_e, defiTrack *track, defiUserData data) {
+    auto &tracks = static_cast<Context *>(data)->tracks.declared;
+    for (int i = 0; i < track->numLayers(); ++i) {
+      tracks.push_back({track->macro(), track->layer(i),
+                        std::llround(track->x()), std::llround(track->xNum()),
+                        std::llround(track->xStep()), track->firstTrackMask(),
+                        track->sameMask() != 0});
+    }
+    return 0;
+  });
+  defrSetPropCbk([](defrCallbackType_e, defiProp *prop, defiUserData data) {
+    auto &c = *static_cast<Context *>(data);
+    if (!c.tracks.read_property(*prop)) {
+      c.error = "invalid DEF DESIGN TRACKPROPERTIES track pattern";
+      return 1;
+    }
+    return 0;
+  });
+}
+
 struct DefContext {
+  Def_tracks tracks;
   Floorplan fp;
   std::string error;
   bool snapshot = false;
@@ -1529,16 +1604,6 @@ int row_cb(defrCallbackType_e, defiRow *row, defiUserData data) {
                        std::llround(row->y()), std::llround(row->xNum()),
                        std::llround(row->xStep()),
                        parse_orientation(row->orientStr())});
-  return 0;
-}
-int track_cb(defrCallbackType_e, defiTrack *track, defiUserData data) {
-  auto &fp = static_cast<DefContext *>(data)->fp;
-  for (int i = 0; i < track->numLayers(); ++i) {
-    fp.tracks.push_back({track->macro(), track->layer(i),
-                         std::llround(track->x()), std::llround(track->xNum()),
-                         std::llround(track->xStep()), track->firstTrackMask(),
-                         track->sameMask() != 0});
-  }
   return 0;
 }
 int gcell_grid_cb(defrCallbackType_e, defiGcellGrid *grid, defiUserData data) {
@@ -2579,7 +2644,7 @@ Floorplan read_def_impl(const std::string &path, bool snapshot,
   defrSetDesignCbk(def_design_cb);
   defrSetDieAreaCbk(die_cb);
   defrSetRowCbk(row_cb);
-  defrSetTrackCbk(track_cb);
+  register_tracks<DefContext>();
   defrSetGcellGridCbk(gcell_grid_cb);
   defrSetComponentCbk(component_cb);
   defrSetPinCbk(terminal_cb);
@@ -2595,6 +2660,7 @@ Floorplan read_def_impl(const std::string &path, bool snapshot,
     throw std::runtime_error("DEF read failed: " + path + ": " +
                              (c.error.empty() ? reader_message : c.error));
   }
+  c.fp.tracks = c.tracks.finish();
   if (tech) {
     resolve_library_rules(c.fp, *tech);
   }
@@ -2635,6 +2701,8 @@ int64_t frame_step_dbu(const std::string &def,
                        const std::vector<std::string> &lefs, Frame_step step) {
   struct Grid {
     Frame_step step;
+    Def_tracks tracks{};
+    std::string error{};
     int64_t dbu = Floorplan{}.dbu, spacing = 0;
     std::set<std::pair<std::string, bool>>
         sites{}; // site and whether the row swaps its axes
@@ -2667,15 +2735,7 @@ int64_t frame_step_dbu(const std::string &def,
             return 0;
           });
     } else {
-      defrSetTrackCbk(
-          [](defrCallbackType_e, defiTrack *track, defiUserData data) {
-            auto &pitch = static_cast<Grid *>(data)->spacing;
-            const int64_t value = std::llround(track->xStep());
-            if (value > 0 && (!pitch || value < pitch)) {
-              pitch = value;
-            }
-            return 0;
-          });
+      register_tracks<Grid>();
     }
     // Only a rowless site query needs the component masters. No query needs the
     // signal netlist.
@@ -2694,8 +2754,16 @@ int64_t frame_step_dbu(const std::string &def,
     defrSetNetStartCbk(stop);
     const int rc = defrRead(file.get(), def.c_str(), &grid, 1);
     defrClear();
+    if (!grid.error.empty()) {
+      throw std::runtime_error(grid.error + " in " + def);
+    }
     if (rc && !grid.done) {
       throw std::runtime_error("cannot read DEF grid from " + def);
+    }
+  }
+  for (const auto &track : grid.tracks.finish()) {
+    if (track.step > 0 && (!grid.spacing || track.step < grid.spacing)) {
+      grid.spacing = track.step;
     }
   }
   if (grid.spacing > 0) {

@@ -1133,6 +1133,49 @@ TEST(Physical, Sky130GeometryAndRc) {
   EXPECT_NEAR(tech.layers.at("li1").pitch_y, 0.34, 1e-9);
   EXPECT_NEAR(tech.layers.at("met1").pitch_y, 0.34, 1e-9);
 }
+TEST(Physical, DesignTrackPropertiesFillMissingPatterns) {
+  const std::string text = R"(VERSION 5.8 ;
+DESIGN demo ;
+UNITS DISTANCE MICRONS 1000 ;
+PROPERTYDEFINITIONS
+  DESIGN TRACKPROPERTIES STRING "
+    TRACKS X 3 DO 8 STEP 5 LAYER railA WIDTH 2 ;
+    TRACKS Y 7 DO 4 STEP 80 LAYER railB WIDTH 10 ;
+    TRACKS Y 51 DO 3 STEP 80 LAYER railB WIDTH 10;
+    TRACKS Y 6 DO 4 STEP 90 LAYER railA WIDTH 10 ;
+  " ;
+  NET TRACKPROPERTIES STRING "unrelated" ;
+  DESIGN ANOTHER STRING "TRACKS Y 0 DO 1 STEP 1 LAYER other WIDTH 1 ;" ;
+END PROPERTYDEFINITIONS
+DIEAREA ( 0 0 ) ( 500 500 ) ;
+TRACKS X 20 DO 4 STEP 100 LAYER railA ;
+END DESIGN
+)";
+  const auto path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "track_property.def";
+  std::ofstream(path) << text;
+  const std::vector<Track> expected{{"X", "railA", 20, 4, 100},
+                                    {"Y", "railB", 7, 4, 80},
+                                    {"Y", "railB", 51, 3, 80},
+                                    {"Y", "railA", 6, 4, 90}};
+  const auto fp = read_def(path.string());
+  EXPECT_EQ(fp.tracks, expected);
+  EXPECT_EQ(read_def_snapshot_text(text, "demo.def").tracks, expected);
+  EXPECT_EQ(frame_step_dbu(path.string(), {}, Frame_step::track_pitch), 80);
+  write_def(fp, path.string());
+  EXPECT_EQ(read_def(path.string()).tracks, expected);
+}
+
+TEST(Physical, RejectsMalformedTrackProperty) {
+  const std::string text = R"(VERSION 5.8 ;
+DESIGN demo ;
+PROPERTYDEFINITIONS
+  DESIGN TRACKPROPERTIES STRING "TRACKS X 6 DO 10 STEP 0 LAYER rail WIDTH 2 ;" ;
+END PROPERTYDEFINITIONS
+END DESIGN
+)";
+  EXPECT_THROW(read_def_text(text, "bad_track.def"), std::runtime_error);
+}
+
 TEST(Physical, DefNameWithDividerRoundtrip) {
   // A flattened netlist names instances with `/`. The writer escapes it (it is the DIVIDERCHAR), and the reader
   // gives the name back as it was.
