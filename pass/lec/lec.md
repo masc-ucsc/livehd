@@ -327,6 +327,20 @@ information.
   it is then killed, that cone stays with cvc5, and a fresh child resumes with the
   next, so one hard cone (a wide popcount spelled two ways, which cvc5 proves in
   milliseconds) cannot starve every cone queued behind it.
+  **Products and long sums.** SAT sweeping closes `*` against its gates within a
+  few conflicts per node when both sides have the same compressor tree, and
+  practically never otherwise. So a cone with a product, or with a sum of three
+  operands or more, is first compared with bit heaps built in several ways
+  (`Blaster::Heap`): by the rules of the common column and Dadda reductions, the
+  sums as written, and `matched`, which takes the full adders whose sum and carry
+  the gates have in simulation. A heap keeps its value whichever bits a step
+  takes, so a wrong guess about the gates costs a proof and cannot make one. The
+  screen runs at 100 conflicts per node, and just the heap with the fewest open
+  bits goes on with more. The heaps do not use the generators of `pass/synth`: an
+  error there must not hide in both sides. The bits of one sum are often separate
+  cuts, so those cones go through one sweep together. A cube of the case split
+  that still has a product asks these engines before cvc5. Not covered: a product
+  that synthesis restructured across its adders.
 - **The cone cache** (`--workdir`, with the verdict cache): each cone is keyed by
   `cone_digest` — a 128-bit structural hash of its obligation term — and every
   PROVEN digest is persisted in `formal_cache.json` (`"cones": [...]`, salt-gated

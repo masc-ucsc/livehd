@@ -16,6 +16,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <random>
@@ -87,6 +88,81 @@ Term gate_product(TermManager& tm, const Term& a, const Term& b, uint32_t width,
     product = tm.mkTerm(Kind::BITVECTOR_CONCAT, {product, sum[i]});
   }
   return product;
+}
+
+// A sum of products and operands the way a mapped netlist has it: one compressor tree, in an order no engine knows. `fault`
+// replaces one gate (counted from 0) by a similar one.
+class Mapped_tree {
+public:
+  Mapped_tree(TermManager& manager, uint32_t width, uint64_t seed, int fault = -1) : tm_(manager), rng_(seed), fault_(fault), columns_(width) {}
+
+  void product(const Term& a, const Term& b, bool is_signed) {
+    const auto n = a.getSort().getBitVectorSize(), m = b.getSort().getBitVectorSize();
+    for (uint32_t i = 0; i < n; ++i) {
+      for (uint32_t j = 0; j < m; ++j) {
+        add(i + j, gate(Kind::BITVECTOR_AND, bit(a, i), bit(b, j)), is_signed && (i + 1 == n) != (j + 1 == m));
+      }
+    }
+  }
+  void operand(const Term& a, bool is_signed, bool minus) {
+    const auto n = a.getSort().getBitVectorSize();
+    for (uint32_t i = 0; i < n; ++i) {
+      add(i, bit(a, i), minus != (is_signed && i + 1 == n));
+    }
+  }
+  Term sum() {
+    Term result;
+    for (size_t i = 0; i < columns_.size(); ++i) {
+      auto& column = columns_[i];
+      if (ones_ >> i & 1U) {
+        column.push_back(tm_.mkBitVector(1, 1));
+      }
+      while (column.size() > 1) {
+        const Term x = take(column), y = take(column), z = column.empty() ? tm_.mkBitVector(1, 0) : take(column);
+        const Term half = gate(Kind::BITVECTOR_XOR, x, y);
+        column.push_back(gate(Kind::BITVECTOR_XOR, half, z));
+        if (i + 1 < columns_.size()) {
+          columns_[i + 1].push_back(gate(Kind::BITVECTOR_OR, gate(Kind::BITVECTOR_AND, x, y), gate(Kind::BITVECTOR_AND, half, z)));
+        }
+      }
+      const Term digit = column.empty() ? tm_.mkBitVector(1, 0) : column.front();
+      result = result.isNull() ? digit : tm_.mkTerm(Kind::BITVECTOR_CONCAT, {digit, result});
+    }
+    return result;
+  }
+  int gates() const { return gates_; }
+
+private:
+  Term bit(const Term& a, uint32_t i) { return tm_.mkTerm(tm_.mkOp(Kind::BITVECTOR_EXTRACT, {i, i}), {a}); }
+  Term gate(Kind kind, const Term& x, const Term& y) {
+    if (gates_++ == fault_) {
+      kind = kind == Kind::BITVECTOR_XOR ? Kind::BITVECTOR_OR : Kind::BITVECTOR_XOR;
+    }
+    return tm_.mkTerm(kind, {x, y});
+  }
+  void add(size_t at, Term t, bool minus) {
+    if (at < columns_.size()) {
+      columns_[at].push_back(minus ? tm_.mkTerm(Kind::BITVECTOR_NOT, {t}) : t);
+      ones_ -= minus ? uint64_t{1} << at : 0;  // -t = ~t - 1
+    }
+  }
+  Term take(std::vector<Term>& column) {
+    std::swap(column[rng_() % column.size()], column.back());
+    const Term t = column.back();
+    column.pop_back();
+    return t;
+  }
+
+  TermManager& tm_;
+  std::mt19937_64 rng_;
+  int fault_, gates_ = 0;
+  uint64_t ones_ = 0;
+  std::vector<std::vector<Term>> columns_;
+};
+
+Term extend(TermManager& tm, const Term& t, uint32_t width, bool is_signed) {
+  const auto n = t.getSort().getBitVectorSize();
+  return tm.mkTerm(tm.mkOp(is_signed ? Kind::BITVECTOR_SIGN_EXTEND : Kind::BITVECTOR_ZERO_EXTEND, {width - n}), {t});
 }
 
 }  // namespace
@@ -461,6 +537,117 @@ TEST(ConeAbc, WideMemoryReadMuxesPreserveDataAndAddress) {
   expect_agree(tm, distinct(tm, priority, level[0]), "priority and binary memory read muxes");
   const Term fault = tm.mkTerm(Kind::BITVECTOR_XOR, {level[0], tm.mkBitVector(32, 1)});
   expect_agree(tm, distinct(tm, priority, fault), "faulty wide memory read mux");
+}
+
+// A product against a compressor tree it shares no architecture with: bit-level SAT does not finish these, so they prove only
+// if the reference's heap takes the netlist's own full adders.
+TEST(ConeAbc, HeapsFollowTheNetlistsCompressorTree) {
+  for (const bool is_signed : {false, true}) {
+    TermManager tm;
+    const Term a = tm.mkConst(tm.mkBitVectorSort(13), "a");
+    const Term b = tm.mkConst(tm.mkBitVectorSort(12), "b");
+    const Term c = tm.mkConst(tm.mkBitVectorSort(25), "c");
+    const Term d = tm.mkConst(tm.mkBitVectorSort(25), "d");
+    const Term product = tm.mkTerm(Kind::BITVECTOR_MULT, {extend(tm, a, 25, is_signed), extend(tm, b, 25, is_signed)});
+    Mapped_tree tree(tm, 25, 7);
+    tree.product(a, b, is_signed);
+    const Term gates = tree.sum();
+    Mapped_tree difference(tm, 25, 11);
+    difference.operand(gates, false, false);
+    difference.operand(c, false, true);
+    difference.operand(d, false, true);
+    const Term reference = tm.mkTerm(Kind::BITVECTOR_SUB, {tm.mkTerm(Kind::BITVECTOR_SUB, {product, c}), d});
+    Mapped_tree faulty(tm, 25, 7, 13 * 12);
+    faulty.product(a, b, is_signed);
+    const auto results
+        = abc_prove_unsat_batch({distinct(tm, product, gates), distinct(tm, reference, difference.sum()), distinct(tm, product, faulty.sum())}, 0, 0);
+    EXPECT_EQ(results[0], Cone_verdict::Proven) << "product, signed=" << is_signed;
+    EXPECT_EQ(results[1], Cone_verdict::Proven) << "product less two operands, signed=" << is_signed;
+    EXPECT_NE(results[2], Cone_verdict::Proven) << "one wrong gate, signed=" << is_signed;
+  }
+}
+
+// Each bit of a sum of four operands as a cone of its own. The reference adds two at a time and drops the carry in between; the
+// gates have one compressor tree for all.
+TEST(ConeAbc, BitsOfALongSumFollowTheNetlistsTree) {
+  TermManager tm;
+  constexpr uint32_t kWidth = 24;
+  Mapped_tree tree(tm, kWidth, 5), faulty(tm, kWidth, 5, 40);
+  Term reference;
+  for (const char* name : {"a", "b", "c", "d"}) {
+    const Term x = tm.mkConst(tm.mkBitVectorSort(kWidth), name);
+    const bool minus = name[0] == 'c';
+    tree.operand(x, false, minus);
+    faulty.operand(x, false, minus);
+    if (reference.isNull()) {
+      reference = x;
+      continue;
+    }
+    const Term wide
+        = tm.mkTerm(minus ? Kind::BITVECTOR_SUB : Kind::BITVECTOR_ADD, {extend(tm, reference, kWidth + 1, false), extend(tm, x, kWidth + 1, false)});
+    reference = tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {kWidth - 1, 0}), {wide});
+  }
+  const Term gates = tree.sum(), wrong = faulty.sum();
+  std::vector<Term> cones, bad;
+  for (uint32_t i = 0; i < kWidth; ++i) {
+    const auto bit = tm.mkOp(Kind::BITVECTOR_EXTRACT, {i, i});
+    cones.push_back(distinct(tm, tm.mkTerm(bit, {reference}), tm.mkTerm(bit, {gates})));
+    bad.push_back(distinct(tm, tm.mkTerm(bit, {reference}), tm.mkTerm(bit, {wrong})));
+  }
+  const auto proven = [](const std::vector<Cone_verdict>& all) { return std::ranges::count(all, Cone_verdict::Proven); };
+  EXPECT_EQ(proven(abc_prove_unsat_batch(cones, 0, 0)), kWidth);
+  const auto of_bad = proven(abc_prove_unsat_batch(bad, 0, 0));
+  EXPECT_GT(of_bad, 0) << "the bits below the wrong gate are right";
+  EXPECT_LT(of_bad, kWidth);
+}
+
+// One gate replaced at a time: a proof may follow the netlist's signals, but only cvc5's UNSAT makes it right.
+TEST(ConeAbc, HeapsNeverProveAFault) {
+  enum Shape { product, square, sum, kShapes };
+  std::mt19937_64 rng(3);
+  int wrong = 0;
+  for (int round = 0; round < 90; ++round) {
+    TermManager tm;
+    const int shape = round % kShapes;
+    const bool is_signed = (rng() & 1U) != 0, minus = (rng() & 1U) != 0;
+    const uint32_t n = 2 + rng() % 3, m = shape == square ? n : 2 + rng() % 3, width = n + m - 1 + rng() % 3;
+    const Term a = tm.mkConst(tm.mkBitVectorSort(shape == sum ? width : n), "a");
+    const Term b = shape == square ? a : tm.mkConst(tm.mkBitVectorSort(shape == sum ? width : m), "b");
+    const Term c = tm.mkConst(tm.mkBitVectorSort(width), "c");
+    const uint64_t seed = rng();
+    const auto mapped = [&](int fault, int* gates) {
+      Mapped_tree tree(tm, width, seed, fault);
+      if (shape == sum) {
+        tree.operand(a, false, false);
+        tree.operand(b, false, false);
+      } else {
+        tree.product(a, b, is_signed);
+      }
+      tree.operand(c, false, minus);
+      const Term result = tree.sum();
+      if (gates != nullptr) {
+        *gates = tree.gates();
+      }
+      return result;
+    };
+    Term first;
+    if (shape == sum) {
+      const Term wide = tm.mkTerm(Kind::BITVECTOR_ADD, {extend(tm, a, width + 1, false), extend(tm, b, width + 1, false)});
+      first = tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {width - 1, 0}), {wide});
+    } else {
+      first = tm.mkTerm(Kind::BITVECTOR_MULT, {extend(tm, a, width, is_signed), extend(tm, b, width, is_signed)});
+    }
+    const Term reference = tm.mkTerm(minus ? Kind::BITVECTOR_SUB : Kind::BITVECTOR_ADD, {first, c});
+    int gates = 0;
+    const Term good = distinct(tm, reference, mapped(-1, &gates));
+    const Term bad = distinct(tm, reference, mapped(static_cast<int>(rng() % gates), nullptr));
+    const auto results = abc_prove_unsat_batch({good, bad}, 0, 0);
+    EXPECT_EQ(results[0], Cone_verdict::Proven) << "round " << round;
+    const bool same = cvc5_says_unsat(tm, bad);
+    wrong += same ? 0 : 1;
+    EXPECT_EQ(results[1], same ? Cone_verdict::Proven : Cone_verdict::Refuted) << "round " << round;
+  }
+  EXPECT_GT(wrong, 45);
 }
 
 TEST(ConeAbc, ArithmeticPortfolioPreservesCounterexamples) {

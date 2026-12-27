@@ -11671,25 +11671,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           direct_merge_touched[i] = rewritten != direct;
           direct = rewritten;
         }
-        bool arithmetic_whole = false;
-        {
-          std::vector<cvc5::Term> work{direct};
-          std::unordered_set<cvc5::Term> seen;
-          while (!work.empty()) {
-            const auto term = work.back();
-            work.pop_back();
-            if (!seen.insert(term).second) {
-              continue;
-            }
-            if (term.getKind() == cvc5::Kind::BITVECTOR_MULT) {
-              arithmetic_whole = true;
-              break;
-            }
-            for (const auto& child : term) {
-              work.push_back(child);
-            }
-          }
-        }
+        const bool arithmetic_whole = has_multiply(direct);
         const bool wide_external = !arithmetic_whole && !ind_diffs[i].first.starts_with("nxt:") && direct.getKind() == cvc5::Kind::DISTINCT
                                    && direct.getNumChildren() == 2 && direct[0].getSort().isBitVector() && direct[0].getSort() == direct[1].getSort()
                                    && direct[0].getSort().getBitVectorSize() >= 16;
@@ -12465,10 +12447,25 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (auto sit = shared.find(opts._split_name); sit != shared.end()) {
       cvc5::Term sel = sit->second.term;
       uint32_t sel_w = static_cast<uint32_t>(sit->second.width);
-      int proven = 0, undecided = 0;
+      int proven = 0, undecided = 0, by_cones = 0;
       std::string cube_why;  // the first undecided cube's own cvc5 reason
+      // A product is no trivial query in any cube: ask the cone engines before cvc5, until a cube they do not settle.
+      bool ask_cones = lec_cones_try(opts.cones) && has_multiply(bad);
       for (uint64_t v : opts._split_values) {
         cvc5::Term vc = tm.mkBitVector(sel_w, v);  // mkBitVector takes v mod 2^sel_w
+        if (ask_cones) {
+          std::vector<cvc5::Term> cones;
+          for (const auto& [name, diff] : ind_diffs) {
+            cones.push_back(diff.substitute(sel, vc));
+          }
+          const auto settled = abc_prove_unsat_batch(cones, opts.conelimit, 0);
+          ask_cones = std::ranges::all_of(settled, [](Cone_verdict c) { return c == Cone_verdict::Proven; });
+          if (ask_cones) {
+            ++proven;
+            ++by_cones;
+            continue;
+          }
+        }
         solver.push();
         solver.assertFormula(bad.substitute(sel, vc));                  // folded miter
         solver.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {sel, vc}));  // pin sel so the witness reads it
@@ -12492,6 +12489,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       res.detail += "; case-split " + opts._split_name + "[" + std::to_string(sel_w) + "b] " + std::to_string(proven) + "/"
                     + std::to_string(opts._split_values.size()) + " cubes UNSAT"
+                    + (by_cones ? " (" + std::to_string(by_cones) + " by the cone engines)" : std::string{})
                     + (undecided ? (", " + std::to_string(undecided) + " undecided" + cube_why) : std::string{});
       if (undecided > 0) {
         res.verdict = Verdict::Undecided;

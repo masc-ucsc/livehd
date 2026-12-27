@@ -105,6 +105,9 @@ std::string cone_digest(const cvc5::Term& t);
 
 std::string_view cone_verdict_name(Cone_verdict v);
 
+// Whether the term multiplies: cvc5 rarely settles such a cone, and slicing it only repeats the product.
+bool has_multiply(const cvc5::Term& root);
+
 // Sequential BMC on ABC (bmc3), a pre-pass for formal verify. One design cycle
 // is given as cvc5 terms: each register's free `cur` symbol and its `next`
 // term, plus Boolean property and environment terms over the same frame. ABC

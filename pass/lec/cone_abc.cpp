@@ -25,6 +25,9 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <random>
+#include <set>
+#include <span>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -67,7 +70,9 @@ namespace livehd::lec {
 
 namespace {
 
-enum class Arithmetic_engine { correspondence, ivy, sweep, ripple, tree, array };
+// How a cone's products and sums become gates, and which prover compares them. The first five build bit heaps (Blaster::Heap).
+enum class Arithmetic_engine { written, matched, stages, columns, rows, correspondence, ivy, sweep, ripple, tree, array };
+constexpr bool is_heap(Arithmetic_engine engine) { return engine <= Arithmetic_engine::rows; }
 
 // Cec_ManVerify without its unbounded tail (owner rule 2026-12-02): the special
 // cases and the SAT sweep run at `bt_limit` conflicts per call, and an undecided
@@ -129,6 +134,11 @@ constexpr int kAbcArithmeticNodeCap = 3000;
 constexpr int64_t kDefaultConeConflicts = 10000;
 // The arithmetic portfolio's engines each get backtrack_limit / this conflicts.
 constexpr int64_t kArithmeticConflictShare = 100;
+// The bit-heap engines have a size limit of their own: with the right heap most nodes merge within a few conflicts. A 64-bit
+// multiply-add has 100000 nodes.
+constexpr int kAbcHeapNodeCap = 120000;
+// Patterns the `matched` heap compares signals on, in words of 64.
+constexpr size_t kMatchWords = 8;
 
 using Bit = Abc_Obj_t*;  // AIG signal: node pointer with the complement bit in bit 0
 
@@ -148,7 +158,67 @@ std::string kind_name(cvc5::Kind k) {
   return os.str();
 }
 
-bool has_multiply(const cvc5::Term& root) {
+bool is_sum(const cvc5::Term& t) { return t.getKind() == cvc5::Kind::BITVECTOR_ADD || t.getKind() == cvc5::Kind::BITVECTOR_SUB; }
+
+// The bit an extraction starts at, and the one it ends at.
+std::pair<uint32_t, uint32_t> extracted(const cvc5::Term& t) { return {t.getOp()[1].getUInt32Value(), t.getOp()[0].getUInt32Value()}; }
+
+// A term inside `t` with the same low `width` bits, below the extensions and truncations that do not touch those.
+cvc5::Term low_part(cvc5::Term t, size_t width) {
+  for (;;) {
+    cvc5::Term inner;
+    switch (t.getKind()) {
+      case cvc5::Kind::BITVECTOR_CONCAT     : inner = t[t.getNumChildren() - 1]; break;
+      case cvc5::Kind::BITVECTOR_ZERO_EXTEND:
+      case cvc5::Kind::BITVECTOR_SIGN_EXTEND: inner = t[0]; break;
+      case cvc5::Kind::BITVECTOR_EXTRACT:
+        if (extracted(t).first == 0) {
+          inner = t[0];
+        }
+        break;
+      default: break;
+    }
+    if (inner.isNull() || inner.getSort().getBitVectorSize() < width) {
+      return t;
+    }
+    t = inner;
+  }
+}
+
+// The operands of the low `width` bits of a sum, true for those it subtracts. Sums that read each other are one sum, until it has
+// `kMaxAddends` operands, and with `joined` also those with a truncation between them.
+std::vector<std::pair<cvc5::Term, bool>> operands_of(const cvc5::Term& sum, size_t width, bool joined) {
+  constexpr size_t kMaxAddends = 64;
+  std::vector<std::pair<cvc5::Term, bool>> result, pending{
+                                                       {sum, false}
+  };
+  while (!pending.empty()) {
+    const auto [t, minus] = pending.back();
+    pending.pop_back();
+    if (!is_sum(t) || (t != sum && result.size() + pending.size() + t.getNumChildren() > kMaxAddends)) {
+      result.emplace_back(t, minus);
+      continue;
+    }
+    for (size_t c = t.getNumChildren(); c-- > 0;) {
+      pending.emplace_back(joined ? low_part(t[c], width) : t[c], minus != (c > 0 && t.getKind() == cvc5::Kind::BITVECTOR_SUB));
+    }
+  }
+  return result;
+}
+
+// A sum of three operands or more, which synthesis builds as a compressor tree.
+bool is_long_sum(const cvc5::Term& t) {
+  const bool low = t.getKind() == cvc5::Kind::BITVECTOR_EXTRACT;
+  const auto& sum = low ? t[0] : t;
+  if (!is_sum(sum)) {
+    return false;
+  }
+  const size_t width = low ? extracted(t).second + 1 : sum.getSort().getBitVectorSize();
+  return sum.getNumChildren() > 2 || is_sum(low_part(sum[0], width)) || is_sum(low_part(sum[1], width));
+}
+
+template <class Pred>
+bool any_term(const cvc5::Term& root, Pred&& pred) {
   std::vector<cvc5::Term> pending{root};
   std::unordered_set<cvc5::Term> seen;
   while (!pending.empty()) {
@@ -157,7 +227,7 @@ bool has_multiply(const cvc5::Term& root) {
     if (!seen.insert(term).second) {
       continue;
     }
-    if (term.getKind() == cvc5::Kind::BITVECTOR_MULT) {
+    if (pred(term)) {
       return true;
     }
     for (const auto& child : term) {
@@ -172,8 +242,71 @@ bool has_multiply(const cvc5::Term& root) {
 // same way it does in the cvc5 term graph.
 class Blaster {
 public:
-  Blaster(Abc_Ntk_t* ntk, const Cone_merge_map* merge, Arithmetic_engine engine = Arithmetic_engine::correspondence)
-      : ntk_(ntk), man_(static_cast<Abc_Aig_t*>(ntk->pManFunc)), one_(Abc_AigConst1(ntk)), engine_(engine), merge_(merge) {}
+  Blaster(Abc_Ntk_t* ntk, const Cone_merge_map* merge, Arithmetic_engine engine = Arithmetic_engine::correspondence, bool joined = false)
+      : ntk_(ntk), man_(static_cast<Abc_Aig_t*>(ntk->pManFunc)), one_(Abc_AigConst1(ntk)), engine_(engine), joined_(joined), merge_(merge) {}
+
+  // For the `matched` heap, before the first run(): blast what depends on no product or long sum, the mapped side, and note its
+  // signals.
+  void index_gates(std::span<const cvc5::Term> roots) {
+    std::unordered_map<cvc5::Term, bool> arithmetic;
+    std::vector<std::pair<cvc5::Term, bool>> pending;
+    for (const auto& root : roots) {
+      pending.emplace_back(root, false);
+    }
+    while (!pending.empty()) {
+      const auto [t, expanded] = pending.back();
+      pending.pop_back();
+      if (arithmetic.contains(t)) {
+        continue;
+      }
+      if (!expanded) {
+        pending.emplace_back(t, true);
+        for (const auto& child : t) {
+          pending.emplace_back(child, false);
+        }
+        continue;
+      }
+      arithmetic[t] = t.getKind() == cvc5::Kind::BITVECTOR_MULT || is_long_sum(t)
+                      || std::any_of(t.begin(), t.end(), [&](const cvc5::Term& c) { return arithmetic.at(c); });
+    }
+    std::vector<cvc5::Term> path(roots.begin(), roots.end());
+    std::unordered_set<cvc5::Term> seen;
+    while (!path.empty() && !bad_) {
+      const auto t = path.back();
+      path.pop_back();
+      if (!seen.insert(t).second) {
+        continue;
+      }
+      if (!arithmetic.at(t)) {
+        if (!t.getSort().isArray()) {
+          walk(t);
+        }
+        continue;
+      }
+      path.insert(path.end(), t.begin(), t.end());
+    }
+    if (Abc_NtkNodeNum(ntk_) == 0) {
+      fail("no-gates");
+      return;
+    }
+    gate_filter_.assign(size_t{1} << 18U, false);
+    Abc_Obj_t* o;
+    int i;
+    Abc_NtkForEachObj(ntk_, o, i) {
+      auto s = signature(o);
+      if ((s[0] & 1U) != 0) {
+        for (auto& w : s) {
+          w = ~w;
+        }
+      }
+      uint64_t h = 0;
+      for (const auto w : s) {
+        h = mix(h ^ w);
+      }
+      gate_signals_.insert(h);
+      gate_filter_[mix(s[0]) % gate_filter_.size()] = true;
+    }
+  }
 
   // Returns the AIG bit for `root` (Boolean), or nullptr if the term left the
   // blastable fragment (then why() names the offending kind).
@@ -321,6 +454,10 @@ private:
   }
 
   std::vector<Bit> mul(const std::vector<Bit>& a, const std::vector<Bit>& b) {
+    if (is_heap(engine_)) {
+      const auto two = compress(product_heap(factor(a), factor(b), a.size()), true);
+      return ripple(two[0], two[1], zero());
+    }
     Ops ops{*this};
     return synth::arith::build_mul(
         engine_ == Arithmetic_engine::tree    ? synth::arith::Mult_kind::tree
@@ -328,6 +465,452 @@ private:
                                               : synth::arith::Mult_kind::csa,
         (engine_ == Arithmetic_engine::ripple || ripple_arithmetic()) ? synth::arith::Adder_kind::rca : synth::arith::Adder_kind::prefix, 0, ops, a, b,
         static_cast<int>(a.size()));
+  }
+
+  // ---- bit heaps -----------------------------------------------------------
+  // A product or a sum as a heap: column i holds bits of weight 2^i, and the value counts modulo 2^columns. A step takes two or
+  // three bits of a column, leaves their sum there and puts the carry into the next one, so the heap keeps its value whichever
+  // bits it takes. The engines differ in that choice alone. It guesses how the gates on the other side were built, and a wrong
+  // guess costs a proof but cannot make one. The generators of pass/synth are not used: an error there must not hide in both sides.
+  struct Weighted {
+    Bit bit;
+    uint32_t level;
+  };
+  using Column = std::vector<Weighted>;
+  using Heap = std::vector<Column>;
+  using Rows = std::array<std::vector<Bit>, 2>;
+  struct Factor {
+    std::vector<Bit> bits;
+    bool is_signed;
+  };
+  struct Addend {
+    std::vector<Bit> bits;
+    bool minus;
+  };
+
+  std::vector<Bit> ripple(const std::vector<Bit>& a, const std::vector<Bit>& b, Bit carry) {
+    std::vector<Bit> r(a.size());
+    for (size_t i = 0; i < a.size(); ++i) {
+      std::tie(r[i], carry) = full_add(a[i], b[i], carry);
+    }
+    return r;
+  }
+
+  std::pair<Bit, Bit> full_add(Bit x, Bit y, Bit z) {
+    const Bit xy = xor2(x, y);
+    return {xor2(xy, z), or2(and2(x, y), and2(z, xy))};
+  }
+
+  // Deepest first: the shallowest bit is at the back.
+  static void push(Column& column, Bit bit, uint32_t level) {
+    const auto at = std::find_if(column.begin(), column.end(), [level](const Weighted& w) { return w.level < level; });
+    column.insert(at, {bit, level});
+  }
+
+  // Add 2^at to the number, or subtract it, modulo 2^size.
+  static void add_power(std::vector<bool>& number, size_t at, bool minus) {
+    for (; at < number.size(); ++at) {
+      number[at] = !number[at];
+      if (number[at] != minus) {
+        break;
+      }
+    }
+  }
+
+  // The bits a factor has of its own, without the copies of a zero or sign extension.
+  Factor factor(std::vector<Bit> v) const {
+    const size_t width = v.size();
+    while (v.size() > 1 && v.back() == zero()) {
+      v.pop_back();
+    }
+    if (v.size() < width) {
+      return {std::move(v), false};
+    }
+    while (v.size() > 1 && v.back() == v[v.size() - 2]) {
+      v.pop_back();
+    }
+    const bool is_signed = v.size() < width;
+    return {std::move(v), is_signed};
+  }
+
+  // The partial products. The sign bit of a signed factor has a negative weight, so a term with one of them counts negative:
+  // -t = ~t - 1. Those ones add up to 2^(n-1) + 2^(m-1) - 2^(n+m-1) for signed factors of n and m bits.
+  Heap product_heap(Factor a, Factor b, size_t width) {
+    const bool is_signed = a.is_signed || b.is_signed;
+    for (auto* f : {&a, &b}) {
+      if (is_signed && !f->is_signed) {
+        f->bits.push_back(zero());
+      }
+    }
+    const size_t n = a.bits.size(), m = b.bits.size();
+    const bool square = a.bits == b.bits;  // its terms ij and ji are equal: one of them, a column higher
+    Heap heap(width);
+    for (size_t i = 0; i < n; ++i) {
+      for (size_t j = square ? i : 0; j < m; ++j) {
+        const size_t at = i + j + (square && j > i ? 1 : 0);
+        if (at >= width) {
+          break;
+        }
+        const Bit t = and2(a.bits[i], b.bits[j]);
+        push(heap[at], is_signed && (i + 1 == n) != (j + 1 == m) ? inv(t) : t, 0);
+      }
+    }
+    if (is_signed) {
+      for (const size_t at : {n - 1, m - 1}) {
+        if (at < width) {
+          push(heap[at], one(), 0);
+        }
+      }
+      for (size_t at = n + m - 1; at < width; ++at) {
+        push(heap[at], one(), 0);
+      }
+    }
+    return heap;
+  }
+
+  // Whether `t`, read the way `extended` extends it, is the exact product of its factors.
+  std::optional<Heap> exact_product(const cvc5::Term& t, size_t width) {
+    const bool extended = t.getKind() == cvc5::Kind::BITVECTOR_SIGN_EXTEND || t.getKind() == cvc5::Kind::BITVECTOR_ZERO_EXTEND;
+    const cvc5::Term p = extended ? t[0] : t;
+    if (p.getKind() != cvc5::Kind::BITVECTOR_MULT || p.getNumChildren() != 2) {
+      return std::nullopt;
+    }
+    auto a = factor(bits_of(p[0])), b = factor(bits_of(p[1]));
+    if (extended) {
+      const bool is_signed = a.is_signed || b.is_signed;
+      const size_t need = a.bits.size() + b.bits.size() + (t.getKind() == cvc5::Kind::BITVECTOR_SIGN_EXTEND && !is_signed ? 1 : 0);
+      if (need > p.getSort().getBitVectorSize() || (is_signed && t.getKind() == cvc5::Kind::BITVECTOR_ZERO_EXTEND)) {
+        return std::nullopt;
+      }
+    }
+    return product_heap(std::move(a), std::move(b), width);
+  }
+
+  // The low `width` bits of a sum.
+  std::vector<Bit> heap_sum(const cvc5::Term& t, size_t width) {
+    if (engine_ == Arithmetic_engine::written) {
+      std::vector<Bit> sum;
+      for (size_t c = 0; c < t.getNumChildren(); ++c) {
+        auto bits = bits_of(t[c]);
+        if (bad_) {
+          return {};
+        }
+        bits.resize(width);
+        const bool minus = c > 0 && t.getKind() == cvc5::Kind::BITVECTOR_SUB;
+        sum = c == 0 ? std::move(bits) : ripple(sum, minus ? bv_not(bits) : bits, minus ? one() : zero());
+      }
+      return sum;
+    }
+    std::vector<Addend> addends;
+    for (const auto& [operand, minus] : operands_of(t, width, joined_)) {
+      if (auto product = engine_ == Arithmetic_engine::rows ? exact_product(operand, width) : std::nullopt) {
+        for (auto& row : compress(std::move(*product), true)) {
+          addends.push_back({std::move(row), minus});
+        }
+      } else {
+        auto bits = bits_of(operand);
+        if (!bad_) {
+          bits.resize(width);
+        }
+        addends.push_back({std::move(bits), minus});
+      }
+    }
+    if (bad_) {
+      return {};
+    }
+    if (addends.size() == 2 && !addends[0].minus) {
+      return ripple(addends[0].bits, addends[1].minus ? bv_not(addends[1].bits) : addends[1].bits, addends[1].minus ? one() : zero());
+    }
+    Heap heap(width);
+    std::vector<bool> ones(width);
+    for (const auto& [bits, minus] : addends) {
+      for (size_t i = 0; i < width; ++i) {
+        if (bits[i] == zero()) {
+          continue;
+        }
+        if (bits[i] == one()) {
+          add_power(ones, i, minus);
+          continue;
+        }
+        push(heap[i], minus ? inv(bits[i]) : bits[i], 0);
+        if (minus) {
+          add_power(ones, i, true);  // -b = ~b - 1
+        }
+      }
+    }
+    // The final adder takes one more bit of the first column.
+    Bit carry = zero();
+    if (engine_ != Arithmetic_engine::matched) {
+      if (ones[0]) {
+        carry = one();
+        ones[0] = false;
+      } else if (width > 1 && heap[0].size() > std::max<size_t>(2, heap[1].size())) {
+        carry = heap[0].back().bit;
+        heap[0].pop_back();
+      }
+    }
+    for (size_t i = 0; i < width; ++i) {
+      if (ones[i]) {
+        push(heap[i], one(), 0);
+      }
+    }
+    const auto two = compress(std::move(heap), false);
+    return ripple(two[0], two[1], carry);
+  }
+
+  // Leave at most two bits in every column.
+  Rows compress(Heap heap, bool product) {
+    const size_t width = heap.size();
+    if (engine_ == Arithmetic_engine::matched) {
+      match(heap);
+    } else {
+      if (!product || engine_ != Arithmetic_engine::columns) {
+        reduce_in_stages(heap);
+      }
+      for (size_t i = 0; i < width; ++i) {
+        while (heap[i].size() > 2) {
+          std::array<Weighted, 3> in;
+          for (auto& w : in) {
+            w = heap[i].back();
+            heap[i].pop_back();
+          }
+          const auto [sum, carry] = full_add(in[0].bit, in[1].bit, in[2].bit);
+          const auto level = product ? in[2].level + 1 : std::max(in[1].level + 1, in[2].level);
+          push(heap[i], sum, level + 1);
+          if (i + 1 < width) {
+            push(heap[i + 1], carry, level);
+          }
+        }
+      }
+    }
+    Rows rows{std::vector<Bit>(width, zero()), std::vector<Bit>(width, zero())};
+    for (size_t i = 0; i < width; ++i) {
+      for (size_t k = 0; k < heap[i].size(); ++k) {
+        rows[k][i] = heap[i][k].bit;
+      }
+    }
+    return rows;
+  }
+
+  // Dadda: every stage works on all columns at once and lowers them to the next of the heights 2, 3, 4, 6, 9, ...
+  void reduce_in_stages(Heap& heap) {
+    const size_t width = heap.size();
+    size_t height = 0;
+    for (const auto& column : heap) {
+      height = std::max(height, column.size());
+    }
+    std::vector<size_t> targets;
+    for (size_t h = 2; h < height; h += h / 2) {
+      targets.push_back(h);
+    }
+    for (; !targets.empty(); targets.pop_back()) {
+      Heap next(width);
+      for (size_t i = 0; i < width; ++i) {
+        auto& in = heap[i];
+        while (in.size() + next[i].size() > targets.back()) {
+          const bool half = in.size() + next[i].size() == targets.back() + 1;
+          std::array<Weighted, 3> w{
+              Weighted{zero(), 0},
+              Weighted{zero(), 0},
+              Weighted{zero(), 0}
+          };
+          for (size_t k = 0; k < (half ? 2U : 3U); ++k) {
+            w[k] = in.back();
+            in.pop_back();
+          }
+          const auto [sum, carry] = full_add(w[0].bit, w[1].bit, w[2].bit);
+          const auto level = std::max(w[1].level + 1, w[2].level);
+          push(next[i], sum, level + 1);
+          if (i + 1 < width) {
+            push(next[i + 1], carry, level);
+          }
+        }
+        for (const auto& w : in) {
+          push(next[i], w.bit, w.level);
+        }
+      }
+      heap = std::move(next);
+    }
+  }
+
+  // What a signal is on fixed input patterns, up to complement. Equal signatures only suggest equal signals.
+  using Signature = std::array<uint64_t, kMatchWords>;
+
+  Signature signature(Bit bit) {
+    for (int id = static_cast<int>(signatures_.size()); id <= static_cast<int>(Abc_ObjId(Abc_ObjRegular(bit))); ++id) {
+      Abc_Obj_t* o = Abc_NtkObj(ntk_, id);
+      Signature s{};
+      if (o == one_) {
+        s.fill(~uint64_t{0});
+      } else if (o != nullptr && Abc_ObjIsPi(o)) {
+        for (size_t k = 0; k < s.size(); ++k) {  // rare carries need dense ones, borrows dense zeros
+          s[k] = patterns_();
+          s[k] = k % 4 == 1 ? s[k] | patterns_() : k % 4 == 2 ? s[k] | patterns_() | patterns_() : k % 4 == 3 ? s[k] & patterns_() : s[k];
+        }
+      } else if (o != nullptr && Abc_ObjIsNode(o)) {
+        const auto& a = signatures_[Abc_ObjFaninId0(o)];
+        const auto& c = signatures_[Abc_ObjFaninId1(o)];
+        for (size_t k = 0; k < s.size(); ++k) {
+          s[k] = (Abc_ObjFaninC0(o) != 0 ? ~a[k] : a[k]) & (Abc_ObjFaninC1(o) != 0 ? ~c[k] : c[k]);
+        }
+      }
+      signatures_.push_back(s);
+    }
+    auto s = signatures_[Abc_ObjId(Abc_ObjRegular(bit))];
+    if (Abc_ObjIsComplement(bit) != 0) {
+      for (auto& w : s) {
+        w = ~w;
+      }
+    }
+    return s;
+  }
+
+  static uint64_t mix(uint64_t h) {
+    h *= 0xff51afd7ed558ccdULL;
+    return h ^ (h >> 33U);
+  }
+
+  // Whether the gates have the signal, given by its words. The first word alone rules out nearly all others.
+  template <class Word>
+  bool in_gates(const Word& word) const {
+    const uint64_t flip = (word(0) & 1U) != 0 ? ~uint64_t{0} : 0;
+    if (!gate_filter_[mix(word(0) ^ flip) % gate_filter_.size()]) {
+      return false;
+    }
+    uint64_t h = 0;
+    for (size_t k = 0; k < kMatchWords; ++k) {
+      h = mix(h ^ word(k) ^ flip);
+    }
+    return gate_signals_.contains(h);
+  }
+
+  // Take the bits whose sum and carry are both signals of the gates, then those where one of them is.
+  void match(Heap& heap) {
+    struct Item {
+      Bit bit;
+      uint32_t level;
+      Signature s;
+    };
+    struct Step {
+      uint64_t cost;  // what the gates lack, then the depth
+      size_t a, b, c;
+    };
+    constexpr size_t kNone = ~size_t{0};
+    const size_t width = heap.size();
+    // The constant part of the heap is one number.
+    std::vector<bool> ones(width);
+    std::vector<std::vector<Item>> columns(width);
+    for (size_t i = 0; i < width; ++i) {
+      for (const auto& w : heap[i]) {
+        if (w.bit == one()) {
+          add_power(ones, i, false);
+        } else if (w.bit != zero()) {
+          columns[i].push_back({w.bit, w.level, signature(w.bit)});
+        }
+      }
+    }
+    for (size_t i = 0; i < width; ++i) {
+      if (ones[i]) {
+        columns[i].push_back({one(), 0, signature(one())});
+      }
+    }
+    const auto has_sum = [&](const Signature& x, const Signature& y, const Signature& z) { return in_gates([&](size_t k) { return x[k] ^ y[k] ^ z[k]; }); };
+    const auto has_carry = [&](const Signature& x, const Signature& y, const Signature& z) {
+      return in_gates([&](size_t k) { return (x[k] & y[k]) | (z[k] & (x[k] | y[k])); });
+    };
+    const Signature none{};
+    const auto add = [&](size_t i, const Item& x, const Item& y, const Item* z) {
+      const auto [sum, carry] = full_add(x.bit, y.bit, z != nullptr ? z->bit : zero());
+      const auto level = std::max({x.level, y.level, z != nullptr ? z->level : 0});
+      if (sum != zero()) {
+        columns[i].push_back({sum, level + 2, signature(sum)});
+      }
+      if (i + 1 < width && carry != zero()) {
+        columns[i + 1].push_back({carry, level + 1, signature(carry)});
+      }
+    };
+    std::vector<Step> steps;
+    for (size_t i = 0; i < width; ++i) {
+      // Two bits of the last column may stay for the final adder. If the gates go on with their carry they have a half adder
+      // there: the carry is an item of this column (`open`), and the first match that takes it settles the question.
+      std::optional<Item> open;
+      if (i > 0 && columns[i - 1].size() == 2 && has_sum(columns[i - 1][0].s, columns[i - 1][1].s, none)) {
+        const auto& x = columns[i - 1][0];
+        const auto& y = columns[i - 1][1];
+        Item carry{and2(x.bit, y.bit), std::max(x.level, y.level) + 1, {}};
+        carry.s = signature(carry.bit);
+        open = carry;
+      }
+      for (;;) {
+        auto column = columns[i];
+        const size_t closed = column.size(), n = closed + (open ? 1 : 0);
+        if (n < (open ? 2U : 3U)) {
+          break;
+        }
+        if (open) {
+          column.push_back(*open);
+        }
+        steps.clear();
+        Step best{~uint64_t{0}, 0, 0, 0};
+        const auto offer = [&](unsigned lacks, size_t a, size_t b, size_t c) {
+          const uint64_t la = column[a].level, lb = column[b].level, lc = c != kNone ? column[c].level : 0;
+          const Step step{(uint64_t{lacks} << 48U) + (std::max({la, lb, lc}) << 24U) + la + lb + lc, a, b, c};
+          if (lacks == 0) {
+            steps.push_back(step);
+          } else if (step.cost < best.cost && std::max(b, c != kNone ? c : b) < closed) {
+            best = step;
+          }
+        };
+        for (size_t a = 0; a < n; ++a) {
+          for (size_t b = a + 1; b < n; ++b) {
+            for (size_t c = b + 1; c < n; ++c) {
+              const bool sum = has_sum(column[a].s, column[b].s, column[c].s), carry = has_carry(column[a].s, column[b].s, column[c].s);
+              offer(sum && carry ? 0 : sum ? 1 : carry ? 3 : 4, a, b, c);
+            }
+            // The gates of a full adder can contain the half adder of two of its inputs, so that comes second.
+            if (column[a].bit != one() && column[b].bit != one() && has_sum(column[a].s, column[b].s, none) && has_carry(column[a].s, column[b].s, none)) {
+              offer(n == 2 ? 0 : 2, a, b, kNone);
+            }
+          }
+        }
+        if (steps.empty()) {
+          if (closed < 3) {
+            break;
+          }
+          steps.push_back(best);
+        }
+        std::stable_sort(steps.begin(), steps.end(), [](const Step& x, const Step& y) { return x.cost < y.cost; });
+        std::vector<bool> used(n);
+        columns[i].clear();
+        for (const auto& [cost, a, b, c] : steps) {
+          if (used[a] || used[b] || (c != kNone && used[c])) {
+            continue;
+          }
+          used[a] = used[b] = true;
+          if (c != kNone) {
+            used[c] = true;
+          }
+          add(i, column[a], column[b], c != kNone ? &column[c] : nullptr);
+        }
+        for (size_t k = 0; k < closed; ++k) {
+          if (!used[k]) {
+            columns[i].push_back(column[k]);
+          }
+        }
+        if (open && used[closed]) {
+          const auto pair = columns[i - 1];
+          const auto [sum, carry] = full_add(pair[0].bit, pair[1].bit, zero());
+          columns[i - 1].assign(1, {sum, open->level + 1, signature(sum)});
+          open.reset();
+        }
+      }
+    }
+    for (size_t i = 0; i < width; ++i) {
+      heap[i].clear();
+      for (const auto& item : columns[i]) {
+        heap[i].push_back({item.bit, item.level});
+      }
+    }
   }
 
   // Barrel shifter. `fill` is what enters the vacated positions (0 for shl/lshr,
@@ -699,8 +1282,11 @@ private:
         return r;
       }
       case cvc5::Kind::BITVECTOR_EXTRACT: {
-        const uint32_t hi = t.getOp()[0].getUInt32Value();
-        const uint32_t lo = t.getOp()[1].getUInt32Value();
+        const auto [lo, hi] = extracted(t);
+        if (is_heap(engine_) && joined_ && is_sum(t[0])) {
+          const auto low = heap_sum(t[0], hi + 1);
+          return bad_ ? std::vector<Bit>{} : std::vector<Bit>(low.begin() + lo, low.end());
+        }
         const auto& a = bits_of(t[0]);
         if (bad_ || hi >= a.size() || lo > hi) {
           fail("extract-range");
@@ -720,6 +1306,9 @@ private:
         return r;
       }
       case cvc5::Kind::BITVECTOR_ADD: {
+        if (is_heap(engine_)) {
+          return heap_sum(t, t.getSort().getBitVectorSize());
+        }
         if (!native_arithmetic_) {
           auto acc = bits_of(t[0]);
           for (size_t c = 1; c < t.getNumChildren(); ++c) {
@@ -736,6 +1325,9 @@ private:
                                        static_cast<int>(w));
       }
       case cvc5::Kind::BITVECTOR_SUB: {
+        if (is_heap(engine_)) {
+          return heap_sum(t, t.getSort().getBitVectorSize());
+        }
         std::vector<Bit> acc = bits_of(t[0]);
         for (size_t c = 1; c < t.getNumChildren(); ++c) {
           acc = native_arithmetic_ ? add(acc, bv_not(bits_of(t[c])), one()) : add(acc, neg(bits_of(t[c])), zero());
@@ -866,6 +1458,7 @@ private:
   bool abstracted_ = false;
   bool native_arithmetic_ = false;
   Arithmetic_engine engine_ = Arithmetic_engine::correspondence;
+  bool joined_ = false;  // see operands_of
   int npi_ = 0;
   std::string why_;
 
@@ -876,9 +1469,176 @@ private:
   std::unordered_map<cvc5::Term, Bit> sym_bit_;              // representative -> its PI (bool)
   std::unordered_map<cvc5::Term, Entries> arr_;              // memory terms, as entries
   std::unordered_map<cvc5::Term, bool> arr_okm_;
+
+  // The `matched` heap: every signal's values, and which of them the gates have.
+  std::vector<Signature> signatures_;
+  std::unordered_set<uint64_t> gate_signals_;
+  std::vector<bool> gate_filter_;
+  std::mt19937_64 patterns_{1};
 };
 
+// The nodes of `ntk` as a GIA, with the literal of each in `literals`.
+Gia_Man_t* gia_nodes(Abc_Ntk_t* ntk, std::vector<int>& literals) {
+  Gia_Man_t* gia = Gia_ManStart(Abc_NtkObjNumMax(ntk));
+  literals.assign(static_cast<size_t>(Abc_NtkObjNumMax(ntk)), 0);
+  literals[Abc_ObjId(Abc_AigConst1(ntk))] = 1;
+  Abc_Obj_t* obj;
+  int index;
+  Abc_NtkForEachPi(ntk, obj, index) { literals[Abc_ObjId(obj)] = Gia_ManAppendCi(gia); }
+  Abc_NtkForEachNode(ntk, obj, index) {
+    const int a = literals[Abc_ObjFaninId0(obj)] ^ Abc_ObjFaninC0(obj);
+    const int c = literals[Abc_ObjFaninId1(obj)] ^ Abc_ObjFaninC1(obj);
+    literals[Abc_ObjId(obj)] = Gia_ManAppendAnd(gia, a, c);
+  }
+  return gia;
+}
+
+struct Heap_engine {
+  Arithmetic_engine tree;
+  bool joined;  // see operands_of
+};
+
+struct Arithmetic_result {
+  Cone_verdict verdict = Cone_verdict::Unknown;
+  Cone_stats stats;
+};
+
+// What one sweep says about the cones it took, the first `proven.size()` of those it was given.
+struct Heap_result {
+  std::vector<bool> proven;
+  Cone_stats stats;           // of all of them together
+  int open = 0, outputs = 0;  // output bits it left unproven, of how many the sweep had to prove
+};
+
+// The outputs again, each as the parity of what does not cancel below its exclusive ors. The top bit of a sum is the parity of a
+// column, which the gates can have in any order. SAT needs exponentially many conflicts to compare two orders of a long parity,
+// but after a sweep equal signals are one node.
+Gia_Man_t* cancel_parities(Gia_Man_t* gia) {
+  Gia_Man_t* result = Gia_ManStart(Gia_ManObjNum(gia));
+  Gia_Obj_t* obj;
+  int index;
+  Gia_ManConst0(gia)->Value = 0;
+  Gia_ManForEachCi(gia, obj, index) { obj->Value = static_cast<unsigned>(Gia_ManAppendCi(result)); }
+  Gia_ManForEachAnd(gia, obj, index) { obj->Value = static_cast<unsigned>(Gia_ManAppendAnd(result, Gia_ObjFanin0Copy(obj), Gia_ObjFanin1Copy(obj))); }
+  std::vector<int> outputs;
+  Gia_ManForEachCo(gia, obj, index) {
+    int parity = 0;
+    std::set<int> odd;  // the nodes it reads an odd number of times
+    const auto toggle = [&](int literal) {
+      parity ^= Abc_LitIsCompl(literal);
+      if (const int node = Abc_Lit2Var(literal); node != 0 && odd.erase(node) == 0) {
+        odd.insert(node);
+      }
+    };
+    toggle(Gia_ObjFaninLit0p(gia, obj));
+    while (!odd.empty()) {
+      const int node = *odd.rbegin();  // fanins have lower numbers: nothing toggles this node again
+      odd.erase(node);
+      Gia_Obj_t *a, *b;
+      if (Gia_ObjRecognizeExor(Gia_ManObj(gia, node), &a, &b) != 0) {
+        toggle(Gia_Obj2Lit(gia, a));
+        toggle(Gia_Obj2Lit(gia, b));
+      } else {
+        parity = Gia_ManAppendXor2(result, parity, static_cast<int>(Gia_ManObj(gia, node)->Value));
+      }
+    }
+    outputs.push_back(parity);
+  }
+  for (const int literal : outputs) {
+    Gia_ManAppendCo(result, literal);
+  }
+  Gia_Man_t* clean = Gia_ManCleanup(result);
+  Gia_ManStop(result);
+  return clean;
+}
+
+// Sweep the cones, in one AIG, with their products and sums as heaps: merge the signals that match in simulation and that at most
+// `conflicts` conflicts each prove equal, from the inputs up. A cone is proven when none of its output bits can differ. An
+// unproven cone means nothing: this never refutes.
+Heap_result sweep_heaps(std::span<const cvc5::Term> diffs, int conflicts, const Cone_merge_map* merge, Heap_engine engine) {
+  Heap_result result;
+  ensure_abc_started();
+  Abc_Ntk_t* ntk = Abc_NtkAlloc(ABC_NTK_STRASH, ABC_FUNC_AIG, 1);
+  ntk->pName = Extra_UtilStrsav(const_cast<char*>("lec_heap"));
+  Blaster b(ntk, merge, engine.tree, engine.joined);
+  if (engine.tree == Arithmetic_engine::matched) {
+    b.index_gates(diffs);
+  }
+  std::vector<std::pair<Bit, Bit>> compared;
+  std::vector<size_t> ends;  // per cone, where its bits in `compared` end
+  for (size_t i = 0; i < diffs.size() && !b.bad(); ++i) {
+    const Bit root = b.run(diffs[i]);
+    if (b.bad() || root == nullptr || Abc_NtkNodeNum(ntk) > kAbcHeapNodeCap) {
+      break;
+    }
+    const auto bits = b.comparison_bits(diffs[i]);
+    compared.insert(compared.end(), bits.begin(), bits.end());
+    if (bits.empty()) {
+      compared.emplace_back(root, Abc_ObjNot(Abc_AigConst1(ntk)));
+    }
+    ends.push_back(compared.size());
+  }
+  std::vector<int> literals;
+  Gia_Man_t* pairs = gia_nodes(ntk, literals);
+  const auto literal = [&](Bit bit) { return literals[Abc_ObjId(Abc_ObjRegular(bit))] ^ static_cast<int>(Abc_ObjIsComplement(bit)); };
+  for (const auto& [a, c] : compared) {
+    Gia_ManAppendCo(pairs, literal(a));
+    Gia_ManAppendCo(pairs, literal(c));
+  }
+  result.stats.pis = b.pis();
+  Abc_NtkDelete(ntk);
+  if (ends.empty()) {
+    Gia_ManStop(pairs);
+    return result;
+  }
+  Gia_Man_t* used = Gia_ManCleanup(pairs);
+  Gia_ManStop(pairs);
+  Gia_Man_t* gia = Gia_ManTransformMiter(used);
+  Gia_ManStop(used);
+  result.stats.ands = Gia_ManAndNum(gia);
+  const int bits = static_cast<int>(compared.size());
+  for (int i = 0; i < bits; ++i) {  // a bit both sides mask off says nothing about the heap
+    result.outputs += Gia_ManPoIsConst0(gia, i) ? 0 : 1;
+  }
+  result.open = result.outputs;
+  result.proven.assign(ends.size(), false);
+  for (const bool again : {false, true}) {
+    if (again) {
+      Gia_Man_t* reduced = cancel_parities(gia);
+      Gia_ManStop(gia);
+      gia = reduced;
+    }
+    Gia_Man_t* swept = Cec5_ManSimulateTest3(gia, conflicts, 0);
+    Gia_ManStop(gia);
+    gia = swept;
+    if (gia == nullptr || Gia_ManPoNum(gia) != bits) {
+      break;
+    }
+    result.open = 0;
+    int output = 0;
+    for (size_t i = 0; i < ends.size(); ++i) {
+      int open = 0;
+      for (; output < static_cast<int>(ends[i]); ++output) {
+        open += Gia_ManPoIsConst0(gia, output) ? 0 : 1;
+      }
+      result.proven[i] = open == 0;
+      result.open += open;
+    }
+    if (result.open == 0 || 2 * result.open > result.outputs) {
+      break;  // done, or not a heap like the gates'
+    }
+  }
+  if (gia != nullptr) {
+    Gia_ManStop(gia);
+  }
+  return result;
+}
+
 }  // namespace
+
+bool has_multiply(const cvc5::Term& root) {
+  return any_term(root, [](const cvc5::Term& t) { return t.getKind() == cvc5::Kind::BITVECTOR_MULT; });
+}
 
 namespace {
 Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_stats* st, const Cone_merge_map* merge,
@@ -951,17 +1711,10 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
     // The current CEC engine finds internal correspondences before solving the
     // output miter. The legacy Ivy prover below can miss those correspondences
     // between a mapped multiplier and its exact arithmetic expansion.
-    Gia_Man_t* gia = Gia_ManStart(Abc_NtkObjNumMax(ntk));
-    std::vector<int> literals(static_cast<size_t>(Abc_NtkObjNumMax(ntk)));
-    literals[Abc_ObjId(Abc_AigConst1(ntk))] = 1;
+    std::vector<int> literals;
+    Gia_Man_t* gia = gia_nodes(ntk, literals);
     Abc_Obj_t* obj;
     int index;
-    Abc_NtkForEachPi(ntk, obj, index) { literals[Abc_ObjId(obj)] = Gia_ManAppendCi(gia); }
-    Abc_NtkForEachNode(ntk, obj, index) {
-      const int a = literals[Abc_ObjFaninId0(obj)] ^ Abc_ObjFaninC0(obj);
-      const int c = literals[Abc_ObjFaninId1(obj)] ^ Abc_ObjFaninC1(obj);
-      literals[Abc_ObjId(obj)] = Gia_ManAppendAnd(gia, a, c);
-    }
     if (engine == Arithmetic_engine::sweep) {
       Gia_Man_t* single = Gia_ManDup(gia);
       Gia_ManAppendCo(single, literals[Abc_ObjId(Abc_ObjRegular(po_bit))] ^ Abc_ObjIsComplement(po_bit));
@@ -1036,12 +1789,123 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   }
   return (rv == 0 && exact) ? Cone_verdict::Refuted : Cone_verdict::Unknown;
 }
-struct Arithmetic_result {
-  Cone_verdict verdict = Cone_verdict::Unknown;
-  Cone_stats stats;
-};
+
+// Conflicts per node that tell a heap like the gates' own from the others.
+constexpr int kScreenConflicts = 100;
+
+// Compare the cones with bit heaps built in several ways. A heap that has the gates' own adders leaves the sweep nothing hard.
+// The first result that proves all it took stands alone; without one, every engine's result is there.
+Race_result<Heap_result> race_heaps(std::span<const cvc5::Term> diffs, const Cone_merge_map* merge, std::span<const Heap_engine> engines) {
+  return fork_race<Heap_result>(
+      static_cast<int>(engines.size()), [&](int i) { return sweep_heaps(diffs, kScreenConflicts, merge, engines[i]); },
+      [](const Heap_result& r) {
+        std::string proven;
+        for (const bool p : r.proven) {
+          proven += p ? '1' : '0';
+        }
+        return std::format("{} {} {} {} {}", r.stats.pis, r.stats.ands, r.open, r.outputs, proven);
+      },
+      [&](std::string_view blob, Heap_result& r) {
+        std::istringstream input{std::string{blob}};
+        std::string proven;
+        if (!(input >> r.stats.pis >> r.stats.ands >> r.open >> r.outputs)) {
+          return false;
+        }
+        input >> proven;
+        for (const char p : proven) {
+          r.proven.push_back(p == '1');
+        }
+        return r.proven.size() <= diffs.size();
+      },
+      [](int, const Heap_result& r) { return !r.proven.empty() && r.open == 0; });
+}
+
+// One cone with a product. A truncation between two sums can be the end of an adder or not: `joined` heaps get their turn when the
+// others prove nothing. Of all these, the one with the fewest open outputs goes on with more conflicts.
+Arithmetic_result prove_product(const cvc5::Term& diff, int64_t backtrack_limit, const Cone_merge_map* merge) {
+  constexpr std::array trees{Arithmetic_engine::matched, Arithmetic_engine::columns, Arithmetic_engine::stages, Arithmetic_engine::rows};
+  const std::span<const cvc5::Term> one{&diff, 1};
+  const bool truncated = any_term(diff, [](const cvc5::Term& t) { return t.getKind() == cvc5::Kind::BITVECTOR_EXTRACT && is_long_sum(t); });
+  Arithmetic_result result;  // undecided, it still says what the attempt cost
+  std::optional<Heap_engine> best;
+  int fewest = 0;
+  for (const bool joined : {false, true}) {
+    if (joined && !truncated) {
+      continue;
+    }
+    std::array<Heap_engine, trees.size()> engines{};
+    std::ranges::transform(trees, engines.begin(), [joined](Arithmetic_engine tree) { return Heap_engine{tree, joined}; });
+    const auto race = race_heaps(one, merge, engines);
+    if (!race.forked) {
+      return {};
+    }
+    if (race.winner >= 0) {
+      return {Cone_verdict::Proven, race.results[race.winner].stats};
+    }
+    for (size_t i = 0; i < engines.size(); ++i) {
+      const auto& r = race.results[i];
+      result.stats.pis = r.stats.pis;
+      result.stats.ands += r.stats.ands;
+      if (r.open > 0 && 2 * r.open <= r.outputs && (!best || r.open < fewest)) {
+        best = engines[i];
+        fewest = r.open;
+      }
+    }
+  }
+  for (int64_t conflicts = 10 * kScreenConflicts; best && conflicts <= backtrack_limit; conflicts *= 10) {
+    const auto r = sweep_heaps(one, static_cast<int>(conflicts), merge, *best);
+    if (!r.proven.empty() && r.open == 0) {
+      return {Cone_verdict::Proven, r.stats};
+    }
+    result.stats.ands += r.stats.ands;
+  }
+  return result;
+}
+
+// Cones with sums of three operands or more. The bits of a sum are often cones of their own, so they go together. Calls
+// `proven(cone, stats)` for those a heap settles.
+template <class Proven>
+void prove_sums(const std::vector<cvc5::Term>& diffs, const Cone_merge_map* merge, Proven&& proven) {
+  constexpr std::array engines{
+      Heap_engine{Arithmetic_engine::written, false},
+      Heap_engine{Arithmetic_engine::matched,  true},
+      Heap_engine{ Arithmetic_engine::stages,  true}
+  };
+  constexpr size_t kMaxGroup = 256;
+  for (size_t first = 0; first < diffs.size();) {
+    const std::span group{diffs.data() + first, std::min(kMaxGroup, diffs.size() - first)};
+    const auto race = race_heaps(group, merge, engines);
+    if (!race.forked) {
+      return;
+    }
+    size_t taken = 0;  // the cones that every engine with a result took
+    for (int i = 0; i < static_cast<int>(engines.size()); ++i) {
+      const size_t n = race.winner < 0 || race.winner == i ? race.results[i].proven.size() : 0;
+      taken = n > 0 && (taken == 0 || n < taken) ? n : taken;
+    }
+    for (size_t cone = 0; cone < taken; ++cone) {
+      for (int i = 0; i < static_cast<int>(engines.size()); ++i) {
+        const auto& r = race.results[i];
+        if ((race.winner < 0 || race.winner == i) && cone < r.proven.size() && r.proven[cone]) {
+          auto stats = r.stats;
+          stats.ands /= static_cast<int>(r.proven.size());
+          proven(first + cone, stats);
+          break;
+        }
+      }
+    }
+    first += std::max<size_t>(1, taken);
+  }
+}
 
 Cone_verdict prove_arithmetic_portfolio(const cvc5::Term& diff, int64_t backtrack_limit, Cone_stats* stats, const Cone_merge_map* merge) {
+  const auto heaps = prove_product(diff, backtrack_limit > 0 ? backtrack_limit : kDefaultConeConflicts, merge);
+  if (stats != nullptr) {
+    *stats = heaps.stats;  // also undecided: the caller counts the work
+  }
+  if (heaps.verdict == Cone_verdict::Proven) {
+    return heaps.verdict;
+  }
   // Each engine sees the original exact obligation, bounded by its conflict
   // limits; the LOWEST-index engine that settles wins (fork_race reveals in
   // index order), so the answer never depends on which engine is quicker on
@@ -1137,8 +2001,14 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
   // set of cones ABC proved depend on the host's load; a cone that hangs in
   // un-counted ABC work is caught by the process watchdog (formal.watchdog_s).
   std::vector<bool> arithmetic(diffs.size(), false);
+  std::vector<cvc5::Term> sums;
+  std::vector<size_t> sum_at;
   for (size_t i = 0; i < diffs.size(); ++i) {
     arithmetic[i] = has_multiply(diffs[i]);
+    if (!arithmetic[i] && any_term(diffs[i], is_long_sum)) {
+      sums.push_back(diffs[i]);
+      sum_at.push_back(i);
+    }
   }
 
   ensure_abc_started();  // in the parent: every child inherits the frame copy-on-write
@@ -1164,16 +2034,24 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
       close(devnull);
     }
     ensure_abc_started();
-    for (size_t i = 0; i < diffs.size(); ++i) {
-      Cone_stats one;
-      const Cone_verdict v
-          = arithmetic[i] ? prove_arithmetic_portfolio(diffs[i], backtrack_limit, &one, merge) : prove_one(diffs[i], backtrack_limit, &one, merge);
+    const auto report = [&](size_t i, Cone_verdict v, const Cone_stats& one) {
       unsigned char rec[kRecord];
       put_u32(rec, static_cast<uint32_t>(i));
       rec[4] = static_cast<unsigned char>(v);
       put_u32(rec + 5, static_cast<uint32_t>(one.pis));
       put_u32(rec + 9, static_cast<uint32_t>(one.ands));
-      if (write(fds[1], rec, kRecord) != static_cast<ssize_t>(kRecord)) {
+      return write(fds[1], rec, kRecord) == static_cast<ssize_t>(kRecord);
+    };
+    std::vector<bool> settled(diffs.size(), false);
+    prove_sums(sums, merge, [&](size_t k, const Cone_stats& one) { settled[sum_at[k]] = report(sum_at[k], Cone_verdict::Proven, one); });
+    for (size_t i = 0; i < diffs.size(); ++i) {
+      if (settled[i]) {
+        continue;
+      }
+      Cone_stats one;
+      const Cone_verdict v
+          = arithmetic[i] ? prove_arithmetic_portfolio(diffs[i], backtrack_limit, &one, merge) : prove_one(diffs[i], backtrack_limit, &one, merge);
+      if (!report(i, v, one)) {
         break;  // parent stopped listening
       }
     }
