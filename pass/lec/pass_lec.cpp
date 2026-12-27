@@ -66,6 +66,11 @@ void Pass_lec::setup() {
                        "use of a ? bit -- a constant, an undriven net, an open input, a reset or power-on value -- and "
                        "each division by zero is any value: the reference must accept them all)",
                        "zero");
+  m.add_label_optional("second_reset",
+                       "a bounded proof (phase after_reset) also covers a reset asserted again: true (after the reset "
+                       "prologue the reset inputs are free) | false (default; they stay released in the checked window, and "
+                       "the headline says that a second reset is not checked)",
+                       "false");
   m.add_label_optional("bound", "BMC / induction depth bound k", "6");
   m.add_label_optional("work_budget",
                        "deterministic work allowance for LEC and explicit property proof effort, in work units (0 = "

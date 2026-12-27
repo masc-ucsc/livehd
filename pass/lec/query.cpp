@@ -248,6 +248,24 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
   return reset_negset;
 }
 
+// Whether any state of the design has an ASYNC-marked reset. A step and its
+// phases differ on it only inside a phase schedule (see encode.cpp).
+bool has_async_reset(hhds::Graph* g, const auto* collapsed) {
+  for (auto node : g->occurrences(collapsed).nodes(hhds::Node_order::forward)) {
+    const auto op = graph_util::type_op_of(node);
+    if (op == Ntype_op::Flop || op == Ntype_op::Latch) {
+      if (auto async = graph_util::get_driver_of_sink_name(node, "async"); async.is_const() && !graph_util::const_of(async).is_known_false()) {
+        return true;
+      }
+    } else if (op == Ntype_op::Memory) {
+      if (auto async = node.base_node().attr(livehd::attrs::memory_async_reset); async.has() && async.get() != 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // Says in the detail how many values Encoded::free_undef left open.
 std::string free_undef_note(size_t n) {
   return n == 0 ? std::string{} : std::format("; {} undefined implementation value(s) left free (formal.lec.impl_x=free)", n);
@@ -5685,6 +5703,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     auto reset_negset = detect_resets(opts, ins, {ref, impl});
     const bool phase_reset = opts.phase == "just_reset";
     const bool phase_run = opts.phase == "after_reset";
+    // The resets the checked window leaves free instead of released.
+    absl::flat_hash_set<std::string> free_resets;
+    if (phase_run && opts._released_resets) {
+      for (const auto& [name, low] : reset_negset) {
+        (void)low;
+        if (std::ranges::find(*opts._released_resets, name) == opts._released_resets->end()) {
+          free_resets.emplace(name);
+        }
+      }
+    }
     auto collect_state_keys = [&](hhds::Graph* g) {
       std::set<std::string> keys;
       for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
@@ -6986,6 +7014,23 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     }
 
+    // formal.lec.second_reset. A mismatch is a counterexample, so the pairs on
+    // which the rulings above would make it a false one keep the released window.
+    std::string held_why;
+    if (opts.second_reset && phase_run && !sample_effort && free_resets.size() < reset_negset.size()) {
+      if (!adopt_flops.empty() || !adopt_mems.empty()) {
+        // The reference keeps its contents through a second reset, the implementation clears them.
+        held_why = "; second reset not checked: the implementation resets state the reference leaves uninitialized";
+      } else if (P > 1 && (has_async_reset(ref, collapse_gids_ptr) || has_async_reset(impl, collapse_gids_ptr))) {
+        held_why = "; second reset not checked: under a phase schedule an asynchronous reset lands in another phase than a synchronous one";
+      } else {
+        for (const auto& [name, low] : reset_negset) {
+          (void)low;
+          free_resets.emplace(name);
+        }
+      }
+    }
+
     // Input snapshot for the current HALF period, shared between REF and IMPL.
     // Hoisted out of the loop because a latch-close microstep and the edge batch
     // it precedes share ONE snapshot (rise and fall get independent ones, which
@@ -7081,7 +7126,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           // Phase control: pin a primary reset input to its asserted level during
           // the reset phase / run-prologue, and to its deasserted level in the
           // run-checked window. (active-low reset -> asserted=0, deasserted=all-1.)
-          if (auto rit = reset_negset.find(name); rit != reset_negset.end()) {
+          // A free reset is pinned in the prologue only.
+          if (auto rit = reset_negset.find(name); rit != reset_negset.end() && !(checking && free_resets.contains(std::string(name)))) {
             const bool assert_reset = phase_reset || (phase_run && cyc < reset_hold);
             const bool negreset = rit->second;
             // asserted level: 0 if active-low else all-ones; deasserted is the dual.
@@ -7441,12 +7487,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // Set once, at the frame, rather than at each verdict site, so a new exit
     // path cannot silently lose the qualifier.
     const bool has_state = !ref_state.empty() || !impl_state.empty() || !ref_mem.empty() || !impl_mem.empty() || !ref_reads.empty() || !impl_reads.empty();
-    res.bounded = has_state;
+    // A reset input held at one level restricts the claim even without state.
+    res.bounded = has_state || free_resets.size() < reset_negset.size();
     res.detail = std::string{sample_effort ? "solver=cvc5 (sampled, phase=" : "solver=cvc5 (bmc, phase="} + opts.phase + ", " + std::to_string(N)
                  + (sample_effort ? " trace steps" : " checked steps") + (reset_hold ? " after " + std::to_string(reset_hold) + " reset-hold" : "")
                  + (init_no_reset ? (opts.gold_x == "zero" ? "; synthetic zero initialization (no reset)" : "; synthetic ? initialization (no reset)") : "")
                  + (!init_no_reset && unpaired_state_n > 0 ? "; " + std::to_string(unpaired_state_n) + " unmatched state cut(s) synthetically initialized" : "")
-                 + (reset_negset.empty() && opts.phase != "free_toreset" ? "; WARNING no primary reset input found" : "") + ")" + bundle_note
+                 + (reset_negset.empty() && opts.phase != "free_toreset" ? "; WARNING no primary reset input found" : "")
+                 + (phase_run && !sample_effort && free_resets.size() == reset_negset.size() ? "; " + std::string{kNo_held_reset_note} : "") + held_why + ")"
+                 + bundle_note
                  + free_undef_note(free_undef_n);
     disclose_reconciled();  // this arm ASSIGNS res.detail, so re-append the note
     // Bound bookkeeping for the auto bounded-Proven policy: N checked cycles and
@@ -7874,7 +7923,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           wi.name = in.name;
           wi.value = v.getBitVectorValue(10);
           wi.width = static_cast<int>(in.t.getSort().getBitVectorSize());
-          res.trace.cycles[static_cast<size_t>(in.cyc)].inputs.push_back(std::move(wi));
+          auto& cycle = res.trace.cycles[static_cast<size_t>(in.cyc)];
+          if (free_resets.contains(in.name)) {
+            cycle.reset_asserted = cycle.reset_asserted || (wi.value == "0") == reset_negset.find(in.name)->second;
+          }
+          cycle.inputs.push_back(std::move(wi));
         }
       }
     } else {
@@ -13871,6 +13924,23 @@ Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_opti
   r2.cvc5 += first.cvc5;  // the BV leg's effort was still spent
   r2.solve_work += first.solve_work;
   return r2;
+}
+
+std::vector<std::string> held_reset_inputs(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts) {
+  Io_name_map<bool> ins;
+  for (auto* g : {ref, impl}) {
+    for (const auto& d : g->get_io()->get_input_pin_decls()) {
+      ins[d.name] = true;
+    }
+  }
+  Lec_options run = opts;
+  run.phase = "after_reset";
+  std::vector<std::string> names;
+  for (const auto& [name, low] : detect_resets(run, ins, {ref, impl})) {
+    (void)low;
+    names.emplace_back(name);
+  }
+  return names;
 }
 
 // ── single-design property BMC ───────────────────────────────────

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -106,6 +107,9 @@ struct Query_result {
   // inductive proof. This qualifier must survive cache replay and hierarchical
   // composition: a bounded child makes the composed result bounded too.
   bool bounded = false;
+  // Driver level: the bounded proof, or one it composes, held a reset input
+  // released in the checked window (its detail lacks kNo_held_reset_note).
+  bool held_reset = true;
 
   bool tested = false;  // sampled effort level reached; NOT an equivalence theorem
   Sample_report sampling;
@@ -439,6 +443,22 @@ struct Lec_options {
   // (synchronous resets, which the front-end folds into din rather than a
   // reset_pin so they have no structural marker).
   std::string reset;  // e.g. "rst_ni,clr_i:hi"
+
+  // formal.lec.second_reset: the checked window of the after_reset phase holds
+  // every reset input RELEASED, so a bounded proof says nothing about a reset
+  // asserted again: a netlist that lost a register's reset but blocks its
+  // writes while reset is asserted and powers on at the reset value passes.
+  // true: the resets are free inputs in the checked window (asserted in the
+  // prologue only), which covers every trace of the released window too. A pair
+  // on which that would refute falsely keeps them released, and the detail says
+  // why. Sampled efforts always keep them released.
+  bool second_reset = false;
+  // Internal, hierarchical driver: the reset inputs the checked window may hold
+  // released. Unset = every one (the design the user names). For a definition
+  // proven on its own, the ones every instance wires straight to a held reset
+  // of the selected top. A reset its parent computes (`rst | clr`) may assert
+  // in any cycle, so the proof that stands for the instances leaves it free.
+  std::optional<std::vector<std::string>> _released_resets;
 
   // Explicit register/state CORRESPONDENCE (`lhd lec --match FILE` / lec.match):
   // {ref_state_name, impl_state_name} pairs that name the SAME state element when
@@ -947,6 +967,13 @@ Query_result prove_equal_isolated(hhds::Graph* ref, hhds::Graph* impl, const Lec
 // No-op unless opts.int_blast == "auto".
 Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts, Query_result first,
                              const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib = nullptr, bool isolated = false);
+
+// In the detail of a BMC result whose checked window held no reset input
+// released: a second reset is part of what it checked.
+inline constexpr std::string_view kNo_held_reset_note = "no reset input held released";
+
+// The primary reset inputs of the pair the after_reset phase drives.
+std::vector<std::string> held_reset_inputs(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts);
 
 // Parse a lec.match correspondence spec into {ref_name, impl_name} pairs. Pure (no
 // file IO — a caller resolves any leading "@FILE" to its text first). Pairs are

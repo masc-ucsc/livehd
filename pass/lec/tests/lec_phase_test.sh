@@ -255,6 +255,54 @@ expect "E hier vs complemented ref (ind)" "$(everdict e_hier.v e_ref_bad.v hier_
 expect "E flat vs complemented ref (ind)" "$(everdict e_flat.v e_ref_bad.v flat_bad_ind "${e_ind[@]}")" "UNDECIDED"
 expect "E hier vs equal ref (ind)" "$(everdict e_hier.v e_ref_ok.v hier_ok_ind "${e_ind[@]}")" "PROVEN-full"
 
+# ---- pair F: the implementation lost the register's reset, blocks its writes
+# during reset and powers on at the reset value. Only a reset asserted AFTER a
+# write shows it: the bounded window holds the reset released, so that is what
+# formal.lec.second_reset adds. The partial write keeps induction open.
+f_mod() {  # $1=module $2=reset arm $3=declaration
+  cat <<EOF
+module $1(input clk, input rst_n, input we, input wa, input [3:0] wd, output [7:0] q);
+  $3
+  assign q = m;
+  always @(posedge clk) $2
+endmodule
+EOF
+}
+f_ok='if (!rst_n) m <= 8'"'"'hAA; else if (we) m[wa*4 +: 4] <= wd;'
+f_lost='if (we && rst_n) m[wa*4 +: 4] <= wd;'
+f_mod f_reg "$f_ok" 'reg [7:0] m;' > "$WORK/f_ref.v"
+f_mod f_reg "$f_lost" "reg [7:0] m = 8'hAA;" > "$WORK/f_lost.v"
+# The same register, stored complemented: equal, whatever the reset does.
+f_mod f_reg 'if (!rst_n) n <= 8'"'"'h55; else if (we) n[wa*4 +: 4] <= ~wd;' 'reg [7:0] n; wire [7:0] m = ~n;' > "$WORK/f_inv.v"
+# ...and with the register one level down, where the parent also resets it (`rst_n & ~clr`).
+f_top() {
+  cat <<'EOF'
+module f_top(input clk, input rst_n, input clr, input we, input wa, input [3:0] wd, output [7:0] q);
+  f_reg u(.clk(clk), .rst_n(rst_n & ~clr), .we(we), .wa(wa), .wd(wd), .q(q));
+endmodule
+EOF
+}
+for s in ref lost inv; do (cat "$WORK/f_$s.v"; f_top) > "$WORK/f_h$s.v"; done
+# frun <impl> <ref> <top> [--set args] -> the run's log in $WORK/f.log, its final verdict word on stdout
+frun() {
+  local impl=$1 ref=$2 top=$3
+  shift 3
+  $LHD lec --set formal.effort=proof --set formal.simfail_run=false --impl "$WORK/$impl" --ref "$WORK/$ref" --top "$top" "$@" > "$WORK/f.log" 2>&1
+  final_word < "$WORK/f.log"
+}
+f_bmc=(--set formal.engine=bmc)
+expect "F lost reset, released once" "$(frun f_lost.v f_ref.v f_reg)" "PROVEN-bounded(6)"
+grep -q "a second reset and deeper cycles are not checked" "$WORK/f.log" || { echo "FAIL: F the headline hides the second reset"; fail=1; }
+expect "F lost reset, second reset" "$(frun f_lost.v f_ref.v f_reg --set formal.lec.second_reset=true)" "REFUTED-cex"
+expect "F equal pair, second reset" "$(frun f_inv.v f_ref.v f_reg "${f_bmc[@]}" --set formal.lec.second_reset=true)" "PROVEN-bounded(6)"
+grep -q "; deeper cycles are not checked" "$WORK/f.log" || { echo "FAIL: F the headline still excludes a second reset"; fail=1; }
+# Without state the window is still one with the reset released, never PROVEN-full.
+expect "B forced bmc" "$(frun b2.v b1.v dut "${f_bmc[@]}")" "PROVEN-bounded(6)"
+expect "B forced bmc, second reset" "$(frun b2.v b1.v dut "${f_bmc[@]}" --set formal.lec.second_reset=true)" "REFUTED-cex"
+# A definition proven alone may not assume a computed reset stays released.
+expect "F lost reset under a computed reset" "$(frun f_hlost.v f_href.v f_top)" "REFUTED-cex"
+expect "F equal pair under a computed reset" "$(frun f_hinv.v f_href.v f_top "${f_bmc[@]}")" "PROVEN-bounded(6)"
+
 if [ $fail -ne 0 ]; then echo "lec_phase_test: FAILED"; exit 1; fi
 echo "lec_phase_test: PASSED"
 exit 0

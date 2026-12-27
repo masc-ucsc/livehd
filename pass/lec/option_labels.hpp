@@ -51,6 +51,7 @@ inline Lec_options parse_formal_options(const auto& label, const auto& integer, 
 inline void parse_comparison_options(Lec_options& o, const auto& label, const auto& integer, const auto& boolean) {
   o.gold_x = label("gold_x", "ignore");
   o.impl_x = label("impl_x", "zero");
+  o.second_reset = boolean(label("second_reset", "false"));
   o.decompose = label("decompose", "auto");
   o.cones = label("cones", "auto");
   o.conelimit = integer(label("conelimit", "10000"));

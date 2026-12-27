@@ -61,7 +61,7 @@ the SAME codes (owner rulings 2026-10-14). Every verdict carries a modifier;
 | verdict | meaning | exit | `lec.verdict` |
 |---|---|---|---|
 | PROVEN-full | unbounded (inductive) proof | 0 | `proven-full` |
-| PROVEN-bounded(n) | no difference for n design cycles from reset; still a proof | 0 | `proven-bounded` (+ `bound`: n) |
+| PROVEN-bounded(n) | no difference for n design cycles from reset, with the reset released once (or at any time under `formal.lec.second_reset`; the headline says which); still a proof | 0 | `proven-bounded` (+ `bound`: n) |
 | TESTED-sampled(N) | a sampled effort preset (`quick-check`/`test`/`long-check`): N input vectors agreed; not a proof | 0 | `tested-sampled` (+ `vectors`: N) |
 | TIMEOUT-budget | a work budget ran out: `formal.work_budget` (cvc5 RESOURCEOUT under `rlimit-per`), a conflict or step count; no proof, no counterexample | 0 + warning | `timeout-budget` |
 | TIMEOUT-memory | out of memory, caught instead of a crash: cvc5 MEMOUT, a forked worker killed at the RLIMIT_AS backstop, `std::bad_alloc` | 0 + warning | `timeout-memory` |

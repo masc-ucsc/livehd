@@ -1217,14 +1217,94 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
   // under another.
   return std::format(
       "{:016x}{:016x}:{:016x}{:016x}|e={};gx={};ix={};b={};dc={};ph={};rc={};r={};m=[{}];um=[{}];c=[{}];ac={};da={};a={};sv={};"
-      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}];sg=[{}];ir={};ru={}",
+      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}];sg=[{}];ir={};ru={};sr={};rr={}",
       dref.h0, dref.h1, dimpl.h0, dimpl.h1, o.engine, o.gold_x, o.impl_x, o.bound, o.decompose, o.phase, o.reset_cycles, o.reset, sorted_join(match_pairs),
       sorted_join(um_pairs), sorted_join(o.collapse), o.assume_check ? 1 : 0, o.design_assumes ? 1 : 0, o.assumption_key, o.solver,
       sorted_join(o.ignore_memory), sorted_join(o.trust), sorted_join(mem_pairs), o.ignore_assumes ? 1 : 0, o.profile, o.portfolio,
       sorted_join(o.unobserved_outputs),  // a block proven with a port left out must not replay where it is read
       o.valid_qualified ? 1 : 0,
       sorted_join(vo_pairs),  // a payload output compared only under its valid is a weaker claim
-      sorted_join(guard_pairs), o.hold_input_ranges ? 1 : 0, o.release_unknown ? 1 : 0);
+      sorted_join(guard_pairs), o.hold_input_ranges ? 1 : 0, o.release_unknown ? 1 : 0, o.second_reset ? 1 : 0,
+      o._released_resets ? "[" + sorted_join(*o._released_resets) + "]" : "all");  // a reset held released is a weaker claim
+}
+
+// Per definition below `top_key`, the input ports every instance (of either library) wires straight to one of
+// `top_resets`: the resets a proof of that definition alone may hold released with the top's (Lec_options::_released_resets).
+// A port some instance leaves open, ties, or drives with logic is not one of them, nor is any port of a rolled loop's body.
+static absl::flat_hash_map<std::string, std::vector<std::string>> straight_reset_ports(
+    const std::string& top_key, const std::vector<std::string>& top_resets,
+    std::initializer_list<std::pair<const absl::flat_hash_map<std::string, hhds::Graph*>*, const Entity_canonicalizer*>> libs) {
+  namespace gu = livehd::graph_util;
+  using Port = std::pair<std::string, std::string>;  // definition, input port
+  absl::flat_hash_map<Port, std::vector<Port>> wired;  // parent input -> the child inputs it feeds as is
+  absl::flat_hash_set<Port> other;                     // child inputs some instance feeds from elsewhere
+  std::vector<Port> pending;
+  auto feed_other = [&](const Port& port) {
+    if (other.insert(port).second) {
+      pending.push_back(port);
+    }
+  };
+  for (const auto& [lib, canon] : libs) {
+    std::vector<std::string> defs{top_key};
+    absl::flat_hash_set<std::string> seen{top_key};
+    while (!defs.empty()) {
+      const std::string parent = std::move(defs.back());
+      defs.pop_back();
+      auto* g = lib->at(parent);
+      if (parent == top_key) {
+        for (const auto& d : g->get_io()->get_input_pin_decls()) {
+          if (std::ranges::find(top_resets, d.name) == top_resets.end()) {
+            feed_other({parent, d.name});
+          }
+        }
+      }
+      for (auto node : g->body().nodes(hhds::Node_order::forward)) {
+        const auto sio = gu::type_op_of(node) == Ntype_op::Sub ? node.get_subnode_io() : nullptr;
+        if (sio == nullptr) {
+          continue;
+        }
+        const std::string child = (*canon)(sio->get_name());
+        if (!lib->contains(child)) {
+          continue;  // a library cell: never proven alone
+        }
+        if (seen.insert(child).second) {
+          defs.push_back(child);
+        }
+        absl::flat_hash_map<hhds::Port_id, std::string> from;
+        for (const auto& sink : node.inp_sorted_pins()) {
+          const auto drivers = sink.get_driver_pins();
+          if (drivers.size() == 1 && gu::is_graph_input_pin(drivers.front()) && !node.is_loop_subnode()) {
+            from[sink.get_port_id()] = gu::pin_name_of(drivers.front());
+          }
+        }
+        for (const auto& d : sio->get_input_pin_decls()) {
+          if (auto it = from.find(d.port_id); it != from.end()) {
+            wired[{parent, it->second}].emplace_back(child, d.name);
+          } else {
+            feed_other({child, d.name});
+          }
+        }
+      }
+    }
+  }
+  while (!pending.empty()) {
+    const auto port = std::move(pending.back());
+    pending.pop_back();
+    if (auto it = wired.find(port); it != wired.end()) {
+      std::ranges::for_each(it->second, feed_other);
+    }
+  }
+  absl::flat_hash_map<std::string, std::vector<std::string>> straight;
+  for (const auto& [from, ports] : wired) {
+    (void)from;
+    for (const auto& port : ports) {
+      auto& list = straight[port.first];
+      if (!other.contains(port) && std::ranges::find(list, port.second) == list.end()) {
+        list.push_back(port.second);
+      }
+    }
+  }
+  return straight;
 }
 
 // Fluid-flop verification constructs proof shells after inlining cell models and wiring valid qualifiers.
@@ -2038,6 +2118,13 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
   // are outside the requested proof and must not become extra roots.
   const auto order = postorder_sub_hierarchy(children, top_key);
 
+  // A definition proven alone holds a reset released only when its instances do (the driver's per-def options below).
+  absl::flat_hash_map<std::string, std::vector<std::string>> released_resets;
+  if (order.size() > 1) {
+    released_resets = straight_reset_ports(top_key, livehd::lec::held_reset_inputs(ref_top_g, impl_top_g, base),
+                                           {{&ref_by_name, &canon_ref}, {&impl_by_name, &canon_impl}});
+  }
+
   // An active assumption inside a boxed child would disappear from the
   // parent's cvc5 problem: a box exposes only IO, not the child's fproperty
   // nodes. Until boundary-contract emission is added, keep every
@@ -2721,6 +2808,8 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
   // below it): a composed bounded proof is only as deep as its shallowest leg,
   // and that is the n of the top's PROVEN-bounded(n). 0 = not bounded.
   std::vector<int> own_bounded_steps(order.size(), 0);
+  // Bounded proofs that held a reset released: a second reset is not covered.
+  std::vector<uint8_t> held_reset(order.size(), 0);
   std::vector<int> composed_bounded_steps(order.size(), 0);
   std::vector<std::vector<std::string>> assumed(order.size());
   //   descended[i] children def i DESCENDED because the implementation parent has
@@ -2894,6 +2983,8 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     if (name != top_key) {
       o.valid_outputs.clear();  // formal.lec.valid_outputs names the TOP's ports only
       o.state_guards.clear();
+      const auto straight = released_resets.find(name);  // definitions run concurrently: no operator[]
+      o._released_resets = straight != released_resets.end() ? straight->second : std::vector<std::string>{};
     }
     if (budget_on && name != top_key) {
       // Each def gets the elapsed wall allowance left when dispatched.
@@ -3206,6 +3297,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         cr.checked_steps = hit->bounded ? hit->depth : 0;
         bounded_proof[def_ix] = hit->bounded ? 1 : 0;
         own_bounded_steps[def_ix] = hit->bounded ? hit->depth : 0;
+        held_reset[def_ix] = hit->bounded && !hit->detail.contains(livehd::lec::kNo_held_reset_note) ? 1 : 0;
         cr.engine = "cache";
         cr.elapsed_work = 0;
         cr.detail = lec_cache_hit_detail(ckey, *hit);
@@ -3930,6 +4022,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       proven[def_ix] = 1;
       bounded_proof[def_ix] = r.bounded ? 1 : 0;
       own_bounded_steps[def_ix] = r.bounded ? std::max(1, r.checked_steps > 0 ? r.checked_steps : o.bound) : 0;
+      held_reset[def_ix] = r.bounded && !r.detail.contains(livehd::lec::kNo_held_reset_note) ? 1 : 0;
       if (vcache != nullptr) {
         if (!ckey.empty()) {
           // definitive Proven only (rule F; v1 skips Refuted); a bounded one keeps its depth
@@ -4194,6 +4287,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         // child as an unbounded sequence-transducer contract, is the hole.
         if (bounded_proof[ci->second] != 0) {
           bounded_proof[i] = 1;
+          held_reset[i] |= held_reset[ci->second];
           const int child = composed_bounded_steps[ci->second];
           int& composed = composed_bounded_steps[i];
           if (child > 0 && (composed == 0 || child < composed)) {
@@ -4512,6 +4606,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
   if (have_top && top_result.verdict == Verdict::Proven && top_down) {
     if (auto ti = order_ix.find(top_key); ti != order_ix.end() && bounded_proof[ti->second] != 0) {
       top_result.bounded = true;  // some premise in the tree was only bounded
+      top_result.held_reset = held_reset[ti->second] != 0;
       // PROVEN-bounded(n): n is the shallowest bounded leg of the composition.
       if (composed_bounded_steps[ti->second] > 0 && (top_result.checked_steps <= 0 || composed_bounded_steps[ti->second] < top_result.checked_steps)) {
         top_result.checked_steps = composed_bounded_steps[ti->second];
@@ -7059,6 +7154,7 @@ void lec_command(Options& opts, Result& res) {
         }
       }
     }
+    r.held_reset = !r.detail.contains(livehd::lec::kNo_held_reset_note);
     disclose_lec_helpers(r, o);
     const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
     // Store — only for a freshly-solved verdict (a cache/skip hit is already recorded).
@@ -7124,6 +7220,7 @@ void lec_command(Options& opts, Result& res) {
   //   PROVEN-full          an unbounded (inductive) proof                      -> exit 0
   //   PROVEN-bounded(n)    no difference for n DESIGN cycles from reset,
   //                        exhaustive over inputs but the reset, released once -> exit 0
+  //                        (over the reset too with formal.lec.second_reset)
   //   TESTED-sampled(N)    a sampled effort preset: N input vectors agreed     -> exit 0
   //   TIMEOUT-budget/-memory a clock or memory limit stopped it, nothing claimed -> exit 0 + warning
   //   REFUTED-cex          a real counterexample                               -> exit 10
@@ -7177,9 +7274,10 @@ void lec_command(Options& opts, Result& res) {
     switch (t.kind) {
       case livehd::lec::Outcome::Proven_full: return {};
       case livehd::lec::Outcome::Proven_bounded:
-        // The checked window follows the reset (formal.phase): the reset input stays released in it.
+        // The checked window follows the reset (formal.phase): the reset input stays released in it unless
+        // formal.lec.second_reset checked it free too.
         return std::format("no difference for {} design cycle(s) from reset, exhaustive over inputs; {} not checked", t.n,
-                           o.phase == "after_reset" ? "a second reset and deeper cycles are" : "deeper cycles are");
+                           r.held_reset && (o.phase == "after_reset" || o.phase == "full") ? "a second reset and deeper cycles are" : "deeper cycles are");
       case livehd::lec::Outcome::Refuted_vacuous:
         return lec_contradictory ? "the active assume set is CONTRADICTORY, so the comparison proved nothing"
                                  : "nothing to compare; the comparison proved nothing";

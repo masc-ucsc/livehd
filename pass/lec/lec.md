@@ -126,7 +126,15 @@ information.
   agreement), `just_reset` (hold every primary reset asserted each cycle and
   miter — agreement during reset), `free_toreset` (resets range freely; the
   solver may still assert them, exploring odd reset patterns), `full` (require
-  agreement in BOTH `just_reset` and `after_reset`). Primary resets are auto-detected (inputs that drive a
+  agreement in BOTH `just_reset` and `after_reset`). The window of `after_reset`
+  holds the resets released, so its bounded proof does not cover a reset asserted
+  again (a netlist that lost a register's reset but blocks its writes during reset
+  and powers on at the reset value passes; induction, where the reset is a free
+  input, does not have the gap). `formal.lec.second_reset=true` leaves the resets
+  free in that window. A definition the hierarchical
+  driver proves alone holds a reset released only if every instance wires it
+  straight to a held reset of the top: one its parent computes (`rst | clr`) is
+  free in the window. Primary resets are auto-detected (inputs that drive a
   flop `reset_pin`, plus canonical `rst`/`reset`/`*_n` names with polarity
   inferred) or given explicitly via `formal.reset` (`formal.reset=rst_ni,clr_i:hi`
   when the heuristic mislabels an input; the asserted level follows the flop's
@@ -908,6 +916,7 @@ pointer to the new name.
 | `formal.lec.state_pairing` | tier-2 uncertain state correspondence: pair name-unmatched flops via semdiff's full-match signature pass, injected as uncertain (drop-and-retry on REFUTE, no bounded-Proven, an ind proof self-certifies + persists pair hints) | `true` |
 | `formal.lec.gold_x` | a `?` bit of the reference: `ignore` (any implementation value matches it) \| `zero` (reads 0, on both sides) | `ignore` |
 | `formal.lec.impl_x` | a `?` bit or a division by zero of the implementation: `zero` (reads 0) \| `free` (any value, one per use: the reference must accept them all; needs `gold_x=ignore`) | `zero` |
+| `formal.lec.second_reset` | the resets are free in the checked window of `after_reset`, so a bounded proof also covers a reset asserted again. A pair whose implementation resets state the reference leaves uninitialized, and an asynchronous reset under a phase schedule, keep the released window (the detail says so), and so do the sampled efforts | `false` |
 | `formal.lec.decompose` | split the miter into per-cut queries: `auto` (sweep, fall back to the monolithic solve on a non-discharging cut) \| `true` (sweep only, report the hard residue, no monolithic solve) \| `false` (monolithic only) | `auto` |
 | `formal.lec.cones` | register-cone (compare-point) decomposition: bit-blast each per-cut obligation into an AIG and discharge it with abc, subtracting every cone abc proves from the cvc5 obligation. `auto` \| `true` (also report each cone's outcome) \| `false` | `auto` |
 | `formal.lec.conelimit` | per-cone abc SAT conflict budget (`0` = abc's own default) | `10000` |
