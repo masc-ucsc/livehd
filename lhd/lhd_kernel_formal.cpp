@@ -1450,6 +1450,12 @@ static std::string lec_refute_trusted_box(const std::string& w, const absl::flat
   std::string ent = d == std::string::npos ? full : full.substr(d + 1);
   return trust_set.count(ent) > 0 ? ent : "";
 }
+static std::string trusted_box_note(std::string_view box) {
+  return std::format(
+      "refuted at trusted-box input (bbin:{}) — the boxed model is the contract (a trusted leaf may still treat "
+      "that input as a don't-care); ",
+      box);
+}
 
 // A get_hier_name() debug-nid fallback ("n<id>") — never persisted in a pair
 // hint: nids shift across recompiles, and hint re-validation could then bind
@@ -2959,6 +2965,114 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     std::sort(out.begin(), out.end());
     return out;
   };
+  // What semdiff found about a def's state, as options of its proof.
+  auto adopt_state_pairs = [&](livehd::lec::Lec_options& o, const std::string& name, const livehd::semdiff::Match_result& m) {
+    // Diverged-use guard: memories semdiff flagged as genuinely diverged
+    // (kind/init mismatch or no counterpart) must not be force-collapsed.
+    o.mem_diverged.clear();
+    o.mem_diverged.insert(o.mem_diverged.end(), m.a_mem_diverged.begin(), m.a_mem_diverged.end());
+    o.mem_diverged.insert(o.mem_diverged.end(), m.b_mem_diverged.begin(), m.b_mem_diverged.end());
+    o._state_projections = m.state_projections;
+    o._memory_projections = m.memory_projections;
+    if (!o.state_pairing || m.state_pairs.empty()) {
+      return;
+    }
+    std::vector<std::pair<std::string, std::string>> fresh;
+    fresh.reserve(m.state_pairs.size());
+    for (const auto& p : m.state_pairs) {
+      if (p.is_mem) {
+        // Memories are never name-aliased, but a confident mem pair lets the
+        // diverged-use collapse guard (build_shared_mems) trust an ambiguous
+        // shape bucket's occurrence pairing instead of leaving it uncollapsed.
+        o.mem_match.emplace_back(p.a_name, p.b_name);
+      } else {
+        fresh.emplace_back(p.a_name, p.b_name);
+      }
+    }
+    o.uncertain_match = livehd::lec::validate_uncertain_pairs(ref_by_name[name], impl_by_name[name], o, fresh, nullptr);
+  };
+  // ── Refutation sampling of the requested top (formal.lec.confirm_sample) ───
+  // A refuted block leaves one question: does its difference reach the top? The
+  // solver often cannot answer it by re-proving a parent with the block inlined
+  // (matched_filter, fpu and gemmini spend all of confirm_work), while random
+  // traces of the top from reset show the difference in seconds. So the top is
+  // sampled ONCE, before the first confirmation that needs the solver. A mismatch
+  // is an ordinary BMC counterexample that cvc5 confirmed: REFUTED-cex with a
+  // trace of the top. Every other outcome is dropped, so an absorbed block still
+  // ends PROVEN by the parent's proof.
+  const int confirm_units = base.confirm_work > 0 ? base.confirm_work : 30;  // 0 = uncapped confirmation, not an uncapped sample
+  bool top_sampled = !base.confirm_sample || (base.engine != "auto" && base.engine != "bmc") || base.phase != "after_reset" || base.solver != "cvc5"
+                     || base.compile_resource_limit != 0;
+  // `spare`: the work the later steps of the run cannot use; the sample never takes more.
+  auto sample_top = [&](livehd::lec::Lec_options o, livehd::work_clock::duration spare) -> std::optional<livehd::lec::Query_result> {
+    top_sampled = true;
+    const auto allowance = std::min<livehd::work_clock::duration>(spare, std::chrono::milliseconds(confirm_units * 500));
+    if (allowance <= livehd::work_clock::duration::zero()) {
+      return std::nullopt;
+    }
+    // Skip a design whose first checked cycles cannot even be encoded within the allowance: the engine makes the
+    // same test after one period, but preparing a large design for it costs seconds.
+    int64_t nodes = 0;
+    for (const auto* var : {&ref_var, &impl_var}) {
+      absl::flat_hash_map<hhds::Gid, hhds::Graph*> own;
+      for (const auto& g : var->graphs) {
+        if (g) {
+          own.emplace(g->get_gid(), g.get());
+        }
+      }
+      const auto resolve = [&](hhds::Gid gid) {
+        const auto it = own.find(gid);
+        return it == own.end() ? nullptr : it->second;
+      };
+      nodes += static_cast<int64_t>(livehd::graph_util::flat_node_count_pruned(var == &ref_var ? ref_top_g : impl_top_g, resolve,
+                                                                               [&](const hhds::Graph* g) { return is_trusted(g->get_name()); }));
+    }
+    constexpr int kFirstCycles = 4;
+    if (nodes * livehd::lec::kEncodeUnitsPerNode * (std::max(1, base.reset_cycles) + kFirstCycles) > livehd::work_clock::units_of(allowance)) {
+      std::lock_guard report_lock(report_mutex);
+      std::print("lec[hier]: '{}' is too large to sample for a counterexample ({} flat nodes): confirming in context\n", top_key, nodes);
+      return std::nullopt;
+    }
+    o.effort = livehd::lec::Effort::Test;
+    o.engine = "bmc";
+    o.portfolio = "auto";
+    o.partitions = 1;
+    o.split = "none";
+    o.collapse.assign(base.trust.begin(), base.trust.end());
+    o._refute_only = true;
+    o.work_budget = static_cast<int>(std::max<int64_t>(1, std::chrono::ceil<std::chrono::seconds>(allowance).count()));
+    o._work_end = livehd::work_clock::now() + allowance;
+    auto s = livehd::lec::prove_equal_isolated(ref_by_name[top_key], impl_by_name[top_key], o, sub_lib);
+    const bool found = s.verdict == Verdict::Refuted;
+    {
+      std::lock_guard report_lock(report_mutex);
+      std::print("lec[hier]: '{}' sampled from reset: {}\n", top_key, found ? "a counterexample of the top" : "no counterexample, confirming in context");
+      if (!found) {
+        livehd::diag::info("pass.lec", "lec-confirm-sample", "progress")
+            .msg("refutation sampling of '{}' found nothing", top_key)
+            .attr("detail", s.detail)
+            .emit();
+      }
+    }
+    if (!found) {
+      return std::nullopt;
+    }
+    s.sampling = {};  // the run's effort is still a proof effort
+    s.tested = false;
+    s.detail = "counterexample found by sampling the top from reset; " + s.detail;
+    return s;
+  };
+  // Work units one in-context confirmation by this def may use.
+  auto confirm_cap = [&](size_t def_ix) {
+    const long long cap = std::max<long long>(base.confirm_work, 2 * ((pass_a_work[def_ix] + 999) / 1000));
+    return base.work_budget > 0 ? std::min<long long>(cap, std::max<long long>({1, base.min_work, base.work_budget / 3})) : cap;
+  };
+  // The cache replayed a bounded flat proof the escalation once accepted. Only a sample of today's top says whether a
+  // difference deeper than that bound reaches it.
+  std::atomic<bool> bounded_replayed = false;
+  // Set while an escalation round only looks up the cache: a def it does not settle waits here for the sample.
+  bool cache_round = false;
+  std::vector<uint8_t> waits_sample(order.size(), 0);
   auto run_def = [&](size_t def_ix) {
     if (settled[def_ix]) {
       return;  // definitively decided in an earlier round — do not re-solve
@@ -3106,11 +3220,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       // budget. Bound it by what this def's own boxed proof cost (a benign absorption proves in about
       // that time), never beyond a third of the run, and let the driver report the block CEX when it
       // does not settle (see `confirm_failed`).
-      const long long floor_s = std::max<long long>(1, base.min_work);
-      long long cap = std::max<long long>(base.confirm_work, 2 * ((pass_a_work[def_ix] + 999) / 1000));
-      if (base.work_budget > 0) {
-        cap = std::min<long long>(cap, std::max<long long>(floor_s, base.work_budget / 3));
-      }
+      const long long cap = confirm_cap(def_ix);
       o.work_budget = static_cast<int>(o.work_budget > 0 ? std::min<long long>(o.work_budget, cap) : cap);
       ledger_budget_s = o.work_budget;
       const auto dl = livehd::work_clock::now() + std::chrono::seconds(cap);
@@ -3387,6 +3497,9 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       if (!hit.has_value() && !absorbing) {
         hit = vcache->lookup(ckey + flat_retried);  // the same boxes: another set may refute and then ask for the deeper run
       }
+      if (hit.has_value() && hit->bounded) {
+        bounded_replayed = true;
+      }
       if (!hit.has_value()) {
         hit = vcache->lookup(flat_key);
         if (hit.has_value() && hit->bounded && (absorbing || !coll.empty())) {
@@ -3475,6 +3588,10 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       return;
     }
 
+    if (cache_round) {
+      waits_sample[def_ix] = 1;
+      return;
+    }
     uint64_t preparation_units = 0;
     for (auto* graph : {ref_by_name[name], impl_by_name[name]}) {
       for ([[maybe_unused]] const auto node : graph->body().nodes()) {
@@ -3592,11 +3709,6 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         state_unpaired_ref = m.a_state_unpaired;
         state_unpaired_impl = m.b_state_unpaired;
       }
-      // Diverged-use guard: memories semdiff flagged as genuinely diverged
-      // (kind/init mismatch or no counterpart) must not be force-collapsed.
-      o.mem_diverged.clear();
-      o.mem_diverged.insert(o.mem_diverged.end(), m.a_mem_diverged.begin(), m.a_mem_diverged.end());
-      o.mem_diverged.insert(o.mem_diverged.end(), m.b_mem_diverged.begin(), m.b_mem_diverged.end());
       // The no-solver skip stays anchored to CERTAIN correspondence only: a
       // "structurally identical" verdict that leans on a speculative tier-2
       // pair or an explicit seed is not taken (the spec self-certifies only
@@ -3695,23 +3807,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         }
         return;  // skip the solver for this def
       }
-      o._state_projections = m.state_projections;
-      o._memory_projections = m.memory_projections;
-      if (want_pairing && !m.state_pairs.empty()) {
-        std::vector<std::pair<std::string, std::string>> fresh;
-        fresh.reserve(m.state_pairs.size());
-        for (auto& p : m.state_pairs) {
-          if (p.is_mem) {
-            // Memories are never name-aliased, but a confident mem pair lets the
-            // diverged-use collapse guard (build_shared_mems) trust an ambiguous
-            // shape bucket's occurrence pairing instead of leaving it uncollapsed.
-            o.mem_match.emplace_back(std::move(p.a_name), std::move(p.b_name));
-          } else {
-            fresh.emplace_back(std::move(p.a_name), std::move(p.b_name));
-          }
-        }
-        o.uncertain_match = livehd::lec::validate_uncertain_pairs(ref_by_name[name], impl_by_name[name], o, fresh, nullptr);
-      }
+      adopt_state_pairs(o, name, m);
       if (want_pairing && (!o.uncertain_match.empty() || !m.a_state_unpaired.empty() || !m.b_state_unpaired.empty())) {
         auto capped = [](const std::vector<std::string>& v, size_t cap = 8) {
           std::string s;
@@ -3894,7 +3990,22 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     const bool proven_absorbing = r.verdict == Verdict::Proven && !force_flat_refuted[def_ix].empty();
     bool absorb_demoted = false;  // set when that PROVEN is rejected: nothing may restore it
     bool deep_cut_short = false;  // the deeper run of a bounded flat pass gave up
-    if (refuted_under_collapse || unknown_under_collapse || proven_absorbing) {
+    bool sampled_cex = false;     // the top's sample answered in place of its flat confirmation
+    if (refuted_under_collapse && name == top_key && !top_sampled) {
+      auto spare = livehd::work_clock::duration::max();
+      if (o._work_end != livehd::work_clock::time_point{}) {
+        spare = (o._work_end - livehd::work_clock::now()) / 8;  // the flat confirmation has all the rest
+      }
+      if (auto s = sample_top(o, spare)) {
+        s->cvc5 += r.cvc5;
+        s->detail += r.detail.empty() ? "" : " (collapsed run: " + r.detail + ")";
+        s->elapsed_work = -1;
+        r = std::move(*s);
+        sampled_cex = true;
+        record_flat_result();
+      }
+    }
+    if (!sampled_cex && (refuted_under_collapse || unknown_under_collapse || proven_absorbing)) {
       {
         std::lock_guard report_lock(report_mutex);
         std::print("lec[hier]: '{}' {} under collapse ({} box def(s)) -> flat {}\n", name,
@@ -4115,10 +4226,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     // the trusted leaf may treat that input as a don't-care.
     if (r.verdict == Verdict::Refuted) {
       if (std::string tb = lec_refute_trusted_box(r.witness, trust_set); !tb.empty()) {
-        r.detail = std::format(
-            "refuted at trusted-box input (bbin:{}) — the boxed model is the contract (a trusted leaf may still treat "
-            "that input as a don't-care); {}",
-            tb, r.detail);
+        r.detail = trusted_box_note(tb) + r.detail;
       }
     }
     disclose_lec_helpers(r, o);
@@ -4426,6 +4534,43 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     const std::vector<uint8_t> refuted_pass_a = refuted;
     // A def whose in-context confirmation of a refuted child stayed undecided: nothing above it climbs.
     auto stuck_confirm = [&]() { return std::any_of(confirm_failed.begin(), confirm_failed.end(), [](uint8_t c) { return c != 0; }); };
+    // Samples the top as the run would prove it. A counterexample becomes the run's answer.
+    const auto refute_top_by_sample = [&](livehd::work_clock::duration spare) {
+      ensure_forests();
+      livehd::lec::Lec_options o = base;
+      o.hold_input_ranges = true;
+      o.release_unknown = true;
+      o.design_assumes = base.design_assumes && assume_cones.contains(top_key);
+      o.clock_forest = ref_forest;
+      o.clock_forest_impl = impl_forest;
+      if (o.state_pairing) {
+        // The pairs the top's own proof would use: a refutation has to hold with and without them.
+        livehd::semdiff::Semdiff_options so;
+        so.matching_names = true;
+        so.state_pairing = true;
+        so.project_state_bits = true;
+        so.seed_pairs = o.match;
+        so.stamp_matches = false;
+        adopt_state_pairs(o, top_key, livehd::semdiff::structural_match(ref_by_name[top_key], impl_by_name[top_key], so));
+      }
+      const auto t0 = livehd::work_clock::now();
+      if (auto s = sample_top(std::move(o), spare)) {
+        if (std::string tb = lec_refute_trusted_box(s->witness, trust_set); !tb.empty()) {
+          s->detail = trusted_box_note(tb) + s->detail;
+        }
+        if (base.stats) {
+          run_cvc5 += s->cvc5;
+        }
+        emit_lec_block_progress(top_key, *s, base, std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count());
+        proven[top_ix] = 0;
+        refuted[top_ix] = 1;
+        settled[top_ix] = 1;
+        top_result = std::move(*s);
+        have_top = true;
+        return true;
+      }
+      return false;
+    };
     // Escalation rounds. Each round picks defs whose OWN proof is unresolved
     // (Refuted or Unknown), inlines exactly those into their parents, and
     // re-proves ONLY those parents. Picking only own-proof failures avoids
@@ -4434,7 +4579,8 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
     // chain. Bounded by the hierarchy depth: a round that changes nothing
     // stops. The top itself has no parent to escalate into — its own flat
     // confirm (inside run_def) is already the last word.
-    for (size_t round = 0; round < order.size() && unconditional[top_ix] == 0; ++round) {
+    // A refuted top is confirmed (flat, or a sampled trace of it): the blocks below cannot change that answer.
+    for (size_t round = 0; round < order.size() && unconditional[top_ix] == 0 && refuted[top_ix] == 0; ++round) {
       std::vector<size_t> retry;
       absl::flat_hash_set<size_t> retry_set;
       for (size_t i = 0; i < order.size(); ++i) {
@@ -4489,6 +4635,29 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         proven[i] = 0;
         refuted[i] = 0;
       }
+      const auto absorbs = [&](size_t i) { return !force_flat_refuted[i].empty(); };
+      if (!top_sampled && std::any_of(retry.begin(), retry.end(), absorbs)) {
+        // A confirmation the cache already holds costs nothing; only the ones that need the solver wait for the sample.
+        cache_round = true;
+        dispatch_dag(&retry);
+        cache_round = false;
+        std::erase_if(retry, [&](size_t i) { return waits_sample[i] == 0; });
+        std::fill(waits_sample.begin(), waits_sample.end(), 0);
+        if (std::any_of(retry.begin(), retry.end(), absorbs)) {
+          auto spare = livehd::work_clock::duration::max();
+          if (base._work_end != livehd::work_clock::time_point{}) {
+            // A child def gets half of what is left of the run (run_def): keep twice the largest confirmation.
+            long long cap = 0;
+            for (size_t i : retry) {
+              cap = std::max(cap, confirm_cap(i));
+            }
+            spare = base._work_end - livehd::work_clock::now() - std::chrono::seconds(2 * cap);
+          }
+          if (refute_top_by_sample(spare)) {
+            break;
+          }
+        }
+      }
       dispatch_dag(&retry);
       compute_closure();
     }
@@ -4522,6 +4691,11 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
       std::vector<size_t> only_top{top_ix};
       dispatch_dag(&only_top);
       compute_closure();
+    }
+    // Without the cache the refuted block would have asked for the sample before that bounded proof.
+    if (!top_sampled && bounded_replayed && have_top && top_result.verdict == Verdict::Proven && bounded_proof[top_ix] != 0) {
+      refute_top_by_sample(base._work_end == livehd::work_clock::time_point{} ? livehd::work_clock::duration::max()
+                                                                              : base._work_end - livehd::work_clock::now());
     }
     const int cond_only = static_cast<int>(std::count(proven.begin(), proven.end(), uint8_t{1}))
                           - static_cast<int>(std::count(unconditional.begin(), unconditional.end(), uint8_t{1}));
@@ -5326,9 +5500,9 @@ bool lecfail_is_def_site(const std::string& s, size_t i) {
 }
 
 // Rename module `from` -> `to` ONLY at a definition (`mod from` / `comb from`)
-// or an instantiation (`from(`) site — never inside a string/type/signal (so a
-// stale `lg="side.from"` reference and any signal named like a module are
-// untouched).
+// or an instantiation (`from(` / `from::[name=u](`) site — never inside a
+// string/type/signal (so a stale `lg="side.from"` reference and any signal named
+// like a module are untouched).
 std::string lecfail_rename(const std::string& s, const std::string& from, const std::string& to) {
   auto is_ident = [](char c) { return (std::isalnum(static_cast<unsigned char>(c)) != 0) || c == '_'; };
   std::string out;
@@ -5341,7 +5515,14 @@ std::string lecfail_rename(const std::string& s, const std::string& from, const 
       bool rb = j >= s.size() || !is_ident(s[j]);
       if (lb && rb) {
         bool def = lecfail_is_def_site(s, i);
-        bool inst = j < s.size() && s[j] == '(';
+        // An instance that keeps its name carries it before the arguments; missing
+        // that form left the ref side calling the impl side's block.
+        size_t call = j;
+        if (s.compare(j, 3, "::[") == 0) {
+          const auto close = lecfail_match_bracket(s, j + 2);
+          call = close == std::string::npos ? s.size() : close + 1;
+        }
+        bool inst = call < s.size() && s[call] == '(';
         if (def || inst) {
           out += to;
           i = j;
@@ -6432,6 +6613,7 @@ void lec_command(Options& opts, Result& res) {
   // runs use timeout as a wall-clock cap without extending it to this floor.
   o.min_work = 1;  // per-unit floor (s) once the shared formal.work_budget total is spent (internal)
   o.confirm_work = std::atoi(label("confirm_work", "30").c_str());
+  o.confirm_sample = formal_boolean(label("confirm_sample", "true"));
   o.spec_mining_work = std::atoi(label("spec_mining_work", "0").c_str());
   // Statistics are selected once by --stats / lhd.stats.
   o.stats = opts.stats;
@@ -7274,10 +7456,7 @@ void lec_command(Options& opts, Result& res) {
       if (r.verdict == livehd::lec::Verdict::Refuted) {
         absl::flat_hash_set<std::string> trust_set(o.trust.begin(), o.trust.end());
         if (std::string tb = lec_refute_trusted_box(r.witness, trust_set); !tb.empty()) {
-          r.detail = std::format(
-              "refuted at trusted-box input (bbin:{}) — the boxed model is the contract (a trusted leaf may still treat "
-              "that input as a don't-care); {}",
-              tb, r.detail);
+          r.detail = trusted_box_note(tb) + r.detail;
         }
       }
     }

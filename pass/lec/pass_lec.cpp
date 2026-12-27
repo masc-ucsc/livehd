@@ -229,6 +229,12 @@ void Pass_lec::setup() {
                        "boxed proof work), never above a third of formal.work_budget. Raise it (or 0) when a real top-level trace "
                        "is wanted, or when an equivalent design's block differs only at inputs its caller never supplies",
                        "30");
+  m.add_label_optional("confirm_sample",
+                       "hierarchical driver: when a block is refuted, first look for a counterexample of the requested TOP with "
+                       "seeded random traces from reset (at most half of confirm_work). A mismatch cvc5 confirms ends the run as "
+                       "REFUTED-cex with a replayable top-level trace. Finding nothing claims nothing: the in-context "
+                       "confirmation runs as if the sample had not",
+                       "true");
   m.add_label_optional("spec_mining_work",
                        "independent work allowance (work units like formal.work_budget, 0 = off) for the SPECULATIVE "
                        "post-run phase, never drawn from `work_budget`: the unproven-def straggler list, the cvc5 budget-CORE "

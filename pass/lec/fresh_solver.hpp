@@ -111,23 +111,14 @@ public:
   }
   cvc5::Result checkSat() { return check(nullptr); }
   cvc5::Result checkSatAssuming(const cvc5::Term& assumption) { return check(&assumption); }
-  // Check the innermost pushed scope ALONE, without the base assertions. For
-  // a scope that pins every symbol to a value whose consistency with the base
-  // the caller has already established (the sampled-effort simulator: one
-  // substitution + rewrite of the base instead of cvc5 re-preprocessing the
-  // whole unrolling); the model then serves getValue as usual.
-  cvc5::Result check_scope() {
-    std::vector<bool> keep(assertions_.size(), false);
-    for (size_t i = scopes_.empty() ? 0 : scopes_.back(); i < assertions_.size(); ++i) {
-      keep[i] = true;
-    }
-    rebuild(nullptr, false, &keep);
-    checked_ = true;
-    auto result = solver_->checkSat();
-    charge_solver_work(*solver_, charged_);
-    return result;
-  }
+  // Serve getValue from the caller's own model until the next check. For a
+  // trace that cvc5 has already confirmed by rewriting (the sampled-effort
+  // simulator): deriving that model again would need one more solve.
+  void adopt_model(std::function<cvc5::Term(const cvc5::Term&)> value) { model_ = std::move(value); }
   cvc5::Term getValue(const cvc5::Term& term) const {
+    if (model_) {
+      return model_(term);
+    }
     if (blasted_) {
       auto v = blaster_->value(term, [&](const cvc5::Term& t) { return solver_->getValue(t); });
       if (!v.isNull()) {
@@ -244,9 +235,10 @@ private:
     solver_.reset();
     checked_ = false;
   }
-  void rebuild(const cvc5::Term* assumption = nullptr, bool allow_slice = false, const std::vector<bool>* only = nullptr) {
+  void rebuild(const cvc5::Term* assumption = nullptr, bool allow_slice = false) {
     finish();
-    const auto keep = only != nullptr ? *only : allow_slice ? slice(assumption) : std::vector<bool>(assertions_.size(), true);
+    model_ = {};
+    const auto keep = allow_slice ? slice(assumption) : std::vector<bool>(assertions_.size(), true);
     sliced_ = std::find(keep.begin(), keep.end(), false) != keep.end();
     // Small arrays become per-entry bit-vectors (all-or-nothing: an array's
     // entry symbols are related to it only through the rewrite).
@@ -352,6 +344,7 @@ private:
   std::vector<cvc5::Term> assertions_;
   std::vector<size_t> scopes_;
   std::unique_ptr<cvc5::Solver> solver_;
+  std::function<cvc5::Term(const cvc5::Term&)> model_;  // adopt_model
   livehd::work_clock::time_point deadline_{};
   int64_t charged_ = 0;
   std::unique_ptr<Array_blaster> blaster_;

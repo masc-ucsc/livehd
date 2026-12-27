@@ -637,6 +637,17 @@ sh_test(
     tags = ["no-sandbox"],  # forks the in-process cvc5 solver per def
 )
 
+# A refuted block's counterexample is looked for at the top with random traces
+# from reset before the solver confirms it in context. The sample may only refute:
+# an unreachable, assumed-away or out-of-range difference stays PROVEN.
+sh_test(
+    name = "lec_confirm_sample_test",
+    size = "medium",
+    srcs = ["tests/lec_confirm_sample_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],  # forks the in-process cvc5 solver per def
+)
+
 # Every formal-engine source, hashed at build time into the verdict-cache salt
 # (lhd//:formal_salt genrule): a change to the prover auto-invalidates cached
 # verdicts with no human in the loop.

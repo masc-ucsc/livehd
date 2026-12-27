@@ -846,12 +846,7 @@ cvc5::Term Term_sim::const_of(uint32_t id) const {
 
 cvc5::Term Term_sim::leaf_value(size_t leaf) const { return const_of(leaves_[leaf].node); }
 
-cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const std::vector<cvc5::Term>& from, const std::vector<cvc5::Term>& to) {
-  absl::flat_hash_map<uint64_t, cvc5::Term> done;
-  done.reserve(from.size() * 2 + 64);
-  for (size_t i = 0; i < from.size() && i < to.size(); ++i) {
-    done.try_emplace(from[i].getId(), to[i]);  // the first entry wins, as in Term::substitute
-  }
+cvc5::Term Term_substitution::apply(const cvc5::Term& root) {
   std::vector<std::pair<cvc5::Term, bool>> stack;
   stack.emplace_back(root, false);
   std::vector<cvc5::Term> kids;
@@ -859,19 +854,19 @@ cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const s
     auto [t, expanded] = std::move(stack.back());
     stack.pop_back();
     const auto id = t.getId();
-    if (done.contains(id)) {
+    if (done_.contains(id)) {
       continue;
     }
     const size_t n = t.getNumChildren();
     if (n == 0) {
-      done.emplace(id, t);
+      done_.emplace(id, t);
       continue;
     }
     if (!expanded) {
       stack.emplace_back(t, true);
       for (size_t k = 0; k < n; ++k) {
         auto c = t[k];
-        if (!done.contains(c.getId())) {
+        if (!done_.contains(c.getId())) {
           stack.emplace_back(std::move(c), false);
         }
       }
@@ -881,44 +876,48 @@ cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const s
     bool changed = false;
     for (size_t k = 0; k < n; ++k) {
       const auto c = t[k];
-      const auto& r = done.at(c.getId());
+      const auto& r = done_.at(c.getId());
       changed = changed || r.getId() != c.getId();
       kids.push_back(r);
     }
     if (!changed) {
-      done.emplace(id, t);
+      done_.emplace(id, t);
     } else if (t.getKind() == cvc5::Kind::APPLY_UF) {
-      done.emplace(id, tm.mkTerm(cvc5::Kind::APPLY_UF, kids));
+      done_.emplace(id, tm_.mkTerm(cvc5::Kind::APPLY_UF, kids));
     } else if (t.hasOp() && t.getOp().isIndexed()) {
-      done.emplace(id, tm.mkTerm(t.getOp(), kids));
+      done_.emplace(id, tm_.mkTerm(t.getOp(), kids));
     } else {
-      done.emplace(id, tm.mkTerm(t.getKind(), kids));
+      done_.emplace(id, tm_.mkTerm(t.getKind(), kids));
     }
   }
-  return done.at(root.getId());
+  return done_.at(root.getId());
+}
+
+cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const std::vector<cvc5::Term>& from, const std::vector<cvc5::Term>& to) {
+  Term_substitution sub(tm);
+  for (size_t i = 0; i < from.size() && i < to.size(); ++i) {
+    sub.add(from[i], to[i]);  // the first entry wins, as in Term::substitute
+  }
+  return sub.apply(root);
 }
 
 Term_sim::Substitution Term_sim::substitution() const {
-  Substitution s;
+  Substitution s{Term_substitution(tm_), {}, {}};
   for (const auto& l : leaves_) {
     if (!l.is_array) {
-      s.from.push_back(l.term);
-      s.to.push_back(const_of(l.node));
+      s.pins.add(l.term, const_of(l.node));
     }
   }
   for (uint32_t id = 0; id < nodes_.size(); ++id) {
     if (nodes_[id].op == Op::Alias && nodes_[id].sort != kArray) {
-      s.from.push_back(orig_[id]);
-      s.to.push_back(const_of(id));
+      s.pins.add(orig_[id], const_of(id));
     }
   }
   // Tape order puts a memory's definition after the memories it reads, so
   // each inlined definition only refers to free memories.
   for (uint32_t id = 0; id < nodes_.size(); ++id) {
     if (nodes_[id].op == Op::Alias && nodes_[id].sort == kArray) {
-      auto inl = substitute_all(tm_, orig_[kids_[nodes_[id].c0]], s.from, s.to);
-      s.from.push_back(orig_[id]);
-      s.to.push_back(inl);
+      s.pins.add(orig_[id], s.pins.apply(orig_[kids_[nodes_[id].c0]]));
     }
   }
   for (const auto& r : reads_) {

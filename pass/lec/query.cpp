@@ -3709,6 +3709,21 @@ private:
   absl::flat_hash_set<const hhds::Graph*> busy_;
 };
 
+// An isolated worker process sends its answer through this and exits. A query
+// whose result nobody edits (Lec_options::_final_query) calls it from inside the
+// engine: destroying the terms of a long unrolling took a quarter of the run
+// (fpu: 6.5 s of 27 s), and the exit frees them at once.
+struct Worker_deliver {
+  pid_t pid = 0;  // the worker itself: a process it forks must not answer for it
+  std::function<void(const Query_result&)> send;
+};
+Worker_deliver g_worker_deliver;
+void deliver_final(const Lec_options& opts, const Query_result& r) {
+  if (opts._final_query && g_worker_deliver.send && g_worker_deliver.pid == ::getpid()) {
+    g_worker_deliver.send(r);
+  }
+}
+
 }  // namespace
 
 // The real engine. `acc` is the caller-owned cvc5 statistics accumulator
@@ -3772,7 +3787,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     const std::string tag = std::to_string(opts.uncertain_match.size()) + " uncertain tier-2 pair(s)";
     Lec_options applied = opts;
     applied.uncertain_match.clear();
+    applied._final_query = false;
     applied.match.insert(applied.match.end(), opts.uncertain_match.begin(), opts.uncertain_match.end());
+    if (opts._refute_only && opts._work_end != livehd::work_clock::time_point{}) {
+      const auto now = livehd::work_clock::now();
+      applied._work_end = now + (opts._work_end - now) / 2;  // a mismatch is worth nothing without the pair-free run below
+    }
     Query_result r = prove_equal(ref, impl, applied, sub_lib);
     if (r.verdict == Verdict::Refuted) {
       // REFUTED under speculative pairs is never final: the alias set also
@@ -3783,6 +3803,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // already made the correspondence incomplete — no CEGAR).
       Lec_options bare = opts;
       bare.uncertain_match.clear();
+      bare._final_query = false;
       Query_result rf = prove_equal(ref, impl, bare, sub_lib);
       // The pairs-applied solve `r` is discarded as a verdict, but it was a full
       // cvc5 run: carry its accounting onto the confirming result either way.
@@ -3821,6 +3842,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         reset_bmc.uncertain_match.clear();
         reset_bmc.engine = "bmc";
         reset_bmc._init_no_reset = true;
+        reset_bmc._final_query = false;
         Query_result rf = prove_equal(ref, impl, reset_bmc, sub_lib);
         rf.cvc5 += r.cvc5;  // the speculative ind|bmc portfolio really ran too
         if (rf.verdict == Verdict::Refuted) {
@@ -3883,6 +3905,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (opts.engine == "bmc" && opts.phase == "full") {
     Lec_options o1 = opts;
     o1.phase = "just_reset";
+    o1._final_query = false;
     Query_result r1 = prove_equal(ref, impl, o1, sub_lib);
     if (r1.verdict != Verdict::Proven) {
       r1.detail = "full / just_reset stage: " + r1.detail;
@@ -3890,6 +3913,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
     Lec_options o2 = opts;
     o2.phase = "after_reset";
+    o2._final_query = false;
     Query_result r2 = prove_equal(ref, impl, o2, sub_lib);
     r2.detail = (r2.verdict == Verdict::Proven ? "full: equivalent in BOTH just_reset and after_reset; after_reset stage: "
                                                : "full / after_reset stage (just_reset already PROVEN): ")
@@ -5557,9 +5581,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
     }
-    if (sample_effort
-        && (!shared_bbox.empty() || state_boxes_ptr != nullptr || comb_boxes_ptr != nullptr || !opts.collapse.empty() || !opts.trust.empty()
-            || !opts.ignore_memory.empty())) {
+    // The simulator has no uninterpreted functions. Shared-symbol boxes are free inputs of both designs and their
+    // input compares, as in an ordinary BMC run: only a refutation run takes them, whose silence claims nothing.
+    const bool uf_boxes = state_boxes_ptr != nullptr || comb_boxes_ptr != nullptr;
+    const bool any_box = !shared_bbox.empty() || !opts.collapse.empty() || !opts.trust.empty() || !opts.ignore_memory.empty();
+    if (sample_effort && (uf_boxes || (any_box && !opts._refute_only))) {
       res.unsupported = true;
       res.detail += "; sampled testing needs concrete hierarchy and modeled memories (no collapsed/trusted/opaque boxes)";
       return res;
@@ -7031,6 +7057,67 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     }
 
+    const auto unroll_wall = std::chrono::steady_clock::now();  // STATS (LHD_LEC_SAMPLE_TRACE) only
+    // One sampler pass over the unrolling built so far (`cycles` checked steps): the preset's vector count with its
+    // searches, or only `probe_traces` simulated random traces, within half of what is left.
+    auto sample_unrolling = [&](int cycles, int probe_traces) {
+      // Stop sampling a little BEFORE the end of the work allowance (a margin
+      // of counted work, kept from the retired wall backstop): the rest of the
+      // allowance finishes the query in flight and the witness/report path.
+      const auto wall_deadline = opts._work_end != livehd::work_clock::time_point{} ? opts._work_end : query_start + std::chrono::milliseconds(budget_ms);
+      const auto report_margin = std::chrono::milliseconds(std::clamp<long long>(budget_ms / 20, 250, 5000));
+      auto sample_deadline = wall_deadline - report_margin;
+      if (budget_on && probe_traces > 0) {
+        const auto now = livehd::work_clock::now();
+        sample_deadline = now + (sample_deadline - now) / 2;
+      }
+      const auto sample_expired = [&]() { return budget_on && livehd::work_clock::now() >= sample_deadline; };
+      const auto sample_check = [&](long long cap_ms) {
+        // Zero means no extra per-query cap; the total deadline still applies.
+        long long ms = cap_ms;
+        if (budget_on) {
+          const auto left = std::max<long long>(1, std::chrono::duration_cast<std::chrono::milliseconds>(sample_deadline - livehd::work_clock::now()).count());
+          ms = cap_ms > 0 ? std::min<long long>(left, cap_ms) : left;
+        }
+        solver.setOption("reproducible-resource-limit", rlimit_of_ticks(ms));
+        if (acc != nullptr) {
+          ++acc->checks;
+        }
+        const auto t0 = livehd::work_clock::now();
+        auto cr = solver.checkSat();
+        solve_spent += livehd::work_clock::now() - t0;
+        res.solve_work = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
+        return cr;
+      };
+      sampler.set_cycles(static_cast<uint64_t>(cycles));
+      sampler.set_target(static_cast<uint64_t>(probe_traces) * static_cast<uint64_t>(cycles));
+      sampler.set_simulate_only(probe_traces > 0);
+      if (budget_on) {
+        sampler.set_deadline(sample_deadline);
+      }
+      const auto t0 = std::chrono::steady_clock::now();  // STATS (LHD_LEC_SAMPLE_TRACE) only
+      const auto w0 = livehd::work_clock::units();
+      auto outcome = sampler.run(solver, bad, opts.effort, sample_check, sample_expired);
+      if (livehd::debug::env<"LHD_LEC_SAMPLE_TRACE">() != nullptr) {
+        std::fprintf(stderr, "[LEC_SAMPLE] %d checked step(s): %lld work steps before (%lldms), sampled in %lld (%lldms), %s; %s\n", cycles,
+                     static_cast<long long>(w0 - livehd::work_clock::units_of(query_start.time_since_epoch())),
+                     static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t0 - unroll_wall).count()),
+                     static_cast<long long>(livehd::work_clock::units() - w0),
+                     static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()),
+                     outcome.mismatch ? "MISMATCH" : "no mismatch", outcome.note.c_str());
+      }
+      return outcome;
+    };
+    // A refutation run simulates a few traces of the first 4, 8, 16, ... checked steps while it unrolls: most
+    // differences reach an output within a few cycles, long before the flush-extended window (matched_filter: step 9
+    // of 76) is built. The full sampler gets the longest window that leaves it a quarter of the allowance.
+    cvc5::Result sampled_mismatch;
+    constexpr int kProbeTraces = 32;
+    int next_probe = opts._refute_only && sample_effort ? 4 : 0;
+    const auto unroll_start = livehd::work_clock::units();
+    const int64_t unroll_allowance
+        = opts._work_end == livehd::work_clock::time_point{} ? INT64_MAX : livehd::work_clock::units_of(opts._work_end - livehd::work_clock::now()) / 4 * 3;
+
     // Input snapshot for the current HALF period, shared between REF and IMPL.
     // Hoisted out of the loop because a latch-close microstep and the edge batch
     // it precedes share ONE snapshot (rise and fall get independent ones, which
@@ -7200,6 +7287,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           continue;
         }
         step_bbox[bk] = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(bv.width)), "bb" + std::to_string(step) + ":" + bk), bv.width, bv.is_signed};
+        if (sample_effort) {
+          sampler.add_free(step_bbox[bk].term, cyc);
+        }
       }
       enc.set_shared_bbox(&step_bbox);
       enc.set_emit_props(opts.design_assumes);    // helpers temporarily enable it too
@@ -7473,6 +7563,41 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       impl_mem = std::move(ie.next_mem);
       ref_reads = std::move(re.next_read);
       impl_reads = std::move(ie.next_read);
+
+      if (next_probe == 0 || si + 1 != steps.size()) {
+        continue;
+      }
+      const int64_t unrolled = livehd::work_clock::units() - unroll_start;
+      const int64_t period = unrolled / (cyc + 1);  // every period encodes the same logic
+      if (cyc == 0 && period * std::min(total_cyc, reset_hold + next_probe) > unroll_allowance) {
+        res.detail += std::format("; refutation sampling skipped: {} work steps per cycle, {} left", period, unroll_allowance);
+        return res;
+      }
+      const int checked = cyc + 1 - reset_hold;
+      if (checked < 1) {
+        continue;
+      }
+      if (!bmc_unmatched_ref.empty() || !bmc_unmatched_impl.empty()) {
+        res.detail += "; refutation sampling skipped: the two designs expose different compare points";
+        return res;  // no mismatch of such a pair is a refutation (see the verdict gate below)
+      }
+      if (bad.isNull() || sampler.input_count() == 0 || checked == N) {
+        continue;
+      }
+      if (unrolled + period > unroll_allowance) {
+        N = checked;  // the window that was built
+        break;
+      }
+      if (checked == next_probe) {
+        next_probe *= 2;
+        auto outcome = sample_unrolling(checked, kProbeTraces);
+        if (outcome.mismatch) {
+          sampled_mismatch = outcome.result;
+          res.sampling = outcome.report;
+          N = checked;
+          break;
+        }
+      }
     }
 
     // Every Proven that leaves this BMC frame is BOUNDED by construction -- the
@@ -7574,7 +7699,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       res.detail += "; " + std::to_string(res.unmatched_impl.size()) + " impl-only cut point(s) {" + join_capped(res.unmatched_impl) + "}";
       res.detail += bbin_models_hint(res.unmatched_impl);
     }
-    if (opts.assumptions != nullptr || opts.design_assumes) {
+    // A sampled mismatch satisfies every assumption itself, and a refutation run claims nothing else.
+    if (!opts._refute_only && (opts.assumptions != nullptr || opts.design_assumes)) {
       cvc5::Result ar = solve_check();
       if (!ar.isSat()) {
         res.verdict = Verdict::Undecided;
@@ -7593,37 +7719,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           += incomplete ? "; no COMMON outputs to compare (correspondence incomplete)" : "; nothing to compare: neither side exposes an output or state cell";
       return res;
     }
-    cvc5::Result sampled_mismatch;
-    if (sample_effort && !blocking_incomplete && sampler.input_count() > 0) {
-      // Stop sampling a little BEFORE the end of the work allowance (a margin
-      // of counted work, kept from the retired wall backstop): the rest of the
-      // allowance finishes the query in flight and the witness/report path.
-      const auto wall_deadline = opts._work_end != livehd::work_clock::time_point{} ? opts._work_end : query_start + std::chrono::milliseconds(budget_ms);
-      const auto report_margin = std::chrono::milliseconds(std::clamp<long long>(budget_ms / 20, 250, 5000));
-      const auto sample_deadline = wall_deadline - report_margin;
-      const auto sample_expired = [&]() { return budget_on && livehd::work_clock::now() >= sample_deadline; };
-      const auto sample_check = [&](long long cap_ms) {
-        // Zero means no extra per-query cap; the total deadline still applies.
-        long long ms = cap_ms;
-        if (budget_on) {
-          const auto left = std::max<long long>(1, std::chrono::duration_cast<std::chrono::milliseconds>(sample_deadline - livehd::work_clock::now()).count());
-          ms = cap_ms > 0 ? std::min<long long>(left, cap_ms) : left;
-        }
-        solver.setOption("reproducible-resource-limit", rlimit_of_ticks(ms));
-        if (acc != nullptr) {
-          ++acc->checks;
-        }
-        const auto t0 = livehd::work_clock::now();
-        auto cr = solver.checkSat();
-        solve_spent += livehd::work_clock::now() - t0;
-        res.solve_work = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
-        return cr;
-      };
-      sampler.set_cycles(static_cast<uint64_t>(N));
-      if (budget_on) {
-        sampler.set_deadline(sample_deadline);
+    if (sampled_mismatch.isNull() && sample_effort && !blocking_incomplete && sampler.input_count() > 0) {
+      Input_sampler::Outcome outcome;
+      if (opts._refute_only) {
+        // A simulated trace costs far less than a search: draw many before the searches spend the allowance (dino: one
+        // trace in 250 shows its ALU bug, in about 1 s).
+        outcome = sample_unrolling(N, 1024);
       }
-      auto outcome = sampler.run(solver, bad, opts.effort, sample_check, sample_expired);
+      if (!outcome.mismatch) {
+        outcome = sample_unrolling(N, 0);
+      }
       if (!outcome.note.empty()) {
         res.detail += "; sampling: " + outcome.note;
       }
@@ -7644,10 +7749,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             res.detail += std::format("={}s", opts.work_budget);  // the spelling every budget gate greps for
           }
         }
+        deliver_final(opts, res);
         return res;
       }
       // A design with no free data input has exactly one trace per reset: the
       // ordinary bounded check below is already exhaustive for it.
+    }
+    if (opts._refute_only && sampled_mismatch.isNull()) {
+      res.verdict = Verdict::Undecided;
+      res.detail += "; no input to sample";
+      return res;
     }
     // Decomposed proof: a monolithic `bad` = OR of every (output,cycle) diff is a
     // single huge miter that cvc5's eager bitblast can choke on (UNKNOWN) for a
@@ -7933,6 +8044,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       res.verdict = Verdict::Undecided;
       res.detail += "; checkSat undecided" + cvc5_undecided_detail(r, opts.work_budget);
     }
+    deliver_final(opts, res);
     return res;
   }
 
@@ -13314,7 +13426,9 @@ static Query_result prove_equal_unchecked(hhds::Graph* ref, hhds::Graph* impl, c
       if (impl_top) {
         apply_release_edits(*impl_top, masks.impl);
       }
-      auto result = prove_equal_unchecked(ref_top ? ref_top.get() : ref, impl_top ? impl_top.get() : impl, opts, sub_lib);
+      auto aligned = opts;
+      aligned._final_query = false;
+      auto result = prove_equal_unchecked(ref_top ? ref_top.get() : ref, impl_top ? impl_top.get() : impl, aligned, sub_lib);
       result.detail += release_alignment_note(masks);
       return result;
     }
@@ -13400,12 +13514,14 @@ static Query_result prove_equal_unchecked(hhds::Graph* ref, hhds::Graph* impl, c
   if (selected_profile.needs_models_off && opts.witness) {
     auto nonmodel = opts;
     nonmodel.witness = false;
+    nonmodel._final_query = false;
     auto first = prove_equal(ref, impl, nonmodel, sub_lib);
     if (first.verdict != Verdict::Refuted) {
       return first;
     }
     auto model = opts;
     model.profile = "witness";
+    model._final_query = false;
     auto confirmed = prove_equal(ref, impl, model, sub_lib);
     confirmed.cvc5 += first.cvc5;
     confirmed.solve_work += first.solve_work;
@@ -13500,6 +13616,7 @@ static Query_result prove_equal_unchecked(hhds::Graph* ref, hhds::Graph* impl, c
     fit_sub_port_widths(impl_graphs, impl_top.get());
     Lec_options prepared = opts;
     prepared._loop_prepared = true;
+    prepared._final_query = false;
     Cvc5_stats acc;
     Query_result res = prove_equal_impl(ref_top.get(), impl_top.get(), prepared, sub_lib, opts.stats ? &acc : nullptr);
     res.cvc5 += acc;
@@ -13671,22 +13788,28 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
       worker._work_end = deadline;
       worker.partitions = 1;
       const int64_t work0 = livehd::work_clock::units();
+      const auto send = [&](const Query_result& r) {
+        std::string body = serialize_result(r);
+        const int64_t spent = livehd::work_clock::units() - work0;  // charged to the parent below
+        body.append(reinterpret_cast<const char*>(&spent), sizeof spent);
+        std::string blob = frame_blob(body);
+        if (file_utils::write_all(p[1], blob)) {
+          ::_exit(kChildExitException);
+        }
+        ::close(p[1]);
+        ::_exit(0);
+      };
+      // Statistics are collected when the solver is destroyed, so such a run returns normally.
+      worker._final_query = is_sampled(opts.effort) && !opts.stats;
+      g_worker_deliver = {::getpid(), send};
       race_detail::maybe_test_stall(opts.engine == "bmc" ? 1 : 0);  // counted as the worker's work
-      Query_result r = safe_prove_equal(ref, impl, worker, sub_lib);
-      std::string body = serialize_result(r);
-      const int64_t spent = livehd::work_clock::units() - work0;  // charged to the parent below
-      body.append(reinterpret_cast<const char*>(&spent), sizeof spent);
-      std::string blob = frame_blob(body);
-      if (file_utils::write_all(p[1], blob)) {
-        ::_exit(kChildExitException);
-      }
+      send(safe_prove_equal(ref, impl, worker, sub_lib));
     } catch (const std::bad_alloc&) {
       ::_exit(kChildExitBadAlloc);
     } catch (...) {
       ::_exit(kChildExitException);
     }
-    ::close(p[1]);
-    ::_exit(0);
+    ::_exit(kChildExitException);  // send() never returns
   }
   lease.adopt(c);
   ::setpgid(c, c);

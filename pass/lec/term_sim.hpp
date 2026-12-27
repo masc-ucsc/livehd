@@ -18,6 +18,18 @@ namespace livehd::lec {
 // call ran past formal.work_budget. Iterative, so a deep DAG cannot overflow the
 // stack. A node is rebuilt only when one of its children changed.
 cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const std::vector<cvc5::Term>& from, const std::vector<cvc5::Term>& to);
+// The same substitution for many roots: a node two roots share is rebuilt once.
+class Term_substitution {
+public:
+  explicit Term_substitution(cvc5::TermManager& tm) : tm_(tm) {}
+  // Before any apply() whose root contains `from`; the first entry of a term wins.
+  void add(const cvc5::Term& from, const cvc5::Term& to) { done_.try_emplace(from.getId(), to); }
+  cvc5::Term apply(const cvc5::Term& root);
+
+private:
+  cvc5::TermManager& tm_;
+  absl::flat_hash_map<uint64_t, cvc5::Term> done_;  // term id -> its substituted term
+};
 
 // Concrete simulation of an SMT miter (the sampled-effort engine, effort.cpp).
 //
@@ -93,9 +105,11 @@ public:
   // single substitute + rewrite: every BV/Bool symbol (leaf or defined) ->
   // its value, and every defined memory -> its definition with those values
   // and the earlier memories inlined (a store chain over the free memories).
-  // `reads` maps select(free memory, i) -> v for the reads eval(true) kept.
+  // read_from[i] = select(free memory, index) -> read_to[i] for the reads
+  // eval(true) kept.
   struct Substitution {
-    std::vector<cvc5::Term> from, to, read_from, read_to;
+    Term_substitution pins;
+    std::vector<cvc5::Term> read_from, read_to;
   };
   [[nodiscard]] Substitution substitution() const;
   // One BV/Bool leaf's current value as a cvc5 constant.

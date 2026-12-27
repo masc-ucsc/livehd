@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <string_view>
@@ -98,6 +99,11 @@ public:
   // sampler issues on its own solvers (the caller's `check` caps its own
   // queries); unset = none.
   void set_deadline(livehd::work_clock::time_point deadline) { deadline_ = deadline; }
+  // Input vectors to check in place of the preset's own count; 0 = the preset's.
+  void set_target(uint64_t vectors) { target_ = vectors; }
+  // Only simulate random traces: no search, no lead confirmation. For the short
+  // windows of a refutation run, which grow anyway (Lec_options::_refute_only).
+  void set_simulate_only(bool on) { simulate_only_ = on; }
   size_t input_count() const { return inputs_.size(); }
 
   struct Outcome {
@@ -142,6 +148,9 @@ private:
   std::vector<Free_value> free_values_;
   int horizon_ = 4;
   uint64_t cycles_ = 1;
+  uint64_t target_ = 0;
+  bool simulate_only_ = false;
+  std::mt19937_64 rng_{0x6c68645f74657374ULL};  // fixed seed: reproducible samples; a second run() draws new traces
   livehd::work_clock::time_point deadline_{};
 };
 

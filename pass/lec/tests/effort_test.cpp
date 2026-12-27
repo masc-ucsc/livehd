@@ -297,3 +297,98 @@ TEST_F(SamplerFixture, LargeUnobservableStateDoesNotHideDelayedOutput) {
   solver.pop();
   EXPECT_TRUE(solver.checkSat().isSat());
 }
+
+// The symbols are collected from hash maps: their order must not change which
+// trace shows a mismatch, or a refutation would depend on lhd.jobs.
+TEST_F(SamplerFixture, DrawsFollowTheSymbolNameNotItsPosition) {
+  std::vector<cvc5::Term> inputs;
+  for (int i = 0; i < 6; ++i) {
+    inputs.push_back(variable(9, "in" + std::to_string(i)));
+  }
+  const auto rare = [&](size_t i) { return tm.mkTerm(Kind::EQUAL, {inputs[i], tm.mkBitVector(9, 37 + i)}); };
+  std::string first;
+  for (const bool reversed : {false, true}) {
+    Input_sampler one(tm);
+    for (size_t k = 0; k < inputs.size(); ++k) {
+      one.add_input(inputs[reversed ? inputs.size() - 1 - k : k]);
+    }
+    one.set_target(4096);
+    one.set_simulate_only(true);
+    const auto bad = reversed ? tm.mkTerm(Kind::OR, {rare(4), rare(1)}) : tm.mkTerm(Kind::OR, {rare(1), rare(4)});
+    const auto out = one.run(solver, bad, Effort::Test);
+    ASSERT_TRUE(out.mismatch) << out.reason;
+    auto trace = std::to_string(out.report.traces);
+    for (const auto& input : inputs) {
+      trace += " " + solver.getValue(input).getBitVectorValue(16);
+    }
+    solver.pop();
+    if (!reversed) {
+      first = trace;
+    } else {
+      EXPECT_EQ(trace, first);
+    }
+  }
+}
+
+// The short windows of a refutation run: simulation only, and every run() of a
+// sampler draws new traces (a value one run missed is found by a later one).
+TEST_F(SamplerFixture, SimulateOnlyRunsDrawNewTracesAndSkipSearches) {
+  const auto a = variable(10, "a");
+  sampler.add_input(a);
+  sampler.set_target(16);
+  sampler.set_simulate_only(true);
+  // One value of `a`, behind a product: no decoded field gives it away.
+  const auto bad = tm.mkTerm(Kind::EQUAL, {tm.mkTerm(Kind::BITVECTOR_MULT, {a, tm.mkBitVector(10, 0x2b5)}), tm.mkBitVector(10, 0x0a7)});
+  sampler.add_output_diff(0, bad);
+  int misses = 0;
+  for (; misses < 1000; ++misses) {
+    const auto out = sampler.run(solver, bad, Effort::Test);
+    if (out.mismatch) {
+      EXPECT_TRUE(solver.getValue(bad).getBooleanValue());
+      solver.pop();
+      break;
+    }
+    ASSERT_EQ(out.report.vectors, 16u) << out.reason;
+    ASSERT_EQ(out.report.queries, 0u) << "a search ran";
+  }
+  EXPECT_GT(misses, 0) << "the value is too common for this test";
+  EXPECT_LT(misses, 1000) << "every run repeats the same traces";
+}
+
+// A mismatch cvc5 confirmed by rewriting is read back without another solve:
+// getValue is the trace itself, also for memory reads and for symbols the
+// mismatch does not depend on, and the next check drops it.
+TEST_F(SamplerFixture, ConfirmedTraceIsTheModelOfMemoriesAndUnreadSymbols) {
+  Fresh_solver fresh(tm);
+  fresh.setLogic("QF_ABV");
+  fresh.setOption("produce-models", "true");
+  const auto bv8 = tm.mkBitVectorSort(8);
+  const auto mem0 = tm.mkConst(tm.mkArraySort(tm.mkBitVectorSort(4), bv8), "mem0");  // free power-on contents
+  const auto mem1 = tm.mkConst(mem0.getSort(), "mem1");
+  const auto addr = variable(4, "addr"), data = variable(8, "data"), other = variable(4, "other"), unread = variable(8, "unread");
+  fresh.assertFormula(tm.mkTerm(Kind::EQUAL, {mem1, tm.mkTerm(Kind::STORE, {mem0, addr, data})}));
+  for (const auto& t : {addr, data, other}) {
+    sampler.add_input(t);
+  }
+  const auto read = tm.mkTerm(Kind::SELECT, {mem1, other});
+  const auto old = tm.mkTerm(Kind::SELECT, {mem0, other});
+  // Shows only when the read misses the write, so its value comes from the free memory.
+  const auto miss = tm.mkTerm(Kind::DISTINCT, {addr, other});
+  const auto bad = tm.mkTerm(Kind::AND, {miss, tm.mkTerm(Kind::DISTINCT, {read, tm.mkBitVector(8, 0)})});
+  const auto checks = [](long long) -> cvc5::Result { throw std::runtime_error("the confirmed trace was solved again"); };
+  const auto out = sampler.run(fresh, bad, Effort::Test, checks);
+  ASSERT_TRUE(out.mismatch) << out.reason;
+  EXPECT_TRUE(out.result.isSat());
+  EXPECT_TRUE(fresh.getValue(bad).getBooleanValue());
+  EXPECT_TRUE(fresh.getValue(miss).getBooleanValue());
+  EXPECT_NE(fresh.getValue(read), tm.mkBitVector(8, 0));
+  EXPECT_EQ(fresh.getValue(read), fresh.getValue(old)) << "one value per memory entry";
+  EXPECT_EQ(fresh.getValue(tm.mkTerm(Kind::SELECT, {mem1, addr})), fresh.getValue(data)) << "the write is in the model";
+  EXPECT_TRUE(fresh.getValue(unread).isBitVectorValue());
+  // An entry the trace never read has a value too, through both memories.
+  const auto far = tm.mkTerm(Kind::BITVECTOR_NOT, {other});
+  EXPECT_TRUE(fresh.getValue(tm.mkTerm(Kind::SELECT, {mem0, far})).isBitVectorValue());
+  fresh.pop();
+  EXPECT_TRUE(fresh.checkSat().isSat());
+  EXPECT_TRUE(fresh.getValue(tm.mkTerm(Kind::EQUAL, {mem1, tm.mkTerm(Kind::STORE, {mem0, addr, data})})).getBooleanValue()) << "a new check, a new model";
+}

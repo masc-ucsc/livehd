@@ -58,7 +58,9 @@ else echo "ok: hierarchical self-lec proves leaves-first, collapsing proven chil
 #    siblings, if any, stay boxed) and `mid` is proven in context. Here the
 #    difference is real, so mid/top still refute; what is pinned is that the
 #    parents were ATTEMPTED rather than skipped on the child's say-so.
-H cegar --impl "lg:$WORK/lib3" --ref "lg:$WORK/lib3_or"
+#    (confirm_sample=false: a sampled trace of the top would answer first, see
+#    lec_confirm_sample_test.)
+H cegar --impl "lg:$WORK/lib3" --ref "lg:$WORK/lib3_or" --set formal.lec.confirm_sample=false
 if [ "$RC" -ne 10 ]; then echo "FAIL: hier refuted-leaf rc=$RC (want 10: a REFUTED-cex run)"; fail=1
 elif ! echo "$OUT" | grep -q "^lec: .* REFUTED-cex"; then echo "FAIL: hier refuted-leaf run is not REFUTED-cex"; fail=1
 elif ! echo "$OUT" | grep -q "lec\[hier\]: 'leaf' REFUTED"; then echo "FAIL: leaf-diff not refuted"; fail=1
@@ -88,7 +90,7 @@ else echo "ok: hier_refute=fail still fails fast, and warns that it is a debug m
 #     collapsed but FLATTENED into mid, so mid/top refute IN CONTEXT (the mode that
 #     can still prove a top equivalent over a differing child). The run must fail
 #     either way — a refuted block never exits 0 just because the top was inconclusive.
-H esc --impl "lg:$WORK/lib3" --ref "lg:$WORK/lib3_or"
+H esc --impl "lg:$WORK/lib3" --ref "lg:$WORK/lib3_or" --set formal.lec.confirm_sample=false
 if [ "$RC" -ne 10 ]; then echo "FAIL: hier escalate rc=$RC (want 10: REFUTED-cex)"; fail=1
 elif ! echo "$OUT" | grep -q "^lec: .* REFUTED-cex"; then echo "FAIL: hier escalate run is not REFUTED-cex"; fail=1
 elif ! echo "$OUT" | grep -q "lec\[hier\]: 'mid' REFUTED (0 child collapse"; then

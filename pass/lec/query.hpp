@@ -375,6 +375,10 @@ struct Lec_options {
   // to wall-clock `timeout`. 0 = off. Both may be set (each bounds a checkSat).
   int compile_resource_limit = 0;
   bool witness = true;             // print counterexample on Refuted
+  // Hierarchical driver: before a refuted block is confirmed in context, sample the
+  // requested top once for a from-reset counterexample, with at most half of
+  // confirm_work. Only a counterexample is used; a silent sample changes nothing.
+  bool confirm_sample = true;
   std::string decompose = "auto";  // prove each cut/output diff as a separate UNSAT query
                                    // instead of one monolithic OR-miter. Same proof (an OR
                                    // is UNSAT iff every disjunct is), but each query is a
@@ -686,6 +690,15 @@ struct Lec_options {
   // retries share it while the driver records new proofs separately.
   std::shared_ptr<const absl::flat_hash_set<std::string>> _cone_cache;
   bool _isolated_worker = false;  // one global-pool job: no concurrent solver forks
+  // A sampled run that only looks for a counterexample (the hierarchical driver's
+  // confirmation of a refuted block). Boxes are allowed as in any BMC (their model
+  // is the contract), the unrolling is probed as it grows and stops at the first
+  // mismatch, and it gives up when its allowance cannot reach the first checked
+  // cycles. Its silence claims nothing: the caller continues as if it had not run.
+  bool _refute_only = false;
+  // Nobody edits this query's result after the engine returns it, so an isolated
+  // worker may send it from inside the engine and exit (see g_worker_deliver).
+  bool _final_query = false;
   // Preserve BMC's original share when a collapsed induction attempt precedes
   // flat auto recovery. 0 uses the ordinary half-budget reservation.
   int _bmc_reserved_work = 0;

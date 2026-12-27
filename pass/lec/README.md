@@ -16,7 +16,10 @@ is `test`** (owner-approved 2026-10-13). `formal.work_budget` caps the counted
 work if the target cannot be reached; sampling never gets an extra minimum
 allowance or a proof attempt first. `proof` runs only the proof engines, with a
 default work budget of 120 units. `verify` also runs only proof engines, with
-no default work budget.
+no default work budget. One exception, which can only refute: after a block was
+REFUTED, the hierarchical driver samples the top once for a real counterexample
+(§3, "Sampling the top before the confirmation"). A silent sample never counts
+toward a verdict.
 
 ### Deterministic budgets (owner rule 2026-12-02)
 
@@ -172,10 +175,12 @@ is encoded as usual; the sampler (`effort.cpp`) then works on it in two ways:
   `symbol == term` definitions, including state outside the output cone so the
   complete witness can be confirmed without solving that unrolling again; any other assertion,
   e.g. a design assume, is a constraint a trace must satisfy or it is not
-  counted). No mismatch: the trace counts `bound` vectors. A mismatch: the
-  caller's solver re-derives it with every free symbol pinned (cvc5 first
-  confirms the trace by substituting it into every assertion and rewriting to
-  `true`), and that model feeds the ordinary witness. dino
+  counted). No mismatch: the trace counts `bound` vectors. A mismatch: cvc5
+  confirms it by substituting the trace into every assertion and into the miter
+  and rewriting each to `true`; the trace is then the model that feeds the
+  ordinary witness, with no second solve. If one of them does not rewrite to
+  `true`, the caller's solver re-derives the mismatch with every free symbol
+  pinned. dino
   PipelinedDualIssueCPU (26 unrolled cycles, 246k term nodes): ~4 ms per trace.
 - **Decoded fields.** Three traces in four draw input FIELDS from the
   constants the design compares them against (`Term_sim::fields`: an
@@ -226,7 +231,9 @@ both designs in a form that can be emitted as source. Use
 `--set formal.simfail_run=false` to defer running that testbench.
 
 Counting: a vector is one cycle of one trace. Levels: quick-check 256, test
-2048, long-check 16384 vectors. Seeded RNG: a run is reproducible.
+2048, long-check 16384 vectors. Seeded RNG: a run is reproducible. Each draw is
+seeded by the trace and by the NAME of the symbol, not by its position, so
+`lhd.jobs` and hash-map order do not change the traces.
 
 **Limits.** Sampling is a test, never a proof: it is never `proven`, never a
 PROVEN-bounded(n), never a theorem-cache entry, never a hierarchical premise. It
@@ -669,7 +676,7 @@ search; the bench run reported 30 min in total. The old driver then re-proved `R
 TIMEOUT, discarding the known CEX).
 
 So the confirmation is **bounded** (`formal.lec.confirm_work`, default 30 s,
-raised to twice the parent's own boxed proof time, never above a third of
+raised to twice the parent's own boxed proof work, never above a third of
 `formal.work_budget`, 0 = uncapped; settable as `--set formal.lec.confirm_work=N`), and when it stays undecided nothing climbs: the
 parent's boxed proof already stands, and so does every ancestor's. If *every*
 other def proved in pass A, the whole design is equivalent assuming the block pair
@@ -684,12 +691,42 @@ any other undischarged def, keeps its own cause; a parent that *proves* with the
 block inlined still ABSORBS it exactly as before. The residual risk is an
 equivalent design whose block differs only at inputs the caller never supplies,
 **and** whose absorbing proof is too hard to finish within the cap: raise
-`confirm_work` for such a design. The cap also trades away real traces: with
-one tap broken, lhdsuite `matched_filter` ends at 31 s with the block witness under
-the default cap, but with `confirm_work=0` its flat confirmation settles at
-92 s with a genuine from-reset top-level trace (dino's confirm already runs at the
-top and is unaffected). Use `0` when the replayable trace matters more than time.
+`confirm_work` for such a design. The cap also trades away real traces: a
+confirmation may settle only far beyond it. Use `0` when the replayable trace
+matters more than time and the sample below did not find one.
 (`tests/lec_hier_topdown_test.sh` case `s_block`.)
+
+### Sampling the top before the confirmation (`formal.lec.confirm_sample`)
+
+The confirmation asks whether the block's difference reaches the top. When it
+does, a random trace of the top from reset usually shows it in seconds, while
+the solver spends all of `confirm_work` on the same question (one-line block
+bugs, `formal.effort=proof`: matched_filter 28 -> 4 s, gemmini 75 -> 5 s, and
+both used to end with the block's witness only). So the driver first samples the
+REQUESTED TOP, once per run, before the first confirmation that needs a solver:
+
+- It is an ordinary from-reset BMC run of the flat top with the sampler of
+  `formal.effort=test`: same reset prologue, clocks, design assumes, declared input
+  ranges and state correspondence, and with speculative state pairs the mismatch
+  must also hold without them. A counterexample cvc5 confirms makes the top
+  REFUTED-cex with a complete trace that the simfail testbench replays.
+- **Silence claims nothing.** No mismatch, no work left or a design the sampler
+  cannot model: the confirmation runs exactly as without the sample, so an absorbed
+  block still ends PROVEN and an undecided one still ends as BLOCK REFUTATION.
+- Confirmations already in the verdict cache are used first; the sample is for
+  those that need the solver.
+- It may use half of `confirm_work` (15 units), and never work that the later
+  confirmations are entitled to. Counterexamples show after few cycles, so 32
+  traces are simulated at 4, 8, 16, ... checked steps while the unrolling grows;
+  a design whose first cycles do not fit the allowance is skipped before it is
+  encoded (Rocket: 87k steps per cycle and a reset prologue of tens of cycles).
+- Trusted and shared-symbol boxes are free inputs plus input compares, as in any
+  BMC run, and a refute at one keeps its disclosure. Uninterpreted-function boxes
+  skip the sample.
+
+`-d lec-confirm-sample` prints why a sample found nothing;
+`--set formal.lec.confirm_sample=false` turns it off.
+(`tests/lec_confirm_sample_test.sh`.)
 
 `formal.lec.hier_refute=fail` is the old fail-fast behaviour: it stops at the
 first differing block, which localizes quickly but calls a boundary mismatch a
