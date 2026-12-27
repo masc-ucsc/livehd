@@ -1383,14 +1383,19 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
     # shared zero fill. Accept the counterexample only when it survives an
     # X power-on: every uninitialized state undefined, gold X ignored (the
     # miter's -ignore_gold_x), and the trigger itself required DEFINED 1 at
-    # the checked step so sat's X pessimism cannot refute either. A defined
-    # mismatch there holds for EVERY power-on state: a real refutation.
+    # the checked step so sat's X pessimism cannot refute either. The miter
+    # compares each output with $eqx, which calls a gate X a DEFINED mismatch
+    # (br_amba_axi_isolate_sub on sky130: reset-less FIFO bits behind mapped
+    # muxes); $eq is a defined 0 only where some bit is defined on both sides
+    # and differs. Such a mismatch holds for EVERY power-on state: a real
+    # refutation.
     bmc_confirm_cmds=""
     for ((t = bmc_start; t < bmc_start + LGCHECK_BMC_STEPS; t++)); do
       bmc_confirm_cmds+="sat -seq ${t} ${BMC_RESET_STMT} -set-at ${t} trigger 1 -set-def-at ${t} trigger -prove trigger 0 -set-init-undef -enable_undef -set-def-inputs -show-ports miter; "
     done
     run_equiv_yosys --bmc -p "$(prepared_top_pair memory)
-                 miter -equiv -flatten -make_outputs -ignore_gold_x gold gate miter
+                 miter -equiv -flatten -make_outputs -make_outcmp -ignore_gold_x gold gate miter
+                 chtype -set \$eq miter/o:cmp_* %ci1:+[Y] miter/t:\$eqx %i
                  opt_dff -nodffe -nosdff miter
                  clk2fflogic
                  opt_clean
