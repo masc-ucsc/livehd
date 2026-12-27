@@ -54,16 +54,18 @@ theorem bits (x : ff_in) (s : ff_state) (hr : x.in_reset = 0#1) (h : Inv s) :
     simp (config := { decide := true }) [ff_comb, bool_to_bv1, bitvec_nonzero] at h2 h3 h4 ⊢ <;>
     simp_all
 
-theorem goal (bit : ff_out → BitVec 1) (hb : ∀ x s, x.in_reset = 0#1 → Inv s → bit (ff_comb x s) = 1) :
-    M.Goal Goals.Model.Run 2 bit :=
-  M.goal_of_reset_inv (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1) Inv (by decide)
-    (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk) init step hb
+/-- Every goal of the unit, for a reset of any length `R` (taken from the Goals file's `Run`). -/
+theorem goal {R : Nat} {bit : ff_out → BitVec 1} (hR : 0 < R)
+    (hon : ∀ i s n, Goals.Model.Run i s n → ∀ k, k < R → (i k).in_reset = 1#1)
+    (hoff : ∀ i s n, Goals.Model.Run i s n → ∀ k, R ≤ k → k ≤ n → (i k).in_reset = 0#1)
+    (hb : ∀ x s, x.in_reset = 0#1 → Inv s → bit (ff_comb x s) = 1) :
+    M.Goal Goals.Model.Run R bit :=
+  M.goal_of_reset_inv (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1) Inv hR hon hoff init step hb
 
-theorem inv_at {i : Nat → ff_in} {s : ff_state} {n : Nat} (hrun : Goals.Model.Run i s n) :
-    ∀ k, 2 ≤ k → Inv (M.after i s k) := fun k hk =>
-  M.inv_of_reset (Run := Goals.Model.Run) (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1)
-    Inv (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
-    init step i s k hk ⟨hrun.reset_on, hrun.reset_off⟩
+/-- The invariant at every cycle after a reset of `R` cycles. -/
+theorem inv_at {i : Nat → ff_in} {s : ff_state} {R : Nat} (hR : 0 < R) (hon : ∀ k, k < R → (i k).in_reset = 1#1) (hoff : ∀ k, R ≤ k → (i k).in_reset = 0#1) :
+    ∀ k, R ≤ k → Inv (M.after i s k) :=
+  M.inv_from_reset (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1) Inv hR i s hon hoff init step
 
 /-! ## What `order` means for `ff` -/
 
@@ -97,15 +99,16 @@ theorem cycle (x : ff_in) (s : ff_state) (hr : x.in_reset = 0#1) (h : Inv s) :
 
 /-- **`ff` delivers its items in order**: on every run from reset, the items that left are a prefix
 of those that entered (none lost, none twice), and at most two are inside. -/
-theorem in_order {i : Nat → ff_in} {s : ff_state} {n : Nat} (hn : 2 ≤ n) (hrun : Goals.Model.Run i s n) :
-    goneOf ((fifo (BitVec 4) 2).annot [] (M.evsFrom (hopEvs αQ ev) i s 2 n)) <+:
-        enteredOf ((fifo (BitVec 4) 2).annot [] (M.evsFrom (hopEvs αQ ev) i s 2 n)) ∧
+theorem in_order {i : Nat → ff_in} {s : ff_state} {n : Nat} {R : Nat} (hR : 0 < R) (hon : ∀ k, k < R → (i k).in_reset = 1#1)
+    (hoff : ∀ k, R ≤ k → (i k).in_reset = 0#1) (hn : R ≤ n) :
+    goneOf ((fifo (BitVec 4) 2).annot [] (M.evsFrom (hopEvs αQ ev) i s R n)) <+:
+        enteredOf ((fifo (BitVec 4) 2).annot [] (M.evsFrom (hopEvs αQ ev) i s R n)) ∧
       (αQ (M.after i s n)).length ≤ 2 := by
-  have hc := fun k (hk : 2 ≤ k) => cycle (i k) (M.after i s k) (hrun.reset_off k hk) (inv_at hrun k hk)
-  have h0 : αQ (M.after i s 2) = [] := by
-    have : (M.after i s 2).st_flop_16 = 0#2 := by
-      show (ff_next (i 1) (M.after i s 1)).st_flop_16 = 0#2
-      simp [ff_next, flop_next, bitvec_nonzero, hrun.reset_on 1 (by decide)]
+  have hc := fun k (hk : R ≤ k) => cycle (i k) (M.after i s k) (hoff k hk) (inv_at hR hon hoff k hk)
+  have h0 : αQ (M.after i s R) = [] := by
+    have : (M.after i s R).st_flop_16 = 0#2 :=
+      M.at_reset (fun x => x.in_reset = 1#1) (fun s => s.st_flop_16 = 0#2) hR i s hon
+        fun x s hx => by simp [M, ff_next, flop_next, bitvec_nonzero, hx]
     simp [αQ, this]
   obtain ⟨heq, hlen⟩ := order_run 2 (by decide) αQ ev hn h0
     (fun k hk _ => (hc k hk).1) (fun k hk _ => (hc k hk).2)
@@ -128,16 +131,17 @@ theorem keeps (x : ff_in) (s : ff_state) (hr : x.in_reset = 0#1) (h : Inv s) (hw
 infinitely often, an item presented at `deq` at cycle `n` leaves at some cycle `m ≥ n`. The measure
 is the constant 1, which falls on the helpful cycles (`take` asserted): those are the cycles the
 item leaves. -/
-theorem head_leaves {i : Nat → ff_in} {s : ff_state} (hrun : ∀ n, Goals.Model.Run i s n)
+theorem head_leaves {i : Nat → ff_in} {s : ff_state} {R : Nat} (hR : 0 < R) (hon : ∀ k, k < R → (i k).in_reset = 1#1)
+    (hoff : ∀ k, R ≤ k → (i k).in_reset = 0#1)
     (hjust : ∀ n, ∃ m, n ≤ m ∧ (i m).in_take = 1#1) :
-    ∀ n, 2 ≤ n → (M.after i s n).st_n ≠ 0#2 →
+    ∀ n, R ≤ n → (M.after i s n).st_n ≠ 0#2 →
       ∃ m, n ≤ m ∧ (i m).in_take = 1#1 ∧ (M.after i s m).st_n ≠ 0#2 := by
-  have hinv := inv_at (hrun 0)
-  have hr := (hrun 0).reset_off
+  have hinv := inv_at (s := s) hR hon hoff
+  have hr := hoff
   intro n hn hw
   have := Pyrope.Progress.eventually (M := M) (fun s => decide (s.st_n ≠ 0#2))
     (fun x s => decide (x.in_take = 1#1 ∧ s.st_n ≠ 0#2)) (fun _ => 1) (fun _ => some ())
-    (fun _ _ _ => true) (fun _ x _ => decide (x.in_take = 1#1)) (R := 2)
+    (fun _ _ _ => true) (fun _ x _ => decide (x.in_take = 1#1)) (R := R)
     (fun k hk hwk hfk => by
       have hwk' : (M.after i s k).st_n ≠ 0#2 := by simpa using hwk
       have htk : (i k).in_take = 0#1 := by
@@ -163,19 +167,23 @@ end FfProof
 open FfProof in
 theorem «ff».«token».«items».«order» : Goals.«ff».«token».«items».«order» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).1)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).1)
 
 open FfProof in
 theorem «ff».«token».«items».«capacity» : Goals.«ff».«token».«items».«capacity» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).2.1)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).2.1)
 
 open FfProof in
 theorem «ff».«ensures».«order» : Goals.«ff».«ensures».«order» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).2.2.1)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).2.2.1)
 
 open FfProof in
 theorem «ff».«ensures».«avail» : Goals.«ff».«ensures».«avail» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).2.2.2)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).2.2.2)

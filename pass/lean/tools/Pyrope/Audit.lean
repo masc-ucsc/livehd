@@ -22,6 +22,8 @@ import Pyrope.Bits
 #audit_axioms Pyrope.Model.goal_of_inv
 #audit_axioms Pyrope.Model.goal_of_reset_inv
 #audit_axioms Pyrope.Model.inv_of_reset
+#audit_axioms Pyrope.Model.at_reset
+#audit_axioms Pyrope.Model.inv_from_reset
 
 -- Window.lean
 #audit_axioms Pyrope.Model.evsFrom_le

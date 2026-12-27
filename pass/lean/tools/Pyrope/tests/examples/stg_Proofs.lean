@@ -98,11 +98,10 @@ theorem cycle (x : stg_in) (s : stg_state) (hr : x.in_reset = 0#1) (h : Inv s) :
       leaving, overValues, AtomicOK, stg_next, flop_next, bool_to_bv1, bitvec_nonzero] at h3 h4 ⊢ <;>
     simp_all
 
-theorem inv_at {i : Nat → stg_in} {s : stg_state} {n : Nat} (hrun : Goals.Model.Run i s n) :
-    ∀ k, 2 ≤ k → Inv (M.after i s k) := fun k hk =>
-  M.inv_of_reset (Run := Goals.Model.Run) (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1)
-    Inv (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
-    init step i s k hk ⟨hrun.reset_on, hrun.reset_off⟩
+/-- The invariant at every cycle after a reset of `R` cycles. -/
+theorem inv_at {i : Nat → stg_in} {s : stg_state} {R : Nat} (hR : 0 < R) (hon : ∀ k, k < R → (i k).in_reset = 1#1) (hoff : ∀ k, R ≤ k → (i k).in_reset = 0#1) :
+    ∀ k, R ≤ k → Inv (M.after i s k) :=
+  M.inv_from_reset (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1) Inv hR i s hon hoff init step
 
 theorem seqOut_id : ∀ (ds : List (BitVec 8)), seqOut (fun (_ : Unit) d => ((), d)) () ds = ds
   | [] => rfl
@@ -112,34 +111,34 @@ theorem seqOut_id : ∀ (ds : List (BitVec 8)), seqOut (fun (_ : Unit) d => ((),
 left `s2` are the inputs `a` they were accepted with at `s0`, in order, none twice; with no kill
 they are the first ones accepted. Two `stage` hops composed (`Hops.two_run`), and the claim
 `ensures[t](o == a)` read as a token-atomic claim (`Atomic.atomic_run`). -/
-theorem one_at_a_time {i : Nat → stg_in} {s : stg_state} {n : Nat} (hn : 2 ≤ n)
-    (hrun : Goals.Model.Run i s n) :
-    let outs := M.catFrom (fun x s => (retire x s).toList.map Prod.snd) i s 2 n
-    let acc := enteredOf ((fifo (BitVec 8) 1).annot [] (M.evsFrom (hopEvs αA evA) i s 2 n))
-    List.Sublist outs acc ∧ ((∀ k, 2 ≤ k → k < n → (i k).in_kill = 0#1) → outs <+: acc) := by
+theorem one_at_a_time {i : Nat → stg_in} {s : stg_state} {n : Nat} {R : Nat} (hR : 0 < R) (hon : ∀ k, k < R → (i k).in_reset = 1#1)
+    (hoff : ∀ k, R ≤ k → (i k).in_reset = 0#1) (hn : R ≤ n) :
+    let outs := M.catFrom (fun x s => (retire x s).toList.map Prod.snd) i s R n
+    let acc := enteredOf ((fifo (BitVec 8) 1).annot [] (M.evsFrom (hopEvs αA evA) i s R n))
+    List.Sublist outs acc ∧ ((∀ k, R ≤ k → k < n → (i k).in_kill = 0#1) → outs <+: acc) := by
   intro outs acc
-  have hc := fun k (hk : 2 ≤ k) => cycle (i k) (M.after i s k) (hrun.reset_off k hk) (inv_at hrun k hk)
+  have hc := fun k (hk : R ≤ k) => cycle (i k) (M.after i s k) (hoff k hk) (inv_at hR hon hoff k hk)
   have hlenA : ∀ k, (αA (M.after i s k)).length ≤ 1 := fun k => by unfold αA; split <;> simp
   have hlenB : ∀ k, (αB (M.after i s k)).length ≤ 1 := fun k => by unfold αB; split <;> simp
-  have sA := fun k (hk : 2 ≤ k) => stage_cycle _ _ (hlenA k) (hc k hk).1.2.2 (hc k hk).1.2.1
-  have sB := fun k (hk : 2 ≤ k) => stage_cycle _ _ (hlenB k) (hc k hk).2.1.2.2 (hc k hk).2.1.2.1
-  have hreset : (M.after i s 2).st_flop_16 = 0#1 ∧ (M.after i s 2).st_flop_20 = 0#1 := by
-    show (stg_next (i 1) (M.after i s 1)).st_flop_16 = 0#1 ∧ (stg_next (i 1) (M.after i s 1)).st_flop_20 = 0#1
-    simp [stg_next, flop_next, bitvec_nonzero, hrun.reset_on 1 (by decide)]
-  have hA0 : αA (M.after i s 2) = [] := by simp [αA, hreset.1]
-  have hB0 : αB (M.after i s 2) = [] := by simp [αB, hreset.2]
-  have stepA := fun k (hk : 2 ≤ k) (_ : k < n) => ((hc k hk).1.1.trans (sA k hk).2.2)
-  have okA := fun k (hk : 2 ≤ k) (_ : k < n) => (⟨(sA k hk).1, (sA k hk).2.1⟩ : _ ∧ _)
-  have stepB := fun k (hk : 2 ≤ k) (_ : k < n) => ((hc k hk).2.1.1.trans (sB k hk).2.2)
-  have okB := fun k (hk : 2 ≤ k) (_ : k < n) => (⟨(sB k hk).1, (sB k hk).2.1⟩ : _ ∧ _)
+  have sA := fun k (hk : R ≤ k) => stage_cycle _ _ (hlenA k) (hc k hk).1.2.2 (hc k hk).1.2.1
+  have sB := fun k (hk : R ≤ k) => stage_cycle _ _ (hlenB k) (hc k hk).2.1.2.2 (hc k hk).2.1.2.1
+  have hreset : (M.after i s R).st_flop_16 = 0#1 ∧ (M.after i s R).st_flop_20 = 0#1 :=
+    M.at_reset (fun x => x.in_reset = 1#1) (fun s => s.st_flop_16 = 0#1 ∧ s.st_flop_20 = 0#1) hR i s hon
+      fun x s hx => by simp [M, stg_next, flop_next, bitvec_nonzero, hx]
+  have hA0 : αA (M.after i s R) = [] := by simp [αA, hreset.1]
+  have hB0 : αB (M.after i s R) = [] := by simp [αB, hreset.2]
+  have stepA := fun k (hk : R ≤ k) (_ : k < n) => ((hc k hk).1.1.trans (sA k hk).2.2)
+  have okA := fun k (hk : R ≤ k) (_ : k < n) => (⟨(sA k hk).1, (sA k hk).2.1⟩ : _ ∧ _)
+  have stepB := fun k (hk : R ≤ k) (_ : k < n) => ((hc k hk).2.1.1.trans (sB k hk).2.2)
+  have okB := fun k (hk : R ≤ k) (_ : k < n) => (⟨(sB k hk).1, (sB k hk).2.1⟩ : _ ∧ _)
   obtain ⟨hsub, hnodrop⟩ := two_run 1 1 (by decide) (by decide) αA αB evA evB hn hA0 hB0
     stepA okA stepB okB (fun k hk _ => (hc k hk).2.2.1)
   have hrun' := atomic_run (fun (_ : Unit) d => ((), d)) (fun _ => ()) retire hn
     (fun k hk _ => (hc k hk).2.2.2)
   rw [seqOut_id] at hrun'
   have hins := retired_left 1 (by decide) αB evB (fun _ s => s.st_x2) hn hB0 stepB okB
-  have houts : outs = leftOf ((fifo (BitVec 8) 1).annot [] (M.evsFrom (hopEvs αB evB) i s 2 n)) := by
-    show M.catFrom _ i s 2 n = _
+  have houts : outs = leftOf ((fifo (BitVec 8) 1).annot [] (M.evsFrom (hopEvs αB evB) i s R n)) := by
+    show M.catFrom _ i s R n = _
     rw [hrun'.1]; exact hins
   refine ⟨houts ▸ hsub, fun hkill => ?_⟩
   have hgl := gone_left 1 (by decide) αB evB hn hB0 stepB okB (fun _ _ _ => rfl)
@@ -149,39 +148,48 @@ theorem one_at_a_time {i : Nat → stg_in} {s : stg_state} {n : Nat} (hn : 2 ≤
   rw [heq]
   exact List.prefix_append _ _
 
-theorem goal (bit : stg_out → BitVec 1) (hb : ∀ x s, x.in_reset = 0#1 → Inv s → bit (stg_comb x s) = 1) :
-    M.Goal Goals.Model.Run 2 bit :=
-  M.goal_of_reset_inv (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1) Inv (by decide)
-    (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk) init step hb
+/-- Every goal of the unit, for a reset of any length `R` (taken from the Goals file's `Run`). -/
+theorem goal {R : Nat} {bit : stg_out → BitVec 1} (hR : 0 < R)
+    (hon : ∀ i s n, Goals.Model.Run i s n → ∀ k, k < R → (i k).in_reset = 1#1)
+    (hoff : ∀ i s n, Goals.Model.Run i s n → ∀ k, R ≤ k → k ≤ n → (i k).in_reset = 0#1)
+    (hb : ∀ x s, x.in_reset = 0#1 → Inv s → bit (stg_comb x s) = 1) :
+    M.Goal Goals.Model.Run R bit :=
+  M.goal_of_reset_inv (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1) Inv hR hon hoff init step hb
 
 end StgProof
 
 open StgProof in
 theorem «stg».«token».«t».«stage».«s1» : Goals.«stg».«token».«t».«stage».«s1» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).1)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).1)
 
 open StgProof in
 theorem «stg».«token».«t».«overwritten».«s1» : Goals.«stg».«token».«t».«overwritten».«s1» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).2.1)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).2.1)
 
 open StgProof in
 theorem «stg».«token».«t».«stage».«s2» : Goals.«stg».«token».«t».«stage».«s2» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).2.2.1)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).2.2.1)
 
 open StgProof in
 theorem «stg».«token».«t».«overwritten».«s2» : Goals.«stg».«token».«t».«overwritten».«s2» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).2.2.2.1)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).2.2.2.1)
 
 open StgProof in
 theorem «stg».«ensures».«payload» : Goals.«stg».«ensures».«payload» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).2.2.2.2.1)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).2.2.2.2.1)
 
 open StgProof in
 theorem «stg».«assert».«carry» : Goals.«stg».«assert».«carry» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).2.2.2.2.2)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).2.2.2.2.2)

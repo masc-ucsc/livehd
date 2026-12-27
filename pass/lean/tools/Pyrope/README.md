@@ -49,6 +49,9 @@ theorem «U».«ensures».«g» : Goals.«U».«ensures».«g» :=
       (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk) init step bit)
 ```
 
+Take the length of the reset from the statement: `goal_of_reset_inv` gets `R` by unifying with the
+Goals file's definition, and a theorem about a whole run takes `R` with `reset_on`/`reset_off`
+(`Model.at_reset`, `Model.inv_from_reset`), so a change of the reset length leaves the proof valid.
 The one-cycle facts are closed by splitting the one- and two-bit values (`bv1_cases`, `bv2_cases`)
 and `simp (config := { decide := true }) [U_next, U_comb, flop_next, bool_to_bv1, bitvec_nonzero]`.
 Check it with
@@ -74,6 +77,7 @@ with a wrong invariant must be refused, and one with `sorry` must not count the 
 | `unit` (`lhd_formal_contracts_units_test.sh`, made `pub`) | `tag` | `token.op.tag.resp`, `ensures.echo` | `Token.tag_run`: on each tag, answers in order, one at a time |
 | `stg` (`lhd_formal_contracts_test.sh`) | `stage` twice, with a kill | the six goals | `Hops.two_run`, `Atomic.atomic_run`: the outputs are the inputs, one token at a time |
 | `ff` (again) | | | `Progress.eventually`: an item at the head leaves when the consumer takes infinitely often |
+| `two` (`lhd_formal_refines_test.sh`) | `order`, no `max` (counted) | `token.t.order`, `token.t.capacity` | `Model`: an invariant over the 32-bit counters; no claim, so `Tracker.queue_law` adds only the count |
 | `core` (written for this table: no unit of the contract tests fetches its own instructions) | `stage` | `token.i.stage.ex`, `token.i.overwritten.ex` | `Arch.arch_run`: the instructions retired, in order, are the steps of its architecture |
 
 ## What is proved, and what is not
@@ -84,7 +88,7 @@ Proved (kernel-checked, only `propext`, `Classical.choice`, `Quot.sound`; every 
 | theorem | statement |
 |---|---|
 | `Model.goal_of_after` | a proof of `Model.Goal` is a proof of a Goals file's statement |
-| `Model.goal_of_inv`, `goal_of_reset_inv`, `inv_of_reset` | an inductive invariant gives the goal (and holds at every cycle from reset) |
+| `Model.goal_of_inv`, `goal_of_reset_inv`, `inv_of_reset`, `at_reset`, `inv_from_reset` | an inductive invariant gives the goal (and holds at every cycle from reset, for a reset of any length) |
 | `Model.window_refines`, `window_valid`, `annot_window` | a run up to `n` whose cycles take allowed events refines the spec (HDLProof's `Exec.Refines`), its events are a valid spec run, and what they present is the cycles' own |
 | `Token.conserve`, `gone_prefix`, `left_sublist`, `run_length` | along any valid run of `fifo`: in = over ++ inside; over is a prefix of in; moved on is a sublist of in; at most `cap` inside |
 | `Token.fifo_cycle`, `stage_cycle`, `tag_cycle` | a cycle that passes a rule's goals is a valid spec run ending in the ghost model's state |
@@ -99,6 +103,12 @@ Not covered:
 - The link between the ghost model `lhd` exports and the rule specs is per unit: a proof file reads the
   ghost registers (`st_flop_<n>`) and shows their update is `fifoNext`/`stageNext`/`tagNext`. A
   generated lemma per token declaration would remove that step; `lhd` does not emit one.
+- `Token.order_run` speaks of a hop whose ghost keeps every token: `order` with `max` up to 64, a
+  hop with a kill, or an `order` hop after a `tag` hop. An `order` hop without `max` (or with a
+  larger one) counts its tokens and follows one arbitrary token; its law is `Tracker.queue_law`
+  (`queue_eq` with the claim `head == x`), which a proof file cites instead. The worked example `two`
+  has such a hop but no claim per token; a FIFO with a claim (`lhd_formal_token_count_test.sh`, in
+  a memory) is not among the examples.
 - `tag`'s ghost keeps the values of one arbitrary tag; `tag_run` speaks of a model with every tag's
   values (a design's own registers in the example), not of that ghost.
 - `kill` between points, `beats` (bursts), `stable`, `when`, `program_order` and fluid ports as

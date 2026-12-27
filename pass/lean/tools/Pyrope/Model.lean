@@ -24,6 +24,9 @@ This file states that shape once for every unit:
 - `Model.inv_after`, `Model.goal_of_inv`: a goal from an inductive invariant. The invariant holds at
   cycle `R`, every cycle after reset keeps it, and on every cycle after reset it makes the goal's
   bit 1. `Model.goal_of_reset_inv`: the same when one reset cycle establishes the invariant.
+- `Model.at_reset`, `Model.inv_from_reset`: the state at the end of a reset of `R` cycles, and the
+  invariant at every later cycle, for any `R`. A proof that takes `R` from the Goals file's `Run`
+  (its `reset_on`, `reset_off`) keeps working when the length of the reset changes.
 
 A proof file then reads (for a goal `g` of unit `U`, its output `out_goal0`, a reset held 2 cycles):
 
@@ -144,6 +147,26 @@ theorem inv_of_reset {Run : (Nat → I) → S → Nat → Prop} {R : Nat}
   exact inv_after (M := M) (R := R' + 1) A Inv i s n
     (hinit (i R') (M.after i s R') (hrst i s n hrun R' (Nat.lt_succ_self _)))
     (fun k hk hkn => hA i s n hrun k hk (Nat.le_of_lt hkn)) hstep n hn (Nat.le_refl _)
+
+/-- **A fact one reset cycle establishes holds at the end of a reset of `R` cycles** (`0 < R`): the
+state at cycle `R` is the one after cycle `R - 1`, which holds the reset. -/
+theorem at_reset {R : Nat} (Rst : I → Prop) (P : S → Prop) (hR : 0 < R) (i : Nat → I) (s : S)
+    (hon : ∀ k, k < R → Rst (i k)) (hinit : ∀ x s, Rst x → P (M.next x s)) : P (M.after i s R) := by
+  obtain ⟨R', rfl⟩ : ∃ R', R = R' + 1 := ⟨R - 1, by omega⟩
+  exact hinit (i R') (M.after i s R') (hon R' (Nat.lt_succ_self _))
+
+/-- **The invariant at every cycle after a reset of `R` cycles**, for one run given by its inputs:
+the reset is held before cycle `R` (`hon`), every cycle from `R` on meets `A` (`hA`), one reset
+cycle establishes the invariant and every cycle that meets `A` keeps it. The form a theorem about a
+whole run uses, whatever the length of the reset its Goals file states. -/
+theorem inv_from_reset {R : Nat} (Rst : I → Prop) (A : I → S → Prop) (Inv : S → Prop) (hR : 0 < R)
+    (i : Nat → I) (s : S) (hon : ∀ k, k < R → Rst (i k))
+    (hA : ∀ k, R ≤ k → A (i k) (M.after i s k))
+    (hinit : ∀ x s, Rst x → Inv (M.next x s))
+    (hstep : ∀ x s, A x s → Inv s → Inv (M.next x s)) :
+    ∀ k, R ≤ k → Inv (M.after i s k) := fun k hk =>
+  inv_after A Inv i s k (at_reset Rst Inv hR i s hon hinit) (fun j hj _ => hA j hj) hstep k hk
+    (Nat.le_refl _)
 
 end Model
 

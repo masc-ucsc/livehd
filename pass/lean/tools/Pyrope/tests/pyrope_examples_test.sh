@@ -79,6 +79,7 @@ check unit '«unit».«token».«op».«tag».«resp»' '«unit».«ensures».«
 gate unit UnitProof.per_tag
 check core '«core».«token».«i».«stage».«ex»' '«core».«token».«i».«overwritten».«ex»'
 gate core CoreProof.retired_steps CoreProof.start
+check two '«two».«token».«t».«order»' '«two».«token».«t».«capacity»'
 
 # The controls. A wrong invariant (the ghost entry of `slot` not tied to the slot): Lean refuses the
 # file, lhd fails and counts no goal.

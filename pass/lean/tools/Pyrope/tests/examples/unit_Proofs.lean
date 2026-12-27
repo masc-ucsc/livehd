@@ -56,17 +56,18 @@ theorem bits (x : unit_in) (s : unit_state) (hr : x.in_reset = 0#1) (h : Inv s) 
     simp (config := { decide := true }) [unit_comb, bool_to_bv1, bitvec_nonzero] at h2 ⊢ <;>
     simp_all
 
-theorem goal (bit : unit_out → BitVec 1)
+/-- Every goal of the unit, for a reset of any length `R` (taken from the Goals file's `Run`). -/
+theorem goal {R : Nat} {bit : unit_out → BitVec 1} (hR : 0 < R)
+    (hon : ∀ i s n, Goals.Model.Run i s n → ∀ k, k < R → (i k).in_reset = 1#1)
+    (hoff : ∀ i s n, Goals.Model.Run i s n → ∀ k, R ≤ k → k ≤ n → (i k).in_reset = 0#1)
     (hb : ∀ x s, x.in_reset = 0#1 → Inv s → bit (unit_comb x s) = 1) :
-    M.Goal Goals.Model.Run 2 bit :=
-  M.goal_of_reset_inv (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1) Inv (by decide)
-    (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk) init step hb
+    M.Goal Goals.Model.Run R bit :=
+  M.goal_of_reset_inv (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1) Inv hR hon hoff init step hb
 
-theorem inv_at {i : Nat → unit_in} {s : unit_state} {n : Nat} (hrun : Goals.Model.Run i s n) :
-    ∀ k, 2 ≤ k → k ≤ n → Inv (M.after i s k) := fun k hk hkn =>
-  M.inv_of_reset (Run := Goals.Model.Run) (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1)
-    Inv (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
-    init step i s k hk ⟨hrun.reset_on, hrun.reset_off, fun j hj hjk => hrun.given0 j hj (by omega)⟩
+/-- The invariant at every cycle after a reset of `R` cycles. -/
+theorem inv_at {i : Nat → unit_in} {s : unit_state} {R : Nat} (hR : 0 < R) (hon : ∀ k, k < R → (i k).in_reset = 1#1) (hoff : ∀ k, R ≤ k → (i k).in_reset = 0#1) :
+    ∀ k, R ≤ k → Inv (M.after i s k) :=
+  M.inv_from_reset (fun x => x.in_reset = 1#1) (fun x _ => x.in_reset = 0#1) Inv hR i s hon hoff init step
 
 /-! ## What `tag` means for `unit` -/
 
@@ -102,19 +103,20 @@ theorem cycle (x : unit_in) (s : unit_state) (hr : x.in_reset = 0#1) :
 /-- **On each tag, `unit` answers in order, one at a time**: on every run from reset, for every tag
 `t`, the values answered with `t` are a prefix of the values requested with `t`, and at most one is
 held. -/
-theorem per_tag {i : Nat → unit_in} {s : unit_state} {n : Nat} (hn : 2 ≤ n)
-    (hrun : Goals.Model.Run i s n) (t : BitVec 2) :
-    goneOf (onTagA t ((tagged (BitVec 8) (BitVec 2)).annot (α (M.after i s 2))
-        (M.evsFrom (fun x s => tagEvs (α s) (ev x s)) i s 2 n))) <+:
-      enteredOf (onTagA t ((tagged (BitVec 8) (BitVec 2)).annot (α (M.after i s 2))
-        (M.evsFrom (fun x s => tagEvs (α s) (ev x s)) i s 2 n))) ∧
+theorem per_tag {i : Nat → unit_in} {s : unit_state} {n : Nat} {R : Nat} (hR : 0 < R)
+    (hon : ∀ k, k < R → (i k).in_reset = 1#1) (hoff : ∀ k, R ≤ k → (i k).in_reset = 0#1) (hn : R ≤ n)
+    (t : BitVec 2) :
+    goneOf (onTagA t ((tagged (BitVec 8) (BitVec 2)).annot (α (M.after i s R))
+        (M.evsFrom (fun x s => tagEvs (α s) (ev x s)) i s R n))) <+:
+      enteredOf (onTagA t ((tagged (BitVec 8) (BitVec 2)).annot (α (M.after i s R))
+        (M.evsFrom (fun x s => tagEvs (α s) (ev x s)) i s R n))) ∧
     (α (M.after i s n) t).toList.length ≤ 1 := by
-  have hc := fun k (hk : 2 ≤ k) => cycle (i k) (M.after i s k) (hrun.reset_off k hk)
-  have h0 : ∀ x, α (M.after i s 2) x = none := by
+  have hc := fun k (hk : R ≤ k) => cycle (i k) (M.after i s k) (hoff k hk)
+  have h0 : ∀ x, α (M.after i s R) x = none := by
     intro x
-    have : (M.after i s 2).st_busy = 0#1 := by
-      show (unit_next (i 1) (M.after i s 1)).st_busy = 0#1
-      simp [unit_next, flop_next, bitvec_nonzero, hrun.reset_on 1 (by decide)]
+    have : (M.after i s R).st_busy = 0#1 :=
+      M.at_reset (fun x => x.in_reset = 1#1) (fun s => s.st_busy = 0#1) hR i s hon
+        fun x s hx => by simp [M, unit_next, flop_next, bitvec_nonzero, hx]
     simp [α, this]
   have heq := tag_run α ev hn h0 (fun k hk _ => (hc k hk).2.2) (fun k hk _ => (hc k hk).1)
     (fun k hk _ => (hc k hk).2.1) t
@@ -127,9 +129,11 @@ end UnitProof
 open UnitProof in
 theorem «unit».«token».«op».«tag».«resp» : Goals.«unit».«token».«op».«tag».«resp» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).1)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).1)
 
 open UnitProof in
 theorem «unit».«ensures».«echo» : Goals.«unit».«ensures».«echo» :=
   M.goal_of_after Goals.Model.after (fun _ _ => rfl) (fun _ _ _ => rfl)
-    (goal _ fun x s hr h => (bits x s hr h).2)
+    (goal (by decide) (fun _ _ _ h k hk => h.reset_on k hk) (fun _ _ _ h k hk _ => h.reset_off k hk)
+      fun x s hr h => (bits x s hr h).2)
