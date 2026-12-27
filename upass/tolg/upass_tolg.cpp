@@ -7102,7 +7102,12 @@ private:
     // An earlier tuple alias would otherwise intercept a later scalar copy
     // in lower_store, leaving the receiver without a pin.
     if (mode == "const" || mode == "mut" || mode.starts_with("const ") || mode.starts_with("mut ")) {
-      tuple_recs_.erase(std::string(lnast_->get_name(name_nid)));
+      const std::string name(lnast_->get_name(name_nid));
+      tuple_recs_.erase(name);
+      // A wire local to an earlier block can have this spelling too. Keep
+      // its driver and buffer for finalize_wires(), but stop treating stores
+      // to the new binding as updates to that driver.
+      wire_names_.erase(name);
     }
     // Remember the DECLARED width for every flavour of declare (mut/const/wire/
     // reg/latch alike) before the per-mode branches return. Concat lanes read

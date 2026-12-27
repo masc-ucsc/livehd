@@ -106,3 +106,9 @@ sh_test(
     srcs = ["tests/arm_local_onehot_test.sh"],
     data = ["//lhd"],
 )
+
+sh_test(
+    name = "wire_scope_test",
+    srcs = ["tests/wire_scope_test.sh"],
+    data = ["//lhd"],
+)
