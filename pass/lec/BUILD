@@ -65,6 +65,8 @@ filegroup(
         "release_align.hpp",
         "solve_stats.cpp",
         "solve_stats.hpp",
+        "state_classes.cpp",
+        "state_classes.hpp",
         "term_sim.cpp",
         "term_sim.hpp",
         "bv_words.hpp",
@@ -113,6 +115,7 @@ cc_library(
         "query.cpp",
         "release_align.cpp",
         "solve_stats.cpp",
+        "state_classes.cpp",
         "term_sim.cpp",
     ] + select({
         "//:without_abc": ["cone_unavailable.cpp"],
@@ -128,6 +131,7 @@ cc_library(
         "query.hpp",
         "release_align.hpp",
         "solve_stats.hpp",
+        "state_classes.hpp",
         "term_sim.hpp",
         "bv_words.hpp",
     ],
@@ -256,6 +260,8 @@ cc_test(
 #  - observe_test: bit-demand (observability) transfer functions behind the
 #    inductive miter's unobservable-state reduction (observe.cpp);
 #  - solver_profile_test: the solver-profile helpers;
+#  - state_classes_test: registers that always hold the same value, against the
+#    definition by substitution;
 #  - array_blast_test: small-array elimination (array_blast.hpp), whose
 #    per-entry bit-vector rewrite must agree with cvc5's array theory and whose
 #    models must read back through it.
@@ -267,6 +273,7 @@ cc_test(
         "tests/effort_test.cpp",
         "tests/observe_test.cpp",
         "tests/solver_profile_test.cpp",
+        "tests/state_classes_test.cpp",
         "tests/term_sim_test.cpp",
     ],
     copts = COPTS,

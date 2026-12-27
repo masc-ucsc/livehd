@@ -90,6 +90,11 @@ private:
 // every bit of every operand for everything else). A registered TARGET term
 // stops the walk: new bits reaching it go to the callback, which may demand
 // more (the fixpoint over flop next states).
+//
+// Terms are taken readers first, and what the callback demands waits for the
+// next sweep, so a sweep pushes each term once: taken in any other order a
+// shared term is pushed again, with all that is below it, for every reader that
+// adds a bit. The result is the same in any order.
 class Bit_demand {
 public:
   using Target_cb = std::function<void(int id, const Bit_set& new_bits)>;
@@ -108,12 +113,13 @@ private:
     bool queued = false;
   };
   Slot& slot(const cvc5::Term& t);
+  static bool older(const cvc5::Term& a, const cvc5::Term& b) { return a.getId() < b.getId(); }
   void push(const cvc5::Term& t, const Bit_set& d);
 
   Ground_eval ground_;
   std::unordered_map<cvc5::Term, Slot> slots_;
   std::unordered_map<cvc5::Term, int> targets_;
-  std::vector<cvc5::Term> work_;
+  std::vector<cvc5::Term> work_;  // a heap: the newest term is on top, and a term is newer than its operands
 };
 
 // One flop cut the inductive miter may reduce: both sides hold it, its current

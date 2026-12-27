@@ -224,6 +224,27 @@ inline void write_fd_all(int fd, const char* p, size_t n) {
 using process_group::kill_tree;
 using process_group::watch_parent;
 
+// This process is a forked worker: it answers over its pipe and ends with _exit, so nothing it still holds has to be freed.
+inline pid_t& worker_pid() {
+  static pid_t pid = 0;
+  return pid;
+}
+inline bool in_worker() { return worker_pid() == ::getpid(); }
+inline void enter_worker(pid_t parent) {
+  watch_parent(parent);
+  worker_pid() = ::getpid();
+}
+
+// What a reaped worker used goes to the memory estimate of its class. One that was killed, or died, had not reached its peak.
+inline void complete_lease(livehd::Job_slot& lease, int status, const struct rusage& usage) {
+#ifdef __APPLE__
+  constexpr uint64_t unit = 1;
+#else
+  constexpr uint64_t unit = 1024;
+#endif
+  lease.complete(static_cast<uint64_t>(usage.ru_maxrss) * unit, WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 inline void maybe_test_stall(int i) {
   if (const char* only = std::getenv("LHD_LEC_RACER_STALL_ONLY"); only != nullptr && *only != '\0') {
     if (std::strtol(only, nullptr, 10) != i) {
@@ -355,7 +376,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     }
     if (c == 0) {
       lease.adopt(::getpid());          // claim before nested dispatch can yield this slot
-      race_detail::watch_parent(self);  // own group + die with the parent (see WHOLE-SUBTREE KILL)
+      race_detail::enter_worker(self);  // own group + die with the parent (see WHOLE-SUBTREE KILL)
       // child i: keep only its own write fd (the parent already closed every
       // earlier child's write end), run its method, serialize, _exit.
       for (int j = 0; j <= i; ++j) {
@@ -403,7 +424,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     started_at[i] = ms();
     slice_at[i] = started_at[i];
     leases[i] = std::move(lease);
-    leases[i].adopt(c);
+    leases[i].adopt(c, units_of(i));
     if (inherit) {
       inherited = i;
     }
@@ -416,7 +437,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
   // Give a parked (stopped) racer a slot and let it run again.
   auto resume = [&](int j, livehd::Job_slot lease, bool inherit = false) {
     leases[j] = std::move(lease);
-    leases[j].adopt(pid[j]);
+    leases[j].adopt(pid[j], units_of(j));
     if (inherit) {
       inherited = j;
     }
@@ -607,11 +628,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       struct rusage usage{};
       while (::wait4(pid[i], &status, 0, &usage) < 0 && errno == EINTR) {
       }
-#ifdef __APPLE__
-      leases[i].complete(static_cast<uint64_t>(usage.ru_maxrss));
-#else
-      leases[i].complete(static_cast<uint64_t>(usage.ru_maxrss) * 1024);
-#endif
+      race_detail::complete_lease(leases[i], status, usage);
       manager.reap_tree(pid[i]);
       pid[i] = -1;
       out.done[i] = true;
@@ -674,11 +691,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       struct rusage usage{};
       while (::wait4(pid[i], &st, 0, &usage) < 0 && errno == EINTR) {
       }
-#ifdef __APPLE__
-      leases[i].complete(static_cast<uint64_t>(usage.ru_maxrss));
-#else
-      leases[i].complete(static_cast<uint64_t>(usage.ru_maxrss) * 1024);
-#endif
+      race_detail::complete_lease(leases[i], st, usage);
       manager.reap_tree(pid[i]);
     }
   }

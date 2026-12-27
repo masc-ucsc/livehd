@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -23,6 +24,15 @@ namespace livehd::lec {
 class Solver_deadline : public std::runtime_error {
 public:
   Solver_deadline() : std::runtime_error("work_budget exhausted (formal.work_budget, the shared work allowance)") {}
+
+protected:
+  explicit Solver_deadline(const std::string& why) : std::runtime_error(why) {}
+};
+// The query has more terms than set_term_limit() allows: undecided like a spent allowance, found out before the work is done.
+class Solver_term_limit : public Solver_deadline {
+public:
+  explicit Solver_term_limit(size_t limit)
+      : Solver_deadline("a resource limit: the query has more than " + std::to_string(limit) + " terms, too many for this solver") {}
 };
 
 // cvc5's own deterministic resource counter for this solver instance (the
@@ -64,6 +74,46 @@ private:
   const cvc5::Solver& solver_;
   int64_t charged_ = 0;
 };
+// What the solver of a query leaves behind: destroyed from the bottom up, the terms before their manager.
+struct Solver_remains {
+  std::unique_ptr<cvc5::TermManager> tm;
+  std::vector<cvc5::Term> assertions;
+  std::unique_ptr<Array_blaster> blaster;
+  std::unique_ptr<cvc5::Solver> solver;
+};
+// The terms of one query. A forked worker (`until_exit`) keeps them and what its solver leaves when the query ends: its exit frees them at
+// once, while destroying a 14 GB solver took 50 s. Its next query, if there is one, frees them first, so the memory does not add up.
+class Query_terms {
+public:
+  explicit Query_terms(bool until_exit) : until_exit_(until_exit) {
+    drop();
+    tm_ = std::make_unique<cvc5::TermManager>();
+  }
+  ~Query_terms() {
+    if (until_exit_) {
+      kept().tm = std::move(tm_);
+    }
+  }
+  Query_terms(const Query_terms&) = delete;
+  Query_terms& operator=(const Query_terms&) = delete;
+  cvc5::TermManager& tm() { return *tm_; }
+  Solver_remains* keeper() { return until_exit_ ? &kept() : nullptr; }
+
+private:
+  static Solver_remains& kept() {
+    thread_local Solver_remains remains;
+    return remains;
+  }
+  static void drop() {
+    auto& k = kept();
+    k.solver.reset();
+    k.blaster.reset();
+    k.assertions.clear();
+    k.tm.reset();
+  }
+  std::unique_ptr<cvc5::TermManager> tm_;
+  bool until_exit_;
+};
 // Assertion scopes are term-vector snapshots, never SMT push/pop. Every check
 // owns a fresh non-incremental solver; its model survives until the next check.
 // Terms and the base DAG belong to the caller's shared TermManager.
@@ -72,9 +122,11 @@ public:
   using Attach = std::function<void(cvc5::Solver&)>;
   using Capture = std::function<void(const cvc5::Solver&)>;
   explicit Fresh_solver(cvc5::TermManager& tm, Attach attach = {}, Capture capture = {}) : tm_(tm), attach_(std::move(attach)), capture_(std::move(capture)) {}
-  ~Fresh_solver() { finish(); }
+  ~Fresh_solver() { finish(keeper_); }
   Fresh_solver(const Fresh_solver&) = delete;
   Fresh_solver& operator=(const Fresh_solver&) = delete;
+  // At the end the last solver and its terms move here instead of being destroyed (Query_terms); nullptr = destroy them.
+  void set_keeper(Solver_remains* keeper) { keeper_ = keeper; }
   void setLogic(std::string_view logic) { logic_ = logic; }
   void setOption(std::string_view key, std::string_view value) { options_[std::string(key)] = value; }
   void set_profile(std::string_view name, Solver_query_ctx ctx) {
@@ -94,6 +146,9 @@ public:
   // cvc5 rlimit-per is capped at what is left, and a check that would start
   // with nothing left throws Solver_deadline.
   void set_deadline(livehd::work_clock::time_point deadline) { deadline_ = deadline; }
+  // A check with more than `limit` distinct terms asserted throws Solver_term_limit instead of solving; 0 = no limit. For a solver
+  // whose setup grows faster than its input and does not count towards rlimit-per.
+  void set_term_limit(size_t limit) { term_limit_ = limit; }
   void assertFormula(const cvc5::Term& term) { assertions_.push_back(term); }
   void push(uint32_t n = 1) {
     while (n--) {
@@ -161,12 +216,32 @@ private:
     }
     return term;
   }
+  // Distinct terms the solver was given; the count stops at `cap`.
+  size_t asserted_terms(size_t cap) const {
+    auto todo = solver_->getAssertions();
+    std::unordered_set<cvc5::Term> seen;
+    while (!todo.empty() && seen.size() < cap) {
+      const auto term = todo.back();
+      todo.pop_back();
+      if (seen.insert(term).second) {
+        todo.insert(todo.end(), term.begin(), term.end());
+      }
+    }
+    return seen.size();
+  }
+  void check_term_limit() const {
+    if (term_limit_ > 0 && asserted_terms(term_limit_ + 1) > term_limit_) {
+      throw Solver_term_limit{term_limit_};
+    }
+  }
   cvc5::Result check(const cvc5::Term* assumption) {
     rebuild(assumption, true);
+    check_term_limit();
     checked_ = true;
     if (livehd::debug::env<"LHD_WORK_TRACE">() != nullptr) {
-      std::fprintf(stderr, "[LHD_WORK] begin %s: %zu assertions, sliced=%d, simplification=%s, static-learning=%s\n", profile_.c_str(), assertions_.size(),
-                   sliced_ ? 1 : 0, solver_->getOption("simplification").c_str(), solver_->getOption("static-learning").c_str());
+      std::fprintf(stderr, "[LHD_WORK] begin %s: %zu assertions, %zu terms, sliced=%d, simplification=%s, static-learning=%s\n", profile_.c_str(),
+                   assertions_.size(), asserted_terms(size_t{1} << 24U), sliced_ ? 1 : 0, solver_->getOption("simplification").c_str(),
+                   solver_->getOption("static-learning").c_str());
     }
     const auto w0 = std::chrono::steady_clock::now();  // STATS (LHD_WORK_TRACE) only
     auto result = solver_->checkSat();
@@ -184,13 +259,14 @@ private:
         }
       } catch (...) {  // NOLINT(bugprone-empty-catch) -- trace only
       }
-      std::fprintf(stderr, "[LHD_WORK] check %lld units %lld us%s\n", static_cast<long long>(charged_ - c0),
+      std::fprintf(stderr, "[LHD_WORK] check %s %s %lld units %lld us%s\n", profile_.c_str(), result.toString().c_str(), static_cast<long long>(charged_ - c0),
                    static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - w0).count()), steps.c_str());
     }
     // UNSAT of a weaker base proves the full obligation. SAT/Unknown must be
     // rechecked against the full base; only that model can yield a witness.
     if (sliced_ && !result.isUnsat()) {
       rebuild(assumption, false);
+      check_term_limit();
       checked_ = true;
       result = solver_->checkSat();
       charge_solver_work(*solver_, charged_);
@@ -241,7 +317,7 @@ private:
     }
     return keep;
   }
-  void finish() noexcept {
+  void finish(Solver_remains* keeper = nullptr) noexcept {
     if (solver_) {
       charge_solver_work(*solver_, charged_);  // simplify() work too
     }
@@ -251,6 +327,11 @@ private:
         capture_(*solver_);
       } catch (...) { /* Statistics must not fail a proof. */
       }
+    }
+    if (keeper != nullptr) {
+      keeper->solver = std::move(solver_);
+      keeper->blaster = std::move(blaster_);
+      keeper->assertions = std::move(assertions_);
     }
     solver_.reset();
     checked_ = false;
@@ -364,11 +445,13 @@ private:
   std::vector<cvc5::Term> assertions_;
   std::vector<size_t> scopes_;
   std::unique_ptr<cvc5::Solver> solver_;
+  Solver_remains* keeper_ = nullptr;
   std::function<cvc5::Term(const cvc5::Term&)> model_;  // adopt_model
   livehd::work_clock::time_point deadline_{};
   int64_t charged_ = 0;
   std::unique_ptr<Array_blaster> blaster_;
   uint32_t blast_bits_ = 0;
+  size_t term_limit_ = 0;
   bool checked_ = false, slice_base_ = false, sliced_ = false, blasted_ = false;
 };
 }  // namespace livehd::lec

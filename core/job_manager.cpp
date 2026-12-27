@@ -35,6 +35,9 @@
 namespace livehd {
 namespace {
 constexpr unsigned classes = static_cast<unsigned>(Job_class::count);
+constexpr uint64_t job_base_bytes = 64ull << 20;  // of every job, whatever its units
+constexpr double prior_units = 1 << 17;           // the weight of the initial bytes_per_unit
+constexpr double most_learned_units = 1 << 20;    // later jobs keep some weight
 constexpr unsigned slots = 4096;
 struct Ticket {
   Job_manager* manager;
@@ -308,6 +311,10 @@ Job_manager::Job_manager(Probe probe, int inherited_fd, bool share_across_exec) 
   shared_->stats[1].bytes_per_unit = 2048;
   shared_->stats[2].bytes_per_unit = 4096;
   shared_->stats[static_cast<unsigned>(Job_class::place_explore)].bytes_per_unit = 4096;
+  shared_->stats[static_cast<unsigned>(Job_class::formal_prepare)].bytes_per_unit = 256;
+  for (auto& stat : shared_->stats) {
+    stat.learned_units = prior_units;
+  }
 }
 Job_manager::~Job_manager() {
   munmap(shared_, sizeof(Shared));
@@ -374,9 +381,9 @@ Job_slot& Job_slot::operator=(Job_slot&& o) noexcept {
   }
   return *this;
 }
-void Job_slot::adopt(pid_t child) {
+void Job_slot::adopt(pid_t child, uint64_t units) {
   if (manager_) {
-    manager_->adopt(id_, generation_, child);
+    manager_->adopt(id_, generation_, child, units);
   }
 }
 void Job_slot::detach() {
@@ -387,13 +394,22 @@ void Job_slot::attach() {
     held.push_back({manager_, id_, generation_});
   }
 }
-void Job_slot::complete(uint64_t peak) {
+void Job_slot::complete(uint64_t peak, bool finished) {
   if (auto* manager = std::exchange(manager_, nullptr)) {
-    manager->release(id_, generation_, peak);
+    manager->release(id_, generation_, peak, finished);
   }
 }
 uint64_t Job_stats::predicted_bytes(uint64_t units) const {
-  return static_cast<uint64_t>(std::min<double>(static_cast<double>(UINT64_MAX / 2), (64ull << 20) + std::max<uint64_t>(1, units) * bytes_per_unit));
+  return static_cast<uint64_t>(std::min<double>(static_cast<double>(UINT64_MAX / 2), job_base_bytes + std::max<uint64_t>(1, units) * bytes_per_unit));
+}
+void Job_stats::learn(uint64_t bytes, uint64_t units, bool finished) {
+  const double extra = bytes > job_base_bytes ? static_cast<double>(bytes - job_base_bytes) : 0;
+  if (!finished && extra <= bytes_per_unit * static_cast<double>(units)) {
+    return;
+  }
+  const double total = learned_units + static_cast<double>(units);
+  bytes_per_unit = (bytes_per_unit * learned_units + extra) / total;
+  learned_units = std::min(total, most_learned_units);
 }
 Job_slot Job_manager::try_acquire(Job_class cls, uint64_t units, uint64_t prediction, bool record_queue, unsigned reserve_cpus, unsigned threads) {
   return try_admit(probe_(), cls, units, prediction, record_queue, reserve_cpus, threads);
@@ -499,16 +515,19 @@ Job_slot Job_manager::acquire(Job_class cls, uint64_t units, uint64_t prediction
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
 }
-void Job_manager::adopt(unsigned id, uint64_t generation, pid_t pid) {
+void Job_manager::adopt(unsigned id, uint64_t generation, pid_t pid, uint64_t units) {
   Lock lock(shared_->lock);
   shared_->reap_dead();
   auto& e = shared_->entries[id];
   if (e.generation == generation) {
     e.parent = pid == getpid() ? getppid() : getpid();
     e.owner = pid;
+    if (units != 0) {
+      e.units = units;
+    }
   }
 }
-void Job_manager::release(unsigned id, uint64_t generation, uint64_t peak) {
+void Job_manager::release(unsigned id, uint64_t generation, uint64_t peak, bool finished) {
   // A reaped entry may already be inactive; its thread-local ticket must still
   // disappear so a later manager/slot cannot inherit stale ownership.
   std::erase_if(held, [&](const Ticket& t) { return t.manager == this && t.id == id && t.generation == generation; });
@@ -531,10 +550,10 @@ void Job_manager::release(unsigned id, uint64_t generation, uint64_t peak) {
     --stat.active;
     shared_->reserved -= e.predicted;
   }
-  const auto rss = observed_rss;
-  if (rss > e.baseline) {
-    const double observed = static_cast<double>(rss - e.baseline) / e.units / std::max(1u, stat.active + 1);
-    stat.bytes_per_unit = 0.75 * stat.bytes_per_unit + 0.25 * observed;
+  if (observed_rss) {
+    const auto grown = observed_rss > e.baseline ? observed_rss - e.baseline : 0;
+    // A peak is of the job alone. The growth of this process is of all its running jobs.
+    stat.learn(peak ? grown : grown / (stat.active + 1), e.units, finished);
   }
   e.active = e.paused = false;
 }
@@ -545,7 +564,7 @@ std::array<Job_stats, classes> Job_manager::stats() const {
 }
 void Job_manager::report() const {
   const auto all = stats();
-  const char* names[] = {"formal", "sim_compile", "bsyn", "place_explore"};
+  const char* names[] = {"formal", "sim_compile", "bsyn", "place_explore", "formal_prepare"};
   for (unsigned i = 0; i < classes; ++i) {
     if (all[i].admitted) {
       std::printf("jobs[stats]: %s %llu admitted, %u peak, %llu queued, %llu memory waits, %llu CPU waits, %.1f bytes/unit\n", names[i],

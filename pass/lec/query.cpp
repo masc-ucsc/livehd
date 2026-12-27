@@ -53,6 +53,7 @@
 #include "register_replica.hpp"
 #include "release_align.hpp"
 #include "split_selfref.hpp"
+#include "state_classes.hpp"
 #include "state_match.hpp"
 #include "str_tools.hpp"
 
@@ -1865,7 +1866,9 @@ Query_result safe_prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_opt
   try {
     return prove_equal(ref, impl, opts, sub_lib);
   } catch (const std::bad_alloc& e) {
-    Query_result r;  // the encoder/solver state unwound above, so this small result fits again
+    // The encoder unwound above; a worker still holds its solver (Query_terms). Should this small result not fit, the worker exits with
+    // kChildExitBadAlloc, which is out of memory too.
+    Query_result r;
     r.verdict = Verdict::Undecided;
     r.engine = opts.engine;
     r.detail = out_of_memory_detail("the " + opts.engine + " engine", e.what());
@@ -2493,6 +2496,7 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     }
     if (o.profile == "intblast") {
       o.int_blast = "iand";
+      o._int_blast_auto = opts._int_blast_auto || (opts.portfolio == "auto" && opts.int_blast == "auto" && opts.profile != "intblast");
     }
     const auto t0 = livehd::work_clock::now();
     auto r = safe_prove_equal(ref, impl, o, sub_lib);
@@ -4126,7 +4130,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // The guard exists (rather than a capture before each `return`) because this
   // function has 21 return points past this line; a tail capture would silently
   // miss most of them. A null `acc` makes all three no-ops.
-  cvc5::TermManager tm;
+  Query_terms query_terms(acc == nullptr && race_detail::in_worker());  // the probe of a run with statistics may not outlive this query
+  cvc5::TermManager& tm = query_terms.tm();
   Solve_probe probe(tm, is_sampled(opts.effort) ? nullptr : acc);
   Fresh_solver solver(
       tm, [&](cvc5::Solver& fresh) { probe.attach(fresh); },
@@ -4137,6 +4142,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         probe.drain();
       });
+  solver.set_keeper(query_terms.keeper());
 
   solver.set_base_slicing(opts.engine == "bmc" && !is_sampled(opts.effort) && opts.decompose != "false" && opts.decompose != "off" && opts.decompose != "0");
   const auto query_deadline = opts._work_end != livehd::work_clock::time_point{} ? opts._work_end
@@ -4890,6 +4896,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // int_blast_retry, which re-enters with an explicit "iand".
   const bool int_blast = opts.int_blast != "off" && opts.int_blast != "auto" && !opts.int_blast.empty();
   if (int_blast) {
+    if (opts._int_blast_auto) {
+      solver.set_term_limit(size_t{1} << 15U);  // a sum of 1024 distributed products has 24k terms and is proven in 79 s
+    }
     solver.setLogic("QF_AUFBVNIA");
     solver.setOption("solve-bv-as-int", opts.int_blast);
   } else {
@@ -9790,13 +9799,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // Members: the one-sided registers plus every paired register of a shape
       // one of them has. A paired register qualifies when its reference
       // current state IS its shared symbol (no window, bridge or hole mask).
-      struct Member {
-        std::string key;
-        cvc5::Term sym, next;
-        bool paired;
-        size_t cls;
-      };
-      std::vector<Member> members;
+      std::vector<State_member> members;
       absl::flat_hash_map<std::string, size_t> cls_of_shape;
       auto add_member = [&](const std::string& key, bool paired) {
         const auto& sv = shared.at(key);
@@ -9806,7 +9809,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           return;
         }
         const auto [it, added] = cls_of_shape.try_emplace(shape(key), cls_of_shape.size());
-        members.push_back(Member{key, sv.term, nxt->second.term, paired, it->second});
+        members.push_back(State_member{key, sv.term, nxt->second.term, paired, it->second});
       };
       for (const auto& k : lonely) {
         add_member(k, false);
@@ -9827,52 +9830,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       for (const auto& k : partners) {
         add_member(k, true);
       }
-      constexpr size_t kMaxMembers = 1U << 15;
-      constexpr int kMaxRounds = 32;
-      if (members.size() > kMaxMembers) {
-        members.clear();
-      }
-      std::vector<cvc5::Term> syms;
-      syms.reserve(members.size());
-      for (const auto& m : members) {
-        syms.push_back(m.sym);
-      }
-      size_t n_cls = cls_of_shape.size();
-      for (int round = 0; round < kMaxRounds && !members.empty(); ++round) {
-        std::vector<cvc5::Term> reps(n_cls);
-        std::vector<cvc5::Term> subst;
-        subst.reserve(members.size());
-        for (const auto& m : members) {
-          if (reps[m.cls].isNull()) {
-            reps[m.cls] = tm.mkConst(m.sym.getSort(), "\x01merge_cls:" + std::to_string(round) + ":" + std::to_string(m.cls));
-          }
-          subst.push_back(reps[m.cls]);
-        }
-        std::vector<std::unordered_map<cvc5::Term, size_t>> split(n_cls);  // per old class: signature -> new class
-        size_t next_cls = 0;
-        for (auto& m : members) {
-          const auto sig = m.next.substitute(syms, subst);
-          const auto [it, inserted] = split[m.cls].try_emplace(sig, next_cls);
-          next_cls += inserted ? 1 : 0;
-          m.cls = it->second;
-        }
-        const bool stable = next_cls == n_cls;
-        n_cls = next_cls;
-        if (stable) {
-          break;
-        }
-      }
-      absl::flat_hash_map<size_t, std::string> partner_of_cls;  // first paired member, sorted key order
-      for (const auto& m : members) {
-        if (m.paired) {
-          partner_of_cls.try_emplace(m.cls, m.key);
-        }
-      }
-      for (const auto& m : members) {
-        if (auto it = partner_of_cls.find(m.cls); !m.paired && it != partner_of_cls.end()) {
-          ind_merged.emplace(m.key, it->second);
-        }
-      }
+      ind_merged = state_partners(std::move(members));
     }
     ind_lonely = std::move(lonely);
   }
@@ -10185,13 +10143,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       for (const auto& k : lonely) {
         lonely_shapes.insert(shape(k));
       }
-      struct Member {
-        std::string key;
-        cvc5::Term sym, next;
-        bool paired;
-        size_t cls;
-      };
-      std::vector<Member> members;
+      std::vector<State_member> members;
       absl::flat_hash_map<std::string, size_t> cls_of_shape;
       auto add_member = [&](const std::string& key, bool paired) {
         const auto& sv = ind_shared[1]->at(key);
@@ -10201,7 +10153,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           return;
         }
         const auto [it, added] = cls_of_shape.try_emplace(shape(key), cls_of_shape.size());
-        members.push_back(Member{key, sv.term, nxt->second.term, paired, it->second});
+        members.push_back(State_member{key, sv.term, nxt->second.term, paired, it->second});
       };
       for (const auto& k : lonely) {
         add_member(k, false);
@@ -10222,52 +10174,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       for (const auto& k : partners) {
         add_member(k, true);
       }
-      constexpr size_t kMaxMembers = 1U << 15;
-      constexpr int kMaxRounds = 32;
-      if (members.size() > kMaxMembers) {
-        members.clear();
-      }
-      std::vector<cvc5::Term> syms;
-      syms.reserve(members.size());
-      for (const auto& m : members) {
-        syms.push_back(m.sym);
-      }
-      size_t n_cls = cls_of_shape.size();
-      for (int round = 0; round < kMaxRounds && !members.empty(); ++round) {
-        std::vector<cvc5::Term> reps(n_cls);
-        std::vector<cvc5::Term> subst;
-        subst.reserve(members.size());
-        for (const auto& m : members) {
-          if (reps[m.cls].isNull()) {
-            reps[m.cls] = tm.mkConst(m.sym.getSort(), "\x01replica_cls:" + std::to_string(round) + ":" + std::to_string(m.cls));
-          }
-          subst.push_back(reps[m.cls]);
-        }
-        std::vector<std::unordered_map<cvc5::Term, size_t>> split(n_cls);
-        size_t next_cls = 0;
-        for (auto& m : members) {
-          const auto sig = m.next.substitute(syms, subst);
-          const auto [it, inserted] = split[m.cls].try_emplace(sig, next_cls);
-          next_cls += inserted ? 1 : 0;
-          m.cls = it->second;
-        }
-        const bool stable = next_cls == n_cls;
-        n_cls = next_cls;
-        if (stable) {
-          break;
-        }
-      }
-      absl::flat_hash_map<size_t, std::string> partner_of_cls;
-      for (const auto& m : members) {
-        if (m.paired) {
-          partner_of_cls.try_emplace(m.cls, m.key);
-        }
-      }
-      for (const auto& m : members) {
-        if (auto it = partner_of_cls.find(m.cls); !m.paired && it != partner_of_cls.end()) {
-          ind_impl_merged.emplace(m.key, it->second);
-        }
-      }
+      ind_impl_merged = state_partners(std::move(members));
     }
   }
   if (!ind_impl_merged.empty()) {
@@ -13823,7 +13730,7 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
   }
   if (c == 0) {
     lease.adopt(::getpid());
-    race_detail::watch_parent(parent);
+    race_detail::enter_worker(parent);
     ::close(p[0]);
     // Nothing may unwind out of the child (it would run the caller's code as a
     // second process): an escape exits with a code child_death_cause decodes.
@@ -13890,11 +13797,7 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
   struct rusage usage{};
   while (::wait4(c, &status, 0, &usage) < 0 && errno == EINTR) {
   }
-#ifdef __APPLE__
-  lease.complete(static_cast<uint64_t>(usage.ru_maxrss));
-#else
-  lease.complete(static_cast<uint64_t>(usage.ru_maxrss) * 1024);
-#endif
+  race_detail::complete_lease(lease, status, usage);
   manager.reap_tree(c);
   Query_result out;
   std::string_view payload;
@@ -14071,6 +13974,7 @@ Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_opti
   // bit-blasting cannot finish) land in <1s, so the floor is generous.
   Lec_options o2 = opts;
   o2.int_blast = "iand";
+  o2._int_blast_auto = true;
   if (solver_profile(o2.profile).pure_bv_only) {
     o2.profile = "internal";  // an eager (pure-BV) profile cannot take an int-blasted query
   }

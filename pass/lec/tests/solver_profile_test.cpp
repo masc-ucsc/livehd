@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "solver_profile.hpp"
 
+#include <functional>
+
 #include "effort.hpp"
 #include "fresh_solver.hpp"
 #include "gtest/gtest.h"
@@ -123,6 +125,47 @@ TEST(SolverProfile, BitVectorEqualitiesWithDirectAndNestedOccurrences) {
     EXPECT_TRUE(solver.checkSatAssuming(enable).isSat());
     EXPECT_TRUE(solver.checkSatAssuming(tm.mkTerm(Kind::NOT, {enable})).isUnsat());
   }
+}
+
+TEST(SolverProfile, TermLimitStopsACheckBeforeItIsSolved) {
+  cvc5::TermManager tm;
+  Fresh_solver solver(tm);
+  solver.setLogic("QF_BV");
+  const auto bits = tm.mkBitVectorSort(8);
+  const auto x = tm.mkConst(bits, "x"), y = tm.mkConst(bits, "y");
+  const auto sum = tm.mkTerm(Kind::BITVECTOR_ADD, {x, y});
+  solver.assertFormula(tm.mkTerm(Kind::EQUAL, {tm.mkTerm(Kind::BITVECTOR_MULT, {sum, sum}), x}));  // =, *, +, x, y: shared terms count once
+  EXPECT_TRUE(solver.checkSat().isSat());
+  solver.set_term_limit(5);
+  EXPECT_TRUE(solver.checkSat().isSat());
+  EXPECT_THROW((void)solver.checkSatAssuming(tm.mkTerm(Kind::DISTINCT, {x, y})), Solver_deadline);
+  solver.set_term_limit(4);
+  EXPECT_THROW((void)solver.checkSat(), Solver_term_limit);
+  solver.set_term_limit(0);
+  EXPECT_TRUE(solver.checkSat().isSat());
+}
+
+// A worker leaves the solver and terms of a query to its exit, but frees them before its next query, nested ones included.
+TEST(SolverProfile, AWorkerKeepsOnlyItsLastQuery) {
+  const auto query = [](bool until_exit, const std::function<void()>& nested) {
+    Query_terms terms(until_exit);
+    Fresh_solver solver(terms.tm());
+    solver.set_keeper(terms.keeper());
+    solver.setLogic("QF_BV");
+    const auto x = terms.tm().mkConst(terms.tm().mkBitVectorSort(8), "x");
+    solver.assertFormula(terms.tm().mkTerm(Kind::DISTINCT, {x, x}));
+    EXPECT_TRUE(solver.checkSat().isUnsat());
+    nested();
+    EXPECT_TRUE(solver.checkSat().isUnsat());
+    return terms.keeper();
+  };
+  auto* kept = query(true, [&] { query(true, [] {}); });
+  ASSERT_NE(kept, nullptr);
+  EXPECT_NE(kept->solver, nullptr);
+  EXPECT_EQ(kept->assertions.size(), 1U);
+  EXPECT_EQ(query(false, [&] { EXPECT_EQ(kept->solver, nullptr); }), nullptr);
+  EXPECT_EQ(kept->tm, nullptr);
+  EXPECT_TRUE(kept->assertions.empty());
 }
 
 TEST(SolverProfile, SamplerUsesFreshSolversWithoutChangingCoverage) {

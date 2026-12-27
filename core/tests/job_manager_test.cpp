@@ -118,6 +118,59 @@ TEST(JobManager, MemoryPredictionLearnsAndQueues) {
   first.complete(96ull << 20);
   EXPECT_GT(manager.stats()[0].bytes_per_unit, before);
 }
+TEST(JobManager, SmallJobsDoNotSetTheMemoryOfLargeOnes) {
+  auto host = roomy();
+  Job_manager manager([&] { return host; });
+  manager.configure(8);
+  // Within the fixed part of a prediction: nothing to learn per unit.
+  for (int k = 0; k < 20; ++k) {
+    auto small = manager.acquire(Job_class::formal_arm, 1);
+    small.complete(host.rss + (40ull << 20));
+  }
+  EXPECT_LE(manager.stats()[0].bytes_per_unit, 256);
+  // One small job that needed 1 GiB, and other work that grew this process.
+  auto odd = manager.acquire(Job_class::formal_arm, 700);
+  odd.complete(host.rss + (1ull << 30));
+  constexpr uint64_t large = 600'000;
+  EXPECT_LT(manager.stats()[0].predicted_bytes(large), 8ull << 30);
+  // Large jobs do set it: half of the measured value or more after two of them.
+  for (int k = 0; k < 2; ++k) {
+    auto job = manager.acquire(Job_class::formal_arm, large);
+    job.complete(host.rss + (12ull << 30));
+  }
+  EXPECT_GT(manager.stats()[0].predicted_bytes(large), 6ull << 30);
+  EXPECT_LT(manager.stats()[0].predicted_bytes(large), 14ull << 30);
+}
+TEST(JobManager, StoppedJobsOnlyRaiseTheMemoryEstimate) {
+  auto host = roomy();
+  Job_manager manager([&] { return host; });
+  manager.configure(8);
+  constexpr uint64_t units = 600'000;
+  for (int k = 0; k < 2; ++k) {
+    auto job = manager.acquire(Job_class::formal_arm, units);
+    job.complete(host.rss + (2ull << 30));
+  }
+  const auto learned = manager.stats()[0].bytes_per_unit;
+  // The losers of a race are killed early, and are larger than the winner.
+  for (int k = 0; k < 20; ++k) {
+    auto loser = manager.acquire(Job_class::formal_arm, 6 * units);
+    loser.complete(host.rss + (static_cast<uint64_t>(k % 2) << 28), false);
+  }
+  EXPECT_EQ(manager.stats()[0].bytes_per_unit, learned);
+  auto big = manager.acquire(Job_class::formal_arm, units);
+  big.complete(host.rss + (8ull << 30), false);
+  EXPECT_GT(manager.stats()[0].bytes_per_unit, learned);
+}
+TEST(JobManager, ASlotCountsTheJobItWasHandedTo) {
+  auto host = roomy();
+  Job_manager manager([&] { return host; }), direct([&] { return host; });
+  auto slot = manager.acquire(Job_class::formal_arm, 6'000'000);
+  slot.adopt(getpid(), 1'000'000);
+  slot.complete(host.rss + (4ull << 30));
+  auto same = direct.acquire(Job_class::formal_arm, 1'000'000);
+  same.complete(host.rss + (4ull << 30));
+  EXPECT_EQ(manager.stats()[0].bytes_per_unit, direct.stats()[0].bytes_per_unit);
+}
 TEST(JobManager, YieldPreventsNestedJobDeadlock) {
   Job_manager manager(roomy);
   manager.configure(1);

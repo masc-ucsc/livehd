@@ -8,7 +8,7 @@ load("//tools:copt_default.bzl", "COPTS")
 # The reuse proof is part of the synthesis cache's code identity.
 filegroup(
     name = "semdiff_srcs",
-    srcs = ["semdiff.cpp", "semdiff.hpp"],
+    srcs = ["semdiff.cpp", "semdiff.hpp", "state_reach.cpp", "state_reach.hpp"],
     visibility = ["//visibility:public"],
 )
 
@@ -17,8 +17,8 @@ filegroup(
 # `lec` can call it cheaply to pre-match before building its miter (v2).
 cc_library(
     name = "semdiff",
-    srcs = ["semdiff.cpp"],
-    hdrs = ["semdiff.hpp"],
+    srcs = ["semdiff.cpp", "state_reach.cpp"],
+    hdrs = ["semdiff.hpp", "state_reach.hpp"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -52,6 +52,16 @@ cc_test(
         ":semdiff",
         "//core",
         "//graph",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "state_reach_test",
+    srcs = ["tests/state_reach_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":semdiff",
         "@googletest//:gtest_main",
     ],
 )

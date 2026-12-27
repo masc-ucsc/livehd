@@ -89,7 +89,7 @@ resource allowances have not been calibrated.
 `lhd.jobs=0` selects affinity-visible CPUs (at most two under Bazel tests).
 It is a shared ceiling for formal arms, LLVM object workers and native synthesis.
 Admission can fall below it based on external CPU load, measured free memory,
-and an EWMA of memory per work unit. A manager always admits one job globally;
+and an average of memory per work unit, weighted by job size. A manager always admits one job globally;
 additional work must fit below half the effective physical/cgroup RAM and
 available memory. Forked arms share reservations, and parents release killed
 workers. Host C++/ninja compilation samples a fixed
@@ -390,6 +390,11 @@ information.
   every bit-vector solver. The serial retry remains for non-portfolio queries
   that gave up before the shared deadline. It cannot run after sampling, after
   timeout, or after an int-blast portfolio arm already tried the obligation.
+  Under `auto` a check with more than 32768 terms is not solved as integers (it
+  counts as a spent allowance): cvc5 registers the integer terms at a cost that
+  grows with the square of their number and that no resource limit sees. A sum of
+  1024 distributed products (24k terms) still proves, in 79 s; a 2.7M-term miter
+  ran for 30 min and took 41 GB. An explicit mode (or `formal.profile=intblast`) has no such limit.
   `off` disables; `iand | sum | bitwise | bv` force that mode from the first
   check. The ABC cone pre-pass remains bit-level.
 - **Tier-2 uncertain state correspondence** (`formal.lec.state_pairing`, default on):

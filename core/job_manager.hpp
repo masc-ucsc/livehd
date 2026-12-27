@@ -22,12 +22,18 @@ Host_resources host_resources();
 uint64_t process_rss(pid_t pid);
 // Resident bytes of a local process and its descendants, shared pages counted per mapping.
 uint64_t process_tree_rss(pid_t root);
-enum class Job_class : unsigned { formal_arm, sim_compile, bsyn_region, place_explore, count };
+// formal_prepare: what a definition needs before its solver starts (state pairing), in the process that asks for it.
+enum class Job_class : unsigned { formal_arm, sim_compile, bsyn_region, place_explore, formal_prepare, count };
 struct Job_stats {
   uint64_t admitted = 0, queued = 0, memory_waits = 0, cpu_waits = 0;
   unsigned active = 0, peak = 0;
   double bytes_per_unit = 0;
+  double learned_units = 0;  // how much work stands behind bytes_per_unit
   uint64_t predicted_bytes(uint64_t units) const;
+  // A job of `units` had this much memory of its own. A sample counts by its units: what a small job spends beyond the fixed part
+  // of a prediction says little about a job a thousand times its size. A job that was stopped (`!finished`) needed at least this
+  // much: it can raise the estimate, never lower it.
+  void learn(uint64_t bytes, uint64_t units, bool finished = true);
 };
 class Job_manager;
 class Job_slot {
@@ -39,11 +45,13 @@ public:
   Job_slot(const Job_slot&) = delete;
   Job_slot& operator=(const Job_slot&) = delete;
   explicit operator bool() const { return manager_ != nullptr; }
-  void adopt(pid_t child);
+  // `units` != 0: the slot is for a job of that size now (time slicing hands it from one racer to another).
+  void adopt(pid_t child, uint64_t units = 0);
   // Explicit ownership handoff for a reservation queued to another thread.
   void detach();
   void attach();
-  void complete(uint64_t peak_bytes = 0);
+  // peak_bytes: measured for this job alone, 0 = use the growth of this process. finished = false: the job was stopped before its end.
+  void complete(uint64_t peak_bytes = 0, bool finished = true);
 
 private:
   friend class Job_manager;
@@ -116,8 +124,8 @@ private:
   Probe probe_;
   Job_slot try_admit(const Host_resources& host, Job_class cls, uint64_t units, uint64_t prediction, bool record_queue, unsigned reserve_cpus,
                      unsigned threads);
-  void release(unsigned id, uint64_t generation, uint64_t peak);
-  void adopt(unsigned id, uint64_t generation, pid_t pid);
+  void release(unsigned id, uint64_t generation, uint64_t peak, bool finished);
+  void adopt(unsigned id, uint64_t generation, pid_t pid, uint64_t units);
   bool resume(unsigned id, uint64_t generation);
 };
 }  // namespace livehd

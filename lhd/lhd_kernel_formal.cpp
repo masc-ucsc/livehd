@@ -3695,7 +3695,7 @@ static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& r
         ++preparation_units;
       }
     }
-    auto preparation_slot = livehd::Job_manager::global().acquire(livehd::Job_class::formal_arm, preparation_units, 0);
+    auto preparation_slot = livehd::Job_manager::global().acquire(livehd::Job_class::formal_prepare, preparation_units, 0);
     if (!preparation_slot) {
       livehd::lec::Query_result queued;
       queued.verdict = Verdict::Undecided;

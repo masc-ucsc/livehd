@@ -11,6 +11,10 @@
 
 #include <cvc5/cvc5.h>
 
+#include <algorithm>
+#include <random>
+#include <vector>
+
 #include "gtest/gtest.h"
 
 namespace {
@@ -136,6 +140,68 @@ TEST(Observe, ArithmeticIsConservative) {
   auto [xs2, ys2] = f.run(u, {0});
   EXPECT_EQ(xs2.size(), 8U);
   EXPECT_EQ(ys2.size(), 8U);
+}
+
+// Every transfer function distributes over a union of demands, so what a set of bits reads is the union of what each of them reads,
+// whatever the order in which the shared terms are taken.
+TEST(Observe, DemandOfASetIsTheUnionOverItsBits) {
+  std::mt19937 rnd(11);
+  for (int run = 0; run < 40; ++run) {
+    Fixture f;
+    std::vector<cvc5::Term> pool{f.x, f.y, f.bv(8, rnd() % 256)};
+    const auto any = [&]() { return pool[pool.size() - 1 - rnd() % std::min<size_t>(pool.size(), 6)]; };
+    for (int k = 0; k < 40; ++k) {
+      const auto a = any(), b = any();
+      const auto cut = 1 + rnd() % 7;
+      switch (rnd() % 8) {
+        case 0 : pool.push_back(f.tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {a, b})); break;
+        case 1 : pool.push_back(f.tm.mkTerm(cvc5::Kind::BITVECTOR_XOR, {a, b})); break;
+        case 2 : pool.push_back(f.tm.mkTerm(cvc5::Kind::BITVECTOR_ADD, {a, b})); break;
+        case 3 : pool.push_back(f.tm.mkTerm(cvc5::Kind::BITVECTOR_CONCAT, {f.ex(a, cut - 1, 0), f.ex(b, 7, cut)})); break;
+        case 4 : pool.push_back(f.zext(f.ex(a, 7, cut), cut)); break;
+        case 5 : pool.push_back(f.tm.mkTerm(cvc5::Kind::BITVECTOR_SHL, {a, f.bv(8, cut)})); break;
+        case 6 : pool.push_back(f.tm.mkTerm(cvc5::Kind::ITE, {f.tm.mkTerm(cvc5::Kind::EQUAL, {f.ex(a, cut, cut), f.bv(1, 1)}), a, b})); break;
+        default: pool.push_back(f.tm.mkTerm(cvc5::Kind::BITVECTOR_OR, {a, b})); break;
+      }
+    }
+    const auto [xs, ys] = f.run(pool.back(), {0, 2, 3, 5, 6});
+    Bit_set ux(8), uy(8);
+    for (int bit : {0, 2, 3, 5, 6}) {
+      const auto [x1, y1] = f.run(pool.back(), {bit});
+      for (int i : x1) {
+        ux.set(i);
+      }
+      for (int i : y1) {
+        uy.set(i);
+      }
+    }
+    EXPECT_EQ(xs, ux.bits()) << "run " << run;
+    EXPECT_EQ(ys, uy.bits()) << "run " << run;
+  }
+}
+
+// Each level reads the one below it at two offsets, so every level is demanded one more bit by each path that reaches it.
+TEST(Observe, ASharedTermIsNotWalkedAgainPerBit) {
+  cvc5::TermManager tm;
+  constexpr int width = 4096, levels = 1000;
+  const auto x = tm.mkConst(tm.mkBitVectorSort(width), "x");
+  auto t = x;
+  for (int k = 0; k < levels; ++k) {
+    t = tm.mkTerm(cvc5::Kind::BITVECTOR_XOR, {t, tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_ROTATE_RIGHT, {1}), {t})});
+  }
+  Bit_demand g;
+  g.add_target(x, 0);
+  Bit_set d(width);
+  d.set(0);
+  g.demand(t, d);
+  int calls = 0;
+  Bit_set got(width);
+  g.run([&](int, const Bit_set& bits) {
+    ++calls;
+    got.merge(bits);
+  });
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(got.count(), levels + 1);
 }
 
 TEST(Observe, FreeUnkeptBitsKeepsTheSharedBitsAndExtracts) {

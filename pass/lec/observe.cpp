@@ -6,6 +6,7 @@
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 #include "absl/container/flat_hash_set.h"
 #include "bv_words.hpp"
@@ -369,6 +370,7 @@ void Bit_demand::push(const cvc5::Term& t, const Bit_set& d) {
   if (!s.queued) {
     s.queued = true;
     work_.push_back(t);
+    std::push_heap(work_.begin(), work_.end(), older);
   }
 }
 
@@ -388,7 +390,15 @@ void Bit_demand::demand_all(const cvc5::Term& t) {
 }
 
 void Bit_demand::run(const Target_cb& cb) {
-  while (!work_.empty()) {
+  std::vector<std::pair<int, Bit_set>> reached;  // the targets of this sweep
+  while (!work_.empty() || !reached.empty()) {
+    if (work_.empty()) {
+      for (const auto& [id, bits] : std::exchange(reached, {})) {
+        cb(id, bits);
+      }
+      continue;
+    }
+    std::pop_heap(work_.begin(), work_.end(), older);
     const cvc5::Term t = work_.back();
     work_.pop_back();
     auto& s = slot(t);
@@ -399,7 +409,7 @@ void Bit_demand::run(const Target_cb& cb) {
       continue;
     }
     if (auto tg = targets_.find(t); tg != targets_.end()) {
-      cb(tg->second, d);
+      reached.emplace_back(tg->second, std::move(d));
       continue;  // a target is a cut: the demand stops here
     }
     if (ground_.eval(t)) {

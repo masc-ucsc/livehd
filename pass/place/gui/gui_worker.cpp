@@ -454,7 +454,7 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
             wait_worker(nullptr, 0);
             pid_ = -1;
             end_ = std::chrono::steady_clock::now();
-            slot_.complete(std::max(peak_rss_bytes_, peak_tree_rss_bytes_));
+            slot_.complete(std::max(peak_rss_bytes_, peak_tree_rss_bytes_), status_ == "done");
             return;
           }
         }
@@ -576,7 +576,7 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
           }
           if (pid_ < 0) {
             end_ = std::chrono::steady_clock::now();
-            slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_));
+            slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_), status_ == "done");
             return;
           }
         }
@@ -1033,7 +1033,7 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
               result_.clear();
             }
             end_ = std::chrono::steady_clock::now();
-            slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_));
+            slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_), status_ == "done");
             return;
           }
         }
@@ -1135,7 +1135,7 @@ Replay_worker::Replay_worker(const Config& cfg, std::string id, const Fork_files
               }
             }
             end_ = std::chrono::steady_clock::now();
-            slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_));
+            slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_), status_ == "done");
             region_started_.notify_all();
             return;
           }
@@ -1147,7 +1147,7 @@ Replay_worker::Replay_worker(const Config& cfg, std::string id, const Fork_files
             status_ = "timed_out";
             reason_ = "region wall deadline reached";
             end_ = std::chrono::steady_clock::now();
-            slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_));
+            slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_), status_ == "done");
             region_started_.notify_all();
             return;
           }
@@ -1216,7 +1216,7 @@ void Replay_worker::watch_resources(const Config& cfg) {
                     : session_rss > session_limit ? "session process tree exceeded memory budget"
                                                   : "worker exceeded scratch disk limit";
           result_.clear();
-          slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_));
+          slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_), status_ == "done");
           region_started_.notify_all();
           return;
         }
@@ -1250,7 +1250,7 @@ void Replay_worker::cancel() {
     if (end_ == decltype(end_){}) {
       end_ = std::chrono::steady_clock::now();
     }
-    slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_));
+    slot_.complete(std::max(peak_tree_rss_bytes_, peak_rss_bytes_), status_ == "done");
     region_started_.notify_all();
   }
   if (monitor_.joinable()) {

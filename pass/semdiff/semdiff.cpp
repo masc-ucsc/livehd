@@ -11,8 +11,10 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,6 +29,7 @@
 #include "hhds/node_hash.hpp"
 #include "node_util.hpp"
 #include "register_replica.hpp"
+#include "state_reach.hpp"
 
 namespace livehd::semdiff {
 
@@ -447,9 +450,8 @@ struct State_cell {
   // Annotation only refines buckets, and lec re-verifies every pair anyway.
   // Built on first use (ensure_reach): only the cells tier-2 signs need it, and
   // a memory lowered to registers makes the all-cells closure quadratic.
-  mutable std::vector<std::pair<uint32_t, uint32_t>> reach_b;  // (index, dist>=1)
-  mutable std::vector<std::pair<uint32_t, uint32_t>> reach_f;
-  mutable bool reach_done = false;
+  mutable std::shared_ptr<const Reach_list> reach_b;  // (index, dist>=1)
+  mutable std::shared_ptr<const Reach_list> reach_f;
   uint64_t token = 0;  // nonzero = resolved (tier-1 seed or tier-2 pair)
   // Aggregate provenance reconstructed from a bus-expansion NAME (`x[i]`,
   // core/bus_name.hpp) when the aggregate_* attributes did not survive (a
@@ -474,9 +476,6 @@ struct State_side {
   std::vector<State_cell> cells;
   absl::flat_hash_map<hhds::Class_index, uint32_t> index;  // node -> cells[] slot
   absl::flat_hash_map<uint64_t, std::string> label;        // explain only: RP token -> name
-  // ensure_reach scratch: a cell is visited in the current walk when its mark equals `walk`.
-  mutable std::vector<uint32_t> mark;
-  mutable uint32_t walk = 0;
 };
 
 State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl) {
@@ -722,91 +721,126 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl)
 // points in the transitive cone, not just the frontier -- traversal passes
 // through resolved and unresolved cells alike, so the closure is static; per
 // round only the member tokens change). BFS => the stored distance is the MIN
-// hop count. Computed once per cell, on first use.
-void ensure_reach(const State_side& ss, const State_cell& c) {
-  if (c.reach_done) {
+// hop count. Computed once per cell; the matcher asks for all the cells it signs
+// in one call.
+void ensure_reach(const State_side& ss, std::span<const uint32_t> cells) {
+  std::vector<uint32_t> todo;
+  std::copy_if(cells.begin(), cells.end(), std::back_inserter(todo), [&](uint32_t i) { return ss.cells[i].reach_b == nullptr; });
+  if (todo.empty()) {
     return;
   }
-  c.reach_done = true;
-  if (ss.mark.size() != ss.cells.size()) {
-    ss.mark.assign(ss.cells.size(), 0);
-    ss.walk = 0;
+  for (const bool backward : {true, false}) {
+    Reach_graph graph;
+    for (const auto& c : ss.cells) {
+      graph.add_node(backward ? c.preds : c.succs);
+    }
+    auto lists = reach_lists(graph, todo);
+    for (size_t k = 0; k < todo.size(); ++k) {
+      const auto& c = ss.cells[todo[k]];
+      (backward ? c.reach_b : c.reach_f) = std::move(lists[k]);
+    }
   }
-  auto close = [&](const std::vector<uint32_t> State_cell::* step, std::vector<std::pair<uint32_t, uint32_t>>& res) {
-    if (++ss.walk == 0) {  // wrapped: every old mark is stale
-      std::fill(ss.mark.begin(), ss.mark.end(), 0);
-      ss.walk = 1;
-    }
-    for (uint32_t i : c.*step) {
-      if (ss.mark[i] != ss.walk) {
-        ss.mark[i] = ss.walk;
-        res.emplace_back(i, 1);
-      }
-    }
-    for (size_t head = 0; head < res.size(); ++head) {
-      auto [i, d] = res[head];  // BFS: res doubles as the queue
-      for (uint32_t j : ss.cells[i].*step) {
-        if (ss.mark[j] != ss.walk) {
-          ss.mark[j] = ss.walk;
-          res.emplace_back(j, d + 1);
-        }
-      }
-    }
-    std::sort(res.begin(), res.end());
-  };
-  close(&State_cell::preds, c.reach_b);
-  close(&State_cell::succs, c.reach_f);
 }
 
-// One direction's resolved points as (base token, min hop dist) items, sorted
-// and deduped: the cell's own IO anchors (dist 1), the closure members'
-// resolved tokens (their hop dist), and the members' IO anchors (dist+1).
-// Commutative by construction — this annotated set is the identity the
-// full-match compares, and what the explain dump renders/diffs.
+// The resolved points of the cells of one side and their signatures. A pass over
+// every cell reads all the closures, so what a member contributes is kept apart
+// from the (large) State_cell and a signature is kept until a cell resolves.
 // `drop` (optional) removes graph-input anchor tokens from the set -- the
 // reset-agnostic phase's view, where a reset input carries no identity. In
 // that view the cell's OWN membership of its closure is dropped too: a hold
 // spelled as an enable pin has no self-loop, the same hold spelled as a
 // data-path mux (`if (rst) q <= K; else if (en) q <= d;` read by slang) has one.
-std::vector<std::pair<uint64_t, uint32_t>> rp_items(const State_side& ss, const State_cell& c, bool backward,
-                                                    const absl::flat_hash_set<uint64_t>* drop = nullptr) {
-  ensure_reach(ss, c);
-  const auto& reach = backward ? c.reach_b : c.reach_f;
-  const auto& own = backward ? c.in_anchors : c.out_anchors;
-  auto kept = [&](uint64_t t) { return drop == nullptr || !drop->contains(t); };
-  std::vector<std::pair<uint64_t, uint32_t>> items;
-  items.reserve(own.size() + reach.size() * 2);
-  for (uint64_t t : own) {
-    if (kept(t)) {
-      items.emplace_back(t, 1);
-    }
-  }
-  for (auto [i, d] : reach) {
-    const auto& m = ss.cells[i];
-    if (drop != nullptr && &m == &c) {
-      continue;
-    }
-    if (m.token != 0) {
-      items.emplace_back(m.token, d);
-    }
-    for (uint64_t t : backward ? m.in_anchors : m.out_anchors) {
-      if (kept(t)) {
-        items.emplace_back(t, d + 1);
+class Rp_signer {
+public:
+  using Items = std::vector<std::pair<uint64_t, uint32_t>>;
+
+  explicit Rp_signer(const State_side& side, const absl::flat_hash_set<uint64_t>* drop = nullptr) : ss(side), own_member(drop == nullptr) {
+    for (const auto& c : ss.cells) {
+      for (auto [to, from] : {
+               std::pair{ &in,  &c.in_anchors},
+               std::pair{&out, &c.out_anchors}
+      }) {
+        std::copy_if(from->begin(), from->end(), std::back_inserter(to->tokens), [&](uint64_t t) { return drop == nullptr || !drop->contains(t); });
+        to->first.push_back(to->tokens.size());
       }
     }
   }
-  std::sort(items.begin(), items.end());
-  items.erase(std::unique(items.begin(), items.end()), items.end());
-  return items;
-}
 
-uint64_t rp_signature(const State_side& ss, const State_cell& c, bool backward, const absl::flat_hash_set<uint64_t>* drop = nullptr) {
-  uint64_t h = hstr("\x01rp");
-  for (auto [t, d] : rp_items(ss, c, backward, drop)) {
-    h = hcombine(h, hcombine(t, d));
+  // Call it when a cell resolved.
+  void forget() { stale = true; }
+
+  // One direction's resolved points as (base token, min hop dist) items, sorted
+  // and deduped: the cell's own IO anchors (dist 1), the closure members'
+  // resolved tokens (their hop dist), and the members' IO anchors (dist+1).
+  // Commutative by construction — this annotated set is the identity the
+  // full-match compares, and what the explain dump renders/diffs.
+  Items items(uint32_t cell, bool backward) {
+    refresh();
+    ensure_reach(ss, {&cell, 1});
+    const auto& anchors = backward ? in : out;
+    Items res;
+    for (uint64_t t : anchors.of(cell)) {
+      res.emplace_back(t, 1);
+    }
+    for (auto [i, d] : backward ? *ss.cells[cell].reach_b : *ss.cells[cell].reach_f) {
+      if (i == cell && !own_member) {
+        continue;
+      }
+      if (token[i] != 0) {
+        res.emplace_back(token[i], d);
+      }
+      for (uint64_t t : anchors.of(i)) {
+        res.emplace_back(t, d + 1);
+      }
+    }
+    std::sort(res.begin(), res.end());
+    res.erase(std::unique(res.begin(), res.end()), res.end());
+    return res;
   }
-  return h;
-}
+
+  // The hash of the backward items and of the forward ones.
+  std::pair<uint64_t, uint64_t> signature(uint32_t cell) {
+    refresh();
+    if (!signs[cell]) {
+      signs[cell] = {hash_items(items(cell, true)), hash_items(items(cell, false))};
+    }
+    return *signs[cell];
+  }
+
+private:
+  struct Anchors {
+    std::vector<size_t> first{0};
+    std::vector<uint64_t> tokens;
+    [[nodiscard]] std::span<const uint64_t> of(uint32_t cell) const { return std::span{tokens}.subspan(first[cell], first[cell + 1] - first[cell]); }
+  };
+
+  static uint64_t hash_items(const Items& items) {
+    uint64_t h = hstr("\x01rp");
+    for (auto [t, d] : items) {
+      h = hcombine(h, hcombine(t, d));
+    }
+    return h;
+  }
+
+  void refresh() {
+    if (!stale) {
+      return;
+    }
+    stale = false;
+    signs.assign(ss.cells.size(), std::nullopt);
+    token.clear();
+    for (const auto& c : ss.cells) {
+      token.push_back(c.token);
+    }
+  }
+
+  const State_side& ss;
+  bool own_member;
+  Anchors in, out;
+  bool stale = true;
+  std::vector<uint64_t> token;
+  std::vector<std::optional<std::pair<uint64_t, uint64_t>>> signs;
+};
 
 // Regroup `side`'s per-bit state cells named by the bus-expansion standard
 // (core/bus_name.hpp: bit i of register `x` is `x[i]`; a Liberty cell model
@@ -1574,16 +1608,35 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
         }
       }
     }
+    for (const auto* ss : {&sa, &sb}) {
+      std::vector<uint32_t> to_sign;
+      for (uint32_t i = 0; i < ss->cells.size(); ++i) {
+        if (ss->cells[i].token == 0 && !ss->cells[i].bank_bit) {
+          to_sign.push_back(i);
+        }
+      }
+      ensure_reach(*ss, to_sign);
+    }
+    struct Side_signs {
+      const State_side& ss;
+      Rp_signer plain, no_reset;
+    };
+    Side_signs asign{
+        sa, Rp_signer{sa},
+         Rp_signer{sa, &reset_in}
+    };
+    Side_signs bsign{
+        sb, Rp_signer{sb},
+         Rp_signer{sb, &reset_in}
+    };
     for (uint32_t round = 1; round <= maxiter; ++round) {
       absl::flat_hash_map<uint64_t, std::vector<uint32_t>> asig, bsig;
       const bool relaxed = phase >= 1;
-      auto sig_of = [&](const State_side& ss, const State_cell& c) {
-        if (phase == 2) {
-          uint64_t h = hcombine(hcombine(hstr("\x01noreset"), c.kind_ni), rp_signature(ss, c, /*backward=*/true, &reset_in));
-          return hcombine(h, rp_signature(ss, c, /*backward=*/false, &reset_in));
-        }
-        uint64_t h = hcombine(relaxed ? c.kind_nw : c.kind, rp_signature(ss, c, /*backward=*/true));
-        return hcombine(h, rp_signature(ss, c, /*backward=*/false));
+      auto sig_of = [&](Side_signs& side, uint32_t i) {
+        const auto& c = side.ss.cells[i];
+        const auto [backward, forward] = (phase == 2 ? side.no_reset : side.plain).signature(i);
+        const uint64_t kind = phase == 2 ? hcombine(hstr("\x01noreset"), c.kind_ni) : relaxed ? c.kind_nw : c.kind;
+        return hcombine(hcombine(kind, backward), forward);
       };
       // The reset-agnostic phase is for registers only: a memory pair is also a
       // confident collapse hint to lec (a_mem_diverged), so it keeps its reset
@@ -1596,12 +1649,12 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
         bsig.clear();
         for (uint32_t i = 0; i < sa.cells.size(); ++i) {
           if (sa.cells[i].token == 0 && !sa.cells[i].bank_bit && (phase < 2 || !sa.cells[i].is_mem)) {
-            asig[sig_of(sa, sa.cells[i])].push_back(i);
+            asig[sig_of(asign, i)].push_back(i);
           }
         }
         for (uint32_t i = 0; i < sb.cells.size(); ++i) {
           if (sb.cells[i].token == 0 && !sb.cells[i].bank_bit && (phase < 2 || !sb.cells[i].is_mem)) {
-            bsig[sig_of(sb, sb.cells[i])].push_back(i);
+            bsig[sig_of(bsign, i)].push_back(i);
           }
         }
       };
@@ -1645,6 +1698,10 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
       }
       if (progress) {
         st.rounds = round;
+        for (auto* side : {&asign, &bsign}) {
+          side->plain.forget();
+          side->no_reset.forget();
+        }
       }
       if (!progress && phase < 2 && round < maxiter) {
         // The strict phase converged. Anything still unresolved could not find a
@@ -1691,25 +1748,28 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
         // identity for a flop, a `kind_clash` now means the op, the commit edge
         // or the RESET VALUE genuinely differ -- which is what the report tells
         // the user to go check.
-        auto nokind_sig = [&](const State_side& ss, const State_cell& c) {
-          return hcombine(rp_signature(ss, c, /*backward=*/true), rp_signature(ss, c, /*backward=*/false));
+        auto nokind_sig = [&](Side_signs& side, uint32_t i) {
+          const auto [backward, forward] = side.plain.signature(i);
+          return hcombine(backward, forward);
         };
         absl::flat_hash_set<uint64_t> a_nk, b_nk;
-        for (const auto& c : sa.cells) {
-          if (c.token == 0 && !c.bank_bit) {
-            a_nk.insert(nokind_sig(sa, c));
+        for (uint32_t i = 0; i < sa.cells.size(); ++i) {
+          if (sa.cells[i].token == 0 && !sa.cells[i].bank_bit) {
+            a_nk.insert(nokind_sig(asign, i));
           }
         }
-        for (const auto& c : sb.cells) {
-          if (c.token == 0 && !c.bank_bit) {
-            b_nk.insert(nokind_sig(sb, c));
+        for (uint32_t i = 0; i < sb.cells.size(); ++i) {
+          if (sb.cells[i].token == 0 && !sb.cells[i].bank_bit) {
+            b_nk.insert(nokind_sig(bsign, i));
           }
         }
-        for (auto& c : sa.cells) {
-          c.kind_clash = c.token == 0 && !c.bank_bit && !c.ambiguous && b_nk.contains(nokind_sig(sa, c));
+        for (uint32_t i = 0; i < sa.cells.size(); ++i) {
+          auto& c = sa.cells[i];
+          c.kind_clash = c.token == 0 && !c.bank_bit && !c.ambiguous && b_nk.contains(nokind_sig(asign, i));
         }
-        for (auto& c : sb.cells) {
-          c.kind_clash = c.token == 0 && !c.bank_bit && !c.ambiguous && a_nk.contains(nokind_sig(sb, c));
+        for (uint32_t i = 0; i < sb.cells.size(); ++i) {
+          auto& c = sb.cells[i];
+          c.kind_clash = c.token == 0 && !c.bank_bit && !c.ambiguous && a_nk.contains(nokind_sig(bsign, i));
         }
 
         // explain_noise: deep-dump noised-but-unrecovered impl cells against
@@ -1733,9 +1793,9 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
             }
             return s;
           };
-          auto print_diff = [&](std::string_view what, const State_cell& cr, const State_cell& ci, bool backward) {
-            auto ri = rp_items(sa, cr, backward);
-            auto ii = rp_items(sb, ci, backward);
+          auto print_diff = [&](std::string_view what, uint32_t cr, uint32_t ci, bool backward) {
+            auto ri = asign.plain.items(cr, backward);
+            auto ii = bsign.plain.items(ci, backward);
             std::vector<std::pair<uint64_t, uint32_t>> only_r, only_i;
             std::set_difference(ri.begin(), ri.end(), ii.begin(), ii.end(), std::back_inserter(only_r));
             std::set_difference(ii.begin(), ii.end(), ri.begin(), ri.end(), std::back_inserter(only_i));
@@ -1751,20 +1811,21 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
               continue;
             }
             ++st.explained;
-            uint64_t isig = sig_of(sb, ci);
+            uint64_t isig = sig_of(bsign, j);
             size_t ibkt = bsig.contains(isig) ? bsig[isig].size() : 0;
             size_t abkt = asig.contains(isig) ? asig[isig].size() : 0;
             std::print("semdiff[explain] def '{}': impl '{}' ({} bits {}) noised, UNRECOVERED — same-sig candidates ref/impl {}/{}\n", gb->get_name(), ci.truth,
                        Ntype::get_name(gu::type_op_of(ci.node)), node_out_bits(ci.node), abkt, ibkt);
-            std::print("    impl SRP:{}\n", items_str(sb, rp_items(sb, ci, true)));
-            std::print("    impl ERP:{}\n", items_str(sb, rp_items(sb, ci, false)));
+            std::print("    impl SRP:{}\n", items_str(sb, bsign.plain.items(j, true)));
+            std::print("    impl ERP:{}\n", items_str(sb, bsign.plain.items(j, false)));
             auto tw = akeys.find(ci.truth);
             if (tw == akeys.end() || tw->second.size() != 1) {
               std::print("    ref ground-truth twin '{}': not present 1:1 on ref side ({} candidates) — defs differ\n", ci.truth,
                          tw == akeys.end() ? 0 : tw->second.size());
               continue;
             }
-            const auto& cr = sa.cells[tw->second.front()];
+            const uint32_t r = tw->second.front();
+            const auto& cr = sa.cells[r];
             if (cr.token != 0) {
               std::print("    ref twin resolved elsewhere as {} — impl cell lost it (twin paired before this cell disambiguated)\n", lbl(sa, cr.token));
               continue;
@@ -1772,7 +1833,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
             if (cr.kind != ci.kind) {
               std::print("    KIND differs (op/bits/init fold) — pair precondition refuses regardless of structure\n");
             }
-            if (sig_of(sa, cr) == isig) {
+            if (sig_of(asign, r) == isig) {
               std::string mem_r, mem_i;
               size_t shown = 0;
               for (uint32_t i2 : asig[isig]) {
@@ -1792,10 +1853,10 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
               }
               std::print("    AMBIGUOUS: twin signature EQUAL — ref bucket:{} | impl bucket:{}\n", mem_r, mem_i);
             } else {
-              std::print("    ref  SRP:{}\n", items_str(sa, rp_items(sa, cr, true)));
-              std::print("    ref  ERP:{}\n", items_str(sa, rp_items(sa, cr, false)));
-              print_diff("SRP", cr, ci, true);
-              print_diff("ERP", cr, ci, false);
+              std::print("    ref  SRP:{}\n", items_str(sa, asign.plain.items(r, true)));
+              std::print("    ref  ERP:{}\n", items_str(sa, asign.plain.items(r, false)));
+              print_diff("SRP", r, j, true);
+              print_diff("ERP", r, j, false);
             }
           }
         }

@@ -308,6 +308,9 @@ struct Lec_options {
   // Verdicts stay sound either way (the translation is equisatisfiable).
   // Main lec solve path only (the verify engine never int-blasts).
   std::string int_blast = "auto";
+  // This query is the integer solve `auto` adds by itself. cvc5 registers integer terms at a cost that grows with the square of the
+  // query and counts none of it as work (30 min and 41 GB for a 2.7M-term miter with a 120 s allowance), so it gets a term limit.
+  bool _int_blast_auto = false;
   int bound = 6;  // BMC / induction depth
   // formal.work_budget: the deterministic WORK allowance (livehd::work_clock
   // "seconds" = work units: 250,000 counted cvc5 resource units / charged
