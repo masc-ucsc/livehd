@@ -440,7 +440,7 @@ through the other region. The netlist is then still equivalent, but it can not b
 After every `map()` the driver compares the inputs each combinational output has a path from with those of its source
 logic (`Region_blast::lnet`). An output with more of them gets its own copy of the gates that the extra inputs reach,
 with those inputs at a constant and the result simplified. The rule looks at one region only, so a cached body is valid
-in every design. It is rare: 1 output in the 552 flows of the lhdtrack corpus that map in less than 40 s, for 0.13 um^2.
+in every design. It is rare: 1 output in 834 flows of the lhdtrack corpus (both mappers, asap7 and sky130), for 0.13 um^2.
 `-d input-support` reports each repair. `map_cone` and the boundary remapping of ABC follow the same rule, against the
 logic they replace.
 
