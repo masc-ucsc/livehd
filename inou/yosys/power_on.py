@@ -3,7 +3,7 @@
 
 equiv_simple and equiv_induct have no base case: they prove that every $equiv
 holds once the state they relate has been equal, never that it starts equal.
-A stage that uses them (lgcheck 1, 1n, 1r, 1p, 1m, 1c, 4) is therefore only a
+A stage that uses them (lgcheck 1, 1n, 1r, 1p, 1m, 1e, 1c, 4) is therefore only a
 proof when the power-on state agrees, per bit, under one rule: a gold `init`
 bit that is x (an absent init is all x) is a don't-care the gate's power-on
 value refines, as in the bounded miter's -ignore_gold_x; a defined gold bit

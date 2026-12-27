@@ -674,8 +674,9 @@ fi
 # (clock traced through buffers/inverters, the edge folded through each
 # inversion, so a negedge register and a posedge netlist flop on `~clk` agree).
 # Anything else (two clocks or edges, a derived/gated clock, a latch, an
-# asynchronous-write memory, a constant clock) may only be decided by the
-# clk2fflogic engines, stage 1c (proof) and the bounded miter (refutation).
+# asynchronous-write memory, a constant clock) may only be decided by engines
+# that model the clocks: stage 1e (clock events, proof), and the clk2fflogic
+# ones, stage 1c (proof) and the bounded miter (refutation).
 # A helper failure is treated as "not single-domain": never a verdict.
 CLOCK_BLIND_OK=0
 ASYNC_FF=1  # unknown until the helper says otherwise
@@ -811,7 +812,7 @@ yosys_equiv="equiv_simple;"
 #yosys_equiv_extra="${yosys_simple}; equiv_simple -seq 4; equiv_induct -seq 4;"
 yosys_equiv_extra="${yosys_simple}; equiv_induct -seq 4;"
 
-rm -f lgcheck{1,1n,1r,1p,1m,1c,4}_pairs.json lgcheck{1,1n,1r,1p,1m,1c,4}_base.il
+rm -f lgcheck{1,1n,1r,1p,1m,1e,1c,4}_pairs.json lgcheck{1,1n,1r,1p,1m,1e,1c,4}_base.il
 stage_1="${yosys_read}; $(yosys_prep_pairs 1)"
 run_clock_blind_yosys --heuristic -p "${stage_1} ${yosys_equiv}; write_verilog trace1.v ; equiv_status -assert" \
   2>/dev/null | tee lgcheck1.log | grep "Equivalence successfully proven!"
@@ -1042,6 +1043,36 @@ run_clock_blind_yosys --heuristic -p "${stage_1m}; equiv_simple; equiv_induct -s
 if [ $? -eq 0 ] && power_on_ok 1m "$stage_1m"; then
   echo "1m.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
   exit 0
+fi
+
+# A mapped netlist with clock gates has no single clock edge, so everything above
+# was skipped, and clk2fflogic below leaves no register name to pair. Give both
+# designs the clock-event model of event_model.py instead: one free `tick` input
+# per clock edge, a clock gate as tick & enable, and one name for the registers
+# that the mapper's spelling says are the same. One solver step then covers every
+# order of clock edges, so equiv_simple/equiv_induct are sound here whatever the
+# clocks are. The helper refuses any clock it cannot model exactly, a proposed
+# pair is still a proof obligation, and only a proof is read from this model (a
+# difference in it is not a counterexample).
+if [ "$CLOCK_BLIND_OK" -eq 0 ] \
+    && run_equiv_yosys --heuristic -p "${yosys_read}; opt_clean; memory; dffunmap; opt_clean;
+      write_json lgcheck1e_design.json; select t:*dff* t:*dlatch*; write_rtlil -selected lgcheck1e_state.il" \
+      >lgcheck1e_model.log 2>&1 \
+    && python3 -B "${SELF_DIR}/event_model.py" lgcheck1e_design.json lgcheck1e_state.il lgcheck1e_model.json; then
+  # The registers' power-on values are on their common names until async2sync
+  # moves them to anonymous wires, so the pairs are dumped first (as in 1c).
+  # Only those names stay: a flop's hold path must reach the $equiv of its
+  # state, and same-named combinational nets need not be equal.
+  stage_1e="read_json lgcheck1e_model.json;
+      equiv_make gold gate equiv; $(power_on_pairs 1e); delete equiv;
+      async2sync; opt -full; dffunmap; rename -hide w:* w:lgck_state* %d; opt_clean;
+      equiv_make gold gate equiv; hierarchy -top equiv"
+  run_equiv_yosys --heuristic -p "${stage_1e}; equiv_simple; equiv_induct -undef -seq 4; equiv_status -assert" \
+    2>lgcheck1e.err | tee lgcheck1e.log | grep "Equivalence successfully proven!"
+  if [ $? -eq 0 ] && power_on_ok 1e "$stage_1e"; then
+    echo "1e.Successfully matched ${GATE} with ${GOLD} top:${OPT_TOP}"
+    exit 0
+  fi
 fi
 
 # SAT/equiv_simple do not model $dlatch directly. Use Yosys's formal global-

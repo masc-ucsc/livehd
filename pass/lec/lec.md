@@ -936,7 +936,10 @@ case, so each such proof counts only when the power-on state agrees:
 `inou/yosys/power_on.py` rejects a paired register that starts at a different
 `init` than its gold counterpart, and when some initialized state is on no
 pair, a bounded `sat` of the stage's own `equiv_miter` from the power-on values
-must cover the induction window), then a **bounded miter**
+must cover the induction window; a design with clock gates or several clocks is
+proven on the clock-event model of `inou/yosys/event_model.py`, one free tick
+per clock edge, which also pairs the registers by their mapped names), then a
+**bounded miter**
 of `LGCHECK_BMC_STEPS` steps (default 6 when lgcheck runs standalone) whose
 counterexample lands in lgcheck's `lgcheck_bmc.log`; the per-step log is the
 `lec.lgcheck` entry under `--workdir` (rewritten on every run, never appended).

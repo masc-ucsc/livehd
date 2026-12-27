@@ -38,6 +38,7 @@ sh_library(
     ],
     data = [
         "clock_domains.py",
+        "event_model.py",
         "power_on.py",
         "rtlil_children.py",
         "rtlil_split_port_adapter.py",
@@ -307,6 +308,15 @@ sh_test(
 sh_test(
     name = "yosys_clock_domain_test",
     srcs = ["tests/yosys_clock_domain_test.sh"],
+    data = [":scripts"],
+)
+
+# A mapped netlist with clock gates and mapper-style register names proves by
+# induction on the clock-event model; a changed clock gate, clock, edge, reset
+# or power-on value never does.
+sh_test(
+    name = "yosys_clock_event_test",
+    srcs = ["tests/yosys_clock_event_test.sh"],
     data = [":scripts"],
 )
 
