@@ -209,6 +209,23 @@ std::string clock_gate_source(std::string nm) {
   return nm;
 }
 
+// A clock gate synthesis inserted: `<gate>__icg[<k>]`, an integrated cell (region_writer), or `<register>_clkgate`, the
+// latch of a gate whose AND was mapped in another region (design_prepare). A cell model may add its own state segment
+// after either (`.IQ`). A source may name its own latch `<x>_clkgate`, so only the implementation's are inserted ones.
+bool is_inserted_clock_gate(std::string_view name, Ntype_op op, bool impl) {
+  const auto closes = [&name](size_t end) { return end == name.size() || name[end] == '.'; };
+  if (const auto at = name.rfind("__icg"); at != std::string_view::npos) {
+    size_t end = at + 5;
+    while (end < name.size() && std::isdigit(static_cast<unsigned char>(name[end]))) {
+      ++end;
+    }
+    return closes(end);
+  }
+  constexpr std::string_view latch = "_clkgate";
+  const auto at = name.rfind(latch);
+  return impl && op == Ntype_op::Latch && at != std::string_view::npos && at != 0 && closes(at + latch.size());
+}
+
 std::string state_key(hhds::Graph* g, const hhds::Node_class& node) {
   if (auto origin = node.attr(livehd::attrs::aggregate_origin); origin.has() && !origin.get().empty()) {
     return "n:" + normalize_reg_name(origin.get());
@@ -409,9 +426,9 @@ struct State_cell {
   std::string aggregate_key;  // empty unless this is an SROA leaf
   bool is_mem = false;
   // Explained without a counterpart of its own (dump_state and the stats name them; the pairing is unchanged): a
-  // storage bit of a memory the other side keeps whole (a total or partial bank), or a clock-gate latch synthesis
-  // inserted.
-  bool bank_bit = false, clock_gate = false;
+  // storage bit of a memory the other side keeps whole (a total or partial bank), that memory seen from its own side,
+  // or a clock-gate latch synthesis inserted.
+  bool bank_bit = false, lowered = false, clock_gate = false;
   uint64_t kind = 0;                  // op + bits + init fold (local identity)
   std::vector<uint32_t> preds;        // state cells feeding a data pin through comb
   std::vector<uint32_t> succs;        // state cells fed from a driver pin through comb
@@ -456,7 +473,7 @@ struct State_side {
   mutable uint32_t walk = 0;
 };
 
-State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
+State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl) {
   const bool want_labels = opts.explain_noise > 0;
   State_side ss;
   for (auto node : g->body().nodes(hhds::Node_order::forward)) {
@@ -474,18 +491,7 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
       c.aggregate_key = normalize_reg_name(origin.get());
     }
     c.is_mem = op == Ntype_op::Memory;
-    {
-      // An integrated clock gate synthesis inserted is named `<gate>__icg[<k>]` (region_writer); a cell model may
-      // add its own state segment after it (`.IQ`).
-      const auto name = node.get_hier_name();
-      if (const auto at = name.rfind("__icg"); at != std::string_view::npos) {
-        size_t end = at + 5;
-        while (end < name.size() && std::isdigit(static_cast<unsigned char>(name[end]))) {
-          ++end;
-        }
-        c.clock_gate = end == name.size() || name[end] == '.';
-      }
-    }
+    c.clock_gate = is_inserted_clock_gate(node.get_hier_name(), op, impl);
     c.kind = hcombine(hstr("\x01skind"), static_cast<uint64_t>(op));
     // COMMIT CLASS folds into the identity for Flop AND Latch,
     // mirroring the initial-value fold below. `posclk` means posedge-vs-negedge
@@ -1074,7 +1080,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
     };
     res.state_projections = livehd::state_match::renamed_register_projections(registers(sa), registers(sb));
     st.projection_candidates = static_cast<uint32_t>(res.state_projections.size());
-    auto memory_candidates = [&](const State_side& memories, State_side& bank_side, bool memory_in_impl) {
+    auto memory_candidates = [&](State_side& memories, State_side& bank_side, bool memory_in_impl) {
       std::map<std::string, std::pair<std::string, int>> candidates;
       std::set<std::string> matched, other_memories;
       std::map<std::string, uint32_t> bank_cells;  // a candidate's hier name -> its cell
@@ -1106,7 +1112,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
           ++memory_counts[normalize_reg_name(c.node.get_hier_name())];
         }
       }
-      for (const auto& c : memories.cells) {
+      for (auto& c : memories.cells) {
         if (!c.is_mem) {
           continue;
         }
@@ -1169,6 +1175,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
             }
           }
         }
+        c.lowered = true;
         (memory_in_impl ? st.a_bank_bits : st.b_bank_bits) += storage;
         livehd::state_match::Memory_projection projection{
             std::string(c.node.get_hier_name()), static_cast<int>(entries), static_cast<int>(width), memory_in_impl, std::move(*bank), removed};
@@ -1800,16 +1807,22 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
                            : c.t2_pair    ? Match::structure
                            : c.token != 0 ? Match::seeded
                            : c.bank_bit   ? Match::bank_bit
+                           : c.lowered    ? Match::lowered
                            : c.clock_gate ? Match::clock_gate
                            : c.ambiguous  ? Match::ambiguous
                            : c.kind_clash ? Match::kind
                                           : Match::none;
         listed.push_back(State_decision{std::string{c.node.get_hier_name()}, c.is_mem, c.token, match});
       }
-      if (c.token == 0 && c.clock_gate) {
-        ++(side == "ref" ? st.a_clock_gates : st.b_clock_gates);
-      }
       if (c.token == 0) {
+        const bool ref = side == "ref";
+        if (c.clock_gate) {
+          ++(ref ? st.a_clock_gates : st.b_clock_gates);
+        } else if (c.lowered) {
+          ++(ref ? st.a_lowered_mems : st.b_lowered_mems);
+        } else if (!c.bank_bit) {
+          ++(ref ? st.a_other : st.b_other);
+        }
         ++unpaired;
         ambiguous += c.ambiguous ? 1 : 0;
         // A memory with a GENUINE mismatch (kind/init clash or no counterpart —
@@ -1830,6 +1843,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
                    : c.t1_group                        ? "name-group"
                    : c.t2_pair                         ? "full"
                    : c.bank_bit                        ? "bank(lowered memory)"
+                   : c.lowered                         ? "memory(lowered to registers)"
                    : c.clock_gate                      ? "clock-gate(inserted)"
                    : c.ambiguous                       ? "UNPAIRED(ambiguous)"
                                                        : "UNPAIRED(no-counterpart)");
@@ -2186,8 +2200,8 @@ void build_sides(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts, Si
     // tokens seed the structural analysis so structure flows through paired
     // state in both directions. One-sided-key cells keep the plain name seed
     // under matching_names (bit-for-bit the pre-state_pairing behavior).
-    State_side ssa = collect_state(a, opts);
-    State_side ssb = collect_state(b, opts);
+    State_side ssa = collect_state(a, opts, false);
+    State_side ssb = collect_state(b, opts, true);
     pair_state(a, b, ssa, ssb, opts, res);
     using Seed_map = absl::flat_hash_map<hhds::Class_index, uint64_t>;
     Seed_map seeds_a, seeds_b;
