@@ -47,7 +47,7 @@ synth::Region_backend::Start Tmap_backend::start(const synth::Region_ctx&) {
     return Start::resumed;
   }
   std::string why;
-  library_ = shared_match_library(base_.library, why);
+  library_ = shared_match_library(base_.library, why, true);
   if (!library_) {
     livehd::diag::err("pass.tmap", "library", "unsupported")
         .msg("the native mapper cannot use Liberty '{}': {}", base_.library, why)
