@@ -1,0 +1,31 @@
+// A nonconstant lane index used to discard every write after the first.
+type Lane = (valid:U1, x:U8)
+mod pick(bits:U6) -> (count:U2@[], out:[2]Lane@[]) {
+  mut issued:U2 = 0
+  for i in 0..<2 {
+    out[i] = (valid=0, x=0)
+  }
+  for i in 0..<6 {
+    if bits#[i] != 0 and issued < 2 {
+      out[issued%2] = (valid=1, x=i)
+      issued        = (issued + 1)#[0..+2]
+    }
+  }
+  count = issued
+}
+pub mod dynamic_output_record(bits:U6) -> (count:U2@[], valid:U1@[], x:U8@[]) {
+  const g = pick(bits)
+  x     = g.out[0].x
+  valid = g.out[0].valid
+  count = g.count
+}
+test dynamic_output_record.all {
+  mut d = dynamic_output_record
+  tick 6 {
+    d.bits = 1 << clock
+    step
+    assert(d.count == 1)
+    assert(d.valid == 1)
+    assert(d.x == clock)
+  }
+}

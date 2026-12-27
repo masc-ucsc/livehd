@@ -982,6 +982,7 @@ protected:
   // into a scalar dotted-leaf binding and dispatches that synthesized binding
   // through every enabled pass. False means the ordinary tuple-set path owns
   // the statement (non-port, dynamic path, input write, or malformed node).
+  void emit_guarded_row_stores(const std::string& var, int64_t n, const std::vector<Lnast_node>& rest);
   bool try_stream_tuple_port_store();
   bool try_split_leaf_field_store();
   // Tuple values (by SSA base name) split_runtime_tuple_store gave scalar

@@ -1,0 +1,22 @@
+// Run with compile.unroll=true too. The second rhs must copy a scalar
+// even when the preceding loop stored tuple records under that name.
+pub mod sibling_tuple_scalar(a:U16, enable:U1) -> (copy:U16@[], result:U16@[]) {
+  copy   = 0
+  result = 0
+  for i in 0..<2 {
+    const rhs = (const hi=a#[8..+8], const lo=a#[0..+8])
+    copy#[8*i..+8] = if i == 0 { rhs.lo } else { rhs.hi }
+  }
+  for i in 0..<2 {
+    const rhs    = a#[8*i..+8]
+    const chosen = if enable != 0 { rhs } else { 0 }
+    result#[8*i..+8] = chosen
+  }
+}
+test sibling_tuple_scalar.reuse {
+  mut d = sibling_tuple_scalar
+  d.a      = 0x1234
+  d.enable = 1
+  step
+  assert(d.copy == 0x1234 and d.result == 0x1234)
+}
