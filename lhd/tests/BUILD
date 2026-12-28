@@ -701,6 +701,21 @@ sh_test(
     ],
 )
 
+# A randomized differential test of the encodings: generated units with
+# contracts, every counterexample replayed on every route, and a control that
+# breaks one route. LEAN_PATH and LEAN as above.
+sh_test(
+    name = "lhd_formal_replay_fuzz_test",
+    size = "large",
+    srcs = ["lhd_formal_replay_fuzz_test.sh"],
+    shard_count = 8,  # two units each: a shard stays under the 300 s test timeout
+    data = ["//lhd"],
+    env_inherit = [
+        "LEAN_PATH",
+        "LEAN",
+    ],
+)
+
 # `formal.refines`: an inserted elastic stage refines, a reordering buffer does
 # not, and an early take inside an arbiter changes the winner.
 sh_test(

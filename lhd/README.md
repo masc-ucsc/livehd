@@ -1044,8 +1044,9 @@ root module `LeanSemanticPrimitives`, so the model route's copy of the model imp
 root's Mathlib-free modules instead.
 
 What this does not do: it does not prove that the solver's encoding and the model agree on
-every run. A replay checks one trace, and the consistency check a few random ones; the
-solver's verdict stays trusted.
+every run. A replay checks one trace, the consistency check a few random ones, and
+`lhd/tests/lhd_formal_replay_fuzz_test.sh` some hundreds of counterexamples of generated
+units; the solver's verdict stays trusted.
 
 The replay tests run the Lean routes when `LEAN_PATH` names the build of formal/lean and
 `LEAN` its `lean`; bazel passes both through (`env_inherit`), and without them only `lhd sim`
@@ -1053,7 +1054,7 @@ runs and the test prints SKIP for the others:
 
 ```
 LEAN_PATH=$PWD/formal/lean/.olean-dev LEAN=~/.elan/toolchains/<the pin of formal/lean>/bin/lean \
-  bazel test --config=all //lhd/tests:lhd_formal_replay_test
+  bazel test --config=all //lhd/tests:lhd_formal_replay_test //lhd/tests:lhd_formal_replay_fuzz_test
 ```
 
 ## Formal verify: refinement between two versions of a unit
