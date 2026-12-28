@@ -71,30 +71,22 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
       // pushed the "no flag of my own" sentinel (while/repeat/foreach). Guard
       // on neither: `own_brk_flag()` returns the flag only when it is ours.
       const auto& list = stmt.as<slang::ast::StatementList>().list;
-      size_t arms = 0;
+      int arms = 0;
       for (size_t i = 0; i < list.size(); ++i) {
         if (!(i > 0 && list[i]->kind == StatementKind::WhileLoop && lower_bounded_while(list[i]->as<slang::ast::WhileLoopStatement>(), *list[i - 1]))) {
           lower_statement(*list[i]);
         }
         const auto* flag = own_brk_flag();
         if (flag != nullptr && i + 1 < list.size() && subtree_has_break(*list[i])) {
-          auto guard = builder_.create_eq_stmts(*flag, "0");
-          auto if_id = builder_.create_if_stmt(false);
-          builder_.add_if_cond(if_id, guard);
-          builder_.push_stmts(builder_.add_if_stmts(if_id));
-          ++arms;
+          arms += open_flag_guard(*flag);
         }
         // A SystemVerilog `return` ends the inlined function, not merely its
         // current branch. Keep the remainder of every enclosing sequential
         // list behind the per-call returned flag. This models the common
         // package-helper shape `if (...) return A; ...; return Z;`; previously
         // the final return always overwrote the earlier one.
-        if (in_function_call_ && !func_returned_flag_.empty() && i + 1 < list.size() && subtree_has_return(*list[i])) {
-          auto guard = builder_.create_eq_stmts(func_returned_flag_, "0");
-          auto if_id = builder_.create_if_stmt(false);
-          builder_.add_if_cond(if_id, guard);
-          builder_.push_stmts(builder_.add_if_stmts(if_id));
-          ++arms;
+        if (i + 1 < list.size() && returns_early(*list[i])) {
+          arms += open_flag_guard(func_returned_flag_);
         }
       }
       while (arms-- > 0) {
@@ -1198,6 +1190,28 @@ void Slang_context::emit_loop_marker(Lnast_ntype::Lnast_ntype_int head) {
   ln.add_child(idx, builder_.mint_tmp_ref());
 }
 
+// A `return` ends the inlined function, so the iterations after a taken one must not write anything: without
+// the guard the LAST match of `for (...) if (v[i]) return i;` won.
+bool Slang_context::returns_early(const slang::ast::Statement& body) const {
+  return in_function_call_ && !func_returned_flag_.empty() && subtree_has_return(body);
+}
+
+int Slang_context::open_flag_guard(const std::string& flag) {
+  auto guard = builder_.create_eq_stmts(flag, "0");
+  auto if_id = builder_.create_if_stmt(false);
+  builder_.add_if_cond(if_id, guard);
+  builder_.push_stmts(builder_.add_if_stmts(if_id));
+  return 1;
+}
+
+void Slang_context::lower_iteration(const slang::ast::Statement& body) {
+  const int arms = returns_early(body) ? open_flag_guard(func_returned_flag_) : 0;
+  lower_statement(body);
+  if (arms != 0) {
+    builder_.pop_stmts();
+  }
+}
+
 bool Slang_context::lower_deferred_for(const slang::ast::ForLoopStatement& stmt) {
   using slang::ast::BinaryOperator;
   using slang::ast::ExpressionKind;
@@ -1281,7 +1295,7 @@ bool Slang_context::lower_deferred_for(const slang::ast::ForLoopStatement& stmt)
   declared_.insert(ivar);  // the for node, rather than a declare, binds it
   builder_.push_stmts(body);
   loop_rolled_.push_back(true);  // break/continue in here become LNAST markers
-  lower_statement(stmt.body);
+  lower_iteration(stmt.body);
   loop_rolled_.pop_back();
   builder_.pop_stmts();
   if (!was_declared) {
@@ -1415,6 +1429,18 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
     current_assign_nonblocking_ = saved_nb;
   };
 
+  const bool returns = returns_early(stmt.body);
+  const auto open_exit_guards = [&] {
+    int arms = brk_flag.empty() ? 0 : open_flag_guard(brk_flag);
+    arms += returns ? open_flag_guard(func_returned_flag_) : 0;
+    return arms;
+  };
+  const auto close_guards = [&](int arms) {
+    while (arms-- > 0) {
+      builder_.pop_stmts();
+    }
+  };
+
   // An unroll that ABORTED (budget exhausted, non-const stop/step) leaves the
   // counter at a partial value; writing that back would ship a wrong constant
   // on top of an already-reported error.
@@ -1439,26 +1465,21 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
       break;
     }
 
-    if (brk_flag.empty()) {
-      lower_statement(stmt.body);
-    } else {
-      // `if (not broken) { <body> }` — an iteration after the break is taken
-      // must not write anything. Assignments are last-wins in program order, so
-      // without the guard every later iteration would overwrite the winner.
-      auto guard = builder_.create_eq_stmts(brk_flag, "0");
-      auto if_id = builder_.create_if_stmt(false);
-      builder_.add_if_cond(if_id, guard);
-      auto arm = builder_.add_if_stmts(if_id);
-      builder_.push_stmts(arm);
+    // `if (not broken and not returned) { <body> }` — an iteration after the
+    // break or the return is taken must not write anything. Assignments are
+    // last-wins in program order, so without the guard every later iteration
+    // would overwrite the winner.
+    const int arms = open_exit_guards();
+    if (arms != 0) {
       // The counter holds THIS iteration's value for the whole iteration, and a
-      // taken break freezes it there. So the write goes at the TOP of the
+      // taken exit freezes it there. So the write goes at the TOP of the
       // guarded arm: last-wins plus the guard make the SURVIVING write the
-      // breaking iteration's. (Without a break the terminal write below is the
+      // exiting iteration's. (Without an exit the terminal write below is the
       // last one anyway, so no per-iteration store is emitted in that case.)
       emit_counter_writeback();
-      lower_statement(stmt.body);
-      builder_.pop_stmts();
     }
+    lower_statement(stmt.body);
+    close_guards(arms);
 
     bool stepped = true;
     for (const auto* se : stmt.steps) {
@@ -1480,20 +1501,12 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
   }
 
   // Loop exit: the counter holds the first value that FAILED the stop test.
-  // With a runtime break it only reaches that value when no break fired, so the
-  // terminal write is guarded the same way the iterations are.
+  // With a runtime break or return it only reaches that value when none fired,
+  // so the terminal write is guarded the same way the iterations are.
   if (unroll_ok && !outlives.empty()) {
-    if (brk_flag.empty()) {
-      emit_counter_writeback();
-    } else {
-      auto guard = builder_.create_eq_stmts(brk_flag, "0");
-      auto if_id = builder_.create_if_stmt(false);
-      builder_.add_if_cond(if_id, guard);
-      auto arm = builder_.add_if_stmts(if_id);
-      builder_.push_stmts(arm);
-      emit_counter_writeback();
-      builder_.pop_stmts();
-    }
+    const int arms = open_exit_guards();
+    emit_counter_writeback();
+    close_guards(arms);
   }
 
   loop_rolled_.pop_back();
@@ -1710,7 +1723,7 @@ void Slang_context::lower_while_loop(const slang::ast::Statement& stmt) {
       if (!unroll_tick(stmt)) {
         return;
       }
-      lower_statement(*body);
+      lower_iteration(*body);
     }
     return;
   }
@@ -1733,7 +1746,7 @@ void Slang_context::lower_while_loop(const slang::ast::Statement& stmt) {
     if (!unroll_tick(stmt)) {
       return;
     }
-    lower_statement(*body);
+    lower_iteration(*body);
   }
 }
 
@@ -1751,7 +1764,7 @@ void Slang_context::lower_foreach(const slang::ast::ForeachLoopStatement& stmt) 
 
   std::function<void(size_t)> recurse = [&](size_t level) {
     if (level == dims.size()) {
-      lower_statement(stmt.body);
+      lower_iteration(stmt.body);
       return;
     }
     const auto& dim = *dims[level];

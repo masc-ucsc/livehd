@@ -73,6 +73,7 @@ public:
     sign ? gu::set_sbits(out, width) : gu::set_ubits(out, width);
     return out;
   }
+  Pin constant(int64_t value) { return gu::create_const(*graph, *Dlop::create_integer(value)); }
   Pin times(Pin a, Pin b, int width, bool sign) {
     return node(Ntype_op::Mult,
                 {
@@ -208,6 +209,20 @@ TEST(RegionBlast, AProductNarrowerThanItsFactorsAndASquareKeepTheirLowBits) {
     Expression e({4, 3, 1}, sign);
     e.check({e.low(e.times(e.x, e.y, 7, sign), 3), e.low(e.times(e.low(e.x, 6), e.low(e.x, 6), 12, false), 6)},
             [](auto x, auto y, auto) { return std::vector{cut(x * y, 3), cut(x * x, 6)}; });
+  }
+}
+
+TEST(RegionBlast, AShiftOfANegativeConstantFillsWithItsSign) {
+  for (const auto value : {-1, -2, -7, -128, 1, 5, 127}) {
+    const auto width = value >= -2 ? 8 : 9;
+    Expression e({4, 1, 1}, false);
+    const auto constant = e.constant(value);
+    e.check(
+        {
+            e.low(e.node(Ntype_op::SRA, {{constant, 0}, {e.x, 1}},
+             width, true), width)
+    },
+        [&](auto x, auto, auto) { return std::vector{cut(value >> x, width)}; });
   }
 }
 

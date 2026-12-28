@@ -106,7 +106,9 @@ Slang_module_state::Bit_ranges Slang_module_state::Drive_bits::written() const {
   return all;
 }
 
-bool Slang_module_state::Drive_bits::uneven() const { return moving.empty() && !vague && edges.size() < kMaxEdges && least != 0 && least < fixed.count(); }
+bool Slang_module_state::Drive_bits::placed() const { return moving.empty() && !vague && edges.size() < kMaxEdges && least != 0; }
+
+bool Slang_module_state::Drive_bits::uneven() const { return least < fixed.count(); }
 
 std::optional<Slang_context::Bit_reach> Slang_context::reach_of(const slang::ast::Expression& e) {
   // Elements lo..hi (counted from the low end) of what `r` selects.

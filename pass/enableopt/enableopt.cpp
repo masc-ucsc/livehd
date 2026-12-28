@@ -2,6 +2,7 @@
 #include "enableopt.hpp"
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -79,6 +80,13 @@ class State_optimizer {
         p, [&](const hhds::Pin_class& input) { return decode_bool_condition(input); }, [&](const hhds::Pin_class& input) { return is_bool01(input); });
   }
 
+  // When a latch loads data. With an override (a reset value of higher
+  // priority) `condition` holds only while the override is off.
+  struct Latch_open {
+    Bool_condition condition;
+    std::optional<Bool_condition> override_condition;
+  };
+
   struct Hold_mux_match {
     hhds::Node_class mux;
     hhds::Pin_class data;
@@ -98,12 +106,24 @@ class State_optimizer {
   // driver misses the nested form. A candidate must have a single consumer: its
   // disabled value is irrelevant only on this latch-D path, not to arbitrary
   // other observers of a shared mux.
-  [[nodiscard]] std::vector<Hold_mux_match> find_latch_hold_muxes(const hhds::Pin_class& start, const hhds::Pin_class& q, const Bool_condition& open) {
+  //
+  // With an override the latch is transparent on that condition too, and only
+  // the arm of a mux that excludes it may take `open` for granted. The region is a tree (each pin has
+  // one reader), so a pin has one such context.
+  [[nodiscard]] std::vector<Hold_mux_match> find_latch_hold_muxes(const hhds::Pin_class& start, const hhds::Pin_class& q, const Latch_open& latch_open) {
+    const auto& open = latch_open.condition;
+    const auto& priority = latch_open.override_condition;
     std::vector<Hold_mux_match> matches;
     absl::flat_hash_set<hhds::Class_index> seen;
-    std::vector<hhds::Pin_class> work{start};
+    struct Item {
+      hhds::Pin_class pin;
+      bool open_known;
+    };
+    std::vector<Item> work{
+        {start, !priority}
+    };
     while (!work.empty()) {
-      auto p = work.back();
+      auto [p, open_known] = work.back();
       work.pop_back();
       if (p.is_invalid() || p.is_const() || is_graph_input_pin(p) || !seen.insert(p.get_class_index()).second) {
         continue;
@@ -116,9 +136,17 @@ class State_optimizer {
         auto sel = drv_at(n, 0);
         auto arm0 = drv_at(n, 1);
         auto arm1 = drv_at(n, 2);
+        if (!open_known) {
+          if (const auto gate = decode_bool_condition(sel); gate && same_pin(gate->base, priority->base) && is_two_arm_mux(n)) {
+            const bool override_on_sel1 = gate->true_when_base == priority->true_when_base;
+            work.push_back({arm0, override_on_sel1});
+            work.push_back({arm1, !override_on_sel1});
+            continue;
+          }
+        }
         const bool q0 = is_latch_hold_value(arm0, q);
         const bool q1 = is_latch_hold_value(arm1, q);
-        if (q0 != q1) {
+        if (open_known && q0 != q1) {
           auto selected = decode_bool_condition(sel);
           if (selected.has_value()) {
             if (!q0) {  // q on arm1 => data selected while selector is false
@@ -134,7 +162,7 @@ class State_optimizer {
       // seed AND the previous-ordinal self edge, so take the plural reader.
       for (auto isnk : n.inp_sorted_pins()) {
         for (auto idrv : isnk.get_driver_pins()) {
-          work.push_back(idrv);
+          work.push_back({idrv, open_known});
         }
       }
     }
@@ -297,13 +325,17 @@ class State_optimizer {
   // Slang represents an async-reset latch's aggregate write-enable as
   // `reset ? 1 : data_enable`. Recover the normal data enable only when din has
   // the matching priority override. Reset value and priority remain untouched.
-  [[nodiscard]] std::optional<Bool_condition> latch_data_open_condition(const hhds::Node_class& latch, const hhds::Pin_class& q, const hhds::Pin_class& din,
-                                                                        const hhds::Pin_class& enable) {
-    auto open = decode_bool_condition(enable);
-    if (!open.has_value() || !open->true_when_base || open->base.is_invalid() || open->base.is_const() || is_graph_input_pin(open->base)) {
+  [[nodiscard]] std::optional<Latch_open> latch_data_open_condition(const hhds::Node_class& latch, const hhds::Pin_class& q, const hhds::Pin_class& din,
+                                                                    const hhds::Pin_class& enable) {
+    const auto whole = decode_bool_condition(enable);
+    if (!whole.has_value()) {
+      return std::nullopt;
+    }
+    const Latch_open open{*whole, std::nullopt};
+    if (!whole->true_when_base || whole->base.is_invalid() || whole->base.is_const() || is_graph_input_pin(whole->base)) {
       return open;
     }
-    auto mux = open->base.get_master_node();
+    auto mux = whole->base.get_master_node();
     if (type_op_of(mux) != Ntype_op::Mux) {
       return open;
     }
@@ -350,7 +382,13 @@ class State_optimizer {
         return open;
       }
     }
-    return decode_bool_condition(override_on_sel1 ? arm0 : arm1);
+    const auto data_open = decode_bool_condition(override_on_sel1 ? arm0 : arm1);
+    if (!data_open) {
+      return std::nullopt;
+    }
+    return Latch_open{
+        *data_open, Bool_condition{gate->base, override_when_base}
+    };
   }
 
 public:
@@ -651,17 +689,21 @@ void State_optimizer::canonicalize_flop_enable(const hhds::Node_class& flop) {
         std::optional<Bool_condition> condition;
       };
       std::vector<Operand> operands;
-      absl::flat_hash_map<Index, size_t> multiplicity;
-      absl::flat_hash_set<Index> introduced;
+      // How many operands state each fact that this OR brings in. An operand
+      // may assume that its siblings are 0 as they are NOW: once `a | b` has
+      // turned `a` into something equal to it only while b == 0, nothing says
+      // that the old `a` is 0 where the new OR reads b.
+      auto stating = std::make_shared<absl::flat_hash_map<Index, size_t>>();
       for (auto edge : node.inp_pins_snapshot()) {
         const auto driver = edge.get_driver_pin();
         auto condition = driver.is_const() ? std::nullopt : decode_bool_condition(driver);
         operands.push_back({edge, condition});
         if (condition) {
           const auto id = condition->base.get_class_index();
-          ++multiplicity[id];
-          if (!truth(id)) {
-            introduced.insert(id);
+          if (auto it = stating->find(id); it != stating->end()) {
+            ++it->second;
+          } else if (!truth(id)) {
+            stating->emplace(id, 1);
           }
           // A satisfied operand makes this Boolean OR independent of all its
           // siblings in this context; the parent is its sole observer.
@@ -672,15 +714,21 @@ void State_optimizer::canonicalize_flop_enable(const hhds::Node_class& flop) {
         }
       }
       for (const auto& operand : operands) {
-        const bool release = operand.condition && introduced.contains(operand.condition->base.get_class_index())
-                             && multiplicity.at(operand.condition->base.get_class_index()) == 1;
-        work.push_back([&, operand, release] {
-          const size_t branch = undo.size();
-          work.push_back([&, branch] { restore(branch); });
-          if (operand.condition) {
+        work.push_back([&, operand, stating] {
+          if (operand.condition && stating->contains(operand.condition->base.get_class_index())) {
             const auto id = operand.condition->base.get_class_index();
-            if (release) {
-              erase(id);
+            const size_t branch = undo.size();
+            work.push_back([&, operand, stating, id] {  // after the rollback of this operand's branch
+              const auto driver = operand.edge.get_driver_pin();
+              const auto now = driver.is_const() ? std::nullopt : decode_bool_condition(driver);
+              const bool same = now && now->base == operand.condition->base && now->true_when_base == operand.condition->true_when_base;
+              if (!same && --stating->at(id) == 0) {
+                erase(id);
+              }
+            });
+            work.push_back([&, branch] { restore(branch); });
+            if (stating->at(id) == 1) {
+              erase(id);  // an operand cannot assume its own value
             }
           }
           const auto driver = operand.edge.get_driver_pin();
@@ -787,7 +835,7 @@ void State_optimizer::canonicalize_latch_hold(const hhds::Node_class& latch) {
       return;  // dynamic/unknown polarity is not safe to simplify
     }
     if (!*positive) {
-      open->true_when_base = !open->true_when_base;
+      open->condition.true_when_base = !open->condition.true_when_base;
     }
   }
 

@@ -238,6 +238,32 @@ pair any_entry "$IO" "$S4 assign v = e inside {s}; $CK if (en) s[a] <= d;" \
   "logic [7:0] s0, s1, s2, s3; assign v = e == s0 || e == s1 || e == s2 || e == s3;
    $CK if (en) begin if (a == 0) s0 <= d; if (a == 1) s1 <= d; if (a == 2) s2 <= d; if (a == 3) s3 <= d; end"
 
+# A `return` ends the function: no later iteration of any loop around it runs, and the counter stays where it was.
+FIRST='wire [2:0] w = d[0] ? 0 : d[1] ? 1 : d[2] ? 2 : d[3] ? 3 : 7;'
+pair return_first "$IO" 'function automatic logic [2:0] f(input logic [3:0] x); for (int i = 0; i < 4; i++) if (x[i]) return 3'"'(i); return 7; endfunction assign v = f(d[3:0]);" \
+  "$FIRST assign v = {29'd0, w};"
+pair return_always "$IO" 'function automatic logic f(input logic x); for (int i = 0; i < 2; i++) return x ^ i[0]; endfunction assign v = f(en);' "assign v = {31'd0, en};"
+pair return_foreach "$IO" 'function automatic logic [2:0] f(input logic [0:3] x); foreach (x[i]) if (x[i]) return 3'"'(i); return 7; endfunction assign v = f({d[0], d[1], d[2], d[3]});" \
+  "$FIRST assign v = {29'd0, w};"
+pair return_repeat "$IO" 'function automatic logic [2:0] f(input logic [3:0] x); int i; i = 0; repeat (4) begin i = i + 1; if (x[i-1]) return 3'"'(i - 1); end return 7; endfunction assign v = f(d[3:0]);" \
+  "$FIRST assign v = {29'd0, w};"
+pair return_nested "$IO" 'function automatic logic [3:0] f(input logic [3:0] x); logic [3:0] n; n = 0;
+   for (int i = 0; i < 2; i++) begin for (int j = 0; j < 2; j++) begin if (x[2*i+j]) return n + 4'"'(j); n = n + 4'd3; end n = n + 4'd1; end return n; endfunction assign v = f(d[3:0]);" \
+  "assign v = d[0] ? 0 : d[1] ? 4 : d[2] ? 7 : d[3] ? 11 : 14;"
+pair return_or_break "$IO" 'function automatic logic [3:0] f(input logic [3:0] x, input logic [3:0] y); int i;
+   for (i = 0; i < 4; i++) begin if (x[i]) return 4'"'(i); if (y[i]) break; end return 4'(8 + i); endfunction assign v = f(d[3:0], e[3:0]);" \
+  "assign v = d[0] ? 0 : e[0] ? 8 : d[1] ? 1 : e[1] ? 9 : d[2] ? 2 : e[2] ? 10 : d[3] ? 3 : e[3] ? 11 : 12;"
+# A register that only the reset arm writes has the clock of its process.
+pair reset_arm_clock "$IO" "logic [7:0] x, y; assign v = {x, y}; always_ff @(posedge ck2) if (rst) x <= 8'h5a; else y <= d;" \
+  "logic [7:0] x, y; assign v = {x, y}; always_ff @(posedge ck2) x <= rst ? 8'h5a : x; always_ff @(posedge ck2) if (!rst) y <= d;"
+pair reset_arm_edge "$IO" "logic x, y; assign v = {x, y}; always_ff @(negedge clk) if (rst) x <= 1; else if (0) x <= en; $CK y <= x;" \
+  "logic x, y; assign v = {x, y}; always_ff @(negedge clk) x <= rst | x; $CK y <= x;"
+pair reset_arm_bits "$IO" "logic [3:0] x; assign v = x; always_ff @(posedge ck2 or posedge rst) if (rst) x <= 9; else x[1:0] <= d[1:0];" \
+  "logic [1:0] x, y; assign v = {y, x}; always_ff @(posedge ck2 or posedge rst) if (rst) x <= 1; else x <= d[1:0]; always_ff @(posedge ck2 or posedge rst) if (rst) y <= 2; else y <= y;"
+# Some bits of a latch are never written: the rest is one latch.
+pair latch_other_bits "$IO" "logic [7:0] x; assign v = {x[7:6], x[2]}; always_latch if (en) begin x[2] = d[0]; x[7:6] = 3; end else if (c) begin x[2] = e[0]; x[7:6] = e[2:1]; end" \
+  "logic [2:0] x; assign v = x; always_latch if (en || c) x = en ? {2'd3, d[0]} : {e[2:1], e[0]};"
+
 # A level-sensitive process that leaves no input value without a write holds nothing, although no single path shows it.
 pair every_select "$IO" "$S4 logic [7:0] y; assign v = y; always_comb for (int i = 0; i < 4; i++) s[i] = d ^ 8'(i); always @* for (int i = 0; i < 4; i++) if (a == i) y = s[i];" \
   "assign v = {24'd0, d ^ {6'd0, a}};"

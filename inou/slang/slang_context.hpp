@@ -278,6 +278,9 @@ struct Slang_module_state {
   absl::flat_hash_map<const slang::ast::Symbol*, std::vector<std::string>>       bit_regs_;
   absl::flat_hash_map<const slang::ast::Symbol*, std::map<int64_t, std::string>> clock_bits_;
   absl::flat_hash_set<std::string>                                               proc_bit_reg_writes_;
+  // Registers of the current process whose reset arm became attributes. Such an arm can hold the only write of
+  // a register, which has the clock of the process all the same.
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> proc_reset_regs_;
   absl::flat_hash_map<std::string, std::pair<std::string, bool>>                 bit_reg_clocks_;
 
   // One constant reset value assembled from DISJOINT slices of one register.
@@ -353,7 +356,9 @@ struct Slang_module_state {
     int64_t least = 0;        // the fewest bits that some arm (or the whole driver) is sure to write, of those that write any
 
     Bit_ranges written() const;
-    // Do some paths write other bits than others, all at constant positions? The bits between two edges go together.
+    // Is every write at a constant position, on paths that are known? The bits between two edges go together.
+    bool placed() const;
+    // Do some paths write other bits than others?
     bool uneven() const;
     static constexpr size_t kMaxEdges = 8192;
   };
@@ -1387,6 +1392,12 @@ private:
   // function/config bindings and either unrolls the now-constant range or
   // diagnoses the still-runtime domain. Returns false for every other shape.
   bool        lower_deferred_for(const slang::ast::ForLoopStatement& stmt);
+  // Does `body` hold a `return` of the function that is being inlined?
+  [[nodiscard]] bool returns_early(const slang::ast::Statement& body) const;
+  // Put what follows under `if (flag == 0)`: one stmts block to pop.
+  int open_flag_guard(const std::string& flag);
+  // One iteration of a loop: nothing of it runs after a `return` in an earlier one.
+  void lower_iteration(const slang::ast::Statement& body);
   // A bare loop-control marker (`break` / `continue`) inside a rolled loop.
   void        emit_loop_marker(Lnast_ntype::Lnast_ntype_int head);
   bool        lower_bounded_while(const slang::ast::WhileLoopStatement& stmt, const slang::ast::Statement& initializer);

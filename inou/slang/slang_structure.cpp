@@ -3956,11 +3956,18 @@ void Slang_context::split_mixed_state() {
       has_comb = false;
     }
 
-    // Latch processes whose paths write different bits. What `<=` stores is not what the process reads, and stays one latch.
+    // Would one latch for all that the process writes hold bits that it does not write, on some path or on any? They
+    // would load what they have while it is open. What `<=` stores is not what the process reads, and stays one latch.
     const auto uneven = [&](const slang::ast::ProceduralBlockSymbol& pbs) {
       const auto& bits = drive_bits(pbs, vs);
-      if (!latch || edge_trigger_count(pbs) != 0 || !bits.uneven() || (bits.delayed && !(bits.reads.empty() && bits.scans.empty())) || !bit_layout_type(ty)
+      if (!latch || edge_trigger_count(pbs) != 0 || !bits.placed() || (bits.delayed && !(bits.reads.empty() && bits.scans.empty())) || !bit_layout_type(ty)
           || struct_var_info_.contains(sym)) {
+        return false;
+      }
+      const auto span = static_cast<int64_t>(tinfo(ty).bits);
+      const bool alone = !has_comb && writers.size() == 1;  // the latch is the whole variable
+      const bool gaps = bits.fixed.at.size() > 1 || (alone && !bits.fixed.covers(0, span));
+      if (!bits.uneven() && !gaps) {
         return false;
       }
       const auto* stmt = &open_statement(pbs.getBody());
@@ -8069,6 +8076,7 @@ void Slang_context::lower_continuous_assign(const slang::ast::ContinuousAssignSy
   proc_assign_style_.clear();
   proc_blocking_written_.clear();
   proc_bit_reg_writes_.clear();
+  proc_reset_regs_.clear();
 
   if (ca.getDelay() != nullptr) {
     emit_warning(slang::SourceRange(ca.location, ca.location), "delay-ignored", "unsupported", "assignment delay is ignored (synthesis semantics)");
@@ -8107,6 +8115,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
   proc_assign_style_.clear();
   proc_blocking_written_.clear();
   proc_bit_reg_writes_.clear();
+  proc_reset_regs_.clear();
   unroll_budget_ = options_.unroll_limit;
 
   switch (pbs.procedureKind) {
@@ -8719,10 +8728,14 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
         async_rung_bits.insert(std::make_pair(store.sym, static_cast<int64_t>(store.bit)));
       }
     }
+    for (const auto& [sym, p] : partials) {
+      proc_reset_regs_.insert(sym);  // the queued ones too
+    }
     for (const auto& store : arm.bit_stores) {
       emit_reg_reset_attrs(*store.sym, store.value, reset_ref_name, edge_pos, false, true, store.bit);
     }
     for (const auto& [sym, init_text] : reset_stores) {
+      proc_reset_regs_.insert(sym);
       emit_reg_reset_attrs(*sym, init_text, reset_ref_name, edge_pos);
     }
 
@@ -8732,6 +8745,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       if (const auto* part = state_part(*sym)) {
         value = extract_field(value, part->lo, static_cast<int>(part->bits));
       }
+      proc_reset_regs_.insert(sym);
       emit_reg_reset_attrs(*sym, value, reset_ref_name, edge_pos, true);
     }
     for (const auto& [sym, entries] : arm.mems) {
@@ -8918,6 +8932,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
             }
             const std::string reset_ref_name = lname_of(*rst_sym);
             for (const auto& [sym, value] : arm.stores) {
+              proc_reset_regs_.insert(sym);
               emit_reg_reset_attrs(*sym, value, reset_ref_name, /*edge_pos=*/polarity, /*initial_is_ref=*/false, /*async=*/false);
             }
             // Independent conditionals in one process retain their original
@@ -10265,9 +10280,14 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
   mirror_drive_writes(wc.blocking);
   wc.nonblocking.insert(wc.blocking.begin(), wc.blocking.end());
   mirror_drive_writes(wc.nonblocking);
+  // The body holds nothing of a register that only the peeled reset arm writes: without its clock it took the
+  // implicit one.
+  auto clocked = proc_reset_regs_;
+  mirror_drive_writes(clocked);
+  clocked.insert(wc.nonblocking.begin(), wc.nonblocking.end());
 
   if (selected_clock) {
-    for (const auto* sym : wc.nonblocking) {
+    for (const auto* sym : clocked) {
       const auto& type = sym->getType().getCanonicalType();
       if (type.isStruct() || type.isUnion() || flat_port_syms_.contains(sym)) {
         emit_unsupported(sym->location, "unsupported-bit-clock-aggregate", "bit-selected clocks on aggregate state require scalar destinations");
@@ -10456,9 +10476,9 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
   if (!implicit_clk) {
     auto& ln = *builder_.lnast;
     // Emit the clock_pin / posclk attr_set nodes in a stable source order:
-    // wc.nonblocking is a pointer-keyed flat_hash_set with run-to-run-varying
+    // `clocked` is a pointer-keyed flat_hash_set with run-to-run-varying
     // iteration order, and this loop appends IR.
-    for (const auto* sym : emit_ordered(wc.nonblocking)) {
+    for (const auto* sym : emit_ordered(clocked)) {
       // Key on the LOWERING, not the Verilog TYPE. An unpacked-array PORT that
       // declare_unpacked flattened to a scalar `reg …:uN` (it is in
       // flat_port_syms_) is a FLOP, not a memory, so it needs `clock_pin=`

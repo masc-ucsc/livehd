@@ -374,6 +374,10 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
   const auto real_width = [](const hhds::Pin_class& p) { return std::max(1, gu::real_width(p)); };
   const auto eff_width
       = [&](const hhds::Pin_class& p) { return p.is_const() ? std::max(1, static_cast<int>(gu::const_of(p).get_signed_bits())) : real_width(p); };
+  // A constant pin carries no `pin_signed` attr, so `is_unsign` always says
+  // "unsigned" for it, while abc_bit reads a NEGATIVE literal in two's
+  // complement (sign-extending it): ask the value of a constant instead.
+  const auto can_be_negative = [](const hhds::Pin_class& p) { return p.is_const() ? gu::const_of(p).is_negative() : !gu::is_unsign(p); };
   const auto abc_eff_bit = [&](const hhds::Pin_class& p, int i) {
     if (p.is_const() || i < eff_width(p)) {
       return abc_bit(p, i);
@@ -707,11 +711,10 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       refuse(n, "invalid-compare", "unsupported", "LT/GT requires an operand in each bank", "check the comparison's input banks");
       return;
     }
-    const auto unsigned_value = [&](const hhds::Pin_class& pin) { return pin.is_const() ? !gu::const_of(pin).is_negative() : gu::is_unsign(pin); };
     std::vector<Bit> predicates;
     for (auto a : lhs) {
       for (auto b : rhs) {
-        const bool a_unsigned = unsigned_value(a), b_unsigned = unsigned_value(b);
+        const bool a_unsigned = !can_be_negative(a), b_unsigned = !can_be_negative(b);
         const bool uns = a_unsigned && b_unsigned;
         // In mixed comparisons extend unsigned magnitudes with a zero
         // before the signed builder flips both sign bits.
@@ -854,7 +857,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         }
       }
     }
-    bool a_sign = !gu::is_unsign(a_d);
+    bool a_sign = can_be_negative(a_d);              // `2'sb10 >>> n` fills with its sign too
     int a_width = eff_width(a_d);                    // operand width as the LEC reads it (port=bits_of, internal=real_width)
     int out_w = real_width(out_pin);                 // result magnitude width (LEC W)
     int cw = std::max(a_width, std::max(out_w, 1));  // shift at the wider of the two
@@ -1035,21 +1038,10 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       av[i] = abc_eff_bit(a, i);
       bv[i] = abc_eff_bit(b, i);
     }
-    // A constant pin also carries no `pin_signed` attr, so `is_unsign` always
-    // says "unsigned" for it -- while abc_bit reads a NEGATIVE literal in
-    // two's complement (sign-extending it). Handing build_div a two's-complement
-    // -2 with b_signed=false divides by 2^w-2 and returns 0 for every input.
-    // Read a negative literal as signed, the same idiom Cgen_verilog's
-    // operand_reads_signed uses.
-    const auto operand_signed = [&](const hhds::Pin_class& d) {
-      if (d.is_const()) {
-        const auto& c = gu::const_of(d);
-        return !c.has_unknowns() && c.is_negative();
-      }
-      return !gu::is_unsign(d);
-    };
-    const auto result = op == Ntype_op::Rem ? arith::build_rem(opts_.adder, bs, ops, av, bv, operand_signed(a), operand_signed(b))
-                                            : arith::build_div(opts_.adder, bs, ops, av, bv, operand_signed(a), operand_signed(b));
+    // Handing build_div a two's-complement -2 with b_signed=false divides by
+    // 2^w-2 and returns 0 for every input.
+    const auto result = op == Ntype_op::Rem ? arith::build_rem(opts_.adder, bs, ops, av, bv, can_be_negative(a), can_be_negative(b))
+                                            : arith::build_div(opts_.adder, bs, ops, av, bv, can_be_negative(a), can_be_negative(b));
     for (int i = 0; i < out_bits; ++i) {
       slots[i] = i < width ? result[i] : (gu::is_unsign(out_pin) ? abc_const_bit(false) : result.back());
     }
@@ -1126,7 +1118,6 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       acc = std::move(*constant_product);
     } else {
       if ((opts_.multiplier == arith::Mult_kind::tdm || opts_.multiplier == arith::Mult_kind::dadda) && ds.size() > 1) {
-        const auto signed_operand = [&](const hhds::Pin_class& d) { return d.is_const() ? gu::const_of(d).is_negative() : !gu::is_unsign(d); };
         const auto native_bits = [&](const hhds::Pin_class& d) {
           std::vector<Bit> v(std::min(eff_width(d), out_w));
           for (size_t i = 0; i < v.size(); ++i) {
@@ -1140,7 +1131,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         bool same_value = true;
         const auto factor = [&](const hhds::Pin_class& d, bool& is_signed) {
           auto v = native_bits(d);
-          is_signed = signed_operand(d);
+          is_signed = can_be_negative(d);
           same_value = same_value && eff_width(d) <= out_w;
           if constexpr (requires(Bit x) { x == x; }) {
             if (v.back() == ops.zero()) {
