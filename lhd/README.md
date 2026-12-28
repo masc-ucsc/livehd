@@ -1018,6 +1018,10 @@ other contents than 0, a register whose start the trace does not give (a trace f
 engine has no start state), or an input of the unit the trace does not give (the output of a
 closed child). `formal_report.json` carries each replay in the obligation's `replay` field.
 
+All the refuted goals of a run replay together: the model route steps every trace in one
+`lean --run`, and the `ir`, `vc` and `fp` routes run in one process of `cert_run.lean`, whose
+`main` the replay calls once for each route and trace. `lhd sim` runs once for each trace.
+
 The goals are stated over the runs the solver checked: a reset of `reset_hold` cycles (the
 report's field), which a pipeline makes longer than `formal.reset_cycles`.
 

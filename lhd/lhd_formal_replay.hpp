@@ -45,7 +45,8 @@ public:
   Formal_replay(Options& opts, Result& res, Lean_goals goals, std::string unit, std::string dir, std::vector<std::string> routes, std::string broken);
 
   [[nodiscard]] std::vector<Replay_run> run(const Replay_stim& stim, const std::string& tag);
-  // Every stimulus on every route. Index: stimulus, route.
+  // Every stimulus on every route, each Lean route in one process for all of
+  // them (loading the Lean build is most of a route's time). Index: stimulus, route.
   [[nodiscard]] std::vector<std::vector<Replay_run>> run_all(const std::vector<Replay_stim>& stims, const std::string& tag);
 
   [[nodiscard]] const std::vector<std::pair<std::string, int>>& inputs() const { return inputs_; }  // name, bits; no clock
@@ -73,8 +74,8 @@ public:
   [[nodiscard]] const std::vector<std::string>& routes() const { return routes_; }
 
 private:
-  Replay_run run_model(const Replay_stim& stim, const std::string& tag);
-  Replay_run run_cert(const std::string& route, const Replay_stim& stim, const std::string& tag);
+  std::vector<Replay_run> run_model_all(const std::vector<Replay_stim>& stims, const std::string& tag);
+  std::vector<std::vector<Replay_run>> run_cert_all(const std::vector<std::string>& routes, const std::vector<Replay_stim>& stims, const std::string& tag);
   Replay_run run_sim(const Replay_stim& stim, const std::string& tag);
   [[nodiscard]] int lean(const std::string& args, const std::string& log) const;
 

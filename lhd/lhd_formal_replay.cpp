@@ -33,6 +33,17 @@ std::string quote(const std::string& s) {
   return out + "'";
 }
 
+std::vector<std::string> str_split(const std::string& s, char sep) {
+  std::vector<std::string> out;
+  size_t from = 0;
+  for (size_t at = s.find(sep); at != std::string::npos; at = s.find(sep, from)) {
+    out.push_back(s.substr(from, at - from));
+    from = at + 1;
+  }
+  out.push_back(s.substr(from));
+  return out;
+}
+
 std::string read_text(const std::string& path) {
   std::ifstream in(path);
   return {std::istreambuf_iterator<char>(in), {}};
@@ -42,9 +53,6 @@ std::string tail_of(const std::string& path) {
   const auto text = read_text(path);
   return text.size() > 400 ? text.substr(text.size() - 400) : text;
 }
-
-// A decimal value at `bits` bits, as Lean's `BitVec.ofNat` takes it.
-std::string bv(int bits, const std::string& value) { return std::format("(BitVec.ofNat {} {})", std::max(1, bits), value.empty() ? "0" : value); }
 
 // "0" for a value nobody gave; decimals compare as numbers (no leading zeros).
 std::string norm(std::string v) {
@@ -349,39 +357,99 @@ int Formal_replay::lean(const std::string& args, const std::string& log) const {
   return std::system(cmd.c_str());
 }
 
-std::vector<Replay_run> Formal_replay::run(const Replay_stim& stim, const std::string& tag) {
-  std::vector<Replay_run> out;
+std::vector<Replay_run> Formal_replay::run(const Replay_stim& stim, const std::string& tag) { return run_all({stim}, tag).front(); }
+
+std::vector<std::vector<Replay_run>> Formal_replay::run_all(const std::vector<Replay_stim>& stims, const std::string& tag) {
+  std::vector<std::vector<Replay_run>> out(stims.size());
+  std::map<std::string, std::vector<Replay_run>> by_route;
   for (const auto& r : routes_) {
     if (const auto it = unavailable_.find(r); it != unavailable_.end()) {
-      out.push_back({.route = r, .error = it->second, .steps = {}});
+      by_route[r] = std::vector<Replay_run>(stims.size(), Replay_run{.route = r, .error = it->second, .steps = {}});
     } else if (r == "model") {
-      out.push_back(run_model(stim, tag));
+      by_route[r] = run_model_all(stims, tag);
     } else if (r == "sim") {
-      out.push_back(run_sim(stim, tag));
-    } else {
-      out.push_back(run_cert(r, stim, tag));
+      for (size_t g = 0; g < stims.size(); ++g) {
+        by_route[r].push_back(run_sim(stims[g], std::format("{}_{}", tag, g)));
+      }
+    }
+  }
+  std::vector<std::string> cert;
+  for (const auto& r : routes_) {
+    if ((r == "ir" || r == "vc" || r == "fp") && !unavailable_.contains(r)) {
+      cert.push_back(r);
+    }
+  }
+  if (!cert.empty()) {
+    auto runs = run_cert_all(cert, stims, tag);
+    for (size_t i = 0; i < cert.size(); ++i) {
+      by_route[cert[i]] = std::move(runs[i]);
+    }
+  }
+  for (const auto& r : routes_) {
+    for (size_t g = 0; g < stims.size(); ++g) {
+      out[g].push_back(by_route[r][g]);
     }
   }
   return out;
 }
 
+namespace {
+
+// `STEP <g> <k> name=value ...` lines into runs[g].
+void read_steps(const std::string& text, std::string_view head, std::vector<Replay_run>& runs) {
+  std::istringstream lines(text);
+  for (std::string line; std::getline(lines, line);) {
+    if (!line.starts_with(head)) {
+      continue;
+    }
+    std::istringstream words(line.substr(head.size()));
+    size_t g = 0;
+    size_t k = 0;
+    if (!(words >> g >> k) || g >= runs.size()) {
+      continue;
+    }
+    std::map<std::string, std::string> step;
+    for (std::string kv; words >> kv;) {
+      if (const auto eq = kv.find('='); eq != std::string::npos) {
+        step.emplace(kv.substr(0, eq), kv.substr(eq + 1));
+      }
+    }
+    runs[g].steps.push_back(std::move(step));
+  }
+}
+
+}  // namespace
+
 // The model the goals are stated over, stepped from the zero state: `<Unit>_comb`
 // before the edge, `<Unit>_next` for the edge, the cycles of `after` and `out`.
-Replay_run Formal_replay::run_model(const Replay_stim& stim, const std::string& tag) {
-  Replay_run run{.route = "model", .error = {}, .steps = {}};
+// One `lean --run` steps every stimulus: they are read from a file at run time.
+std::vector<Replay_run> Formal_replay::run_model_all(const std::vector<Replay_stim>& stims, const std::string& tag) {
+  std::vector<Replay_run> runs(stims.size(), Replay_run{.route = "model", .error = {}, .steps = {}});
   const auto file = std::format("{}/model/Replay_{}.lean", dir_, tag);
-  std::string rows;
-  for (const auto& cycle : stim.cycles) {
-    std::string fields;
-    for (const auto& [port, bits] : inputs_) {
-      const auto f = model_inputs_.find(port);
-      const auto v = cycle.find(port);
-      if (f == model_inputs_.end() || v == cycle.end()) {
-        continue;
-      }
-      fields += std::format("{}{} := {}", fields.empty() ? "" : ", ", f->second, bv(bits, v->second));
+  const auto data = std::format("{}/model/Replay_{}.txt", dir_, tag);
+  std::string fields;
+  std::vector<std::string> order;  // the inputs, in the columns of the data file
+  for (const auto& [port, bits] : inputs_) {
+    const auto f = model_inputs_.find(port);
+    if (f == model_inputs_.end()) {
+      continue;
     }
-    rows += std::format("{}  {{ (default : {}_in){} }}", rows.empty() ? "" : ",\n", base_, fields.empty() ? "" : " with " + fields);
+    fields += std::format("{}{} := BitVec.ofNat {} (v.getD {} 0)", fields.empty() ? "" : ", ", f->second, std::max(1, bits), order.size());
+    order.push_back(port);
+  }
+  {
+    std::ofstream d(data);
+    for (size_t g = 0; g < stims.size(); ++g) {
+      d << std::format("RUN {} {}\n", g, stims[g].cycles.size());
+      for (const auto& cycle : stims[g].cycles) {
+        std::string row;
+        for (const auto& port : order) {
+          const auto v = cycle.find(port);
+          row += (row.empty() ? "" : " ") + (v == cycle.end() ? std::string{"0"} : norm(v->second));
+        }
+        d << row << "\n";
+      }
+    }
   }
   std::string print;
   for (const auto& port : outputs_) {
@@ -390,114 +458,151 @@ Replay_run Formal_replay::run_model(const Replay_stim& stim, const std::string& 
     }
   }
   std::ofstream(file) << std::format(
-      "import {0}_Lgraph\nopen {0}_Lgraph\n\ndef replayInputs : Array {0}_in := #[\n{1}]\n\n"
-      "def main : IO Unit := do\n{2}  for k in [0:{3}] do\n    let i := replayInputs[k]!\n    let o := {0}_comb i{4}\n"
-      "    IO.println s!\"STEP {{k}}{5}\"\n{6}",
-      base_, rows, model_state_ ? std::format("  let mut s : {}_state := default\n", base_) : std::string{}, stim.cycles.size(), model_state_ ? " s" : "",
-      print, model_state_ ? std::format("    s := {}_next i s\n", base_) : std::string{});
+      "import {0}_Lgraph\nopen {0}_Lgraph\n\n"
+      "def mkIn (v : Array Nat) : {0}_in := {{ (default : {0}_in){1} }}\n\n"
+      "def main (args : List String) : IO Unit := do\n"
+      "  let lines ← IO.FS.lines (args.headD \"\")\n"
+      "  let mut g := 0\n  let mut k := 0\n{2}"
+      "  for line in lines do\n"
+      "    let w := (line.splitOn \" \").filter (· ≠ \"\")\n"
+      "    if w.headD \"\" == \"RUN\" then\n      g := (w.getD 1 \"0\").toNat!\n      k := 0\n{3}      continue\n"
+      "    let i := mkIn (w.toArray.map String.toNat!)\n    let o := {0}_comb i{4}\n"
+      "    IO.println s!\"STEP {{g}} {{k}}{5}\"\n{6}    k := k + 1\n",
+      base_, fields.empty() ? "" : " with " + fields, model_state_ ? std::format("  let mut s : {}_state := default\n", base_) : std::string{},
+      model_state_ ? "      s := default\n" : "", model_state_ ? " s" : "", print, model_state_ ? std::format("    s := {}_next i s\n", base_) : std::string{});
   const auto log = std::format("{}/model/Replay_{}.log", dir_, tag);
-  if (lean(std::format("--run {}", quote(file)), log) != 0) {
-    run.error = std::format("lean --run failed: {}", tail_of(log));
-    return run;
-  }
-  std::istringstream text(read_text(log));
-  for (std::string line; std::getline(text, line);) {
-    if (!line.starts_with("STEP ")) {
-      continue;
+  if (lean(std::format("--run {} {}", quote(file), quote(data)), log) != 0) {
+    for (auto& run : runs) {
+      run.error = std::format("lean --run failed: {}", tail_of(log));
     }
-    std::istringstream words(line.substr(5));
-    std::string k;
-    words >> k;
-    std::map<std::string, std::string> step;
-    for (std::string kv; words >> kv;) {
-      if (const auto eq = kv.find('='); eq != std::string::npos) {
-        step.emplace(kv.substr(0, eq), kv.substr(eq + 1));
-      }
-    }
-    run.steps.push_back(std::move(step));
+    return runs;
   }
-  return run;
+  read_steps(read_text(log), "STEP ", runs);
+  return runs;
 }
 
-// A route of cert_run on the certificate: stim v1 in, `STEP k <outputs>` out.
-Replay_run Formal_replay::run_cert(const std::string& route, const Replay_stim& stim, const std::string& tag) {
-  Replay_run run{.route = route, .error = {}, .steps = {}};
+// The routes of cert_run on the certificate: stim v1 in, `STEP k <outputs>` out.
+// cert_run.lean runs once for every route and stimulus: a copy of it whose
+// `main` takes a file of argument lists.
+std::vector<std::vector<Replay_run>> Formal_replay::run_cert_all(const std::vector<std::string>& routes, const std::vector<Replay_stim>& stims,
+                                                                 const std::string& tag) {
+  std::vector<std::vector<Replay_run>> runs(routes.size());
+  for (size_t i = 0; i < routes.size(); ++i) {
+    runs[i] = std::vector<Replay_run>(stims.size(), Replay_run{.route = routes[i], .error = {}, .steps = {}});
+  }
+  const auto fail_all = [&](const std::string& why) {
+    for (auto& rr : runs) {
+      for (auto& run : rr) {
+        run.error = why;
+      }
+    }
+    return runs;
+  };
   const auto io_text = read_text(std::format("{}/cert/{}_io.json", dir_, base_));
   rapidjson::Document io;
   io.Parse(io_text.c_str());
   if (io.HasParseError() || !io.IsObject() || !io.HasMember("inputs") || !io.HasMember("outputs")) {
-    run.error = "the certificate's _io.json cannot be read";
-    return run;
+    return fail_all("the certificate's _io.json cannot be read");
   }
   std::map<std::string, std::pair<int, int>> in;  // name -> ordinal, width
   for (const auto& e : io["inputs"].GetArray()) {
-    if (e.HasMember("free_value")) {
-      continue;
+    if (!e.HasMember("free_value")) {
+      in.emplace(e["name"].GetString(), std::make_pair(e["ordinal"].GetInt(), e["width"].GetInt()));
     }
-    in.emplace(e["name"].GetString(), std::make_pair(e["ordinal"].GetInt(), e["width"].GetInt()));
   }
   std::vector<std::string> outs(io["outputs"].GetArray().Size());
   for (const auto& e : io["outputs"].GetArray()) {
-    const auto k = static_cast<size_t>(e["ordinal"].GetInt());
-    if (k < outs.size()) {
+    if (const auto k = static_cast<size_t>(e["ordinal"].GetInt()); k < outs.size()) {
       outs[k] = e["name"].GetString();
     }
   }
-  const auto stim_file = std::format("{}/cert/{}_{}.stim", dir_, tag, route);
-  {
+  std::vector<std::string> lines;  // one argument list per run, tab separated
+  for (size_t g = 0; g < stims.size(); ++g) {
+    const auto stim_file = std::format("{}/cert/{}_{}.stim", dir_, tag, g);
     std::ofstream f(stim_file);
     f << "stim v1\n# the inputs of a replay (lhd formal verify)\n";
-    for (size_t k = 0; k < stim.cycles.size(); ++k) {
-      for (const auto& [name, value] : stim.cycles[k]) {
-        const auto it = in.find(name);
-        if (it != in.end() && norm(value) != "0") {
+    for (size_t k = 0; k < stims[g].cycles.size(); ++k) {
+      for (const auto& [name, value] : stims[g].cycles[k]) {
+        if (const auto it = in.find(name); it != in.end() && norm(value) != "0") {
           f << std::format("at {} in {} {} {}\n", k, it->second.first, it->second.second, norm(value));
         }
       }
     }
+    for (const auto& route : routes) {
+      const auto trace = std::format("{}/cert/{}_{}_{}", dir_, tag, g, route);
+      fs::remove_all(trace);
+      lines.push_back(std::format("{}/cert/{}.dcert\tstim:{}\tmax:{}\troute:{}\tinit:zero\ttrace:{}", dir_, base_, stim_file, stims[g].cycles.size(), route,
+                                  trace));
+    }
   }
-  const auto trace = std::format("{}/cert/{}_{}", dir_, tag, route);
-  fs::remove_all(trace);
-  const auto args = std::format("{} stim:{} max:{} route:{} init:zero trace:{}", quote(std::format("{}/cert/{}.dcert", dir_, base_)), quote(stim_file),
-                                stim.cycles.size(), route, quote(trace));
-  const auto log = trace + ".log";
-  int st = 0;
+  const auto log = std::format("{}/cert/{}.log", dir_, tag);
+  bool batched = false;
   if (cert_run_.ends_with(".lean")) {
-    st = lean(std::format("--run {} {}", quote(cert_run_), args), log);
-  } else {
-    st = std::system(std::format("{} {} > {} 2>&1", quote(cert_run_), args, quote(log)).c_str());
-  }
-  if (st != 0) {
-    run.error = std::format("cert_run route:{} failed: {}", route, tail_of(log));
-    return run;
-  }
-  std::istringstream text(read_text(trace + "/steps.trace"));
-  for (std::string line; std::getline(text, line);) {
-    if (!line.starts_with("STEP ")) {
-      continue;
-    }
-    std::istringstream words(line.substr(5));
-    std::string k;
-    words >> k;
-    std::map<std::string, std::string> step;
-    for (size_t o = 0; o < outs.size(); ++o) {
-      std::string v;
-      if (!(words >> v)) {
-        break;
+    const std::string sig = "def main (args : List String) : IO UInt32 := do";
+    if (auto text = read_text(cert_run_); text.contains(sig)) {
+      text.replace(text.find(sig), sig.size(), "def certRunMain (args : List String) : IO UInt32 := do");
+      text += "\n/-- Every argument list of the file, one per line, tab separated. -/\n"
+              "def main (args : List String) : IO UInt32 := do\n"
+              "  for line in (← IO.FS.lines (args.headD \"\")) do\n"
+              "    if line.isEmpty then continue\n"
+              "    let r ← certRunMain (line.splitOn \"\\t\")\n"
+              "    IO.println s!\"BATCH {r}\"\n"
+              "  return 0\n";
+      const auto batch = std::format("{}/cert/CertRunBatch.lean", dir_);
+      std::ofstream(batch) << text;
+      const auto list = std::format("{}/cert/{}.runs", dir_, tag);
+      std::ofstream lf(list);
+      for (const auto& l : lines) {
+        lf << l << "\n";
       }
-      step.emplace(outs[o], v);
+      lf.close();
+      if (lean(std::format("--run {} {}", quote(batch), quote(list)), log) != 0) {
+        return fail_all(std::format("cert_run failed: {}", tail_of(log)));
+      }
+      batched = true;
     }
-    run.steps.push_back(std::move(step));
   }
-  return run;
-}
-
-std::vector<std::vector<Replay_run>> Formal_replay::run_all(const std::vector<Replay_stim>& stims, const std::string& tag) {
-  std::vector<std::vector<Replay_run>> out;
+  if (!batched) {
+    for (const auto& l : lines) {
+      std::string args;
+      for (const auto& a : str_split(l, '\t')) {
+        args += " " + quote(a);
+      }
+      const int st = cert_run_.ends_with(".lean") ? lean(std::format("--run {}{}", quote(cert_run_), args), log + ".one")
+                                                  : std::system(std::format("{}{} > {} 2>&1", quote(cert_run_), args, quote(log + ".one")).c_str());
+      if (st != 0) {
+        return fail_all(std::format("cert_run failed: {}", tail_of(log + ".one")));
+      }
+    }
+  }
   for (size_t g = 0; g < stims.size(); ++g) {
-    out.push_back(run(stims[g], std::format("{}_{}", tag, g)));
+    for (size_t i = 0; i < routes.size(); ++i) {
+      const auto trace = std::format("{}/cert/{}_{}_{}/steps.trace", dir_, tag, g, routes[i]);
+      if (!fs::exists(trace)) {
+        runs[i][g].error = std::format("cert_run route:{} wrote no trace: {}", routes[i], tail_of(log));
+        continue;
+      }
+      std::istringstream text(read_text(trace));
+      for (std::string line; std::getline(text, line);) {
+        if (!line.starts_with("STEP ")) {
+          continue;
+        }
+        std::istringstream words(line.substr(5));
+        std::string k;
+        words >> k;
+        std::map<std::string, std::string> step;
+        for (size_t o = 0; o < outs.size(); ++o) {
+          std::string v;
+          if (!(words >> v)) {
+            break;
+          }
+          step.emplace(outs[o], v);
+        }
+        runs[i][g].steps.push_back(std::move(step));
+      }
+    }
   }
-  return out;
+  return runs;
 }
 
 // `lhd sim` on the same graph: a test drives the inputs of each cycle, and
