@@ -362,4 +362,48 @@ sed -i 's/remote:m.T=m.idle/remote:m.T=(accepted=k,snp=m.idle.snp)/' "$W/default
   >/dev/null 2>&1 && fail "accepted runtime input as a default"
 grep -q 'reads the runtime input' "$W/defaults/bad.json" || fail "lost nonconstant default diagnostic after retry"
 
+# Nested records can materialize before their imported constants. Only
+# the completed walk knows which array fields have actually been set.
+mkdir -p "$W/fields"
+cat >"$W/fields/Line.prp" <<'EOF'
+pub type Key=U8
+pub type Query=(valid:U1,key:Key)
+pub const idle:Query=(valid=0,key=0)
+EOF
+cat >"$W/fields/Msg.prp" <<'EOF'
+const line=import("Line")
+pub const cmd:U7=7
+pub type Req=(op:U7,key:line.Key,valid:U1)
+pub type Port=(req:Req,ready:U1,done:line.Query)
+pub mod Consume(data:[2]Port)->(ops:[2]U7@[],ok:U2@[]) {
+  for i in 0..<2 {
+    ops[i]=data[i].req.op
+    ok#[i]=data[i].req.valid & data[i].ready
+  }
+}
+pub const quiet:Port=(done=line.idle,ready=0,req=(key=0,op=0,valid=0))
+EOF
+cat >"$W/fields/Mixed.prp" <<'EOF'
+const msg=import("Msg")
+pub mod Op(valid:U2,key:U8)->(ops:[2]U7@[], ok:U2@[]) {
+  wire io:(a:U8,dead:U16)=nil
+  io.a=key
+  mut ports:[2]msg.Port=nil
+  for i in 0..<2 {
+    ports[i]=msg.quiet
+    ports[i].req=(op=msg.cmd, key=io.a, valid=valid#[i])
+    ports[i].ready=1
+  }
+  const c=msg.Consume(data=ports)
+  ops=c.ops
+  ok=c.ok
+}
+EOF
+"$LHD" compile "$W/fields/Mixed.prp" --top Op --workdir "$W/fields/build" -q \
+  --emit diagnostics:"$W/fields/report" >/dev/null || fail "imported record array"
+grep -q 'io.dead' "$W/fields/report" || fail "lost unused wire field after import retry"
+if grep -q 'ports\.' "$W/fields/report"; then
+  fail "spurious unused array field before import retry"
+fi
+
 echo "PASS: pub/import flows (two-invocation, worst-order convergence, chain, cycle/missing/non-foldable errors, dead-branch liveness, 2j closure-capture of imported tuple, ln: io metadata)"

@@ -2330,11 +2330,14 @@ void uPass_constprop::process_stmts_post() {
     // a runtime store leaves an invalid trivial behind, and the derived bw
     // range (kept below as an extra suppressor) bails out past 62 bits.
     const auto unit = std::string(lm->unit_lnast()->get_top_module_name());
+    // A deferred walk has only a partial record of field writes. Wait
+    // for import resolution before checking both bundles and wire leaves.
+    const bool unit_deferred = std::ranges::any_of(pending_imports_, [&](const auto& p) { return p.unit == unit; });
     const auto touched = [&](const std::string& path) { return st().field_touched.contains(Symbol_table::field_touch_key(unit, path)); };
     const auto emit_unset_unused = [&](const std::string& path, const std::string& var) {
       // A deferred loop like 0..<n has no iterations until n is bound.
       // Check its fields when the body is specialized, with actual writes.
-      if (in_template_body()) {
+      if (unit_deferred || in_template_body()) {
         return;
       }
       // Only named fields can carry this warning. A returned array
@@ -2400,15 +2403,6 @@ void uPass_constprop::process_stmts_post() {
     // bundle entry — constprop does not bind wire stores — so the loop above
     // cannot see them at all. Their declares are the enumeration instead: a
     // declared leaf never read and never written is exactly the warning.
-    // Skipped when THIS unit hit an unresolved import (it defers wholesale;
-    // the interrupted walk has not recorded all its touches yet).
-    bool unit_deferred = false;
-    for (const auto& p : pending_imports_) {
-      if (p.unit == unit) {
-        unit_deferred = true;
-        break;
-      }
-    }
     if (!unit_deferred) {
       std::vector<std::string> unused(declared_wire_fields_.begin(), declared_wire_fields_.end());
       std::sort(unused.begin(), unused.end());  // deterministic report order
