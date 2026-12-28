@@ -10208,6 +10208,24 @@ void uPass_runner::split_runtime_tuple_store(const std::optional<std::vector<std
       if (slots.contains(key)) {
         continue;
       }
+      // A mux of already split records can carry the scalar range
+      // placeholder at slot 0 alongside its named fields. The runtime
+      // leaves describe the complete shape here. Keep rejecting real
+      // positional values, including positional constants.
+      if (key == "0" && e.trivial.is_invalid() && !slots.empty() && b->unnamed_top_count() == 1) {
+        const auto& [first, ref] = *slots.begin();
+        const auto dot = ref.rfind('.');
+        if (dot != std::string::npos && ref.substr(dot + 1) == first) {
+          const auto src = ref.substr(0, dot);
+          const auto it = split_tuple_leaves_.find(src);
+          if (it != split_tuple_leaves_.end() && it->second.size() == slots.size()
+              && std::all_of(slots.begin(), slots.end(), [&](const auto& slot) {
+                   return it->second.contains(slot.first) && slot.second == src + "." + slot.first;
+                 })) {
+            continue;
+          }
+        }
+      }
       const bool named = !key.empty() && (key.front() < '0' || key.front() > '9');
       if (named && e.trivial.is_numeric()) {
         consts.emplace(key, Lnast_node::create_const(e.trivial.to_pyrope()));

@@ -287,4 +287,50 @@ grep -q '"verdict":"proven-full"' "$W/lec_escaped_state.json" \
   || fail "escaped dotted state v2prp2v is not inductively PROVEN"
 echo "PASS: escaped dotted state keeps one identity through Verilog -> Pyrope -> Verilog"
 
+
+# A second mux consumes both a registered record and the leaves of
+# an earlier conditional. Check both orders and vary the selected data.
+cat >"$W/Tag.prp" <<'EOF'
+pub type Tag<C> = (valid:U1, slot:Unsigned(bits=C.entries), address:U16)
+EOF
+cat >"$W/pipeline.prp" <<'EOF'
+const rec=import("Tag")
+pub mod pipeline<C=(entries=3)>(clock:Clock,reset:Reset,a:rec.Tag<C>,use:U1,idle:U1,choice:U1)
+  ->(out:rec.Tag<C>@[],mirror:rec.Tag<C>@[]) {
+  reg pending:rec.Tag<C> = nil
+  reg returned:rec.Tag<C> = nil
+  const head:rec.Tag<C> = (address=3,valid=1,slot=2)
+  const next = if choice!=0 {head} else {a}
+  const beat = if idle!=0 {next} else {pending}
+  const retiring = if use!=0 {returned} else {beat}
+  const reverse = if use==0 {beat} else {returned}
+  reg left:rec.Tag<C> = nil
+  reg right:rec.Tag<C> = nil
+  out=left
+  mirror=right
+  left=retiring
+  right=reverse
+  pending=next
+  returned=beat
+}
+test pipeline.merge {
+  mut d=pipeline
+  tick 10 {
+    d.reset=clock==0
+    d.a=(address=100+clock,valid=0,slot=5)
+    d.choice=U1(clock==2)
+    d.idle=U1(clock!=4)
+    d.use=U1(clock%2==1)
+    step
+    if clock>=2 {
+      const selected=if clock<4 {3} elif clock<6 {103} else {100+clock-clock%2}
+      assert(d.out.address==selected)
+      assert(d.mirror.address==selected)
+      assert(d.out.valid==U1(clock<4) and d.mirror.valid==U1(clock<4))
+      assert(d.out.slot==d.mirror.slot and (d.out.slot==2)==(clock<4))
+    }
+  }
+}
+EOF
+"$LHD" sim "$W/pipeline.prp" --workdir "$W/pipeline" --diag-fmt pretty --set sim.vcd=false || fail 'register / tuple mux'
 echo "PASS: all tuple-port call-site regressions"
