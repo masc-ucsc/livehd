@@ -26,6 +26,7 @@ struct Elaborated_request {
   bool eval_counts = false;
   bool use_profile = false;
   std::string_view source_file = {};
+  std::span<const std::shared_ptr<Lnast>> design = {};
 };
 
 struct Elaboration_error {

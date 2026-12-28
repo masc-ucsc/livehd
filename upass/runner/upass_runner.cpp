@@ -10400,6 +10400,17 @@ bool uPass_runner::try_stream_tuple_port_store() {
     if (fields.empty()) {
       detuple_flatten_tuple_value(rhs, "", fields);
     }
+    // An inferred copy of an instance output has dotted runtime slots
+    // (e.g. snp.key and snp.valid). Its top-level shape also includes
+    // snp, which is a prefix, not a separate pin. Use the destination
+    // layout below to check every leaf before emitting any writes.
+    if (fields.empty()) {
+      if (const auto slots = symbol_table_.tuple_slot_ref.find(rhs); slots != symbol_table_.tuple_slot_ref.end()) {
+        for (const auto& [field, ref] : slots->second) {
+          fields.emplace_back(field, Lnast_node::create_ref(ref));
+        }
+      }
+    }
     // Imported constant records have neither runtime slot references nor
     // a local tuple literal. Preserve their leaves as the initial drivers
     // when a later conditional assignment overwrites a whole output lane.

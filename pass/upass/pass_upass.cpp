@@ -191,6 +191,15 @@ void export_folded_input_defaults(Lnast& ln, const uPass_runner& runner) {
     }
     const auto v = runner.comptime_value(Lnast_io_entry::default_value_name(e.name));
     if (!v) {
+      // An extracted body can see the port type before its file's
+      // imports publish their constant values. The kernel retries that
+      // file and its specializations together on the next round.
+      const auto& pending = uPass_constprop::pending_imports();
+      if (std::ranges::any_of(pending, [&](const auto& p) {
+            return name == p.unit || (name.starts_with(p.unit) && name.size() > p.unit.size() && name[p.unit.size()] == '.');
+          })) {
+        continue;
+      }
       livehd::diag::err("pass.upass", "default-not-comptime", "type")
           .at(ln.span_of_nearest(slot))
           .msg("the default of input `{}` of `{}` is not a compile-time constant", e.name, bare)
