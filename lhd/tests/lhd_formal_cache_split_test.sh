@@ -36,4 +36,20 @@ run "$W/second.out" || fail "second verify run failed: $(cat "$W/second.out")"
 grep -Eq 'formal\[cache\]: [1-9][0-9]* obligation hit' "$W/second.out" \
   || fail "second run had no obligation cache hits: $(cat "$W/second.out")"
 
+# The key of a cached proof tells C from -C. The first design never holds the
+# value its assertion names, the second one does.
+signed() {  # NAME, the constant of the assertion
+  mkdir -p "$W/$1"
+  cat >"$W/$1/signed.sv" <<EOF
+module signed_key(input logic clk, input logic s, output logic signed [79:0] y);
+  always_comb y = s ? 80'sd600000000000000000000000 : 80'sd3;
+  always @(posedge clk) assert (y != $2);
+endmodule
+EOF
+  "$LHD" formal verify "$W/$1/signed.sv" --reader slang --top signed_key --workdir "$W/signed_wd" \
+    --set formal.simfail_run=false >"$W/$1/out" 2>&1
+}
+signed minus "-80'sd600000000000000000000000" || fail "the signed constant did not prove: $(cat "$W/minus/out")"
+signed plus "80'sd600000000000000000000000" && fail "an assertion that fails was answered by the proof of the negated constant"
+
 echo "PASS: verify serialized-obligation cache + formal case split"

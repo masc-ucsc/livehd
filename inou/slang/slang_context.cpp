@@ -398,24 +398,23 @@ std::string Slang_context::lname_of(const slang::ast::Symbol& sym) {
   return name;
 }
 
+Slang_module_state::State_part* Slang_module_state::state_part(const slang::ast::Symbol& sym) {
+  const auto it = state_part_of_.find({&sym, cur_proc_});
+  return it == state_part_of_.end() || it->second < 0 ? nullptr : &split_state_.at(&sym)[static_cast<size_t>(it->second)];
+}
+
 std::string Slang_context::reg_net_of(const slang::ast::Symbol& sym) {
-  if (auto it = partial_reg_shadow_.find(&sym); it != partial_reg_shadow_.end()) {
-    return it->second;
-  }
-  return lname_of(sym);
+  const auto* part = state_part(sym);
+  return part != nullptr ? part->net : lname_of(sym);
 }
 
 std::string Slang_context::write_target_of(const slang::ast::Symbol& sym) {
   if (auto it = blocking_values_.find(&sym); it != blocking_values_.end()) {
     return it->second;
   }
-  // Only an EDGE process writes the flop. A continuous assign (and a comb
-  // process, which cannot legally share bits with the flop anyway) drives the
+  // A clocked or latch process writes its register. Any other driver writes the
   // composite the reads resolve to.
-  if (proc_kind_ == Proc_kind::seq) {
-    return reg_net_of(sym);
-  }
-  return lname_of(sym);
+  return reg_net_of(sym);
 }
 
 std::string Slang_context::fresh_local(std::string_view stem) {
@@ -428,9 +427,12 @@ std::string Slang_context::fresh_local(std::string_view stem) {
 }
 
 std::string Slang_context::unique_suffixed(std::string_view base, std::string_view suffix) {
-  std::string name = absl::StrCat(base, suffix);
-  for (int n = 0; used_names_.contains(name); ++n) {
-    name = absl::StrCat(base, suffix, n);
+  const auto stem = absl::StrCat(base, suffix);
+  std::string name = stem;
+  if (used_names_.contains(name)) {
+    for (int& n = next_suffix_[stem]; used_names_.contains(name); ++n) {
+      name = absl::StrCat(stem, n);
+    }
   }
   used_names_.insert(name);
   return name;

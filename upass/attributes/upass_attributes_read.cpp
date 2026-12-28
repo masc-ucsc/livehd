@@ -648,7 +648,7 @@ void uPass_attributes::process_declare() {
           decl = Decl_kind::mut_kind;
         } else if (tok == "const") {
           decl = Decl_kind::const_kind;
-        } else if (tok == "reg") {
+        } else if (tok == "reg" || tok == "latch") {
           decl = Decl_kind::reg_kind;
         } else if (tok == "wire") {
           decl = Decl_kind::wire_kind;  // single-driver combinational net

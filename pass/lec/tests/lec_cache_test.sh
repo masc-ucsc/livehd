@@ -205,17 +205,14 @@ done
 #     bounded BMC pass recorded as the "winning" engine used to make the NEXT
 #     impl in the same workdir try bmc first and settle for its bounded pass,
 #     although that impl proves unbounded in a fresh workdir. The ref keeps a
-#     40-bit packed stage vector whose entry 0 (the input) is never stored;
-#     i32 stores only the 4 stages, i40 keeps the reference layout.
+#     40-bit register whose low entry (a copy of the input) nothing reads; i32
+#     stores only the 4 stages, i40 keeps the reference layout.
 cat > "$WORK/dly.v" <<'EOF'
 module br_delay(input clk, input rst, input [7:0] in, output [7:0] out, output [39:0] out_stages);
-  logic [4:0][7:0] stages;
-  assign stages[0] = in;
-  for (genvar i = 1; i <= 4; i++) begin : gen_stages
-    always_ff @(posedge clk) if (rst) stages[i] <= 0; else stages[i] <= stages[i-1];
-  end
-  assign out = stages[4];
-  assign out_stages = stages;
+  logic [39:0] stages;
+  always_ff @(posedge clk) if (rst) stages <= 0; else stages <= {stages[31:8], in, in};
+  assign out = stages[39:32];
+  assign out_stages = {stages[39:8], in};
 endmodule
 EOF
 cat > "$WORK/i32.prp" <<'EOF'

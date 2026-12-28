@@ -200,6 +200,9 @@ void Slang_context::note_write(const slang::ast::Symbol& sym, bool nonblocking, 
   if (!nonblocking) {
     proc_blocking_written_.insert(&sym);
   }
+  if (read_back_latches_.contains(&sym)) {
+    latches_due_.insert(&sym);
+  }
 }
 
 void Slang_context::lower_assign(const slang::ast::AssignmentExpression& expr) {
@@ -443,6 +446,9 @@ bool Slang_context::lower_unpacked_whole_copy(const slang::ast::Expression& raw_
   }
   const auto& lsym = interface_signal(lhs->as<slang::ast::ValueExpressionBase>().symbol);
   const auto& rsym = interface_signal(rhs->as<slang::ast::ValueExpressionBase>().symbol);
+  if (late_bits_.contains(&rsym)) {
+    return false;  // lower_rvalue puts its value together
+  }
 
   // Combinational locals are declared lazily at their first access, while
   // state arrays are hoisted into the module prologue. Make both operands'
@@ -469,7 +475,33 @@ bool Slang_context::lower_unpacked_whole_copy(const slang::ast::Expression& raw_
   ensure_aggregate_decl(rsym);
   auto lit = mem_info_.find(&lsym);
   auto rit = mem_info_.find(&rsym);
-  if (lit == mem_info_.end() || rit == mem_info_.end()) {
+  if (lit == mem_info_.end()) {
+    return false;
+  }
+  // One array of each field takes its lanes of a flat value.
+  const auto store_fields = [&](const Mem_info& mi) {
+    const auto target = write_target_of(lsym);
+    auto entries = to_pattern(read_symbol(rsym, rhs->sourceRange), static_cast<int>(mi.size * mi.elem_bits), false);
+    if (entry_order_differs(lsym)) {
+      entries = exchange_entry_order(mi, entries);
+    }
+    for (int64_t idx = 0; idx < mi.size; ++idx) {
+      const auto index = std::to_string(idx);
+      for (const auto& field : mi.fields) {
+        emit_field_store(target, index, field.name, extract_field(entries, idx * mi.elem_bits + field.off, field.bits));
+      }
+    }
+  };
+  if (lit->second.is_tuple && flat_array_syms_.contains(&rsym) && reg_syms_.contains(&lsym)) {
+    const auto lmi = lit->second;
+    if (tinfo(rsym.getType()).bits != lmi.size * lmi.elem_bits) {
+      return false;
+    }
+    note_write(lsym, current_assign_nonblocking_, lhs->sourceRange.start());
+    store_fields(lmi);
+    return true;
+  }
+  if (rit == mem_info_.end()) {
     return false;
   }
   const auto lmi = lit->second;
@@ -499,13 +531,18 @@ bool Slang_context::lower_unpacked_whole_copy(const slang::ast::Expression& raw_
   } else if (lmi.rank() != 1 || rmi.rank() != 1) {
     return false;
   }
-  if (&lsym == &rsym) {
-    return true;  // aggregate hold
+  const bool hold = &lsym == &rsym;
+  if (hold && (lmi.is_tuple || !current_assign_nonblocking_ || proc_kind_ != Proc_kind::seq || !proc_assign_style_.contains(&lsym))) {
+    return true;
   }
 
   note_write(lsym, current_assign_nonblocking_, lhs->sourceRange.start());
   const auto lname = write_target_of(lsym);
   const auto rname = lname_of(rsym);
+  if (hold) {
+    write_old_value(lsym);
+    return true;
+  }
 
   // Whole-array copies are positional (leftmost-to-leftmost). Two memories
   // whose dimensions run the same way hold the same entries in the same order,
@@ -520,8 +557,8 @@ bool Slang_context::lower_unpacked_whole_copy(const slang::ast::Expression& raw_
     if (both_memories && entry_order_differs(lsym) == entry_order_differs(rsym)) {
       const auto current = blocking_values_.find(&rsym);
       const auto& entries = current != blocking_values_.end() ? current->second : rname;
-      builder_.create_assign_stmts(lname, packed_mem_regs_.contains(&rsym) ? builder_.create_get_mask_stmts(entries, "0", std::to_string(total_bits))
-                                                                           : to_pattern(entries, total_bits, false));
+      builder_.create_assign_stmts(
+          lname, packed_by_entry(rsym) ? builder_.create_get_mask_stmts(entries, "0", std::to_string(total_bits)) : to_pattern(entries, total_bits, false));
       return true;
     }
     auto packed_rhs = to_pattern(read_symbol(rsym, rhs->sourceRange), total_bits, false);
@@ -543,10 +580,26 @@ bool Slang_context::lower_unpacked_whole_copy(const slang::ast::Expression& raw_
   // untouched.
   if (rmi.is_tuple) {
     auto& ln = *builder_.lnast;
+    const auto directions = [](const Mem_info& mi) {
+      std::vector<bool> descending;
+      for (const auto& d : mi.dims) {
+        descending.push_back(d.descending || d.width == 1);
+      }
+      return descending.empty() ? std::vector<bool>{mi.descending || mi.size == 1} : descending;
+    };
+    const bool exchange = directions(lmi) != directions(rmi);  // by way of the Verilog order
     for (const auto& field : lmi.fields) {
+      auto source = absl::StrCat(rname, ".", field.name);
+      if (exchange) {
+        source = builder_.create_get_mask_stmts(source, "0", std::to_string(rmi.size * field.bits));
+        for (auto side : {rmi, lmi}) {
+          side.elem_bits = field.bits;
+          source = exchange_entry_order(side, source);
+        }
+      }
       auto st = builder_.add_child(Lnast_ntype::create_store());
       ln.add_child(st, Lnast_node::create_ref(absl::StrCat(lname, ".", field.name)));
-      ln.add_child(st, Lnast_node::create_ref(absl::StrCat(rname, ".", field.name)));
+      ln.add_child(st, Lnast_node::create_ref(source));
     }
     return true;
   }
@@ -557,23 +610,20 @@ bool Slang_context::lower_unpacked_whole_copy(const slang::ast::Expression& raw_
   if (!reg_syms_.contains(&lsym)) {
     return false;
   }
-  std::string packed_rhs;
-  packed_rhs = to_pattern(read_symbol(rsym, rhs->sourceRange), static_cast<int>(lmi.size * lmi.elem_bits), false);
-  for (int64_t idx = 0; idx < lmi.size; ++idx) {
-    const auto index = std::to_string(idx);
-    for (const auto& field : lmi.fields) {
-      const auto lane = lmi.descending ? idx : lmi.size - 1 - idx;
-      auto value = extract_field(packed_rhs, lane * lmi.elem_bits + field.off, field.bits);
-      emit_field_store(lname, index, field.name, value);
-    }
-  }
+  store_fields(lmi);
   return true;
+}
+
+// `q <= q;` after other writes of `q`: they are undone. Bit by bit, since a store of a variable to itself is refused as a mistake.
+void Slang_context::write_old_value(const slang::ast::ValueSymbol& sym) {
+  const auto name = lname_of(sym);
+  const auto bits = std::to_string(tinfo(sym.getType()).bits);
+  builder_.create_set_mask_stmts(name, builder_.create_get_mask_stmts(name, "0", bits), "0", bits);
 }
 
 void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::string& rhs) {
   const auto* aggregate = lhs_base_symbol(lhs);
-  if (aggregate && aggregate->getType().isStruct() && !aggregate->getType().isIntegral() && bit_layout_type(aggregate->getType())
-      && lhs.kind != ExpressionKind::NamedValue && lhs.kind != ExpressionKind::HierarchicalValue) {
+  if (aggregate != nullptr && held_as_bits(*aggregate) && lhs.kind != ExpressionKind::NamedValue && lhs.kind != ExpressionKind::HierarchicalValue) {
     Packed_lv lv;
     if (resolve_packed_lvalue(lhs, lv)) {
       emit_packed_rmw(lv, rhs, lhs.sourceRange);
@@ -597,8 +647,16 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
       // reads (including `rhs`) resolve to the combinational composite, so the
       // two names differ and the hold shortcut below must not fire on them.
       auto wname = write_target_of(sym);
+      if (rhs == wname && !current_assign_nonblocking_) {
+        return;
+      }
       if (rhs == name && wname == name) {
-        return;  // full-width self-assign (`q <= q;` hold idiom): an unwritten reg already holds
+        // `q <= q;` holds the register, which one that this process has not written yet does anyway.
+        if (proc_kind_ == Proc_kind::seq && proc_assign_style_.contains(&sym)) {
+          note_write(sym, true, lhs.sourceRange.start());
+          write_old_value(sym);
+        }
+        return;
       }
       if (bit_regs_.contains(&sym) || packed_wire_bits_.contains(&sym)) {
         Packed_lv lv;
@@ -625,7 +683,14 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
         return;
       }
       note_write(sym, current_assign_nonblocking_, lhs.sourceRange.start());
-      if (packed_mem_regs_.contains(&sym)) {
+      if (const auto it = latch_writes_.find(&sym); it != latch_writes_.end()) {
+        const auto ti = tinfo(sym.getType());
+        if (!it->second.load.empty()) {
+          builder_.create_assign_stmts(it->second.load, ti.is_signed ? to_int_value(rhs) : trunc_to(to_int_value(rhs), ti.bits));
+        }
+        builder_.create_assign_stmts(it->second.open, ti.is_signed ? "-1" : int_max_str(ti.bits, false));
+      }
+      if (packed_by_entry(sym)) {
         // A packed vector kept as an indexed memory still assigns BITS as a
         // whole. A plain array store broadcasts the scalar into every element
         // (and rejects values wider than one element). Preserve the packed
@@ -651,6 +716,8 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
         } else {
           builder_.create_assign_stmts(wname, value);
         }
+      } else if (flat_array_syms_.contains(&sym) || (state_part(sym) != nullptr && !blocking_values_.contains(&sym))) {
+        builder_.create_assign_stmts(wname, trunc_to(to_int_value(rhs), tinfo(sym.getType()).bits));  // the bits of a memory, when it is one
       } else {
         builder_.create_assign_stmts(wname, to_int_value(rhs));
       }
@@ -670,10 +737,14 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
       const auto& concat = lhs.as<slang::ast::ConcatenationExpression>();
       auto ops = concat.operands();
       int64_t offset = 0;
-      // walk LSB-first (reverse source order)
-      for (auto it = ops.rbegin(); it != ops.rend(); ++it) {
-        const auto& e = **it;
+      for (const auto* part : ops) {
+        offset += tinfo(*part->type).bits;
+      }
+      // From the left, like Yosys and Verilator: `{v[i], i} = ...` selects with the old `i`.
+      for (const auto* target : ops) {
+        const auto& e = *target;
         auto oi = tinfo(*e.type);
+        offset -= oi.bits;
         std::string part;
         if (offset == 0) {
           part = trunc_to(rhs, oi.bits);
@@ -684,7 +755,6 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
           part = builder_.create_sext_stmts(part, std::to_string(oi.bits - 1));
         }
         assign_to(e, part);
-        offset += oi.bits;
       }
       return;
     }
@@ -708,7 +778,7 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
       // sub-bit/range select of an element) — those keep the bit-slice RMW path.
       if (lhs.kind == ExpressionKind::ElementSelect && base.kind != ExpressionKind::ElementSelect && base.kind != ExpressionKind::RangeSelect) {
         const auto* base_sym = resolve_base_symbol(base);
-        if (base_sym != nullptr && !flat_port_syms_.contains(base_sym) && mem_info_.contains(base_sym) && packed_mem_regs_.contains(base_sym)) {
+        if (base_sym != nullptr && !flat_port_syms_.contains(base_sym) && mem_info_.contains(base_sym) && packed_by_entry(*base_sym)) {
           lower_unpacked_write(lhs, rhs);
           return;
         }
@@ -1493,7 +1563,8 @@ void Slang_context::emit_if_in_range(const Unpacked_address& addr, const std::fu
 // Verilog; the refinement is the element the low address bits select (what
 // the memory hardware and yosys' memory_map return, so every engine agrees),
 // and 0 when those bits land past a span that is not a power of two.
-std::string Slang_context::emit_guarded_read(const Unpacked_address& addr, int bits, const std::function<std::string(const std::string&)>& read) {
+std::string Slang_context::emit_guarded_read(const Unpacked_address& addr, int bits, bool is_signed,
+                                             const std::function<std::string(const std::string&)>& read) {
   note_out_of_range(addr, "memory read outside the array");
   if (!addr.past_span) {
     return read(addr.index);
@@ -1505,7 +1576,7 @@ std::string Slang_context::emit_guarded_read(const Unpacked_address& addr, int b
   // from a `mut` declare's init child, so an init-only 0 would leave the mux's
   // false arm undriven (cgen X, lhd lec 0).
   auto result = fresh_local("oob_read");
-  builder_.create_declare_stmts(result, "mut", mask_text(bits), "0");
+  builder_.create_declare_stmts(result, "mut", int_max_str(bits, is_signed), int_min_str(bits, is_signed));
   builder_.create_assign_stmts(result, "0");
   If_in_range guard(builder_, builder_.create_lt_stmts(addr.index, std::to_string(addr.span)));
   builder_.create_assign_stmts(result, read(addr.index));
@@ -1517,7 +1588,7 @@ std::string Slang_context::read_mem_entry(const Mem_info& mi, const std::string&
     std::string acc;
     for (const auto& f : mi.fields) {
       auto fv = emit_field_read_chain(mem_name, index, f.name);
-      auto placed = to_pattern(fv, mi.elem_bits, false);
+      auto placed = to_pattern(fv, f.bits, f.is_signed);
       if (f.off != 0) {
         placed = builder_.create_shl_stmts(placed, std::to_string(f.off));
       }
@@ -1564,7 +1635,7 @@ std::string Slang_context::lower_unpacked_read(const slang::ast::Expression& exp
   const auto mem_name = write_target_of(*base_sym);
   auto read_element = [&](const std::string& index) { return read_mem_entry(mi, mem_name, index); };
   if (sels.size() == mi.rank()) {
-    auto value = emit_guarded_read(addr, mi.elem_bits, read_element);
+    auto value = emit_guarded_read(addr, mi.elem_bits, mi.elem_signed && !mi.is_tuple, read_element);
     return mi.elem_signed ? builder_.create_sext_stmts(value, std::to_string(mi.elem_bits - 1)) : value;
   }
 
@@ -1685,7 +1756,7 @@ const slang::ast::ValueSymbol* Slang_context::resolve_mem_element_base(const sla
   // memory-ized packed 2-D reg (register file, `logic [N:0][W:0][..]`). Both
   // store one word per index; the caller's write targets a sub-chunk of that
   // word. The read path (lower_rvalue) already routes packed_mem_regs_ here.
-  if (!root.type->getCanonicalType().isUnpackedArray() && !packed_mem_regs_.contains(mem_sym)) {
+  if (!root.type->getCanonicalType().isUnpackedArray() && !packed_by_entry(*mem_sym)) {
     return nullptr;
   }
   auto mit = mem_info_.find(mem_sym);
@@ -1726,7 +1797,8 @@ bool Slang_context::lower_mem_element_bitslice_write(const slang::ast::Expressio
   //  * a struct-element (TUPLE) memory — its storage is the per-field arrays
   //    detuple splits out, so a store on the aggregate name writes a net that
   //    does not exist (it was silently dropped before this guard).
-  if (!lowers_as_memory(*mem_sym) || mi.is_tuple) {
+  // Nor is there one lane width for the writes of several clocks: tolg finds it.
+  if (!lowers_as_memory(*mem_sym) || mi.is_tuple || written_on_several_clocks(*mem_sym)) {
     return false;
   }
   const int word_bits = mi.elem_bits;
@@ -2006,7 +2078,7 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
         emit_field_store(mem_name, idx, f.name, piece);  // full cover: no read-back
         continue;
       }
-      auto cur = emit_field_read_chain(mem_name, idx, f.name);
+      auto cur = to_pattern(emit_field_read_chain(mem_name, idx, f.name), f.bits, f.is_signed);
       emit_field_store(mem_name, idx, f.name, splice_const(cur, rel, ov_bits, piece));
     }
     return true;
@@ -2029,18 +2101,21 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
     return to_pattern(cur, mi.elem_bits, false);
   };
 
+  // The spliced entry. Stored as it is, tolg makes the triple of read, splice
+  // and store a port that writes only the mask (masked_pw_candidate there).
+  const auto spliced = [&](const std::string& entry) { return written_on_several_clocks(*mem_sym) ? entry : trunc_to(entry, mi.elem_bits); };
+
   // A constant slice covering the whole element word is a plain element store —
   // no read-back, which is what a single-write-port `arr[r][c][0]` unrolls to.
   if (lo_bit) {
-    store(width == mi.elem_bits ? val : trunc_to(splice_const(read_entry(), *lo_bit, width, val), mi.elem_bits));
+    store(width == mi.elem_bits ? val : spliced(splice_const(read_entry(), *lo_bit, width, val)));
     return true;
   }
 
   // A runtime position is an inclusive `range(lo, hi)` mask: the same chain as
   // the constant one, so it merges just the same.
-  auto range_splice = [&](const std::string& lo, const std::string& hi, const std::string& piece) {
-    store(trunc_to(splice_range(read_entry(), lo, hi, piece), mi.elem_bits));
-  };
+  auto range_splice
+      = [&](const std::string& lo, const std::string& hi, const std::string& piece) { store(spliced(splice_range(read_entry(), lo, hi, piece))); };
   // Verilog writes only the bits of the part select inside the word (see
   // clip_window): the emitted range is inside the word by construction.
   const auto win = clip_window(dyn_lo, width, mi.elem_bits, val, lo_bounds);
@@ -2167,7 +2242,7 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
     case ExpressionKind::HierarchicalValue: {
       const auto& sym = interface_signal(lhs.as<slang::ast::ValueExpressionBase>().symbol);
       const auto& ct = sym.getType().getCanonicalType();
-      if ((!ct.isIntegral() || !ct.hasFixedRange()) && !(ct.isStruct() && bit_layout_type(ct))) {
+      if ((!ct.isIntegral() || !ct.hasFixedRange()) && !held_as_bits(sym)) {
         return false;  // unpacked / non-packed root: not a packed slice
       }
       if (!static_only && !declared_.contains(&sym) && !input_syms_.contains(&sym)) {
@@ -2381,6 +2456,19 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
   if (lv.in_range == "false") {
     return;
   }
+  if (const auto it = latch_writes_.find(lv.base); it != latch_writes_.end()) {
+    const auto writes = std::move(it->second);
+    latch_writes_.erase(it);
+    const auto seen = blocking_values_.at(lv.base);
+    if (!writes.load.empty()) {
+      blocking_values_[lv.base] = writes.load;
+      emit_packed_rmw(lv, rhs, sr);
+    }
+    blocking_values_[lv.base] = writes.open;
+    emit_packed_rmw(lv, int_max_str(static_cast<int>(lv.width), false), sr);
+    blocking_values_[lv.base] = seen;
+    latch_writes_.emplace(lv.base, writes);
+  }
   if (auto it = packed_wire_bits_.find(lv.base); it != packed_wire_bits_.end()) {
     if (!lv.dyn_off.empty() || lv.const_off < 0 || lv.const_off + lv.width > static_cast<int64_t>(it->second.size())) {
       emit_unsupported(sr, "unsupported-packed-wire-write", "concurrent packed wires require constant in-range destinations");
@@ -2431,6 +2519,12 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
   // through lname_of and already see the composite, which is the whole point.
   auto base_name = write_target_of(*lv.base);
 
+  // The register of a split variable has only the bits its processes write.
+  const bool to_state = writes_state(*lv.base) && !blocking_values_.contains(lv.base);
+  const auto* part = to_state ? state_part(*lv.base) : nullptr;
+  if (to_state && part == nullptr) {
+    return;  // the position is never inside the variable
+  }
   const auto bi = tinfo(lv.base->getType());
   // The clip and re-sign below measure the slice against the root's own packed
   // width: only meaningful for a packed (integral) root. An unpacked array
@@ -2443,8 +2537,9 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
   // not 3). A flop target is excluded -- its declared range already wraps the
   // stored value -- but a blocking local, a latch, and a combinational
   // nonblocking target are not (random Verilog fuzz + review).
-  const bool resign_target
-      = packed_root && bi.is_signed && !flat_port_syms_.contains(lv.base) && (!reg_syms_.contains(lv.base) || latch_syms_.contains(lv.base));
+  const bool flop_target
+      = reg_syms_.contains(lv.base) && !latch_syms_.contains(lv.base) && !blocking_values_.contains(lv.base) && (!split_state_.contains(lv.base) || to_state);
+  const bool resign_target = packed_root && bi.is_signed && part == nullptr && !flat_port_syms_.contains(lv.base) && !flop_target;
   const auto resign = [&]() { builder_.create_assign_stmts(base_name, fit_wrap(base_name, bi.bits, true)); };
 
   if (lv.dyn_off.empty()) {
@@ -2452,10 +2547,10 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
     // 11.5.1: the rest is ignored); a slice entirely outside writes nothing.
     int64_t lo_bit = lv.const_off;
     int64_t hi_bit = lv.const_off + lv.width;  // exclusive
-    if (packed_root && (lo_bit < 0 || hi_bit > bi.bits)) {
+    if (lo_bit < lv.reach_lo || hi_bit > lv.reach_hi + 1) {
       emit_warning(sr, "select-out-of-range", "bitwidth", "constant select is out of the declared range: the bits outside are not written");
-      const int64_t in_lo = std::max<int64_t>(lo_bit, 0);
-      const int64_t in_hi = std::min<int64_t>(hi_bit, bi.bits);
+      const int64_t in_lo = std::max(lo_bit, lv.reach_lo);
+      const int64_t in_hi = std::min(hi_bit, lv.reach_hi + 1);
       if (in_lo >= in_hi) {
         return;
       }
@@ -2467,7 +2562,12 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
       hi_bit = in_hi;
     }
     note_write(*lv.base, current_assign_nonblocking_, sr.start());
-    builder_.create_set_mask_stmts(base_name, val, std::to_string(lo_bit), std::to_string(hi_bit));
+    if (part != nullptr && lo_bit == part->lo && hi_bit == part->lo + part->bits) {
+      builder_.create_assign_stmts(base_name, val);  // all of it: nothing to read back
+      return;
+    }
+    const int64_t shift = part != nullptr ? part->lo : 0;
+    builder_.create_set_mask_stmts(base_name, val, std::to_string(lo_bit - shift), std::to_string(hi_bit - shift));
     if (resign_target && hi_bit >= bi.bits) {
       resign();
     }
@@ -2476,15 +2576,26 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
 
   // A runtime position is a range write, blocking or nonblocking: pending
   // writes supply the untouched bits, and RHS/index reads still observe Q.
-  const auto dr = dynamic_write_range(lv, val);
+  auto dr = dynamic_write_range(lv, val);
+  if (latches_due_.contains(lv.base)) {
+    store_latch(*lv.base);
+  }
   note_write(*lv.base, current_assign_nonblocking_, sr.start());
-  if (!current_assign_nonblocking_ && bi.is_signed && !flat_port_syms_.contains(lv.base)) {
+  const bool read_back = latches_due_.erase(lv.base) != 0;  // only a write that lands opens the latch
+  if (part != nullptr && part->lo != 0) {
+    dr.lo = builder_.create_minus_stmts(dr.lo, std::to_string(part->lo));
+    dr.hi = builder_.create_minus_stmts(dr.hi, std::to_string(part->lo));
+  }
+  if (part == nullptr && !current_assign_nonblocking_ && bi.is_signed && !flat_port_syms_.contains(lv.base)) {
     // A signed local declares no range (declare_value_symbol) and every store
     // to it is fit_wrap'd, so the write splices a copy of its bit pattern and
     // stores the sign-extended word back.
     auto cur_p = to_pattern(read_symbol(*lv.base, sr), bi.bits, true);
     If_in_range lands(builder_, dr.in_range);
     builder_.create_assign_stmts(base_name, fit_wrap(splice_range(cur_p, dr.lo, dr.hi, dr.piece), bi.bits, true));
+    if (read_back) {
+      store_latch(*lv.base);
+    }
     return;
   }
   If_in_range lands(builder_, dr.in_range);
@@ -2493,12 +2604,19 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
   // inside it are written. Re-fit the target (a non-flop's value is otherwise
   // left wider than its declared type: `t[i +: 2] = 2'b11` at i=3 on a 4-bit
   // t read 5 bits).
-  if (packed_root && !flat_port_syms_.contains(lv.base) && (!reg_syms_.contains(lv.base) || latch_syms_.contains(lv.base))) {
+  if (part != nullptr) {
+    if (part->latch) {
+      builder_.create_assign_stmts(base_name, builder_.create_get_mask_stmts(base_name, "0", std::to_string(part->bits)));
+    }
+  } else if (packed_root && !flat_port_syms_.contains(lv.base) && !flop_target) {
     if (bi.is_signed) {
       resign();
     } else {
       builder_.create_assign_stmts(base_name, builder_.create_get_mask_stmts(base_name, "0", std::to_string(bi.bits)));
     }
+  }
+  if (read_back) {
+    store_latch(*lv.base);
   }
 }
 

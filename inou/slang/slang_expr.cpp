@@ -317,7 +317,67 @@ bool Slang_context::structural_preserve_ok(const slang::ast::Expression& expr) {
   }
 }
 
+// Read a select chain of a variable some of whose bits a driver emitted later writes: those come from the settled value.
+// The driver's own bits come from what it has written so far.
+std::string Slang_context::read_late(const slang::ast::Expression& expr, const Bit_reach& reach) {
+  const auto it = late_bits_.find(reach.sym);
+  const auto late = std::move(it->second);
+  late_bits_.erase(it);  // the lowering below comes here again
+  const auto& sym = *reach.sym;
+  int uses = 0;
+  auto count = slang::ast::makeVisitor([&](auto&, const slang::ast::ValueExpressionBase& value) { uses += &interface_signal(value.symbol) == &sym ? 1 : 0; });
+  expr.visit(count);
+  const bool nested = uses > 1;  // an index reads other bits of it
+
+  const auto name = lname_of(sym);
+  std::string result;
+  if (late.leaves || (!nested && late.bits.covers(reach.lo, reach.hi))) {
+    if (nested || late.own.overlaps(reach.lo, reach.hi)) {
+      emit_unsupported(expr.sourceRange, "unsupported-driver-order",
+                       absl::StrCat("a process reads fields of '", sym.name, "' that it writes together with some that a later driver writes"),
+                       "read the fields one by one, or give each driver a variable of its own");
+    }
+    const auto here = sym_lname_[&sym];
+    const bool bundle = bundle_proc_writes_.erase(&sym) != 0 && bundle_out_resolved_.contains(&sym);
+    if (!bundle) {
+      sym_lname_[&sym] = late.net;
+    }
+    result = lower_rvalue(expr);
+    sym_lname_[&sym] = here;
+    bundle_proc_writes_.insert(&sym);
+  } else {
+    const auto ti = tinfo(sym.getType());
+    const auto settled = to_pattern(late.net, ti.bits, ti.is_signed);
+    const auto value = builder_.create_lnast_tmp();
+    builder_.create_assign_stmts(value, name);
+    auto bits = late.bits;
+    if (!nested) {
+      Bit_ranges selected;
+      selected.add(reach.lo, reach.hi);
+      bits.keep(selected);
+    }
+    for (const auto& [lo, hi] : bits.at) {
+      builder_.create_set_mask_stmts(value, extract_field(settled, lo, static_cast<int>(hi - lo)), std::to_string(lo), std::to_string(hi));
+    }
+    if (ti.is_signed) {
+      builder_.create_assign_stmts(value, fit_wrap(value, ti.bits, true));
+    }
+    sym_lname_[&sym] = value;
+    result = lower_rvalue(expr);
+    sym_lname_[&sym] = name;
+  }
+  late_bits_.emplace(&sym, late);
+  return result;
+}
+
 std::string Slang_context::lower_rvalue(const slang::ast::Expression& expr) {
+  if (!late_bits_.empty()) {
+    if (const auto reach = reach_of(expr)) {
+      if (const auto late = late_bits_.find(reach->sym); late != late_bits_.end() && late->second.bits.overlaps(reach->lo, reach->hi)) {
+        return read_late(expr, *reach);
+      }
+    }
+  }
   // Provenance: a bare PACKAGE-parameter reference keeps its name (`pkg.PARAM`)
   // instead of folding to a literal — BEFORE the tier-1 fold that would erase it.
   if (auto pref = package_param_ref(expr)) {
@@ -506,7 +566,46 @@ std::string Slang_context::lower_rvalue(const slang::ast::Expression& expr) {
       auto li = tinfo(*in.left().type);
       auto l = to_int_value(lower_rvalue(in.left()));
       std::string acc;
+      const auto join = [&](const std::string& match) { acc = acc.empty() ? match : mark_bool(builder_.create_log_or_stmts(acc, match)); };
       for (const auto* item : in.rangeList()) {
+        if (item->type->isUnpackedArray()) {
+          // each of its elements is an item
+          const auto* element = &item->type->getCanonicalType();
+          while (element->isUnpackedArray()) {
+            element = &element->getArrayElementType()->getCanonicalType();
+          }
+          if (!bit_layout_type(*item->type) || !element->isIntegral()) {
+            emit_unsupported(item->sourceRange, "unsupported-inside-item", "an array of this type is not supported as an inside item by --reader slang");
+            return "0";
+          }
+          const auto ei = tinfo(*element);
+          const bool numbers = li.is_signed && ei.is_signed;
+          const auto value = numbers ? l : to_pattern(l, li.bits, li.is_signed);
+          if (const auto entries = try_eval(*item); entries && entries->isUnpacked() && entries->hasUnknown()) {
+            // an unknown digit matches either value
+            const std::function<void(const slang::ConstantValue&)> each = [&](const slang::ConstantValue& entry) {
+              if (entry.isUnpacked()) {
+                std::ranges::for_each(entry.elements(), each);
+                return;
+              }
+              auto bits = entry.integer();
+              auto si = li;
+              if (numbers) {
+                si.bits = std::max(li.bits, ei.bits);
+                bits = bits.resize(static_cast<slang::bitwidth_t>(si.bits));
+              }
+              join(match_pattern(l, si, bit_pattern(bits, si.bits, Pattern_kind::inside), Pattern_kind::inside));
+            };
+            each(*entries);
+            continue;
+          }
+          const auto all = to_pattern(to_int_value(lower_rvalue(*item)), tinfo(*item->type).bits, false);
+          for (int64_t at = 0; at < tinfo(*item->type).bits; at += ei.bits) {
+            const auto entry = extract_field(all, at, ei.bits);
+            join(mark_bool(builder_.create_eq_stmts(value, numbers ? fit_wrap(entry, ei.bits, true) : entry)));
+          }
+          continue;
+        }
         std::string match;
         if (item->kind == ExpressionKind::ValueRange) {
           const auto& vr = item->as<slang::ast::ValueRangeExpression>();
@@ -522,7 +621,7 @@ std::string Slang_context::lower_rvalue(const slang::ast::Expression& expr) {
         } else {
           match = mark_bool(builder_.create_eq_stmts(l, to_int_value(lower_rvalue(*item))));
         }
-        acc = acc.empty() ? match : mark_bool(builder_.create_log_or_stmts(acc, match));
+        join(match);
       }
       return acc.empty() ? std::string{"0"} : acc;
     }
@@ -694,7 +793,7 @@ std::string Slang_context::read_symbol(const slang::ast::ValueSymbol& sym, slang
     std::vector<std::string> parts;
     for (int64_t e = 0; e < mi.size; ++e) {
       for (const auto& f : mi.fields) {
-        auto d = to_pattern(to_int_value(emit_field_read_chain(base, std::to_string(e), f.name)), f.bits, false);
+        auto d = to_pattern(to_int_value(emit_field_read_chain(base, std::to_string(e), f.name)), f.bits, f.is_signed);
         const int64_t off = e * mi.elem_bits + f.off;
         parts.push_back(off == 0 ? d : builder_.create_shl_stmts(d, std::to_string(off)));
       }
@@ -1494,7 +1593,7 @@ std::string Slang_context::lower_concat(const slang::ast::ConcatenationExpressio
 std::string Slang_context::lower_select(const slang::ast::Expression& expr) {
   auto ti = tinfo(*expr.type);
   const auto* aggregate = lhs_base_symbol(expr);
-  if (aggregate && aggregate->getType().isStruct() && !aggregate->getType().isIntegral() && bit_layout_type(aggregate->getType())) {
+  if (aggregate != nullptr && held_as_bits(*aggregate)) {
     Packed_lv lv;
     if (resolve_packed_lvalue(expr, lv) && !lv.window) {
       if (lv.in_range == "false") {
@@ -1540,7 +1639,8 @@ std::string Slang_context::lower_select(const slang::ast::Expression& expr) {
           const auto& field = ma.member.as<slang::ast::FieldSymbol>();
           if (const auto* f = find_tuple_field(mi, field.name)) {
             const auto addr = build_unpacked_address(mi, sels);
-            auto d = emit_guarded_read(addr, f->bits, [&](const std::string& idx) { return emit_field_read_chain(lname_of(*base_sym), idx, f->name); });
+            auto d = emit_guarded_read(addr, f->bits, f->is_signed,
+                                       [&](const std::string& idx) { return emit_field_read_chain(lname_of(*base_sym), idx, f->name); });
             return f->is_signed ? builder_.create_sext_stmts(d, std::to_string(f->bits - 1)) : d;
           }
         }
@@ -1641,7 +1741,7 @@ std::string Slang_context::lower_select(const slang::ast::Expression& expr) {
   // an element keeps the bit-slice path (it would resolve a deeper base).
   if (expr.kind == ExpressionKind::ElementSelect && base.kind != ExpressionKind::ElementSelect && base.kind != ExpressionKind::RangeSelect) {
     const auto* base_sym = resolve_base_symbol(base);
-    if (base_sym != nullptr && !flat_port_syms_.contains(base_sym) && mem_info_.contains(base_sym) && packed_mem_regs_.contains(base_sym)) {
+    if (base_sym != nullptr && !flat_port_syms_.contains(base_sym) && mem_info_.contains(base_sym) && packed_by_entry(*base_sym)) {
       return lower_unpacked_read(expr);
     }
   }
@@ -1886,6 +1986,20 @@ std::string Slang_context::lower_select(const slang::ast::Expression& expr) {
     }
     auto r = extract_field(p, lo_bit, sel_bits);
     return ti.is_signed ? builder_.create_sext_stmts(r, std::to_string(ti.bits - 1)) : r;
+  }
+
+  // The settled net of a variable that this driver also writes, or feeds: only
+  // the bits that the position can reach, or the read looks like a loop.
+  if (base.kind == ExpressionKind::NamedValue || base.kind == ExpressionKind::HierarchicalValue) {
+    const auto& sym = interface_signal(base.as<slang::ast::ValueExpressionBase>().symbol);
+    if (const auto split = wire_split_tmp_.find(&sym); split != wire_split_tmp_.end() && lname_of(sym) != split->second) {
+      if (const auto reach = reach_of(expr); reach && reach->placed && reach->lo < reach->hi && (reach->lo > 0 || reach->hi < bi.bits)) {
+        p = extract_field(p, reach->lo, static_cast<int>(reach->hi - reach->lo));
+        if (reach->lo > 0) {
+          p = builder_.create_shl_stmts(p, std::to_string(reach->lo));
+        }
+      }
+    }
   }
 
   // dynamic: shift the value down, then constant-mask. An indexed select can

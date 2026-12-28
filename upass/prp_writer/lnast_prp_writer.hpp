@@ -521,6 +521,8 @@ private:
   // skips re-emitting a folded attr that occurs deeper than the top-level body
   // (e.g. a memory's `mem.[wensize]=N` written inside the always block).
   absl::flat_hash_set<std::string> folded_keys_;
+  absl::flat_hash_map<std::string, std::string> store_clocks_;  // by (var, key): the first clock and edge of its stores
+  absl::flat_hash_set<std::string> mixed_clock_memories_;       // reported
   // Body nets a reg binds as its clock/reset pin (`reg q:[clock_pin=<net>]`).
   // A derived clock (`gclk = clk_b & gate`) is an internal combinational signal:
   // the declare-first hoist would emit the reg ahead of `<net>`'s driver, so the

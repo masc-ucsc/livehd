@@ -1539,10 +1539,19 @@ struct Slang_context::Release_scan {
         registers.insert(f.dst);
       }
     }
+    Symbol_set mixed;  // arrays with a driver that is not clocked: they are one flat value (Slang_context::split_mixed_state)
     for (const auto& w : process_writes) {
-      if (w.process != nullptr && w.sym->getType().getCanonicalType().isUnpackedArray() && !port_names.contains(w.sym) && edge_trigger_count(*w.process) > 0) {
-        memories.insert(w.sym);
+      if (!w.sym->getType().getCanonicalType().isUnpackedArray() || port_names.contains(w.sym)) {
+        continue;
       }
+      if (w.process != nullptr && edge_trigger_count(*w.process) > 0) {
+        memories.insert(w.sym);
+      } else if (w.process == nullptr || w.process->procedureKind != slang::ast::ProceduralBlockKind::Initial) {
+        mixed.insert(w.sym);
+      }
+    }
+    for (const auto* sym : mixed) {
+      memories.erase(sym);
     }
   }
 
@@ -2956,11 +2965,11 @@ void Slang_context::prepare_drive_state() {
     if (!reg_syms_.contains(sym)) {
       continue;
     }
-    if (sym->getType().getCanonicalType().isUnpackedArray() && !flat_port_syms_.contains(sym)) {
+    if (is_memory_array(*sym)) {
       memories_.insert(sym);
       continue;
     }
-    if (bit_regs_.contains(sym) || packed_mem_regs_.contains(sym) || partial_reg_shadow_.contains(sym)) {
+    if (bit_regs_.contains(sym) || packed_mem_regs_.contains(sym) || split_state_.contains(sym)) {
       emit_unsupported(sym->location, "unsupported-release-storage",
                        absl::StrCat("the register '", sym->name, "' can hold a released bit in a form --reader slang cannot keep"),
                        "register the value and its enable separately, and release the net with a continuous assign");

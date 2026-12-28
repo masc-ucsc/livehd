@@ -5,9 +5,11 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <climits>
 #include <cstdlib>
 #include <exception>
 #include <functional>  // std::greater<> (comb_emit_order's stable min-heap)
+#include <optional>
 #include <print>
 #include <queue>
 #include <string>
@@ -333,6 +335,115 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
   // above). Depth and an unhandled operand shape are entirely different problems
   // with different fixes.
   unsigned stop_reasons = 0;
+  // The values that the amount of a shift can have, or nothing.
+  constexpr int kMaxShift = 1 << 12;
+  const auto amount_range = [&](const auto& self, const hhds::Pin_class& p, int depth) -> std::optional<std::pair<int, int>> {
+    if (p.is_invalid() || depth > 8) {
+      return std::nullopt;
+    }
+    if (p.is_const()) {
+      const auto& c = gu::const_of(p);
+      if (c.has_unknowns() || !c.is_just_i64() || c.to_just_i64() > kMaxShift || c.to_just_i64() < -kMaxShift) {
+        return std::nullopt;
+      }
+      return std::pair(static_cast<int>(c.to_just_i64()), static_cast<int>(c.to_just_i64()));
+    }
+    const int bits = gu::bits_of(p);
+    if (bits <= 0) {
+      return std::nullopt;
+    }
+    const int cap = 1 << std::min(bits, 24);
+    const auto type = gu::is_unsign(p) ? std::pair(0, cap - 1) : std::pair(-cap / 2, cap / 2 - 1);
+    const auto whole = bits <= 12 ? std::optional(type) : std::nullopt;
+    if (gu::is_graph_input_pin(p)) {
+      return whole;
+    }
+    const auto node = p.get_master_node();
+    std::optional<std::pair<int, int>> exact;
+    if (gu::type_op_of(node) == Ntype_op::Sum) {
+      exact = {0, 0};
+      for (const auto& sink : node.inp_sorted_pins()) {
+        const auto part = self(self, sink.get_driver_pin(), depth + 1);
+        if (!part) {
+          return whole;
+        }
+        const bool minus = Ntype::sink_bank(Ntype_op::Sum, sink.get_port_id()) != 0;
+        exact = {exact->first + (minus ? -part->second : part->first), exact->second + (minus ? -part->first : part->second)};
+      }
+    } else if (gu::type_op_of(node) == Ntype_op::And || gu::type_op_of(node) == Ntype_op::Mult) {
+      const bool product = gu::type_op_of(node) == Ntype_op::Mult;
+      int64_t most = product ? 1 : INT_MAX;
+      for (const auto& sink : node.inp_sorted_pins()) {
+        const auto part = self(self, sink.get_driver_pin(), depth + 1);
+        if (part && part->first >= 0) {
+          most = product ? most * part->second : std::min<int64_t>(most, part->second);
+        } else if (product) {
+          return whole;
+        }
+        if (product && most > cap) {
+          return whole;
+        }
+      }
+      if (most < INT_MAX) {
+        exact = {0, static_cast<int>(most)};
+      }
+    } else if (const auto window = gu::type_op_of(node) == Ntype_op::Get_mask ? gu::bit_range(node) : std::nullopt;
+               window && window->first == 0 && window->second <= bits + (gu::is_unsign(p) ? 0 : -1)) {
+      exact = self(self, drv_at(node, 0), depth + 1);
+      if (exact && window->second < 24 && exact->second >= (1 << window->second)) {
+        exact.reset();
+      }
+      if (exact && exact->first < 0) {
+        exact.reset();
+      }
+    }
+    return exact && exact->first >= type.first && exact->second <= type.second ? exact : whole;  // it wraps otherwise
+  };
+  const auto same_value = [](const std::vector<std::pair<hhds::Port_id, hhds::Pin_class>>& arms) {
+    return std::ranges::all_of(arms, [&](const auto& arm) { return arm.second.get_class_index() == arms.front().second.get_class_index(); });
+  };
+  const auto shift = [&](Ntype_op kind, const hhds::Pin_class& value, const hhds::Pin_class& by, int bits) {
+    auto n = gu::create_typed_node(*g, kind);
+    ++created;
+    value.connect_sink(gu::setup_sink_pid(n, static_cast<hhds::Port_id>(0)));
+    by.connect_sink(gu::setup_sink_pid(n, static_cast<hhds::Port_id>(1)));
+    auto out = n.create_driver_pin(0);
+    gu::set_ubits(out, bits);
+    return out;
+  };
+  // Bits [lo, lo + bits) of an unsigned value.
+  const auto bits_at = [&](const hhds::Pin_class& value, int lo, int bits) {
+    if (lo == 0 && gu::bits_of(value) == bits) {
+      return value;
+    }
+    auto n = gu::create_get_mask(*g, value, lo, lo + bits);
+    ++created;
+    auto out = n.create_driver_pin(0);
+    gu::set_ubits(out, bits);
+    return out;
+  };
+  // The amount of a shift, which is not negative, without the word that the cycle goes through.
+  const auto amount = [&](auto&& self, const hhds::Pin_class& by, int depth) {
+    return in_cycle.contains(by.get_master_node()) ? self(self, by, 0, std::max(1, static_cast<int>(gu::bits_of(by))), depth + 1) : by;
+  };
+  // The unsigned value of `bits` bits that has each part at its position, and zeros elsewhere.
+  const auto join = [&](const std::vector<std::pair<hhds::Pin_class, int>>& parts, int bits) {
+    std::vector<hhds::Pin_class> placed;
+    for (const auto& [part, at] : parts) {
+      placed.push_back(at == 0 ? part : shift(Ntype_op::SHL, part, gu::create_const(*g, *Dlop::create_integer(at)), bits));
+    }
+    if (placed.size() == 1) {
+      return placed.front();  // one part covers the read: the descent IS the answer
+    }
+    auto n = gu::create_typed_node(*g, Ntype_op::Or);
+    ++created;
+    for (const auto& part : placed) {
+      part.connect_sink(gu::setup_sink_pid(n, static_cast<hhds::Port_id>(0)));
+    }
+    auto out = n.create_driver_pin(0);
+    gu::set_ubits(out, bits);
+    return out;
+  };
   auto resolve = [&](auto&& self, const hhds::Pin_class& v, int lo, int hi, int depth) -> hhds::Pin_class {
     const bool over_budget = created > per_reader_cap || total_created > global_cap;
     const bool too_deep = depth > max_depth;
@@ -582,6 +693,17 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
             }
           }
         }
+      } else if (const auto range = amount_range(amount_range, kd, 0); range && range->first >= 0 && range->second <= kMaxShift) {
+        // A runtime amount in [first, second]: bits [lo-second, hi-first) of the operand can get here, shifted by the rest.
+        const int from = std::max(0, lo - range->second);
+        const int to = hi - range->first;
+        if (to <= from) {
+          res = gu::create_const(*g, *Dlop::create_integer(0));
+        } else if (const auto src = self(self, drv_at(m, 0), from, to, depth + 1); !src.is_invalid()) {
+          if (const auto by = amount(self, kd, depth); !by.is_invalid()) {
+            res = bits_at(shift(Ntype_op::SHL, src, by, to - from + range->second), lo - from, w);
+          }
+        }
       }
     } else if (op == Ntype_op::SRA) {
       auto kd = drv_at(m, 1);
@@ -595,6 +717,19 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
           res = self(self, drv_at(m, 0), lo + k, hi + k, depth + 1);
         } else if (split_dbg) {
           std::print(stderr, "split[dbg]:   sra amount const but unknowns/neg/wide\n");
+        }
+      } else if (const auto range = amount_range(amount_range, kd, 0); range && range->first >= 0 && range->second <= kMaxShift) {
+        // A runtime amount in [first, second]: only bits [lo+first, hi+second)
+        // of the operand can get here. Shift those, put back at bit `first`.
+        const auto [first, last] = *range;
+        auto src = self(self, drv_at(m, 0), lo + first, hi + last, depth + 1);
+        const auto by = src.is_invalid() ? src : amount(self, kd, depth);
+        if (!by.is_invalid()) {
+          const int span = w + last - first;
+          if (first > 0) {
+            src = shift(Ntype_op::SHL, src, gu::create_const(*g, *Dlop::create_integer(first)), span + first);
+          }
+          res = bits_at(shift(Ntype_op::SRA, src, by, span), 0, w);
         }
       } else if (split_dbg) {
         std::print(stderr, "split[dbg]:   sra amount NON-CONST (dynamic shift)\n");
@@ -673,17 +808,8 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       // selector is NOT sliced (it picks the same arm either way); an on-cycle
       // selector resolves as its own full-width slice (sound for an unsigned
       // pin: Get_mask[0, sig) of an unsigned value is the value).
-      auto sel = drv_at(m, 0);
-      hhds::Pin_class rsel;
-      if (!sel.is_invalid()) {
-        if (sel.is_const() || !in_cycle.contains(sel.get_master_node())) {
-          rsel = sel;
-        } else if (gu::is_unsign(sel)) {
-          int sb = gu::bits_of(sel);
-          rsel = self(self, sel, 0, std::max(1, sb), depth + 1);
-        }
-      }
-      if (!rsel.is_invalid()) {
+      // Bits that no arm changes do not depend on the selector.
+      {
         std::vector<std::pair<hhds::Port_id, hhds::Pin_class>> arms;
         bool ok = true;
         // SNAPSHOT: `self` RECURSES and creates nodes/edges in `g` -- the very
@@ -700,7 +826,18 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
           }
           arms.emplace_back(sink.get_port_id(), r);
         }
-        if (ok && !arms.empty()) {
+        hhds::Pin_class rsel;
+        if (ok && arms.size() > 1 && same_value(arms)) {
+          res = arms.front().second;
+        } else if (const auto sel = ok ? drv_at(m, 0) : hhds::Pin_class{}; !sel.is_invalid()) {
+          if (sel.is_const() || !in_cycle.contains(sel.get_master_node())) {
+            rsel = sel;
+          } else if (gu::is_unsign(sel)) {
+            int sb = gu::bits_of(sel);
+            rsel = self(self, sel, 0, std::max(1, sb), depth + 1);
+          }
+        }
+        if (!rsel.is_invalid() && !arms.empty()) {
           auto n = gu::create_typed_node(*g, Ntype_op::Mux);
           ++created;
           rsel.connect_sink(livehd::graph_util::setup_sink_pid(n, static_cast<hhds::Port_id>(0)));
@@ -716,22 +853,41 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       const auto control_end = gu::hotmux_control_end(m);
       std::vector<std::pair<hhds::Port_id, hhds::Pin_class>> ins;
       bool ok = true;
-      for (auto sink : m.inp_pins_snapshot()) {
+      bool fallback = false;
+      const auto sinks = m.inp_pins_snapshot();
+      for (const auto& sink : sinks) {
         const auto pid = sink.get_port_id();
-        const auto d = sink.get_driver_pin();
-        hhds::Pin_class r;
-        if (!gu::is_hotmux_control(pid, control_end)) {
-          r = self(self, d, lo, hi, depth + 1);
-        } else if (d.is_const() || !in_cycle.contains(d.get_master_node())) {
-          r = d;
+        if (gu::is_hotmux_control(pid, control_end)) {
+          continue;
         }
+        fallback |= pid >= control_end;
+        auto r = self(self, sink.get_driver_pin(), lo, hi, depth + 1);
         if (r.is_invalid()) {
           ok = false;
           break;
         }
         ins.emplace_back(pid, r);
       }
-      if (ok && !ins.empty()) {
+      const bool same = ok && fallback && same_value(ins);  // as in the Mux above: no control decides these bits
+      if (same) {
+        res = ins.front().second;
+      }
+      for (const auto& sink : sinks) {
+        const auto pid = sink.get_port_id();
+        if (!ok || same || !gu::is_hotmux_control(pid, control_end)) {
+          continue;
+        }
+        const auto d = sink.get_driver_pin();
+        hhds::Pin_class r;
+        if (d.is_const() || !in_cycle.contains(d.get_master_node())) {
+          r = d;
+        } else if (gu::is_unsign(d)) {
+          r = self(self, d, 0, std::max(1, static_cast<int>(gu::bits_of(d))), depth + 1);
+        }
+        ok = !r.is_invalid();
+        ins.emplace_back(pid, r);
+      }
+      if (ok && !same && !ins.empty()) {
         auto n = gu::create_typed_node(*g, Ntype_op::Hotmux);
         ++created;
         for (auto& [pid, p] : ins) {
@@ -878,19 +1034,29 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
           const auto [a, b] = *window;
           if (hi <= a || lo >= b) {
             res = self(self, drv_at(m, 0), lo, hi, depth + 1);  // disjoint lane: `a` is untouched here
-          } else if (lo >= a && hi <= b) {
-            // Contained in the lane: the slice reads back exactly what `value`
-            // put there, LSB-aligned to the lane's low bit. Guard on a bounded
+          } else {
+            // Inside the lane the slice reads back exactly what `value` put
+            // there, LSB-aligned to the lane's low bit. Guard on a bounded
             // NON-NEGATIVE footprint — that is what makes the two forms agree
             // ABOVE `value`'s significant width (Get_mask reads 0 there, and a
-            // zero-extended `value` is what the lane holds).
-            auto vd = drv_at(m, 4);
-            if (!vd.is_invalid() && footprint(footprint, vd, 0).first >= 0) {
-              res = self(self, vd, lo - a, hi - a, depth + 1);
+            // zero-extended `value` is what the lane holds). The bits of a
+            // slice that lie beside the lane come from the operand.
+            const auto vd = drv_at(m, 4);
+            bool ok = !vd.is_invalid() && footprint(footprint, vd, 0).first >= 0;
+            std::vector<std::pair<hhds::Pin_class, int>> parts;
+            const auto add = [&](const hhds::Pin_class& from, int first, int last, int base) {
+              if (ok && first < last) {
+                parts.emplace_back(self(self, from, first - base, last - base, depth + 1), first - lo);
+                ok = !parts.back().first.is_invalid();
+              }
+            };
+            add(vd, std::max(lo, a), std::min(hi, b), a);
+            add(drv_at(m, 0), lo, std::min(hi, a), 0);
+            add(drv_at(m, 0), std::max(lo, b), hi, 0);
+            if (ok) {
+              res = join(parts, w);
             }
           }
-          // A slice STRADDLING the lane boundary would need a concat of two
-          // sources; leave it unresolved rather than grow the graph here.
         }
       }
     } else if (op == Ntype_op::Concat) {
@@ -908,8 +1074,8 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       // frontend emitting Concat is never WEAKER than the hand-spelled Or/SHL
       // pack, whose straddles the SHL arm already splits.
       auto lanes = gu::concat_lanes(m);
-      std::vector<hhds::Pin_class> parts;  // resolved pieces, each already shifted into [lo,hi)
-      bool ok = !lanes.empty();            // empty == malformed cell: fail closed
+      std::vector<std::pair<hhds::Pin_class, int>> parts;  // resolved pieces and where in [lo,hi) each one starts
+      bool ok = !lanes.empty();                            // empty == malformed cell: fail closed
       for (const auto& l : lanes) {
         const int l_lo = static_cast<int>(l.offset);
         const int l_hi = l_lo + static_cast<int>(l.width);
@@ -923,33 +1089,14 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
           ok = false;
           break;
         }
-        if (a > lo) {
-          auto n = gu::create_typed_node(*g, Ntype_op::SHL);
-          ++created;
-          r.connect_sink(livehd::graph_util::setup_sink_pid(n, static_cast<hhds::Port_id>(0)));
-          livehd::graph_util::create_const(*g, *Dlop::create_integer(a - lo))
-              .connect_sink(livehd::graph_util::setup_sink_pid(n, static_cast<hhds::Port_id>(1)));
-          auto dp = n.create_driver_pin(0);
-          gu::set_ubits(dp, w);
-          r = dp;
-        }
-        parts.push_back(r);
+        parts.emplace_back(r, a - lo);
       }
       if (ok && parts.empty()) {
         // entirely above the top lane: the result is non-negative and bounded
         // by the lane sum, so those bits read as exact zeros
         res = livehd::graph_util::create_const(*g, *Dlop::create_integer(0));
-      } else if (ok && parts.size() == 1) {
-        res = parts.front();  // one lane covers the read: the descent IS the answer
       } else if (ok) {
-        auto n = gu::create_typed_node(*g, Ntype_op::Or);
-        ++created;
-        for (auto& pp : parts) {
-          pp.connect_sink(livehd::graph_util::setup_sink_pid(n, static_cast<hhds::Port_id>(0)));
-        }
-        auto dp = n.create_driver_pin(0);
-        gu::set_ubits(dp, w);
-        res = dp;
+        res = join(parts, w);
       }
     }
     if (split_dbg && res.is_invalid()) {

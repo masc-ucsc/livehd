@@ -105,10 +105,15 @@ bool expression_inlines(const hhds::Pin_class& pin) {
 // re-reads as +mag (e.g. -6 -> "4'sh6" == +6, a silent miscompile that broke
 // signed mux arms / reset values). Re-emit a known negative as its
 // two's-complement hex at the declared width so the bit pattern round-trips
-// through a Verilog re-read. (Wide non-i64 negatives are rare and left to the
-// upstream path.)
+// through a Verilog re-read.
+template <typename C>
+std::string const_to_verilog(const C& c, int width, bool unsign);
+
 template <typename C>
 std::string const_to_verilog(const C& c) {
+  if (c.is_numeric() && c.is_negative() && !c.has_unknowns() && !c.is_just_i64()) {
+    return const_to_verilog(c, c.get_signed_bits(), false);
+  }
   if (c.is_negative() && !c.has_unknowns() && c.is_just_i64()) {
     int nbits = c.get_signed_bits();
     if (nbits < 1) {
@@ -1374,11 +1379,13 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     // reloaded `lg:`) may put it on a later port -- and now that `read_all`
     // alone diverts a cell here, guessing "no clock" would emit a clocked
     // memory as a pure `always_comb` array, silently dropping all of its state.
+    // A write port's comes before a read port's.
     hhds::Pin_class clock_dpin;
-    for (const auto& p : port_vector) {
-      if (!p.clock.is_invalid()) {
-        clock_dpin = p.clock;
-        break;
+    for (const bool reads : {false, true}) {
+      for (const auto& p : port_vector) {
+        if (clock_dpin.is_invalid() && p.rdport == reads) {
+          clock_dpin = p.clock;
+        }
       }
     }
     const bool registered = !clock_dpin.is_invalid();
@@ -1435,6 +1442,21 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       fout->append("end\n");
     }
     if (registered) {
+      // The clocks of the write ports, the cell's first. A port without one uses that.
+      std::vector<hhds::Pin_class> clocks{clock_dpin};
+      const auto clock_of = [&](const Port_field& p) { return p.clock.is_invalid() ? clock_dpin : p.clock; };
+      for (const auto write : accesses.writes) {
+        if (const auto clock = clock_of(port_vector[write]); std::ranges::find(clocks, clock) == clocks.end()) {
+          clocks.push_back(clock);
+        }
+      }
+      if (clocks.size() > 1 && (has_update || !mem_reset_dpin.is_invalid())) {
+        livehd::diag::err("inou.cgen", "mem-multiclock-bulk", "unsupported")
+            .msg("memory {} is written on several clocks and is also reset or updated as a whole", debug_name(node))
+            .hint("reset the entries in the process of the clock that writes them")
+            .fatal();
+        return;
+      }
       std::string reset_event;
       if (!mem_reset_dpin.is_invalid()) {
         if (auto a = node.attr(livehd::attrs::memory_async_reset); a.has() && a.get() != 0) {
@@ -1476,56 +1498,65 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       if (gated) {
         fout->append(absl::StrCat(ind, "end\n"));
       }
-      for (auto& p : port_vector) {  // per-port writes OVERRIDE the bulk update (later <= wins)
-        // An unknown or out-of-range array write selects no element.
-        // Emitting the literal selector makes slang reject otherwise valid
-        // generated Verilog during a round trip (for example `a[3'b???]`).
-        if (p.rdport || p.addr.is_invalid() || p.din.is_invalid() || invalid_const_addr(p.addr)) {
-          continue;
-        }
-        const auto addr_txt = get_wire_or_const(p.addr, mem_addr_bits, true);
-        if (lanes > 1 && !p.enable.is_invalid()) {
-          // wensize > 1: the enable is a per-lane mask (bit l writes lane l),
-          // exactly the wrapper's `for(i<WENSIZE) if(wr_enable[i]) data[addr][i*MASKSIZE +: MASKSIZE] <= ...`.
-          //
-          // The enable pin may arrive NARROWER than `lanes` (upass.tolg
-          // replicates a path condition across the lanes with a
-          // `Mult(cond, 2^wensize-1)`, and that replication can be folded away).
-          // An under-width value is extended by its sign into the port -- the
-          // same reading the wrapper path below gets for free by passing the net
-          // to a WENSIZE-wide port -- so a lane at or above the width of an
-          // unsigned one does not write. Indexing past the width is also not
-          // legal Verilog on a SCALAR net: slang refuses the whole module with
-          // "scalar type cannot be indexed" (lane_text).
-          const int en_bits = p.enable.is_const() ? lanes : bits_of(p.enable);
-          // A constant enable is resolved here: indexing a literal is not Verilog.
-          const auto lane_en = [&](int l) {
-            if (p.enable.is_const()) {
-              return std::string{"1'b1"};
-            }
-            return lane_text(p.enable, l, 1);
-          };
-          const auto lane_din = [&](int l) -> std::string { return lane_text(p.din, l * lane_w, lane_w); };
-          for (int l = 0; l < lanes; ++l) {
-            if (en_bits > 0 && l >= en_bits && is_unsign(p.enable)) {
-              continue;  // this lane's enable bit is a zero-extension zero
-            }
-            if (p.enable.is_const() && !const_of(p.enable).bit_test(l)) {
-              continue;  // a constant-zero lane never writes
-            }
-            const int hi = (l + 1) * lane_w - 1;
-            const int lo = l * lane_w;
-            fout->append(absl::StrCat(ind, "if (", lane_en(l), ") ", aname, "[", addr_txt, "][", hi, ":", lo, "] <= ", lane_din(l), ";\n"));
+      const auto emit_writes = [&](const hhds::Pin_class& clock) {
+        for (auto& p : port_vector) {  // per-port writes OVERRIDE the bulk update (later <= wins)
+          // An unknown or out-of-range array write selects no element.
+          // Emitting the literal selector makes slang reject otherwise valid
+          // generated Verilog during a round trip (for example `a[3'b???]`).
+          if (p.rdport || p.addr.is_invalid() || p.din.is_invalid() || invalid_const_addr(p.addr) || clock_of(p) != clock) {
+            continue;
           }
-          continue;
+          const auto addr_txt = get_wire_or_const(p.addr, mem_addr_bits, true);
+          if (lanes > 1 && !p.enable.is_invalid()) {
+            // wensize > 1: the enable is a per-lane mask (bit l writes lane l),
+            // exactly the wrapper's `for(i<WENSIZE) if(wr_enable[i]) data[addr][i*MASKSIZE +: MASKSIZE] <= ...`.
+            //
+            // The enable pin may arrive NARROWER than `lanes` (upass.tolg
+            // replicates a path condition across the lanes with a
+            // `Mult(cond, 2^wensize-1)`, and that replication can be folded away).
+            // An under-width value is extended by its sign into the port -- the
+            // same reading the wrapper path below gets for free by passing the net
+            // to a WENSIZE-wide port -- so a lane at or above the width of an
+            // unsigned one does not write. Indexing past the width is also not
+            // legal Verilog on a SCALAR net: slang refuses the whole module with
+            // "scalar type cannot be indexed" (lane_text).
+            const int en_bits = p.enable.is_const() ? lanes : bits_of(p.enable);
+            // A constant enable is resolved here: indexing a literal is not Verilog.
+            const auto lane_en = [&](int l) {
+              if (p.enable.is_const()) {
+                return std::string{"1'b1"};
+              }
+              return lane_text(p.enable, l, 1);
+            };
+            const auto lane_din = [&](int l) -> std::string { return lane_text(p.din, l * lane_w, lane_w); };
+            for (int l = 0; l < lanes; ++l) {
+              if (en_bits > 0 && l >= en_bits && is_unsign(p.enable)) {
+                continue;  // this lane's enable bit is a zero-extension zero
+              }
+              if (p.enable.is_const() && !const_of(p.enable).bit_test(l)) {
+                continue;  // a constant-zero lane never writes
+              }
+              const int hi = (l + 1) * lane_w - 1;
+              const int lo = l * lane_w;
+              fout->append(absl::StrCat(ind, "if (", lane_en(l), ") ", aname, "[", addr_txt, "][", hi, ":", lo, "] <= ", lane_din(l), ";\n"));
+            }
+            continue;
+          }
+          auto w = absl::StrCat(aname, "[", addr_txt, "] <= ", port_text(p.din, mem_bits), ";\n");
+          fout->append(p.enable.is_invalid() ? absl::StrCat(ind, w) : absl::StrCat(ind, "if (", get_wire_or_const(p.enable, 1, true), ") ", w));
         }
-        auto w = absl::StrCat(aname, "[", addr_txt, "] <= ", port_text(p.din, mem_bits), ";\n");
-        fout->append(p.enable.is_invalid() ? absl::StrCat(ind, w) : absl::StrCat(ind, "if (", get_wire_or_const(p.enable, 1, true), ") ", w));
-      }
+      };
+      emit_writes(clock_dpin);
       if (!mem_reset_dpin.is_invalid()) {
         fout->append("  end\n");
       }
       fout->append("end\n");
+      ind = "  ";
+      for (size_t i = 1; i < clocks.size(); ++i) {
+        fout->append(absl::StrCat("always @(", mem_posclk ? "posedge " : "negedge ", get_wire_or_const(clocks[i], 1, true), ") begin\n"));
+        emit_writes(clocks[i]);
+        fout->append("end\n");
+      }
     } else {  // combinational whole-array (no clock); update_enable n/a (no hold state)
       fout->append("always_comb begin\n");
       if (has_update) {
@@ -2352,7 +2383,8 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
       // 2026-10-08).
       // Parenthesized: yosys parses `~1'(x)` as a cast of size `~1` (-2).
       const auto sized = absl::StrCat("~(", bits_of(dpin), "'(", lhs, "))");
-      final_expr = is_unsign(dpin) ? sized : absl::StrCat("$signed(", sized, ")");
+      // `lhs` can read as signed, which would extend an unsigned result with its top bit.
+      final_expr = absl::StrCat(is_unsign(dpin) ? "$unsigned(" : "$signed(", sized, ")");
     }
     if (final_expr.empty()) {
       final_expr = absl::StrCat("~", lhs);

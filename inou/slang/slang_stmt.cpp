@@ -124,6 +124,7 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
       return;
     }
     case StatementKind::ExpressionStatement: {
+      const Latch_stores stores(*this);
       const auto& expr = stmt.as<slang::ast::ExpressionStatement>().expr;
       if (expr.kind == slang::ast::ExpressionKind::Assignment) {
         set_pending_loc(stmt.sourceRange);
@@ -173,6 +174,7 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
       return;
     }
     case StatementKind::VariableDeclaration: {
+      const Latch_stores stores(*this);
       const auto& vds = stmt.as<slang::ast::VariableDeclStatement>();
       declare_value_symbol(vds.symbol, /*force_reg=*/false);
       if (const auto* init = vds.symbol.getInitializer()) {
@@ -501,25 +503,17 @@ bool Slang_context::lower_concurrent_assertion(const slang::ast::ConcurrentAsser
   return true;
 }
 
-// Every `&&&` condition folds to a known constant with no x/z: true when they all
-// hold (the list is a conjunction), false when any is false, nullopt when any is
-// undecidable. An x/z guard deliberately stays runtime-lowered so the poison
-// propagates instead of an arm being silently deleted.
+// The arm that a condition list picks whatever its runtime operands are
+// (`en && 0`), or nullopt. An x/z guard deliberately stays runtime-lowered so
+// the poison propagates instead of an arm being silently deleted.
 std::optional<bool> Slang_context::const_cond_value(const slang::ast::ConditionalStatement& stmt) {
-  bool all_true = true;
   for (const auto& c : stmt.conditions) {
-    if (c.pattern != nullptr) {
-      return std::nullopt;
-    }
-    auto cv = try_eval(*c.expr);
-    if (!cv || !cv->isInteger() || cv->integer().hasUnknown()) {
-      return std::nullopt;
-    }
-    if (!cv->isTrue()) {
-      all_true = false;
+    const auto value = c.pattern == nullptr ? known_condition(*c.expr) : std::nullopt;
+    if (!value || !*value) {
+      return value;
     }
   }
-  return all_true;
+  return true;
 }
 
 void Slang_context::lower_conditional(const slang::ast::ConditionalStatement& stmt) {
@@ -900,6 +894,12 @@ bool Slang_context::case_is_exhaustive(const slang::ast::CaseStatement& stmt) {
 void Slang_context::lower_case(const slang::ast::CaseStatement& stmt) {
   using slang::ast::UniquePriorityCheck;
 
+  if (const auto arm = known_case_arm(stmt)) {
+    if (*arm != nullptr) {
+      lower_statement(**arm);
+    }
+    return;
+  }
   auto si = tinfo(*stmt.expr.type);
   // to_int_value for the mirror shape `case (a || b) 1'b1:` — a boolean selector
   // against integer items. No-op when the selector is already an integer.
@@ -991,6 +991,11 @@ void Slang_context::lower_case(const slang::ast::CaseStatement& stmt) {
       arm_cond = arm_cond.empty() ? m : builder_.create_log_or_stmts(arm_cond, m);
     }
     arm_conds.emplace_back(std::move(arm_cond));
+  }
+
+  if (arm_conds.empty() && stmt.defaultCase != nullptr) {
+    lower_statement(*stmt.defaultCase);
+    return;
   }
 
   set_pending_loc(stmt.sourceRange);
@@ -1120,14 +1125,23 @@ void Slang_context::emit_full_case_else(const slang::ast::CaseStatement& stmt, c
       current_assign_nonblocking_ = saved_nonblocking;
       continue;
     }
+    if (is_memory_array(*sym) && !reg_syms_.contains(sym) && mem_info_.contains(sym)) {
+      continue;  // element by element: no single value to give it, and any is allowed
+    }
     // Width-matched unknown: `0ub????`. A bare `0ub?` would be one bit wide and
     // the assignment would narrow the variable.
-    auto ti = tinfo(sym->getType());
-    if (ti.bits <= 0) {
+    const bool to_state = writes_state(*sym) && !blocking_values_.contains(sym);
+    const auto* part = to_state ? state_part(*sym) : nullptr;
+    const auto bits = part != nullptr ? part->bits : to_state ? 0 : static_cast<int64_t>(tinfo(sym->getType()).bits);
+    if (bits <= 0) {
       continue;  // non-integral (real/string/...): nothing sensible to don't-care
     }
-    builder_.create_assign_stmts(lname_of(*sym), absl::StrCat("0ub", std::string(static_cast<size_t>(ti.bits), '?')));
+    builder_.create_assign_stmts(write_target_of(*sym), absl::StrCat("0ub", std::string(static_cast<size_t>(bits), '?')));
+    if (read_back_latches_.contains(sym)) {
+      latches_due_.insert(sym);
+    }
   }
+  store_due_latches();
   builder_.pop_stmts();
 }
 
@@ -1395,6 +1409,7 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
       }
       set_pending_loc(stmt.sourceRange);
       assign_to(*lhs, const_text(cv->integer()));
+      store_due_latches();
       clear_pending_loc();
     }
     current_assign_nonblocking_ = saved_nb;
@@ -1749,7 +1764,9 @@ void Slang_context::lower_foreach(const slang::ast::ForeachLoopStatement& stmt) 
       return;
     }
     eval_ctx_->createLocal(dim.loopVar);
-    for (int32_t i = dim.range->lower(); i <= dim.range->upper(); ++i) {
+    // from the left bound to the right one: 7 down to 0 for `[7:0]`
+    const int32_t step = dim.range->isDescending() ? -1 : 1;
+    for (int32_t i = dim.range->left; dim.range->containsPoint(i); i += step) {
       if (!unroll_tick(stmt)) {
         break;
       }

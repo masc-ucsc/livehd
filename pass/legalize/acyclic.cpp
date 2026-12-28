@@ -1173,8 +1173,8 @@ std::optional<std::vector<Cycle_hop>> simple_cycle(const hhds::Pin_class& start,
   return std::nullopt;
 }
 
-// Try to break ONE provably inactive cycle in the component. True if rewired.
-bool break_false_cycle(hhds::Graph* g, const std::vector<hhds::Pin_class>& members) {
+// Try to break ONE provably inactive cycle in the component. True if rewired. `budget`: the nodes it can still clone.
+bool break_false_cycle(hhds::Graph* g, const std::vector<hhds::Pin_class>& members, int64_t& budget) {
   absl::flat_hash_set<hhds::Class_index> inside;
   for (const auto& p : members) {
     inside.insert(p.get_class_index());
@@ -1225,6 +1225,10 @@ bool break_false_cycle(hhds::Graph* g, const std::vector<hhds::Pin_class>& membe
     }
     // UNROLL at start: clone the path from start's output around to the driver
     // of start's cycle arm, with start's output replaced by a constant.
+    if (budget < static_cast<int64_t>(cyc->size())) {
+      return false;
+    }
+    budget -= static_cast<int64_t>(cyc->size());
     const auto& arm_hop = cyc->back();
     hhds::Pin_class prev = gu::create_const(*g, *Dlop::create_integer(0));
     for (size_t k = 0; k + 1 < cyc->size(); ++k) {
@@ -1536,11 +1540,16 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
     // A cycle no input can activate (a hold arm whose selectors are exhaustive
     // across several switches, which lhd_full_case cannot see) is unrolled once
     // and the scan repeated; what is left is deferred or reported.
+    // A clone can close further cycles: past some growth, what is left is reported.
     const int false_before = result.false_cycles;
+    int64_t budget = 4096;
+    for ([[maybe_unused]] auto node : g->body().nodes()) {
+      budget += found.cycles.empty() ? 0 : 4;
+    }
     for (int round = 0; round < 4096 && !found.cycles.empty(); ++round) {
       bool broke = false;
       for (const auto& cycle : found.cycles) {
-        if (break_false_cycle(g, cycle.members)) {
+        if (break_false_cycle(g, cycle.members, budget)) {
           ++result.false_cycles;
           broke = true;
         } else if (fold_decided_window(g, cycle.members)) {

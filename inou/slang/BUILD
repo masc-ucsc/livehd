@@ -508,6 +508,21 @@ sh_test(
     data = ["//lhd"],
 )
 
+# A variable whose entries or bits have several kinds of driver (combinational,
+# clocks, latches) equals one variable per entry; the old reading is refuted.
+sh_test(
+    name = "slang_mixed_drivers",
+    srcs = ["tests/mixed_drivers_test.sh"],
+    data = [
+        "//lhd",
+        "//tech:cgen_memory_rtl",
+    ],
+    tags = [
+        "cpu:8",
+        "no-sandbox",  # invokes the in-process cvc5 engines
+    ],
+)
+
 # Contents given to a whole array (declaration initializers, `initial m = '{…}`)
 # equal the same contents written entry by entry; a wrong entry is refuted.
 sh_test(

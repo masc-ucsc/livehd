@@ -66,6 +66,7 @@ struct Array {
   Value* slot;
   Type element;
   size_t size;
+  unsigned lane_bits = 0;  // set for the copy of a packed output: its lanes are also one number
 };
 
 struct Instance {
@@ -391,6 +392,9 @@ private:
         const auto t = local->second.type;
         return {b_.CreateLoad(module_.ity(t.bits), local->second.slot), t};
       }
+      if (const auto array = arrays_.find(name); array != arrays_.end() && array->second.lane_bits != 0) {
+        return packed_value(array->second);
+      }
       fail(n, std::format("test value '{}' has no runtime binding", name));
     }
     if (name == "true" || name == "false") {
@@ -555,6 +559,20 @@ private:
     return arrays_.try_emplace(std::string(name), shape).first->second;
   }
 
+  // The copy of a packed output, lane 0 in the low bits.
+  Scalar packed_value(const Array& array) {
+    const auto bits = static_cast<unsigned>(array.size * array.lane_bits);
+    Value* all = llvm::ConstantInt::get(module_.ity(bits), 0);
+    for (size_t i = 0; i < array.size; ++i) {
+      auto* lane = b_.CreateLoad(module_.ity(array.element.bits), array_lane(array, i64(i)));
+      auto* part = b_.CreateZExt(resize({lane, array.element}, array.lane_bits), module_.ity(bits));
+      all = b_.CreateOr(all, b_.CreateShl(part, i * array.lane_bits));
+    }
+    return {
+        all, {bits, false}
+    };
+  }
+
   void make_array(Lnast_nid stmt, std::string_view name, Lnast_nid first) {
     bool structured = false;
     for (auto node = first; node.is_valid(); node = ln_.get_sibling_next(node)) {
@@ -617,6 +635,7 @@ private:
       const auto v = b_.CreateLoad(module_.ity(source.element.bits), array_lane(source, i64(i)));
       b_.CreateStore(resize({v, source.element}, target.element.bits), array_lane(target, i64(i)));
     }
+    arrays_.find(name)->second.lane_bits = source.lane_bits;
   }
 
   std::pair<Value*, Value*> array_index(const Array& array, Scalar offset) {
@@ -1846,6 +1865,7 @@ private:
               if (target.size != lanes) {
                 fail(stmt, "test array assignment changes its length");
               }
+              arrays_.find(name)->second.lane_bits = width;
               for (size_t i = 0; i < lanes; ++i) {
                 auto* lane = b_.CreateTruncOrBitCast(b_.CreateLShr(value.ir, i * width), module_.ity(width));
                 b_.CreateStore(resize(

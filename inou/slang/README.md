@@ -23,8 +23,8 @@ Clocked blocking assignments keep a process-local current value: later
 statements see earlier writes, and the process commits the final value to its
 registers. Integral-element unpacked arrays use a current array snapshot while
 their persistent storage retains its identity and old-value reads in other
-processes. Blocking arrays require a single writer; struct-element arrays still
-diagnose. Loop counters used only inside canonical `for` loops remain mutable
+processes. Blocking arrays kept as a memory require a single writer;
+struct-element ones still diagnose. Loop counters used only inside canonical `for` loops remain mutable
 elaboration controls, including module-scope integers beneath runtime enables.
 The unroller writes back their terminal value; counters observed outside their
 loops retain normal state analysis. Actual conditional data writes still infer
@@ -93,8 +93,9 @@ Two limitations of that header are real and currently unchecked:
     (`=== 'z`, a `casez`/`casex` selector). A comparison with 0 and 1 digits reads the drive of a net, but does not give a
     register a companion. The drive follows names, selects, concatenations, `?:`, casts, functions, variables, latches
     and registers; every other operator drives its whole result.
-  - A memory (an unpacked array that a clocked process or a latch writes) stores a released bit as `?` and always drives
-    what it reads.
+  - A memory (an unpacked array that clocked processes write, and nothing else) stores a released bit as `?` and always
+    drives what it reads. One that a latch writes is one flat latch, which has a companion. One with several kinds of
+    driver is refused when something needs its drive (`unsupported-release-storage`).
   - A net with several writers is an LNAST wire defined once, from the value `v` and the drive `d` of all of them:
     `h1 = |(d & v)`, `h0 = |(d & ~v)`, and `h1 ^ (~(h1 ^ h0) & ?)` for a `wire`. A released or conflicting bit that is read
     is `?`. `wand`, `wor`, `tri0`, `tri1`, pulls, supplies and drive strengths have their own form
@@ -268,6 +269,39 @@ Key invariants the lowering maintains:
   dropped from an `initial` block leaves the power-on contents of its array
   unknown, except that a hierarchical one (`initial u.s[1] = …`) is dropped with
   the child unchanged;
+- a variable can have several kinds of driver, each for its own bits: a delay
+  line whose first entry is the input (`assign s[0] = d;` next to `always_ff
+  @(posedge clk) s[i] <= s[i-1];`), two clocks, a clock and a latch, one latch
+  per entry. One register would delay the combinational bits by a cycle, so
+  `split_mixed_state` gives the variable one register per event list (clock and
+  asynchronous resets) and one latch per latch process, named `<name>___q`
+  (one per group of bits when the paths of the process write different bits:
+  `if (we[i]) s[i] = d;` in a loop, or an arm that writes one field);
+  `<name>` is the combinational value that every read sees. An unpacked array
+  of this kind, or one that a latch writes, is one flat value in Verilog order
+  and not a memory. Processes that write part of a variable and read a part that
+  another one writes see its settled value, in any source order. Kept as a
+  memory: an array that clocked processes write with `<=` and nothing else
+  does, with one clock for each write port (also a packed one, when two clocks
+  write the same entries at a runtime position), and one whose
+  only other driver is a constant entry (`assign s[0] = '0;`, the zero register
+  of a register file) unless it has power-on contents, an asynchronous reset or
+  blocking writes. That entry is a write port too: it is unknown until the
+  first clock edge, and a clocked write at a runtime position can replace it.
+  Which bits a write at a runtime position reaches comes from its index
+  expression and from constant conditions, not from a guard such as
+  `if (a != 0)`. Refused by name: more than 2^20 bits (`mixed-drivers`),
+  `$readmem` contents (`readmem-mixed-drivers`), an asynchronous reset that
+  leaves out bits its process writes (`unsupported-partial-async-reset`), the
+  same bits on two clocks (`multiple-clock-drivers`), and a latch that an open
+  path writes at a runtime position (`always_latch if (en) s[i] = d;`,
+  `latch-contract`). Not checked: a bit with both a combinational and a clocked
+  driver, which is illegal, takes the combinational one;
+- the parts of a concatenated target are written from the left, as Yosys and
+  Verilator do: in `{i, w[i]} = x;` the second part selects with the new `i`;
+- an interface variable that a child instance drives through a modport and the
+  parent drives too, each its own bits, is one combinational value. It is
+  refused (`unsupported-shared-net`) when the parent's part is a register;
 - unpacked arrays lower to the `comp_type_array` declare + `store(mem,idx,v)`
   / `tuple_get(d,mem,idx)` memory vocabulary with `fwd=0` (Verilog
   nonblocking reads see old contents). An index whose type can leave the

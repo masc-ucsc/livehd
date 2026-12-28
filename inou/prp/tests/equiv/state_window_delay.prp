@@ -8,9 +8,8 @@
 */
 // A NARROWER flop against the live slice of a WIDER one (suggestions6 1.5).
 //
-// The golden (bedrock br_delay, Width=8, NumStages=4) keeps a packed
-// `stages[4:0][7:0]` vector whose entry 0 is the input wire: its flop is 40
-// bits wide, but bits 7:0 are never stored nor read. The Pyrope keeps only the
+// The golden (bedrock br_delay, Width=8, NumStages=4) keeps one 40-bit
+// `stages` flop, but nothing reads bits 7:0, a copy of the input. The Pyrope keeps only the
 // four stored stages, so its register is 32 bits. pass/lec/query.cpp's state
 // windows pair the 32-bit flop with bits 39:8 of the 40-bit one; without them
 // the pair aligns at bit 0, induction never closes, and the run stops at a

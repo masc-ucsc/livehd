@@ -217,6 +217,7 @@ struct Write_collector : public slang::ast::ASTVisitor<Write_collector, slang::a
   // latch once lower_conditional correctly stopped lowering the arm.
   // Left EMPTY by the other consumers, which keep the see-everything behavior.
   std::function<std::optional<bool>(const slang::ast::ConditionalStatement&)> decided;
+  std::function<std::optional<const slang::ast::Statement*>(const slang::ast::CaseStatement&)> decided_case;
 
   std::vector<const slang::ast::ImmediateAssertionStatement*>* assertions = nullptr;
   void handle(const slang::ast::ImmediateAssertionStatement& stmt) {
@@ -249,6 +250,16 @@ struct Write_collector : public slang::ast::ASTVisitor<Write_collector, slang::a
     visitDefault(s);
   }
 
+  void handle(const slang::ast::CaseStatement& s) {
+    if (const auto arm = decided_case ? decided_case(s) : std::nullopt) {
+      if (*arm != nullptr) {
+        (*arm)->visit(*this);
+      }
+      return;
+    }
+    visitDefault(s);
+  }
+
   void handle(const slang::ast::UnaryExpression& expr) {
     using slang::ast::UnaryOperator;
     if (expr.op == UnaryOperator::Preincrement || expr.op == UnaryOperator::Postincrement || expr.op == UnaryOperator::Predecrement
@@ -270,13 +281,23 @@ struct Write_collector : public slang::ast::ASTVisitor<Write_collector, slang::a
         }
         return;
       }
+      if (lhs.kind == ExpressionKind::SimpleAssignmentPattern) {
+        for (const auto* op : lhs.as<slang::ast::SimpleAssignmentPatternExpression>().elements()) {
+          note(slang_release::output_target(*op));
+        }
+        return;
+      }
       if (const auto* sym = lhs_base_symbol(lhs)) {
         set.insert(sym);
       }
     };
     note(expr.left());
 
-    visitDefault(expr);
+    if (expr.left().kind == ExpressionKind::SimpleAssignmentPattern) {
+      expr.right().visit(*this);  // the elements are wrapped in assignments of their own
+    } else {
+      visitDefault(expr);
+    }
   }
 };
 
@@ -1099,18 +1120,62 @@ struct Array_range_write_collector : public slang::ast::ASTVisitor<Array_range_w
 // the set of widths of the ones that can. Two non-chunk writes are two RMW
 // splices into one word. Two chunk writes of DIFFERENT widths are
 // unrepresentable: a memory carries ONE `wensize`.
+//
+// A write to a FIELD of an entry (`arr[i].f <= v`), or through several selects
+// of it (`arr[i][j][3:0] <= v`), stores the whole array with that piece
+// replaced. It cannot share a memory with a write port.
+//
+// The partial writes of an array with several write clocks are ports that
+// enable just their bits (written_on_several_clocks), of any width.
 struct Sub_word_write_collector : public slang::ast::ASTVisitor<Sub_word_write_collector, slang::ast::VisitFlags::AllGood> {
   struct Shape {
     int non_chunk = 0;
     absl::flat_hash_set<int64_t> chunk_widths;
-    bool unrepresentable_as_memory() const { return non_chunk > 1 || chunk_widths.size() > 1; }
+    bool pieces = false;
+    bool entries = false;  // by a write port
+    bool whole_updates() const { return pieces && entries; }
+    bool unrepresentable_as_memory() const { return non_chunk > 1 || chunk_widths.size() > 1 || whole_updates(); }
   };
   absl::flat_hash_map<const slang::ast::ValueSymbol*, Shape>* widths = nullptr;
   // The caller's constant folder (Slang_context::try_eval_int): the collector
   // runs during the structural scan and has no eval context of its own.
   std::function<std::optional<int64_t>(const slang::ast::Expression&)> eval;
 
+  // How does this lvalue write the entry of a packed array? A write port takes
+  // a whole entry or one select of it.
+  void note_access(const slang::ast::Expression& lhs) {
+    if (lhs.kind == slang::ast::ExpressionKind::Concatenation) {
+      for (const auto* lane : lhs.as<slang::ast::ConcatenationExpression>().operands()) {
+        note_access(*lane);
+      }
+      return;
+    }
+    bool field = false;
+    int selects = 0;
+    for (const auto* l = &lhs;; ++selects) {
+      if (l->kind == slang::ast::ExpressionKind::Conversion) {
+        l = &l->as<slang::ast::ConversionExpression>().operand();
+        --selects;
+      } else if (l->kind == slang::ast::ExpressionKind::MemberAccess) {
+        field = true;
+        l = &l->as<slang::ast::MemberAccessExpression>().value();
+      } else if (l->kind == slang::ast::ExpressionKind::RangeSelect) {
+        l = &l->as<slang::ast::RangeSelectExpression>().value();
+      } else if (l->kind == slang::ast::ExpressionKind::ElementSelect) {
+        l = &l->as<slang::ast::ElementSelectExpression>().value();
+        if (l->kind == slang::ast::ExpressionKind::NamedValue) {
+          auto& shape = (*widths)[&l->as<slang::ast::NamedValueExpression>().symbol];
+          (field || selects > 1 ? shape.pieces : shape.entries) = true;
+          return;
+        }
+      } else {
+        return;
+      }
+    }
+  }
+
   void handle(const slang::ast::AssignmentExpression& a) {
+    note_access(a.left());
     const slang::ast::Expression* l = &a.left();
     while (l->kind == slang::ast::ExpressionKind::Conversion) {
       l = &l->as<slang::ast::ConversionExpression>().operand();
@@ -2177,29 +2242,79 @@ std::optional<std::string> Slang_context::port_dim_alias(const slang::ast::PortS
 // a module-scope array (`buffer_pc[buffer] <= f0_pc`) must classify that array
 // as a reg BEFORE the declares run, or a comb read declares it `mut` first.
 void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
-  for (const auto& member : body.members()) {
-    if (member.kind == SymbolKind::ContinuousAssign) {
-      // Note the symbol so the async-reset slice accumulator can tell a wholly
-      // registered vector from one that is only partly register. A CONCATENATED
-      // lvalue (`assign {a, q[0]} = …`) drives each lane, and lhs_base_symbol
-      // answers nullptr for the concat itself, so walk the lanes.
-      const auto& asg = member.as<slang::ast::ContinuousAssignSymbol>().getAssignment();
-      if (asg.kind == slang::ast::ExpressionKind::Assignment) {
-        const std::function<void(const slang::ast::Expression&)> note_cont_lhs = [&](const slang::ast::Expression& e) {
-          if (e.kind == slang::ast::ExpressionKind::Concatenation) {
-            for (const auto* op : e.as<slang::ast::ConcatenationExpression>().operands()) {
-              note_cont_lhs(*op);
-            }
-            return;
-          }
-          if (const auto* lsym = lhs_base_symbol(e)) {
-            cont_assign_syms_.insert(lsym);
-          }
-        };
-        note_cont_lhs(asg.as<slang::ast::AssignmentExpression>().left());
+  // Note what a driver other than a clocked or latch process writes. A
+  // CONCATENATED lvalue (`assign {a, q[0]} = …`) drives each lane, and
+  // lhs_base_symbol answers nullptr for the concat itself, so walk the lanes.
+  const auto note_comb_target = [this](const auto& self, const slang::ast::Expression& e, const slang::ast::Symbol& driver) -> void {
+    if (e.kind == ExpressionKind::Concatenation) {
+      for (const auto* op : e.as<slang::ast::ConcatenationExpression>().operands()) {
+        self(self, *op, driver);
+      }
+    } else if (e.kind == ExpressionKind::SimpleAssignmentPattern) {
+      for (const auto* op : e.as<slang::ast::SimpleAssignmentPatternExpression>().elements()) {
+        self(self, slang_release::output_target(*op), driver);
+      }
+    } else if (e.kind == ExpressionKind::Conversion) {
+      self(self, e.as<slang::ast::ConversionExpression>().operand(), driver);
+    } else if (const auto* sym = lhs_base_symbol(e)) {
+      if (auto& writers = comb_writers_[sym]; writers.empty() || writers.back() != &driver) {
+        writers.push_back(&driver);
       }
     }
+  };
+  // `assign s[0] = '0;`: one whole entry of an array holds a constant.
+  const auto constant_entry = [&](const slang::ast::AssignmentExpression& assign) {
+    const auto* at = &assign.left();
+    if (at->type->getCanonicalType().isUnpackedArray()) {
+      return false;
+    }
+    while (at->kind == ExpressionKind::ElementSelect && at->as<slang::ast::ElementSelectExpression>().value().type->getCanonicalType().isUnpackedArray()) {
+      const auto& select = at->as<slang::ast::ElementSelectExpression>();
+      if (!try_eval_int(select.selector())) {
+        return false;
+      }
+      at = &select.value();
+    }
+    if (at == &assign.left() || at->kind != ExpressionKind::NamedValue) {
+      return false;
+    }
+    const auto value = try_eval(assign.right());
+    return value && value->isInteger() && !value->integer().hasUnknown();
+  };
+  for (const auto& member : body.members()) {
+    if (member.kind == SymbolKind::ContinuousAssign) {
+      const auto& asg = member.as<slang::ast::ContinuousAssignSymbol>().getAssignment();
+      if (asg.kind == ExpressionKind::Assignment) {
+        const auto& assign = asg.as<slang::ast::AssignmentExpression>();
+        if (constant_entry(assign)) {
+          constant_entries_.insert(&member);
+        }
+        note_comb_target(note_comb_target, assign.left(), member);
+      }
+      continue;
+    }
     if (visit_generate_scope(member, [this](const slang::ast::Scope& s) { collect_state_vars(s); })) {
+      continue;
+    }
+    if (member.kind == SymbolKind::InstanceArray) {
+      collect_state_vars(member.as<slang::ast::InstanceArraySymbol>());
+      continue;
+    }
+    if (member.kind == SymbolKind::Instance) {
+      for (const auto* conn : member.as<slang::ast::InstanceSymbol>().getPortConnections()) {
+        if (const auto* expr = conn->getExpression();
+            expr != nullptr && conn->port.kind == SymbolKind::Port && port_is_output(conn->port.as<slang::ast::PortSymbol>())) {
+          note_comb_target(note_comb_target, slang_release::output_target(*expr), member);
+        }
+      }
+      continue;
+    }
+    if (member.kind == SymbolKind::PrimitiveInstance) {
+      const auto& gate = member.as<slang::ast::PrimitiveInstanceSymbol>();
+      const auto ports = gate.getPortConnections();
+      for (size_t i = 0; i < slang_release::gate_outputs(gate).value_or(0); ++i) {
+        note_comb_target(note_comb_target, slang_release::output_target(*ports[i]), member);
+      }
       continue;
     }
     if (member.kind != SymbolKind::ProceduralBlock) {
@@ -2216,15 +2331,17 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
     // blocking `=` writes is plain comb (no nonblocking syms → nothing added).
     const bool is_latch_block
         = pbs.procedureKind == slang::ast::ProceduralBlockKind::AlwaysLatch || (!is_edge && pbs.procedureKind == slang::ast::ProceduralBlockKind::Always);
-    if (!is_edge && !is_latch_block) {
+    const bool is_comb = pbs.procedureKind == slang::ast::ProceduralBlockKind::AlwaysComb;
+    if (!is_edge && !is_latch_block && !is_comb) {
       continue;
     }
 
     Write_collector wc;
-    wc.skip_loop_controls = is_edge;
+    wc.skip_loop_controls = is_edge || is_comb;
     // Only THIS consumer gets the reachability filter: it is the one that mints
     // reg/latch state, so a dead arm's writes here become real hardware.
     wc.decided = [this](const slang::ast::ConditionalStatement& s) { return const_cond_value(s); };
+    wc.decided_case = [this](const slang::ast::CaseStatement& branch) { return known_case_arm(branch); };
     pbs.getBody().visit(wc);
     // Automatic locals are recreated on every process activation. A blocking
     // assignment in a clocked block makes them scratch values, not flops or
@@ -2232,6 +2349,13 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
     absl::erase_if(wc.blocking, [](const auto* sym) {
       return sym->kind == SymbolKind::Variable && sym->template as<slang::ast::VariableSymbol>().lifetime == slang::ast::VariableLifetime::Automatic;
     });
+    if (is_comb) {
+      wc.nonblocking.insert(wc.blocking.begin(), wc.blocking.end());
+      for (const auto* sym : wc.nonblocking) {
+        comb_writers_[sym].push_back(&pbs);
+      }
+      continue;
+    }
     if (is_latch_block) {
       auto written = wc.nonblocking;
       written.insert(wc.blocking.begin(), wc.blocking.end());
@@ -2262,6 +2386,10 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
       pbs.getBody().visit(controls);
       auto written = wc.nonblocking;
       written.insert(wc.blocking.begin(), wc.blocking.end());
+      for (const auto* sym : written) {
+        state_writers_[sym].push_back(&pbs);
+      }
+      blocking_state_syms_.insert(wc.blocking.begin(), wc.blocking.end());
       // Elaborated generate indices are constants, but each replica still
       // owns a different clock. Classify before any register is declared.
       // A RESET rung may also be spelled as a bit-select (`@(posedge clk or
@@ -2312,7 +2440,7 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
         }
       }
       for (const auto* sym : wc.blocking) {
-        if (sym->getType().getCanonicalType().isIntegral() || sym->getType().getCanonicalType().isUnpackedArray()) {
+        if (sym->getType().getCanonicalType().isIntegral() || sym->getType().getCanonicalType().isUnpackedArray() || held_as_bits(*sym)) {
           reg_syms_.insert(sym);
         }
       }
@@ -2351,11 +2479,14 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
     }
     for (const auto* sym : wc.nonblocking) {
       if (comb_nonblocking.contains(sym)) {
+        comb_writers_[sym].push_back(&pbs);
         continue;
       }
       reg_syms_.insert(sym);
       if (is_latch_block) {
         latch_syms_.insert(sym);
+        latch_procs_.insert(&pbs);
+        state_writers_[sym].push_back(&pbs);
       }
     }
     // INFERRED LATCH from a BLOCKING write. A level-sensitive process
@@ -2370,17 +2501,105 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
     // deliberately excluded: an incomplete assignment there is a LANGUAGE error
     // (IEEE 1800 requires it to be combinational), so quietly inserting state
     // would hide a source bug rather than model hardware.
+    //
+    // It holds nothing when every path writes each bit that some path writes.
+    // Where the paths are not known (a loop with a runtime bound), a write in
+    // it counts as definite.
     if (is_latch_block && !wc.blocking.empty()) {
+      const auto& writes = drive_map(pbs);
       absl::flat_hash_set<const slang::ast::ValueSymbol*> definite;
-      definite_blocking_writes(pbs.getBody(), definite, [this](const auto& c) { return case_is_exhaustive(c); });
-      for (const auto* sym : wc.blocking) {
-        if (definite.contains(sym) || elaboration_counters_.contains(sym)) {
-          continue;  // definite write, or a counter consumed only during unrolling
+      if (std::ranges::any_of(wc.blocking, [&](const auto* sym) {
+            const auto it = writes.find(sym);
+            return it != writes.end() && it->second.vague;
+          })) {
+        definite_blocking_writes(pbs.getBody(), definite, [this](const auto& c) { return case_is_exhaustive(c); });
+      }
+      std::vector<const slang::ast::ValueSymbol*> partial;
+      for (const auto* sym : emit_ordered(wc.blocking)) {
+        const auto it = writes.find(sym);
+        if (elaboration_counters_.contains(sym) || it == writes.end()) {
+          continue;  // consumed only during unrolling, or written nowhere
         }
-        reg_syms_.insert(sym);
-        latch_syms_.insert(sym);
+        const auto written = it->second.written();
+        if (written.empty()) {
+          continue;
+        }
+        if (it->second.always.covers(written) || (it->second.vague && definite.contains(sym))) {
+          comb_writers_[sym].push_back(&pbs);
+          continue;
+        }
+        if (pbs.procedureKind == slang::ast::ProceduralBlockKind::Always && !wc.nonblocking.contains(sym)) {
+          partial.push_back(sym);
+          continue;
+        }
+        note_latch_writer(*sym, pbs, !wc.nonblocking.contains(sym));
+      }
+      const auto stateless = stateless_writes(pbs, partial);
+      for (const auto* sym : partial) {
+        const auto& bits = writes.at(sym);
+        if (stateless.contains(sym)) {
+          comb_writers_[sym].push_back(&pbs);
+        } else if (bits.always.covers(bits.fixed)) {
+          roaming_writers_.emplace_back(sym, &pbs);
+        } else {
+          note_latch_writer(*sym, pbs, true);
+        }
       }
     }
+  }
+}
+
+void Slang_context::note_latch_writer(const slang::ast::ValueSymbol& sym, const slang::ast::ProceduralBlockSymbol& pbs, bool is_new) {
+  reg_syms_.insert(&sym);
+  latch_syms_.insert(&sym);
+  latch_procs_.insert(&pbs);
+  if (is_new) {
+    state_writers_[&sym].push_back(&pbs);
+  }
+}
+
+// Processes that write every bit on every path except where a runtime position may reach: `s[1:0] = d; if (!a[1]) s[a] = e;`.
+// Bits that other drivers own are none of theirs; when nothing else is left, they hold nothing.
+void Slang_context::settle_roaming_writers() {
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, Bit_ranges> driven;
+  for (const auto& [sym, pbs] : roaming_writers_) {
+    driven[sym].add(drive_bits(*pbs, *sym).always);
+  }
+  for (auto& [sym, bits] : driven) {
+    const auto add = [&](const auto& writers) {
+      if (const auto it = writers.find(sym); it != writers.end()) {
+        for (const auto* driver : it->second) {
+          bits.add(drive_bits(*driver, *sym).fixed);
+        }
+      }
+    };
+    add(comb_writers_);
+    add(state_writers_);
+  }
+  for (const auto& [sym, pbs] : roaming_writers_) {
+    if (driven[sym].covers(drive_bits(*pbs, *sym).moving)) {
+      comb_writers_[sym].push_back(pbs);
+    } else {
+      note_latch_writer(*sym, *pbs, true);
+    }
+  }
+  roaming_writers_.clear();
+}
+
+// A temporary that some path of an `always @*` leaves unwritten: every read of it follows a write in the same process, so
+// what it holds is never seen.
+void Slang_context::drop_unread_latches() {
+  for (const auto* sym : emit_ordered(latch_syms_)) {
+    const auto& vs = sym->as<slang::ast::ValueSymbol>();
+    const auto writers = state_writers_.at(sym);
+    if (std::ranges::any_of(writers, [&](const auto* pbs) { return edge_trigger_count(*pbs) > 0 || drive_bits(*pbs, vs).delayed; }) || state_is_read(vs)) {
+      continue;
+    }
+    comb_writers_[sym].insert(comb_writers_[sym].end(), writers.begin(), writers.end());
+    state_writers_.erase(sym);
+    latch_syms_.erase(sym);
+    reg_syms_.erase(sym);
+    unread_latches_.insert(sym);
   }
 }
 
@@ -2498,6 +2717,8 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
     }
   }
   collect_state_vars(*body);
+  settle_roaming_writers();
+  drop_unread_latches();
   collect_struct_pattern_assigns(*body);
   {
     Struct_use_collector suc;
@@ -2681,7 +2902,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
               }
             }
           }
-        } else if (reg_syms_.contains(var) && !latch_syms_.contains(var)) {
+        } else if (reg_syms_.contains(var) && !is_latch_only(*var)) {
           // `isInteger()` is also true for a 4-state pattern: `logic [7:0] q = 8'hxx`
           // is "no specified power-on value", not a request for a reset to `?`.
           if (auto cv = try_eval_const_net(*init); cv && cv->isInteger() && !cv->integer().hasUnknown()) {
@@ -2937,7 +3158,8 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       // write port per element store and no place to put `arr[2:1] <= v`, so
       // the write is silently dropped (the memory instantiates with
       // `wr_enable_0(1'b0)`).
-      if (auto it = sub_word_widths.find(sym); it != sub_word_widths.end() && it->second.unrepresentable_as_memory()) {
+      if (auto it = sub_word_widths.find(sym);
+          it != sub_word_widths.end() && (written_on_several_clocks(*sym) ? it->second.whole_updates() : it->second.unrepresentable_as_memory())) {
         continue;  // mixed sub-word write shapes: see Sub_word_write_collector
       }
       // So must an ASCENDING `[0:N-1]` array: Verilog packs its element 0 in
@@ -2951,41 +3173,9 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       }
     }
   }
-  // PARTIALLY-REGISTERED vars (see partial_reg_shadow_): a var whose bits are
-  // split between a continuous `assign` and an edge process's `<=` is TWO nets
-  // sharing a name. Decide that here, BEFORE the declares run, because it
-  // renames the flop and takes the symbol off the memory path.
-  for (const auto* sym : emit_ordered(reg_syms_)) {
-    if (!cont_assign_syms_.contains(sym)) {
-      continue;
-    }
-    const auto& vs = sym->as<slang::ast::ValueSymbol>();
-    if (bit_regs_.contains(sym)) {
-      emit_unsupported(vs.location, "mixed-bit-clock-drivers", "a vector with bit-selected clocks cannot also have continuous drivers");
-      continue;
-    }
-    // Scope: FLAT integral state only. A struct var, a bundle port, an
-    // unpacked array and a latch each carry their own leaf/shadow lowering
-    // whose interaction with a second driver is a separate question. A plain
-    // packed OUTPUT PORT is in scope (`output logic [31:0] q;` + `assign
-    // q[7:0] = d;` + an always_ff over the rest is the same shape, and just as
-    // wrong when it is one register) — the port itself becomes the composite
-    // (a `wire`, see declare_reg), so it needs no `mut` declare, only the
-    // seed. The two output shapes that
-    // mint a `<port>_q` shadow of their OWN are excluded above and below.
-    const auto& ty = vs.getType();
-    if (!ty.isIntegral() || latch_syms_.contains(sym) || bundle_port_info_.contains(sym) || struct_var_info_.contains(sym) || is_scalar_struct_var(vs)) {
-      continue;
-    }
-    if (output_syms_.contains(sym) && !options_.struct_port_bundles && struct_port_bundle_ok(ty)) {
-      continue;  // the flat struct-output bridge in declare_reg already owns this symbol
-    }
-    std::string shadow = unique_suffixed(lname_of(vs), "___q");
-    partial_reg_shadow_.emplace(sym, shadow);
-    // A memory has one write port per element store and no combinational
-    // element at all, so the split's composite has nowhere to live there.
-    packed_mem_regs_.erase(sym);
-  }
+  // Decided BEFORE the declares run, because it renames the registers and takes
+  // the variables off the memory path.
+  split_mixed_state();
   settle_packed_array_contents();
   for (const auto* var : partial_decl_inits) {
     if (array_decl_inits_.contains(var) && !keeps_unknown_bits(*var)) {
@@ -3069,6 +3259,11 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       // onto — and a LAZY declare would drop that seed inside the first use's
       // if/case arm, leaving the array unseeded on every other path.
       if (multidim || (top && (aggregate || const_indexed))) {
+        if (keeps_array_form(vsym)) {
+          (void)lname_of(vsym);  // named here, declared once the order of its drivers is known
+          undecided_arrays_.push_back(&vsym);
+          continue;
+        }
         declare_value_symbol(vsym, /*force_reg=*/false);
       }
     }
@@ -3092,6 +3287,10 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
   past_chain_ = std::move(outer_past);
   finalize_pending_async_resets();
   for (const auto* sym : emit_ordered(reg_init_applied_)) {
+    if (split_state_.contains(sym)) {
+      emit_split_inits(*sym);
+      continue;
+    }
     if (reset_attr_syms_.contains(sym)) {
       continue;
     }
@@ -3382,7 +3581,7 @@ void Slang_context::harvest_initial_store(const slang::ast::Expression& lhs, con
       } else if (!got.all && !keeps_unknown_bits(*sym)) {
         note_initial_dropped(where, absl::StrCat("the x/z bits of a value for ", named(sym)));
       }
-    } else if (reg_syms_.contains(sym) && !latch_syms_.contains(sym) && !is_entry_array(sym->getType())) {
+    } else if (reg_syms_.contains(sym) && !is_latch_only(*sym) && !is_entry_array(sym->getType())) {
       // An x/z pattern is "no specified power-on value" (see the declaration
       // harvest): do not turn `initial q = 'x` into a reset to `?`.
       if (value && value->isInteger() && !value->integer().hasUnknown()) {
@@ -3487,7 +3686,8 @@ void Slang_context::forget_inits(const absl::flat_hash_set<const slang::ast::Val
 
 // Contents that ride a memory's `initial=` keep an x bit as `?`.
 bool Slang_context::keeps_unknown_bits(const slang::ast::ValueSymbol& sym) const {
-  return reg_syms_.contains(&sym) && !flat_port_syms_.contains(&sym) && (sym.getType().getCanonicalType().isUnpackedArray() || packed_mem_regs_.contains(&sym));
+  return reg_syms_.contains(&sym) && !flat_port_syms_.contains(&sym) && !flat_array_syms_.contains(&sym)
+         && (sym.getType().getCanonicalType().isUnpackedArray() || packed_mem_regs_.contains(&sym));
 }
 
 // An array whose power-on contents are kept per entry (mem_init_vals_): any
@@ -3506,7 +3706,7 @@ bool Slang_context::is_entry_array(const slang::ast::Type& type) {
 // PACKED array with a declaration initializer is an ordinary constant
 // (undriven_init_).
 bool Slang_context::keeps_power_on_contents(const slang::ast::ValueSymbol& sym) {
-  if (latch_syms_.contains(&sym) || plusarg_vars_.contains(&sym)) {
+  if (is_latch_only(sym) || plusarg_vars_.contains(&sym)) {
     return false;
   }
   if (reg_syms_.contains(&sym)) {
@@ -3597,6 +3797,518 @@ Slang_context::Harvested Slang_context::harvest_whole_array(const slang::ast::Va
   return got;
 }
 
+// The edge events of a clocked process, sorted: the same list means the same
+// clock and asynchronous resets. An event that is not a plain signal is taken
+// to be unlike any other.
+std::vector<std::string> Slang_context::event_list(const slang::ast::ProceduralBlockSymbol& pbs) {
+  std::vector<std::string> all;
+  std::function<void(const slang::ast::TimingControl&)> walk = [&](const slang::ast::TimingControl& tc) {
+    if (tc.kind == slang::ast::TimingControlKind::EventList) {
+      for (const auto* event : tc.as<slang::ast::EventListControl>().events) {
+        walk(*event);
+      }
+      return;
+    }
+    if (tc.kind != slang::ast::TimingControlKind::SignalEvent) {
+      return;
+    }
+    const auto& event = tc.as<slang::ast::SignalEventControl>();
+    std::string path;
+    const auto* e = &event.expr;
+    while (e->kind == ExpressionKind::Conversion || e->kind == ExpressionKind::MemberAccess || e->kind == ExpressionKind::ElementSelect) {
+      if (e->kind == ExpressionKind::Conversion) {
+        e = &e->as<slang::ast::ConversionExpression>().operand();
+      } else if (e->kind == ExpressionKind::MemberAccess) {
+        absl::StrAppend(&path, ".", e->as<slang::ast::MemberAccessExpression>().member.name);
+        e = &e->as<slang::ast::MemberAccessExpression>().value();
+      } else {
+        const auto& select = e->as<slang::ast::ElementSelectExpression>();
+        const auto index = try_eval_int(select.selector());
+        if (!index) {
+          break;
+        }
+        absl::StrAppend(&path, "[", *index, "]");
+        e = &select.value();
+      }
+    }
+    const auto* sym = lhs_base_symbol(*e);
+    const bool plain = sym != nullptr && (e->kind == ExpressionKind::NamedValue || e->kind == ExpressionKind::HierarchicalValue);
+    all.push_back(
+        absl::StrCat(static_cast<int>(event.edge), " ", absl::Hex(plain ? reinterpret_cast<uintptr_t>(sym) : reinterpret_cast<uintptr_t>(&pbs)), path));
+  };
+  if (const auto& body = pbs.getBody(); edge_trigger_count(pbs) > 0) {
+    walk(body.as<slang::ast::TimedStatement>().timing);
+  } else {
+    all.push_back(absl::StrCat("latch ", absl::Hex(reinterpret_cast<uintptr_t>(&pbs))));
+  }
+  std::sort(all.begin(), all.end());
+  return all;
+}
+
+// Do several events write this memory? A partial write then enables just its
+// bits: the entry it would read back and store whole may be changing.
+bool Slang_context::written_on_several_clocks(const slang::ast::Symbol& sym) {
+  const auto [it, fresh] = several_clocks_.try_emplace(&sym, false);
+  if (const auto writers = state_writers_.find(&sym); fresh && writers != state_writers_.end() && writers->second.size() > 1) {
+    const auto first = event_list(*writers->second.front());
+    it->second = std::ranges::any_of(writers->second, [&](const auto* pbs) { return event_list(*pbs) != first; });
+  }
+  return it->second;
+}
+
+// Is a latch the only state of this variable?
+bool Slang_context::is_latch_only(const slang::ast::Symbol& sym) const {
+  const auto writers = state_writers_.find(&sym);
+  return latch_syms_.contains(&sym)
+         && (writers == state_writers_.end() || std::ranges::none_of(writers->second, [](const auto* pbs) { return edge_trigger_count(*pbs) > 0; }));
+}
+
+// Does anything see the state of this variable? Not that of a temporary: each
+// process that writes it sees only what it wrote itself, and nothing else
+// reads it.
+bool Slang_context::state_is_read(const slang::ast::ValueSymbol& sym) {
+  if (input_syms_.contains(&sym) || output_syms_.contains(&sym)) {
+    return true;
+  }
+  const auto* home = sym.getParentScope();
+  while (home != nullptr && home->asSymbol().kind != SymbolKind::InstanceBody) {
+    home = home->asSymbol().getParentScope();
+  }
+  if (home == nullptr || &home->asSymbol() != body_) {
+    return true;  // of an interface
+  }
+  if (const auto it = xmr_exports_.find(body_);
+      it != xmr_exports_.end() && std::ranges::any_of(it->second, [&](const auto& path) { return path.find(sym.name) != std::string::npos; })) {
+    return true;  // read by hierarchical name
+  }
+  const auto& writers = state_writers_.at(&sym);
+  if (std::ranges::any_of(writers, [&](const auto* pbs) {
+        const auto& bits = drive_bits(*pbs, sym);
+        return !bits.reads.empty() || !bits.scans.empty();
+      })) {
+    return true;
+  }
+  if (!references_) {
+    references_.emplace();
+    const slang::ast::Symbol* in = nullptr;  // the process, if any
+    auto visitor = slang::ast::makeVisitor(
+        [&](auto& self, const slang::ast::ProceduralBlockSymbol& pbs) {
+          in = &pbs;
+          self.visitDefault(pbs);
+          in = nullptr;
+        },
+        [&](auto& self, const slang::ast::InstanceSymbol& inst) {
+          for (const auto* conn : inst.getPortConnections()) {
+            if (const auto* expr = conn->getExpression()) {
+              expr->visit(self);
+            }
+          }
+        },
+        [&](auto&, const slang::ast::ValueExpressionBase& value) { (*references_)[&value.symbol].insert(in); });
+    for (const auto& member : body_->members()) {
+      member.visit(visitor);
+    }
+  }
+  const auto users = references_->find(&sym);
+  return users != references_->end()
+         && std::ranges::any_of(users->second, [&](const auto* user) { return user == nullptr || std::ranges::find(writers, user) == writers.end(); });
+}
+
+// Find the variables with several kinds of driver (see split_state_).
+void Slang_context::split_mixed_state() {
+  struct Writer {
+    const slang::ast::ProceduralBlockSymbol* pbs;
+    const Drive_bits* bits;
+    size_t group;
+  };
+  for (const auto* sym : emit_ordered(reg_syms_)) {
+    const auto& vs = sym->as<slang::ast::ValueSymbol>();
+    const auto& ty = vs.getType();
+    const bool array = ty.getCanonicalType().isUnpackedArray();
+    const bool latch = latch_syms_.contains(sym);
+    const auto wit = state_writers_.find(sym);
+    static const std::vector<const slang::ast::ProceduralBlockSymbol*> kNone;
+    const auto& writers = wit == state_writers_.end() ? kNone : wit->second;
+    // A memory has no port for a latch, and none for what one of several processes writes with `=`.
+    const bool several_blocking = writers.size() > 1 && blocking_state_syms_.contains(sym);
+    if (latch || several_blocking) {
+      packed_mem_regs_.erase(sym);
+    }
+
+    Bit_ranges comb;  // written by combinational drivers at constant positions
+    bool has_comb = false;
+    bool constants = true;
+    if (const auto drivers = comb_writers_.find(sym); drivers != comb_writers_.end()) {
+      for (const auto* driver : drivers->second) {
+        const auto& bits = drive_bits(*driver, vs);
+        if (!bits.written().empty()) {
+          has_comb = true;
+          constants = constants && constant_entries_.contains(driver);
+          comb.add(bits.fixed);
+        }
+      }
+    }
+    // A constant entry (the zero register of a register file) is not late when
+    // it is stored, so it stays a memory with one more write port. That port
+    // has no place next to power-on contents, a reset arm or a blocking write.
+    if (has_comb && constants && !latch && !options_.flatten_state_arrays && !mem_init_vals_.contains(sym) && !blocking_state_syms_.contains(sym)
+        && std::ranges::none_of(writers, [](const auto* pbs) { return edge_trigger_count(*pbs) > 1; })) {
+      has_comb = false;
+    }
+
+    // Latch processes whose paths write different bits. What `<=` stores is not what the process reads, and stays one latch.
+    const auto uneven = [&](const slang::ast::ProceduralBlockSymbol& pbs) {
+      const auto& bits = drive_bits(pbs, vs);
+      if (!latch || edge_trigger_count(pbs) != 0 || !bits.uneven() || (bits.delayed && !(bits.reads.empty() && bits.scans.empty())) || !bit_layout_type(ty)
+          || struct_var_info_.contains(sym)) {
+        return false;
+      }
+      const auto* stmt = &open_statement(pbs.getBody());
+      while (const auto* gate = latch_gate(*stmt)) {
+        stmt = &open_statement(gate->ifTrue);
+      }
+      const auto drives = statement_bits(*stmt);
+      const auto open = drives.find(&vs);
+      return open != drives.end() && !open->second.always.covers(open->second.written());
+    };
+    const bool lanes = std::ranges::any_of(writers, [&](const auto* pbs) { return uneven(*pbs); });
+
+    // One group for each register: the processes with the same events, and those that write the same bits.
+    std::vector<Writer> live;
+    std::vector<size_t> root;
+    const auto find = [&](size_t i) {
+      while (root[i] != i) {
+        i = root[i] = root[root[i]];
+      }
+      return i;
+    };
+    const auto join = [&](size_t a, size_t b) {
+      a = find(a);
+      b = find(b);
+      root[std::max(a, b)] = std::min(a, b);
+    };
+    std::vector<std::vector<std::string>> events;  // of each group before the overlaps join them
+    std::vector<size_t> groups;                    // the ones that are left
+    const bool memory = is_memory_array(vs) && !options_.flatten_state_arrays && !latch && !several_blocking;
+    const bool analyze = has_comb || lanes || (writers.size() > 1 && !memory && !bit_regs_.contains(sym));  // each port of a memory has its own clock
+    if (analyze) {
+      std::map<std::vector<std::string>, size_t> known;
+      for (const auto* pbs : writers) {
+        const auto& bits = drive_bits(*pbs, vs);
+        if (bits.written().empty()) {
+          state_part_of_[{sym, pbs}] = -1;
+          continue;
+        }
+        auto list = event_list(*pbs);
+        const auto [it, fresh] = known.try_emplace(list, events.size());
+        if (fresh) {
+          root.push_back(events.size());
+          events.push_back(std::move(list));
+        }
+        live.push_back({pbs, &bits, it->second});
+      }
+      if (events.size() > 1) {
+        std::vector<std::tuple<int64_t, int64_t, size_t>> spans;
+        for (const auto& w : live) {
+          for (const auto& [lo, hi] : w.bits->written().at) {
+            spans.emplace_back(lo, hi, w.group);
+          }
+        }
+        std::ranges::sort(spans);
+        int64_t reach = 0;
+        size_t last = 0;
+        for (const auto& [lo, hi, group] : spans) {
+          if (lo < reach) {
+            join(last, group);
+          }
+          if (hi > reach) {
+            reach = hi;
+            last = group;
+          }
+        }
+      }
+      for (size_t i = 0; i < root.size(); ++i) {
+        if (find(i) == i) {
+          groups.push_back(i);
+        }
+      }
+      // Processes that write the same bits have one clock; one of them may have a reset too.
+      std::vector<const std::vector<std::string>*> least(events.size(), nullptr);
+      bool one_clock = true;
+      for (size_t i = 0; i < events.size(); ++i) {
+        auto& shortest = least[find(i)];
+        if (shortest == nullptr || events[i].size() < shortest->size()) {
+          shortest = &events[i];
+        }
+      }
+      for (size_t i = 0; i < events.size(); ++i) {
+        one_clock = one_clock && std::ranges::includes(events[i], *least[find(i)]);
+      }
+      // A register file in a packed array stays a memory, with a clock for each write port.
+      if (!one_clock && !has_comb && packed_mem_regs_.contains(sym) && !blocking_state_syms_.contains(sym)
+          && std::ranges::none_of(writers, [](const auto* pbs) { return edge_trigger_count(*pbs) != 1; })) {
+        port_clock_regs_.insert(sym);
+        continue;
+      }
+      if (!one_clock) {
+        if (has_comb || state_is_read(vs)) {
+          emit_unsupported(vs.location, "multiple-clock-drivers",
+                           absl::StrCat("the same bits of '", vs.name, "' are written on different clocks or by several latches"),
+                           "give the bits that each of them writes a variable of their own");
+          continue;
+        }
+        // A temporary of each process: its register is dead.
+        if (!array && several_blocking) {
+          for (const auto* pbs : writers) {
+            state_part_of_[{sym, pbs}] = -1;
+          }
+          continue;
+        }
+        groups.resize(1);
+      }
+    }
+
+    const bool flat = array && (latch || several_blocking);
+    if (!has_comb && groups.size() < 2 && !flat && !lanes) {
+      continue;
+    }
+    if (mem_init_images_.contains(sym)) {
+      emit_unsupported(vs.location, "readmem-mixed-drivers", absl::StrCat("the preloaded memory '", vs.name, "' has a driver other than one clock"));
+      continue;
+    }
+    if (bit_regs_.contains(sym)) {
+      emit_unsupported(vs.location, "mixed-bit-clock-drivers", "a vector with bit-selected clocks cannot also have combinational drivers");
+      continue;
+    }
+    if (!bit_layout_type(ty) || struct_var_info_.contains(sym)) {
+      emit_unsupported(vs.location, "mixed-drivers", absl::StrCat("'", vs.name, "' has a latch or several kinds of driver, and no bit layout"));
+      continue;
+    }
+    const int64_t total = tinfo(ty).bits;
+    if (total > kMaxFlatArrayBits) {
+      emit_unsupported(vs.location, "mixed-drivers", absl::StrCat("'", vs.name, "' has a latch or several kinds of driver, and more than 2^20 bits"),
+                       "give the entries with another driver a variable of their own");
+      continue;
+    }
+    if (array) {
+      flat_array_syms_.insert(sym);
+      flat_port_syms_.erase(sym);
+      mem_info_.erase(sym);
+      settle_flat_contents(vs);
+    }
+    if (!has_comb && groups.size() < 2 && !lanes) {
+      continue;  // one register holds all of it
+    }
+    packed_mem_regs_.erase(sym);
+    if (!array) {
+      settle_flat_contents(vs);
+    }
+    absl::flat_hash_map<size_t, int> part_of;
+    std::vector<State_part> parts(groups.size());
+    for (const auto& w : live) {
+      const auto [it, fresh] = part_of.try_emplace(find(w.group), static_cast<int>(part_of.size()));
+      auto& part = parts[static_cast<size_t>(it->second)];
+      state_part_of_[{sym, w.pbs}] = it->second;
+      const auto written = w.bits->written();
+      const auto lo = written.at.begin()->first;
+      const auto hi = written.at.rbegin()->second;
+      if (fresh) {
+        part.latch = edge_trigger_count(*w.pbs) == 0;
+        part.lo = lo;
+        part.bits = hi - lo;
+      } else {
+        const auto end = std::max(part.lo + part.bits, hi);
+        part.lo = std::min(part.lo, lo);
+        part.bits = end - part.lo;
+      }
+      part.procs.push_back(w.pbs);
+      auto moving = w.bits->moving;
+      moving.remove(comb);  // a runtime position is never that of an entry with another driver
+      part.owned.add(moving);
+      part.owned.add(w.bits->fixed);
+    }
+    for (const auto& w : live) {
+      const auto first = static_cast<size_t>(state_part_of_.at({sym, w.pbs}));
+      if (!uneven(*w.pbs) || parts[first].procs.size() != 1) {
+        continue;
+      }
+      std::vector<int> others;
+      const auto add_lane = [&](int64_t lo, int64_t hi, bool is_first) {
+        if (!is_first) {
+          others.push_back(static_cast<int>(parts.size()));
+          parts.push_back({.procs = {w.pbs}, .latch = true});
+        }
+        auto& part = is_first ? parts[first] : parts.back();
+        part.lo = lo;
+        part.bits = hi - lo;
+        part.owned = {};
+        part.owned.add(lo, hi);
+      };
+      bool is_first = true;
+      for (const auto& [lo, hi] : w.bits->fixed.at) {
+        auto from = lo;
+        for (auto edge = w.bits->edges.upper_bound(lo); from < hi; ++edge) {
+          const auto to = edge == w.bits->edges.end() ? hi : std::min(hi, *edge);
+          add_lane(from, to, std::exchange(is_first, false));
+          from = to;
+        }
+      }
+      latch_lanes_[{sym, w.pbs}] = std::move(others);
+    }
+    // Named by position, not by the order of the processes: LEC pairs state by name.
+    std::vector<State_part*> by_position;
+    for (auto& part : parts) {
+      by_position.push_back(&part);
+    }
+    std::ranges::stable_sort(by_position, {}, &State_part::lo);
+    for (auto* part : by_position) {
+      part->net = suffixed_ref_of(lname_of(vs), "___q");
+    }
+    split_state_.emplace(sym, std::move(parts));
+  }
+}
+
+// The power-on contents of an array that is one flat value. A bit that no
+// `initial` gives a value is unknown.
+void Slang_context::settle_flat_contents(const slang::ast::ValueSymbol& sym) {
+  const auto contents = mem_init_vals_.find(&sym);
+  if (contents == mem_init_vals_.end()) {
+    return;
+  }
+  const auto vals = std::move(contents->second);
+  mem_init_vals_.erase(contents);
+  struct Dim {
+    int64_t width;
+    bool descending;
+  };
+  std::vector<Dim> dims;
+  const auto* elem = &sym.getType().getCanonicalType();
+  while (elem->kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
+    const auto& arr = elem->as<slang::ast::FixedSizeUnpackedArrayType>();
+    dims.push_back({static_cast<int64_t>(arr.range.width()), arr.range.isDescending()});
+    elem = &arr.elementType.getCanonicalType();
+  }
+  if (dims.empty()) {
+    const auto& arr = elem->as<slang::ast::PackedArrayType>();
+    dims.push_back({static_cast<int64_t>(arr.range.width()), arr.range.isDescending()});
+    elem = &arr.elementType.getCanonicalType();
+  }
+  int64_t total = 1;
+  for (const auto& d : dims) {
+    total *= d.width;
+  }
+  const auto width = static_cast<slang::bitwidth_t>(tinfo(*elem).bits);
+  std::vector<slang::SVInt> lanes(static_cast<size_t>(total), slang::SVInt::createFillX(width, false));  // most significant first
+  bool some = false;
+  for (const auto& [entry, value] : vals) {
+    // Verilog puts the leftmost element of a dimension in the high bits.
+    int64_t lane = 0;
+    int64_t stride = 1;
+    int64_t rest = entry;
+    for (auto d = dims.rbegin(); d != dims.rend(); ++d) {
+      const int64_t digit = rest % d->width;
+      lane += (d->descending ? d->width - 1 - digit : digit) * stride;
+      rest /= d->width;
+      stride *= d->width;
+    }
+    lanes[static_cast<size_t>(lane)] = value.resize(width);
+    some = some || value.countXs() + value.countZs() < value.getBitWidth();
+  }
+  if (!some || is_latch_only(sym)) {
+    array_decl_inits_.erase(&sym);  // reported as not kept
+    return;
+  }
+  auto flat = slang::SVInt::concat(lanes);
+  flat.setSigned(false);
+  reg_init_vals_[&sym] = const_text(flat);
+  flat_array_inits_.insert(&sym);
+}
+
+// Put a value of `total` bits together; `rest` gives what the pieces leave out.
+std::string Slang_context::join_bits(std::vector<Placed_bits> pieces, int64_t total, const std::function<std::string(int64_t, int64_t)>& rest) {
+  std::ranges::sort(pieces, {}, &Placed_bits::lo);
+  std::vector<Lnast_builder::Concat_lane> lanes;
+  int64_t at = 0;
+  const auto fill = [&](int64_t to) {
+    if (at < to) {
+      lanes.push_back({rest(at, to), static_cast<int>(to - at)});
+    }
+  };
+  for (auto& piece : pieces) {
+    fill(piece.lo);
+    lanes.push_back({std::move(piece.text), static_cast<int>(piece.hi - piece.lo)});
+    at = piece.hi;
+  }
+  fill(total);
+  if (lanes.size() == 1) {
+    return lanes.front().value;
+  }
+  std::ranges::reverse(lanes);
+  return builder_.create_concat_stmts(lanes);
+}
+
+// What the bits of a split variable are before its combinational drivers: the
+// registers, and for a bit nothing clocked writes its power-on value.
+std::string Slang_context::state_value(const slang::ast::ValueSymbol& sym) {
+  const auto ti = tinfo(sym.getType());
+  std::vector<Placed_bits> pieces;
+  for (const auto& part : split_state_.at(&sym)) {
+    for (const auto& [lo, hi] : part.owned.at) {
+      pieces.push_back({lo, hi, hi - lo == part.bits ? part.net : extract_field(part.net, lo - part.lo, static_cast<int>(hi - lo))});
+    }
+  }
+  const auto text = reg_init_vals_.find(&sym);
+  const auto contents = Dlop::from_pyrope(text == reg_init_vals_.end() ? std::string_view{"0"} : std::string_view{text->second});
+  const auto value = join_bits(std::move(pieces), ti.bits, [&](int64_t lo, int64_t hi) {
+    return text == reg_init_vals_.end() ? unknown_text(static_cast<int>(hi - lo))
+                                        : std::string(contents->get_mask_op_opt(static_cast<int>(lo), static_cast<int>(hi))->to_pyrope());
+  });
+  return fit_wrap(value, ti.bits, ti.is_signed);
+}
+
+// The power-on values of the registers of a split variable. One with a reset
+// powers on with its reset value (see emit_reg_reset_attrs).
+void Slang_context::emit_split_inits(const slang::ast::ValueSymbol& sym) {
+  const auto contents = Dlop::from_pyrope(reg_init_vals_.at(&sym));
+  const auto slice = [&](int64_t lo, int64_t hi) { return std::string(contents->get_mask_op_opt(static_cast<int>(lo), static_cast<int>(hi))->to_pyrope()); };
+  for (const auto& part : split_state_.at(&sym)) {
+    if (part.has_reset) {
+      continue;
+    }
+    bool some = false;
+    bool all = true;
+    for (const auto& [lo, hi] : part.owned.at) {
+      const auto text = slice(lo, hi);
+      const auto unknown = std::ranges::count(text, '?');
+      all = all && unknown == 0;
+      some = some || unknown < hi - lo;
+    }
+    if (!some) {
+      continue;
+    }
+    if (part.latch || !all) {
+      emit_warning(slang::SourceRange(sym.location, sym.location), "initial-ignored", "unsupported",
+                   absl::StrCat("the power-on value of some bits of '", sym.name,
+                                "' is not kept: ", part.latch ? "they are a latch" : "other bits of their register have none"));
+      continue;
+    }
+    auto text = slice(part.lo, part.lo + part.bits);
+    if (text.starts_with("0ub")) {
+      std::ranges::replace(text, '?', '0');  // bits that belong to another driver
+    }
+    auto& ln = *builder_.lnast;
+    for (const auto& [key, value] : {
+             std::pair<std::string_view, std::string_view>{  "initial",    text},
+              {"reset_pin", "false"}
+    }) {
+      const auto attr = builder_.add_child(Lnast_ntype::create_attr_set());
+      ln.add_child(attr, Lnast_node::create_ref(part.net));
+      ln.add_child(attr, Lnast_node::create_const(key));
+      ln.add_child(attr, Lnast_node::create_const(value));
+    }
+  }
+}
+
 // A packed array that is not lowered as a memory has no per-entry contents:
 // its value is one flat power-on constant (a register) or simply its value (a
 // table nothing drives). Every bit must be specified, because a flat value has
@@ -3652,6 +4364,13 @@ void Slang_context::settle_packed_array_contents() {
   }
 }
 
+// Is this combinational array one that declare_unpacked does not turn into a flat bus?
+bool Slang_context::keeps_array_form(const slang::ast::ValueSymbol& sym) const {
+  const auto& arr = sym.getType().getCanonicalType().as<slang::ast::FixedSizeUnpackedArrayType>();
+  return !reg_syms_.contains(&sym) && !flat_port_syms_.contains(&sym) && !mem_init_vals_.contains(&sym) && !mem_init_images_.contains(&sym)
+         && (arr.elementType.getCanonicalType().isUnpackedArray() || sym.getType().getBitstreamWidth() > kMaxFlatBusBits);
+}
+
 bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is_reg) {
   const auto& ct = sym.getType().getCanonicalType();
   if (ct.kind != slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
@@ -3702,7 +4421,7 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
     return false;
   }
   const bool static_state = is_reg && !has_init && options_.flatten_state_arrays;
-  if (dims.size() == 1 && (flat_io_port || static_state || (!is_reg && !has_init)) && flat_bits > 0 && flat_bits <= 65536) {
+  if (dims.size() == 1 && (flat_io_port || static_state || (!is_reg && !has_init)) && flat_bits > 0 && flat_bits <= kMaxFlatBusBits) {
     // A flat IO port reaches here even WITH power-on contents. A registered
     // one carries them as the flat register's power-on value, which needs
     // every bit (see settle_packed_array_contents).
@@ -4092,7 +4811,7 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
   }
 
   const auto& type = sym.getType();
-  if (type.getCanonicalType().isUnpackedArray()) {
+  if (type.getCanonicalType().isUnpackedArray() && !flat_array_syms_.contains(&sym)) {
     declare_unpacked(sym, /*is_reg=*/true);
     return;
   }
@@ -4161,50 +4880,52 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
       return;
     }
   }
-  if (!type.isIntegral() && !(type.isStruct() && bit_layout_type(type))) {
+  if (!type.isIntegral() && !held_as_bits(sym)) {
     emit_unsupported(sym.location, "unsupported-var-type", std::string("variable '") + std::string(sym.name) + "' has a non-integral type");
     return;
   }
 
   auto ti = tinfo(type);
-  // A partially-registered var declares its FLOP under the shadow name; the
-  // symbol's own name is the combinational composite declared right after.
-  auto name = reg_net_of(sym);
   // A level-sensitive latch var lowers to Ntype_op::Latch (mode "latch"); it has
   // no clock/reset — its enable (transparency condition) and din are wired by
   // tolg's finalize_regs from the body's if-merge.
-  const char* mode = latch_syms_.contains(&sym) ? "latch" : "reg";
-  std::string initial = "nil";
-  if (!latch_syms_.contains(&sym)) {
-    if (auto it = reg_init_vals_.find(&sym); it != reg_init_vals_.end()) {
-      reg_init_applied_.insert(&sym);
-    }
+  const bool latch = latch_syms_.contains(&sym) && !split_state_.contains(&sym);
+  if (!latch && reg_init_vals_.contains(&sym)) {
+    reg_init_applied_.insert(&sym);
   }
   set_pending_loc(sym.location);
-  builder_.create_declare_stmts(name, mode, int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed),
-                                initial);  // reset/power-on attributes are emitted after the source processes are classified
-  if (packed_lsb != 0 && !latch_syms_.contains(&sym)) {
-    const auto attr = builder_.add_child(Lnast_ntype::create_attr_set());
-    builder_.lnast->add_child(attr, Lnast_node::create_ref(name));
-    builder_.lnast->add_child(attr, Lnast_node::create_const("__packed_lsb"));
-    builder_.lnast->add_child(attr, Lnast_node::create_const(std::to_string(packed_lsb)));
-  }
-  if (partial_reg_shadow_.contains(&sym)) {
-    // Continuous slices and flop slices form one order-independent value.
-    // Keep the write accumulator separate so a clocked reader emitted before
-    // a continuous driver still observes that driver's resolved value.
-    const auto composite = lname_of(sym);
-    const auto tmp = unique_suffixed(composite, "__composite");
+  const auto declare_state = [&](const std::string& net, int bits, bool is_signed, bool is_latch, int64_t lsb) {
+    builder_.create_declare_stmts(net, is_latch ? "latch" : "reg", int_max_str(bits, is_signed), int_min_str(bits, is_signed),
+                                  "nil");  // reset/power-on attributes are emitted after the source processes are classified
+    if (lsb != 0 && !is_latch) {
+      const auto attr = builder_.add_child(Lnast_ntype::create_attr_set());
+      builder_.lnast->add_child(attr, Lnast_node::create_ref(net));
+      builder_.lnast->add_child(attr, Lnast_node::create_const("__packed_lsb"));
+      builder_.lnast->add_child(attr, Lnast_node::create_const(std::to_string(lsb)));
+    }
+  };
+  const auto name = lname_of(sym);
+  if (const auto split = split_state_.find(&sym); split != split_state_.end()) {
+    for (const auto& part : split->second) {
+      declare_state(part.net, static_cast<int>(part.bits), false, part.latch, packed_lsb + part.lo);
+    }
+    // Combinational and registered bits form one order-independent value: a
+    // `wire`, which a driver emitted early can read and which is legal Pyrope
+    // even for an OUTPUT port. The combinational drivers write an accumulator
+    // that starts with the registers' q.
+    const auto max = int_max_str(ti.bits, ti.is_signed);
+    const auto min = int_min_str(ti.bits, ti.is_signed);
+    const auto tmp = suffixed_ref_of(name, "__composite");
     wire_split_tmp_[&sym] = tmp;
-    builder_.create_declare_stmts(tmp, "mut", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
-    builder_.create_assign_stmts(tmp, name);
-    // An OUTPUT port composite is a `wire` too (like a wire-classified output,
-    // see the wouts declare): the edge process reads it before its end-of-module
-    // bridge, and only a wire makes that forward read legal Pyrope.
-    builder_.create_declare_stmts(composite, "wire", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
+    builder_.create_declare_stmts(tmp, "mut", max, min);
+    builder_.create_assign_stmts(tmp, state_value(sym));
+    builder_.create_declare_stmts(name, "wire", max, min);
+  } else {
+    declare_state(name, ti.bits, ti.is_signed, latch, packed_lsb);
   }
   // M7 bridge: tuple output leaves driven combinationally from the shadow
-  // reg's q (order-free — a reg read by name is its committed value).
+  // reg's q (order-free — a reg read by name is its committed value, and so is
+  // the wire of a split variable).
   if (bridge_si) {
     auto p = to_pattern(name, ti.bits, ti.is_signed);
     for (const auto& f : bridge_si->fields) {
@@ -4237,7 +4958,7 @@ void Slang_context::declare_value_symbol(const slang::ast::ValueSymbol& sym, boo
   declare_local_drive(sym);
 
   const auto& type = sym.getType();
-  if (type.getCanonicalType().isUnpackedArray()) {
+  if (type.getCanonicalType().isUnpackedArray() && !flat_array_syms_.contains(&sym)) {
     declare_unpacked(sym, /*is_reg=*/false);
     return;
   }
@@ -4247,7 +4968,7 @@ void Slang_context::declare_value_symbol(const slang::ast::ValueSymbol& sym, boo
     declare_struct_leaves(sym);
     return;
   }
-  if (!type.isIntegral() && !(type.isStruct() && bit_layout_type(type))) {
+  if (!type.isIntegral() && !held_as_bits(sym)) {
     emit_unsupported(sym.location, "unsupported-var-type", std::string("variable '") + std::string(sym.name) + "' has a non-integral type");
     return;
   }
@@ -4260,7 +4981,7 @@ void Slang_context::declare_value_symbol(const slang::ast::ValueSymbol& sym, boo
   // independent (a read before the driver binds to the resolved net). No poison
   // init (that would be a competing driver) — the driver supplies the value.
   const auto undriven = undriven_init_.find(&sym);
-  if (undriven == undriven_init_.end() && wire_syms_.contains(&sym)) {
+  if (undriven == undriven_init_.end() && wire_syms_.contains(&sym) && !flat_array_syms_.contains(&sym)) {
     set_pending_loc(sym.location);
     // Declare the cyclic net at its real width/sign (a Verilog net has a known
     // type). An untyped wire gets provisional width 1, restamped from its driver
@@ -4789,6 +5510,15 @@ namespace {
 struct Store_counter : public slang::ast::ASTVisitor<Store_counter, slang::ast::VisitFlags::AllGood> {
   absl::flat_hash_map<const slang::ast::ValueSymbol*, int>* counts = nullptr;
   absl::flat_hash_set<const slang::ast::ValueSymbol*>* partial = nullptr;  // any bit-slice/field/element store
+  // The stores that the body of a called function makes outside it.
+  std::function<void(const slang::ast::SubroutineSymbol&, Store_counter&)> called;
+
+  void handle(const slang::ast::CallExpression& expr) {
+    if (called && !expr.isSystemCall()) {
+      called(*std::get<0>(expr.subroutine), *this);
+    }
+    visitDefault(expr);
+  }
 
   void note(const slang::ast::Expression& l) {
     const slang::ast::Expression* e = &l;
@@ -4822,6 +5552,10 @@ struct Store_counter : public slang::ast::ASTVisitor<Store_counter, slang::ast::
       for (const auto* op : lhs.as<slang::ast::ConcatenationExpression>().operands()) {
         note(*op);
       }
+    } else if (lhs.kind == ExpressionKind::SimpleAssignmentPattern) {
+      for (const auto* op : lhs.as<slang::ast::SimpleAssignmentPatternExpression>().elements()) {
+        note(slang_release::output_target(*op));
+      }
     } else {
       note(lhs);
     }
@@ -4842,6 +5576,15 @@ struct Dep_collector : public slang::ast::ASTVisitor<Dep_collector, slang::ast::
   // lets the driver-order check below see a driver that really does read bits
   // its SIBLINGS write.
   absl::flat_hash_set<const slang::ast::ValueSymbol*> rhs_reads;
+  // What the body of a called function reads from outside it.
+  std::function<void(const slang::ast::SubroutineSymbol&, Dep_collector&)> called;
+
+  void handle(const slang::ast::CallExpression& expr) {
+    if (called && !expr.isSystemCall()) {
+      called(*std::get<0>(expr.subroutine), *this);
+    }
+    visitDefault(expr);
+  }
 
   // Every SELECTOR nested along an lvalue PATH is a genuine rvalue read of its
   // index (`q[i][j].f = e` reads both `i` and `j`), while the path's own base is
@@ -4878,6 +5621,11 @@ struct Dep_collector : public slang::ast::ASTVisitor<Dep_collector, slang::ast::
       case ExpressionKind::Concatenation:
         for (const auto* op : lhs.as<slang::ast::ConcatenationExpression>().operands()) {
           note_lhs(*op);
+        }
+        return;
+      case ExpressionKind::SimpleAssignmentPattern:
+        for (const auto* op : lhs.as<slang::ast::SimpleAssignmentPatternExpression>().elements()) {
+          note_lhs(slang_release::output_target(*op));
         }
         return;
       case ExpressionKind::ElementSelect: {
@@ -5294,6 +6042,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     std::string prefix{};  // genblk name prefix at collection point
     absl::flat_hash_set<const slang::ast::ValueSymbol*> reads{};
     absl::flat_hash_set<const slang::ast::ValueSymbol*> writes{};
+    // Subset of `writes`: an instance drives them by way of a modport, all their bits at once.
+    absl::flat_hash_set<const slang::ast::ValueSymbol*> modport_writes{};
     // UninstantiatedDef (blackbox) only: inferred per-connection direction,
     // aligned with getPortConnections() (see the inference pass below).
     std::vector<bool> bb_outs{};
@@ -5323,6 +6073,18 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // Variables whose declaration initializer is not a register's power-on value, with it.
   std::vector<std::pair<const slang::ast::ValueSymbol*, const slang::ast::Expression*>> initialized_vars;
 
+  const auto collector = [this]() {
+    Dep_collector dc;
+    dc.called = [this](const slang::ast::SubroutineSymbol& sub, Dep_collector& caller) {
+      for (const auto& [sym, bits] : drive_map(sub)) {
+        if (!bits.reads.empty() || !bits.scans.empty()) {
+          caller.reads.insert(sym);
+          caller.rhs_reads.insert(sym);
+        }
+      }
+    };
+    return dc;
+  };
   std::function<void(const slang::ast::Scope&)> collect = [&](const slang::ast::Scope& sc) {
     for (const auto& member : sc.members()) {
       if (const auto [vs, init] = declaration_initializer(member);
@@ -5357,7 +6119,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
           const auto& ns = member.as<slang::ast::NetSymbol>();
           if (const auto* expr = ns.getInitializer()) {
             Driver d{.member = &member, .prefix = genblk_prefix_};
-            Dep_collector dc;
+            auto dc = collector();
             expr->visit(dc);
             d.reads = std::move(dc.reads);
             d.writes.insert(&ns);
@@ -5368,7 +6130,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
 
         case SymbolKind::ContinuousAssign: {
           Driver d{.member = &member, .prefix = genblk_prefix_};
-          Dep_collector dc;
+          auto dc = collector();
           member.as<slang::ast::ContinuousAssignSymbol>().getAssignment().visit(dc);
           d.reads = std::move(dc.reads);
           d.writes = std::move(dc.writes);
@@ -5380,7 +6142,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
 
         case SymbolKind::ProceduralBlock: {
           Driver d{.member = &member, .prefix = genblk_prefix_};
-          Dep_collector dc;
+          auto dc = collector();
           member.as<slang::ast::ProceduralBlockSymbol>().getBody().visit(dc);
           d.reads = std::move(dc.reads);
           d.writes = std::move(dc.writes);
@@ -5400,7 +6162,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
           Driver d{.member = &member, .prefix = genblk_prefix_};
           const auto ports = primitive.getPortConnections();
           for (size_t i = 0; i < ports.size(); ++i) {
-            Dep_collector dc;
+            auto dc = collector();
             if (i < *outputs) {
               const auto* target = ports[i];
               target = &slang_release::output_target(*target);
@@ -5425,6 +6187,9 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
             if (conn->port.kind == SymbolKind::InterfacePort) {
               for (const auto& leaf : interface_port_leaves(conn->port.as<slang::ast::InterfacePortSymbol>(), conn->getIfaceConn())) {
                 (leaf.output ? d.writes : d.reads).insert(leaf.signal);
+                if (leaf.output) {
+                  d.modport_writes.insert(leaf.signal);
+                }
               }
               continue;
             }
@@ -5432,7 +6197,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
             if (expr == nullptr || conn->port.kind != SymbolKind::Port) {
               continue;
             }
-            Dep_collector dc;
+            auto dc = collector();
             if (port_is_output(conn->port.as<slang::ast::PortSymbol>())) {
               const auto* target = expr;
               target = &slang_release::output_target(*target);
@@ -5949,27 +6714,158 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     }
   }
 
-  // ── pass 3: stable Kahn (ready drivers emit in source order) ──────────────
-  std::vector<size_t> order;
-  std::vector<bool> emitted(drivers.size(), false);
-  bool progress = true;
-  while (progress) {
-    progress = false;
-    for (size_t i = 0; i < drivers.size(); ++i) {
-      if (emitted[i]) {
-        continue;
-      }
-      bool ready = true;
-      for (size_t d : deps[i]) {
-        if (!emitted[d]) {
-          ready = false;
-          break;
+  // The bits of an interface variable that a process here writes go on top of what an instance gives by way of a modport.
+  std::vector<std::tuple<const slang::ast::ValueSymbol*, size_t, size_t>> on_top;  // the variable, the instance, the process
+  for (size_t i = 0; i < drivers.size(); ++i) {
+    for (const auto* net : drivers[i].modport_writes) {
+      const auto writers = writers_of.find(net);
+      for (const size_t w : writers == writers_of.end() ? std::vector<size_t>{} : writers->second) {
+        if (w != i && !drivers[w].modport_writes.contains(net)) {
+          on_top.emplace_back(net, i, w);
+          deps[w].insert(i);
         }
       }
-      if (ready) {
-        order.push_back(i);
-        emitted[i] = true;
-        progress = true;
+    }
+  }
+
+  // Drivers that share a net bit by bit. Pass 2 has no edge between two of
+  // them, because at symbol granularity they look like a cycle; one that reads
+  // a bit another one writes should still come after it. A runtime position
+  // that may be such a bit is a wish only.
+  struct Sharer {
+    size_t driver;
+    const Drive_bits* bits;
+  };
+  struct Shared_net {
+    const slang::ast::ValueSymbol* net;
+    std::vector<Sharer> writers;
+  };
+  std::vector<Shared_net> shared_nets;
+  std::map<int64_t, Drive_bits> anywhere;  // by width: writers whose positions are not known
+  for (const auto& [net, writers] : writers_of) {
+    if (net == nullptr || writers.size() < 2 || (reg_syms_.contains(net) && !split_state_.contains(net)) || input_syms_.contains(net)
+        || packed_wire_bits_.contains(net) || elaboration_counters_.contains(net) || is_shared_net(*net)
+        || std::ranges::none_of(writers, [&](size_t w) { return drivers[w].reads.contains(net); })) {
+      continue;
+    }
+    Shared_net shared{.net = net, .writers = {}};
+    bool read = false;
+    for (const size_t w : writers) {
+      const auto* member = drivers[w].member;
+      if (member->kind == SymbolKind::ProceduralBlock && state_part_of_.contains({net, &member->as<slang::ast::ProceduralBlockSymbol>()})) {
+        continue;  // it reads the settled value and writes a register
+      }
+      const auto* bits = &drive_bits(*member, *net);
+      if (bits->written().empty() && (member->kind == SymbolKind::Instance || member->kind == SymbolKind::UninstantiatedDef)) {
+        const int64_t width = bit_layout_type(net->getType()) ? tinfo(net->getType()).bits : 1;
+        auto& whole = anywhere[width];
+        whole.moving.add(0, width);
+        bits = &whole;
+      }
+      read = read || !bits->reads.empty() || !bits->scans.empty();
+      shared.writers.push_back({w, bits});
+    }
+    if (read && shared.writers.size() > 1) {
+      shared_nets.push_back(std::move(shared));
+    }
+  }
+  std::ranges::sort(shared_nets, [](const auto& a, const auto& b) { return sym_emit_less(a.net, b.net); });
+  enum Wait : uint8_t { on_nets, on_bits, on_positions };
+  std::vector<std::array<size_t, 3>> waits(drivers.size(), {0, 0, 0});
+  std::vector<std::vector<std::pair<size_t, Wait>>> waiters(drivers.size());
+  const auto wait_for = [&](size_t i, size_t writer, Wait kind) {
+    ++waits[i][kind];
+    waiters[writer].emplace_back(i, kind);
+  };
+  for (size_t i = 0; i < drivers.size(); ++i) {
+    for (const size_t writer : deps[i]) {
+      wait_for(i, writer, on_nets);
+    }
+  }
+  int64_t edge_budget = int64_t{1} << 20;
+  for (const auto& shared : shared_nets) {
+    struct Span {
+      int64_t lo;
+      int64_t hi;
+      size_t driver;
+      int64_t reach;  // the furthest `hi` up to here
+    };
+    std::vector<Span> fixed;
+    std::vector<Span> moving;
+    for (const auto& w : shared.writers) {
+      for (const auto& [lo, hi] : w.bits->fixed.at) {
+        fixed.push_back({lo, hi, w.driver, 0});
+      }
+      for (const auto& [lo, hi] : w.bits->moving.at) {
+        moving.push_back({lo, hi, w.driver, 0});
+      }
+    }
+    for (auto* spans : {&fixed, &moving}) {
+      std::ranges::sort(*spans, [](const auto& a, const auto& b) { return std::tie(a.lo, a.hi, a.driver) < std::tie(b.lo, b.hi, b.driver); });
+      int64_t reach = 0;
+      for (auto& span : *spans) {
+        reach = std::max(reach, span.hi);
+        span.reach = reach;
+      }
+    }
+    const bool scalar = is_plain_scalar_net(*shared.net);
+    for (const auto& r : shared.writers) {
+      if (scalar && drivers[r.driver].member->kind != SymbolKind::ProceduralBlock) {
+        continue;  // connections of bits: each is a wire of its own, or reads the settled net
+      }
+      std::set<std::pair<size_t, Wait>> found;
+      const auto look = [&](Bit_ranges bits, const std::vector<Span>& spans, Wait kind) {
+        bits.remove(r.bits->fixed);
+        for (const auto& [lo, hi] : bits.at) {
+          auto it = std::ranges::lower_bound(spans, hi, {}, &Span::lo);
+          while (it != spans.begin() && (--it)->reach > lo && --edge_budget >= 0) {
+            if (it->hi > lo && it->driver != r.driver) {
+              found.emplace(it->driver, kind);
+            }
+          }
+        }
+      };
+      look(r.bits->reads, fixed, on_bits);
+      look(r.bits->reads, moving, on_positions);
+      look(r.bits->scans, fixed, on_positions);
+      look(r.bits->scans, moving, on_positions);
+      for (const auto& [writer, kind] : found) {
+        wait_for(r.driver, writer, kind);
+      }
+    }
+  }
+
+  // ── pass 3: stable Kahn (ready drivers emit in source order) ──────────────
+  // Where the drivers wait for each other, the positions give way first and the bits next.
+  std::vector<size_t> order;
+  std::vector<bool> emitted(drivers.size(), false);
+  std::array<std::set<size_t>, 3> ready;  // waiting for nothing, for positions only, for no net
+  const auto level = [&](size_t i) -> size_t { return waits[i][on_nets] != 0 ? 3 : waits[i][on_bits] != 0 ? 2 : waits[i][on_positions] != 0 ? 1 : 0; };
+  for (size_t i = 0; i < drivers.size(); ++i) {
+    if (level(i) < ready.size()) {
+      ready[level(i)].insert(i);
+    }
+  }
+  for (size_t next = 0;;) {
+    const auto candidates = std::ranges::find_if(ready, [](const auto& set) { return !set.empty(); });
+    if (candidates == ready.end()) {
+      break;
+    }
+    auto it = candidates->lower_bound(next);
+    it = it == candidates->end() ? candidates->begin() : it;
+    const size_t i = *it;
+    candidates->erase(it);
+    order.push_back(i);
+    emitted[i] = true;
+    next = i + 1;
+    for (const auto& [reader, kind] : waiters[i]) {
+      const auto before = level(reader);
+      --waits[reader][kind];
+      if (const auto after = level(reader); !emitted[reader] && after != before) {
+        if (before < ready.size()) {
+          ready[before].erase(reader);
+        }
+        ready[after].insert(reader);
       }
     }
   }
@@ -5995,6 +6891,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // (seq_out_nets) fold in: their deps back-edges were dropped so the topo order
   // may place a reader first — the same position check catches precisely those,
   // instead of blanket-wiring every registered output.
+  std::vector<std::vector<std::pair<const slang::ast::ValueSymbol*, Bit_ranges>>> late(drivers.size());
   {
     std::vector<size_t> pos(drivers.size(), 0);
     size_t p = 0;
@@ -6003,6 +6900,15 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     }
     for (size_t i : cyclic) {
       pos[i] = p++;
+    }
+    std::ranges::sort(on_top, [](const auto& a, const auto& b) { return sym_emit_less(std::get<0>(a), std::get<0>(b)); });
+    for (const auto& [net, instance, process] : on_top) {
+      if (reg_syms_.contains(net) || pos[process] < pos[instance]) {
+        emit_unsupported(net->location, "unsupported-shared-net",
+                         absl::StrCat("an instance drives some bits of the interface variable '", net->name, "' and a process here the others"),
+                         "give the bits that each of them drives a variable of their own");
+        break;
+      }
     }
     absl::flat_hash_map<const slang::ast::ValueSymbol*, std::vector<size_t>> readers_of;
     for (size_t i = 0; i < drivers.size(); ++i) {
@@ -6078,81 +6984,29 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         }
       }
     }
-
-    // ── REFUSE a driver order that reads a net before anyone writes it ──────
-    //
-    // Continuous assigns are ORDER-FREE in Verilog; this reader has to
-    // linearize them. Pass 2 above deliberately drops EVERY ordering edge of a
-    // driver that reads the net it writes (`i_writes_r`), because at SYMBOL
-    // granularity two partial writers reading each other's bits look like a
-    // cycle. Source order then decides — and a generate loop emitting a
-    // reduction tree ROOT-first is exactly backwards:
-    //
-    //   for (genvar level = 0; level < NumLevels; level++)          // lzc.sv:74
-    //     assign sel_nodes[2**level-1+l] = sel_nodes[2**(level+1)-1+l*2] | ...;
-    //
-    // The root reads sibling bits no driver has written yet, takes the
-    // multi-writer net's `0sb?` seed, and the whole cone folds to X. That used
-    // to ship SILENTLY at exit 0 with no diagnostic: six CVA6 modules
-    // (lzc_p1..p7) had EVERY output an x constant, twenty-six had at least one.
-    // A wrong netlist is far worse than a refused one.
-    //
-    // The test is exact and needs no bit ranges: a driver that BOTH genuinely
-    // reads and writes the net, emitted at or before the FIRST driver that
-    // writes it, is by construction reading bits nobody has written. An
-    // ordinary RMW chain (`assign x[0] = a; assign x[1] = x[0];`) has its
-    // reader strictly after the first writer and is untouched; a non-writing
-    // early reader is the back-edge `wire` case handled just above; and a legal
-    // instance state-feedback net (seq_out_nets) is excluded with it.
-    for (const auto& [net, ws] : writers_of) {
-      if (net == nullptr || ws.size() < 2 || reg_syms_.contains(net) || input_syms_.contains(net) || seq_out_nets.contains(net) || wire_syms_.contains(net)) {
-        continue;
-      }
-      size_t first_write = SIZE_MAX;
-      for (size_t w : ws) {
-        first_write = std::min(first_write, pos[w]);
-      }
-      for (size_t w : ws) {
-        // ONLY a continuous assign. A procedural block ORDERS ITS OWN
-        // statements, so a process that reads and writes one net is just an
-        // ordinary sequential read — two `always` blocks sharing an `integer i`
-        // loop counter is the common shape, and flagging it is a false alarm.
-        // A continuous assign has no internal order, so a self-read there is
-        // genuinely a read of what a SIBLING driver produces.
-        if (drivers[w].member == nullptr || drivers[w].member->kind != SymbolKind::ContinuousAssign || !drivers[w].in_generate_loop) {
-          continue;
-        }
-        if (pos[w] > first_write || !drivers[w].rhs_reads.contains(net)) {
-          continue;
-        }
-        // ...and only a PARTIAL (slice) driver. The failure is several drivers
-        // splitting one net by bits and reading each other's slices; a driver
-        // that writes the WHOLE net cannot be reading a slice a sibling owns,
-        // and its own read is overwritten by whatever writes the net last
-        // (`assign _T_619 = _T_619;`, a firrtl self-copy tautology, is the
-        // shape that makes this matter).
-        {
-          const auto& asg = drivers[w].member->as<slang::ast::ContinuousAssignSymbol>().getAssignment();
-          if (asg.kind != slang::ast::ExpressionKind::Assignment) {
-            continue;
-          }
-          const auto* lhs = &asg.as<slang::ast::AssignmentExpression>().left();
-          while (lhs->kind == ExpressionKind::Conversion) {
-            lhs = &lhs->as<slang::ast::ConversionExpression>().operand();
-          }
-          if (lhs->kind == ExpressionKind::NamedValue || lhs->kind == ExpressionKind::HierarchicalValue) {
-            continue;  // whole-net driver
+    // Drivers are concurrent: one that writes part of a net and reads a bit
+    // that a driver emitted after it writes needs the settled value of that bit.
+    for (auto& [net, writers] : shared_nets) {
+      std::ranges::sort(writers, [&pos](const auto& a, const auto& b) { return pos[a.driver] > pos[b.driver]; });
+      Bit_ranges later_fixed;
+      Bit_ranges later_moving;
+      for (const auto& w : writers) {
+        auto read = w.bits->reads;
+        read.add(w.bits->scans);
+        auto bits = read;
+        bits.keep(later_fixed);
+        bits.remove(w.bits->fixed);
+        read.keep(later_moving);
+        read.remove(w.bits->written());
+        bits.add(read);
+        if (!bits.empty()) {
+          late[w.driver].emplace_back(net, std::move(bits));
+          if (!split_state_.contains(net) && is_module_level(*net)) {
+            wire_syms_.insert(net);
           }
         }
-        const auto* member = drivers[w].member;
-        emit_unsupported(member != nullptr ? slang::SourceRange(member->location, member->location) : slang::SourceRange(),
-                         "unsupported-driver-order",
-                         std::string("--reader slang cannot order generated partial drivers of '") + std::string(net->name)
-                             + "': a continuous assignment inside a generate loop reads and writes the net before another "
-                               "iteration has written the slices it reads",
-                         "give each generated level its own net, arrange the generated assignments so every slice is "
-                         "written before it is read, or move the split assignments out of the generate loop");
-        break;  // one refusal per net is enough
+        later_fixed.add(w.bits->fixed);
+        later_moving.add(w.bits->moving);
       }
     }
   }
@@ -6240,6 +7094,14 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       Store_counter sc;
       sc.counts = &store_counts;
       sc.partial = &partial_writes;
+      sc.called = [this](const slang::ast::SubroutineSymbol& sub, Store_counter& caller) {
+        for (const auto& [sym, bits] : drive_map(sub)) {
+          if (!bits.written().empty()) {
+            ++(*caller.counts)[sym];
+            caller.partial->insert(sym);
+          }
+        }
+      };
       if (d.member->kind == SymbolKind::ProceduralBlock) {
         // A procedural write can be CONDITIONAL (an `if` with no covering else
         // leaves the net undriven on some path) — a plain wire is then
@@ -6379,6 +7241,15 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     // with the split's naming inverted — the pre-declared mut cannot become
     // the wire). Split unconditionally: the bridge is always the wire's one
     // driver, so the driver/store-count refinements don't apply.
+    // An array with more dimensions is no such bus: its element stores and
+    // reads run in program order. One that a driver reads before another one
+    // has written it becomes a flat value, which has a settled form.
+    for (const auto* vs : std::exchange(undecided_arrays_, {})) {
+      if (wire_syms_.contains(vs) && bit_layout_type(vs->getType()) && tinfo(vs->getType()).bits <= kMaxFlatArrayBits) {
+        flat_array_syms_.insert(vs);
+      }
+      declare_value_symbol(*vs, /*force_reg=*/false);
+    }
     for (const auto* wsym : emit_ordered(wire_syms_)) {
       const auto* vs = wsym->as_if<slang::ast::ValueSymbol>();
       // A RUNTIME-indexed combinational 1-D array is not pre-declared in
@@ -6396,6 +7267,9 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         if (ct.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
           const auto& elem = ct.as<slang::ast::FixedSizeUnpackedArrayType>().elementType.getCanonicalType();
           if (elem.kind != slang::ast::SymbolKind::FixedSizeUnpackedArrayType && elem.isIntegral()) {
+            if (keeps_array_form(*vs) && tinfo(vs->getType()).bits <= kMaxFlatArrayBits) {
+              flat_array_syms_.insert(vs);
+            }
             declare_value_symbol(*vs, /*force_reg=*/false);
           }
         }
@@ -6403,7 +7277,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       if (vs == nullptr || wire_split_tmp_.contains(wsym) || !declared_.contains(wsym)) {
         continue;
       }
-      if (!(flat_port_syms_.contains(vs) && mem_syms_.contains(vs) && mem_info_.contains(vs)) || input_syms_.contains(vs) || output_syms_.contains(vs)) {
+      if (!((flat_port_syms_.contains(vs) && mem_syms_.contains(vs) && mem_info_.contains(vs)) || flat_array_syms_.contains(vs)) || input_syms_.contains(vs)
+          || output_syms_.contains(vs)) {
         continue;  // only local flattened buses (ports/memories keep their paths)
       }
       std::string orig = lname_of(*vs);
@@ -6455,7 +7330,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       if (driver_count > 1 || store_count > 1 || partial_writes.contains(&vsym) || (proc_written.contains(&vsym) && !definite_proc_written.contains(&vsym))
           || wire_split_tmp_.contains(&vsym)) {
         split_struct = is_scalar_struct_var(vsym);
-        split_flat = !split_struct && !wire_split_tmp_.contains(&vsym) && is_module_level(vsym) && vsym.getType().getCanonicalType().isIntegral();
+        split_flat = !split_struct && !wire_split_tmp_.contains(&vsym) && is_module_level(vsym) && (vsym.getType().isIntegral() || held_as_bits(vsym));
         wire_syms_.erase(&vsym);  // writes retain procedural accumulator semantics
       }
     }
@@ -6742,8 +7617,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   for (const auto* wsym : emit_ordered(wire_split_tmp_)) {
     const std::string& tmp = wire_split_tmp_.at(wsym);
     const auto* vs = wsym->as_if<slang::ast::ValueSymbol>();
-    if (vs == nullptr || partial_reg_shadow_.contains(wsym)) {
-      continue;  // partial-register composites were declared and seeded with Q
+    if (vs == nullptr || split_state_.contains(wsym)) {
+      continue;  // declared and seeded by declare_reg
     }
     // A FLATTENED-AGGREGATE split: the mut accumulator is the ALREADY-declared
     // flat bus — declare only the reader-side wire, at the bus's flat width.
@@ -6774,6 +7649,20 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     declared_.insert(wsym);  // suppress the lazy wire declare
   }
 
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> no_settled_form;
+  for (size_t i = 0; i < drivers.size(); ++i) {
+    for (const auto& [net, bits] : late[i]) {
+      if ((!wire_split_tmp_.contains(net) && !struct_split_tmp_.contains(net) && !bundle_out_resolved_.contains(net)) || is_tracked(*net)) {
+        if (no_settled_form.insert(net).second) {
+          emit_unsupported(slang::SourceRange(drivers[i].member->location, drivers[i].member->location), "unsupported-driver-order",
+                           absl::StrCat("--reader slang cannot order the partial drivers of '", net->name,
+                                        "': one of them reads bits that a later one writes, and the variable has no form that gives it their final value"),
+                           "give the bits that each of them writes a net of their own, or write every bit before the driver that reads it");
+        }
+      }
+    }
+  }
+
   auto emit_driver = [&](size_t i) {
     const auto& d = drivers[i];
     auto saved_prefix = genblk_prefix_;
@@ -6799,7 +7688,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     std::optional<std::string> resolved_cont_rhs;
     if (d.member != nullptr && d.member->kind == SymbolKind::ContinuousAssign) {
       for (const auto* w : d.writes) {
-        if ((resolved_cont_selfrefs.contains(w) || partial_reg_shadow_.contains(w) || struct_split_tmp_.contains(w)) && d.rhs_reads.contains(w)) {
+        if ((resolved_cont_selfrefs.contains(w) || struct_split_tmp_.contains(w)) && d.rhs_reads.contains(w)) {
           const auto& raw = d.member->as<slang::ast::ContinuousAssignSymbol>().getAssignment();
           if (raw.kind == ExpressionKind::Assignment) {
             // Install the continuous-assign context lower_continuous_assign
@@ -6824,16 +7713,20 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     // writes AND its own RMW reads resolve to the `mut` accumulator; every other
     // driver keeps reading the resolved wire.
     std::vector<std::pair<const slang::ast::Symbol*, std::string>> restore;
+    std::vector<std::pair<const slang::ast::Symbol*, std::string>> own_writes;  // and the accumulator they go to
+    cur_proc_ = d.member->kind == SymbolKind::ProceduralBlock ? &d.member->as<slang::ast::ProceduralBlockSymbol>() : nullptr;
     if (!wire_split_tmp_.empty()) {
       for (const auto* w : d.writes) {
         auto it = wire_split_tmp_.find(w);
         if (it != wire_split_tmp_.end()) {
-          if (partial_reg_shadow_.contains(w) && d.member->kind == SymbolKind::ProceduralBlock
-              && edge_trigger_count(d.member->as<slang::ast::ProceduralBlockSymbol>()) > 0) {
-            continue;  // edge processes read the resolved composite and write the flop
+          if (writes_state(*w)) {
+            continue;  // reads the resolved composite and writes its register
           }
           restore.emplace_back(w, sym_lname_[w]);
           sym_lname_[w] = it->second;
+          if (cur_proc_ != nullptr && cur_proc_->procedureKind != slang::ast::ProceduralBlockKind::Initial && split_state_.contains(w)) {
+            own_writes.emplace_back(w, start_own_writes(w->as<slang::ast::ValueSymbol>()));
+          }
         }
       }
     }
@@ -6845,6 +7738,20 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     }
     if (d.member->kind == SymbolKind::ProceduralBlock) {
       redirect_drive_writes(d.writes, restore);
+    }
+    for (const auto& [net, bits] : late[i]) {
+      Late_bits entry{.bits = bits, .own = {}, .net = {}, .leaves = !wire_split_tmp_.contains(net)};
+      if (cur_proc_ != nullptr) {
+        entry.own = drive_bits(*d.member, *net).written();
+      }
+      if (const auto it = std::ranges::find(restore, net, &std::pair<const slang::ast::Symbol*, std::string>::first); it != restore.end()) {
+        entry.net = it->second;
+      } else if (const auto bundle = bundle_out_resolved_.find(net); bundle != bundle_out_resolved_.end()) {
+        entry.net = bundle->second;
+      } else {
+        continue;  // refused above
+      }
+      late_bits_.emplace(net, std::move(entry));
     }
     split_redirects_ = &restore;
     switch (d.member->kind) {
@@ -6914,6 +7821,10 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
           clear_pending_loc();
           break;
         }
+        // A gate reads the settled value of its inputs, also of a net it drives another bit of.
+        for (auto& [w, resolved] : restore) {
+          std::swap(sym_lname_[w], resolved);
+        }
         auto value = to_int_value(lower_rvalue(*ports[outputs]));
         for (size_t port_index = outputs + 1; port_index < ports.size(); ++port_index) {
           auto input = to_int_value(lower_rvalue(*ports[port_index]));
@@ -6931,6 +7842,9 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         // Built-in gate terminals are scalar; array instances have already
         // been sliced into their individual connections by slang.
         value = fit_wrap(value, 1, false);
+        for (auto& [w, accumulator] : restore) {
+          std::swap(sym_lname_[w], accumulator);
+        }
         for (size_t port_index = 0; port_index < outputs; ++port_index) {
           write_gate(primitive, *ports[port_index], value);
         }
@@ -6945,9 +7859,19 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       case SymbolKind::UninstantiatedDef: lower_unknown_instance(d.member->as<slang::ast::UninstantiatedDefSymbol>(), d.bb_outs); break;
       default                           : break;
     }
+    late_bits_.clear();
+    for (const auto& [w, accumulator] : own_writes) {
+      const auto& vs = w->as<slang::ast::ValueSymbol>();
+      const auto ti = tinfo(vs.getType());
+      const auto value = to_pattern(lname_of(vs), ti.bits, ti.is_signed);
+      for (const auto& [lo, hi] : drive_bits(*cur_proc_, vs).written().at) {
+        builder_.create_set_mask_stmts(accumulator, extract_field(value, lo, static_cast<int>(hi - lo)), std::to_string(lo), std::to_string(hi));
+      }
+    }
     genblk_prefix_ = saved_prefix;
     split_redirects_ = nullptr;
     bundle_proc_writes_.clear();
+    cur_proc_ = nullptr;
     for (auto& [w, name] : restore) {
       sym_lname_[w] = name;  // → back to the resolved wire for other drivers
     }
@@ -6986,7 +7910,9 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       continue;
     }
     set_pending_loc(vs->location);
-    builder_.create_assign_stmts(lname_of(*vs), wire_split_tmp_.at(wsym));
+    const auto& accumulator = wire_split_tmp_.at(wsym);
+    const auto ti = tinfo(vs->getType());
+    builder_.create_assign_stmts(lname_of(*vs), split_state_.contains(wsym) && ti.is_signed ? fit_wrap(accumulator, ti.bits, true) : accumulator);
     clear_pending_loc();
   }
 
@@ -7023,6 +7949,117 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         emit_leaf_store(absl::StrCat(base, ".", f.name), v);
       }
       clear_pending_loc();
+    }
+  }
+}
+
+// A combinational process writes some bits of a variable whose other bits hold state. Its writes go to a value of their own
+// until it ends: a mux of the whole variable would make these bits depend on the state. Returns the accumulator.
+std::string Slang_context::start_own_writes(const slang::ast::ValueSymbol& sym) {
+  const auto accumulator = lname_of(sym);
+  const auto ti = tinfo(sym.getType());
+  const auto& own = drive_bits(*cur_proc_, sym);
+  auto before = own.written();  // it may leave these as they are
+  before.remove(own.always);
+  before.add(own.reads);
+  before.add(own.scans);
+  std::vector<Placed_bits> pieces;
+  for (const auto& [lo, hi] : before.at) {
+    pieces.push_back({lo, hi, extract_field(to_pattern(accumulator, ti.bits, ti.is_signed), lo, static_cast<int>(hi - lo))});
+  }
+  const auto name = suffixed_ref_of(accumulator, "__own");
+  const auto start
+      = join_bits(std::move(pieces), ti.bits, [](int64_t lo, int64_t hi) { return absl::StrCat("0ub", std::string(static_cast<size_t>(hi - lo), '?')); });
+  builder_.create_declare_stmts(name, "mut", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
+  builder_.create_assign_stmts(name, ti.is_signed ? fit_wrap(start, ti.bits, true) : start);
+  sym_lname_[&sym] = name;
+  return accumulator;
+}
+
+// The bits of `sym` that more than one of `procs` writes.
+const Slang_context::Bit_ranges& Slang_context::shared_bits(const slang::ast::ValueSymbol& sym,
+                                                            const std::vector<const slang::ast::ProceduralBlockSymbol*>& procs) {
+  const auto [it, fresh] = shared_bits_.try_emplace({&sym, procs.front()});
+  if (fresh) {
+    Bit_ranges seen;
+    for (const auto* proc : procs) {
+      const auto written = drive_bits(*proc, sym).written();
+      auto again = written;
+      again.keep(seen);
+      it->second.add(again);
+      seen.add(written);
+    }
+  }
+  return it->second;
+}
+
+// Copy what this clocked process wrote with `=` to the register, but for the
+// bits of the other processes that write it.
+void Slang_context::commit_written_bits(const slang::ast::ValueSymbol& sym, const std::string& value) {
+  const auto* part = state_part(sym);
+  if (part == nullptr && writes_state(sym)) {
+    return;  // every write is in an arm that never runs
+  }
+  const auto* source = &sym;
+  for (const auto& [net, companion] : drive_sym_) {
+    source = companion == &sym ? net : source;  // the drive of a variable is written where the variable is
+  }
+  const auto target = reg_net_of(sym);
+  const auto writers = state_writers_.find(source);
+  if (part == nullptr && (writers == state_writers_.end() || writers->second.size() < 2)) {
+    if (packed_mem_regs_.contains(&sym)) {
+      builder_.create_set_mask_stmts(target, value, "0", std::to_string(tinfo(sym.getType()).bits));  // a store gives it to each entry
+    } else {
+      builder_.create_assign_stmts(target, value);
+    }
+    return;
+  }
+  const auto& own = drive_bits(*cur_proc_, *source);
+  auto written = own.written();
+  auto unsure = written;  // it may have left these to another process
+  unsure.keep(shared_bits(*source, part != nullptr ? part->procs : writers->second));
+  unsure.remove(own.always);
+  if (!unsure.empty() && !state_is_read(*source)) {
+    unsure = {};
+  }
+  written.remove(unsure);
+  const auto ti = tinfo(sym.getType());
+  const auto bits = to_pattern(value, ti.bits, ti.is_signed);
+  const int64_t first = part != nullptr ? part->lo : 0;
+  const int64_t width = part != nullptr ? part->bits : ti.bits;
+  for (const auto& [lo, hi] : written.at) {
+    if (part == nullptr && hi - lo == width) {
+      builder_.create_assign_stmts(target, value);
+    } else if (hi - lo == width) {
+      builder_.create_assign_stmts(target, extract_field(bits, lo, static_cast<int>(width)));
+    } else {
+      builder_.create_set_mask_stmts(target, extract_field(bits, lo, static_cast<int>(hi - lo)), std::to_string(lo - first), std::to_string(hi - first));
+    }
+  }
+  if (unsure.empty()) {
+    return;
+  }
+  // A bit that still has its old value needs no write, whoever left it alone.
+  static constexpr int64_t kMaxUnsure = 4096;
+  int64_t count = 0;
+  for (const auto& [lo, hi] : unsure.at) {
+    count += hi - lo;
+  }
+  if (count > kMaxUnsure) {
+    emit_unsupported(sym.location, "multiple-writers", absl::StrCat("cannot tell which bits of '", sym.name, "' each of its processes writes"),
+                     "use nonblocking assignments, or one process");
+    return;
+  }
+  const auto old = to_pattern(lname_of(sym), ti.bits, ti.is_signed);
+  for (const auto& [lo, hi] : unsure.at) {
+    for (int64_t bit = lo; bit < hi; ++bit) {
+      const auto now = extract_field(bits, bit, 1);
+      const auto changed = mark_bool(builder_.create_ne_stmts(now, extract_field(old, bit, 1)));
+      const auto branch = builder_.create_if_stmt(false);
+      builder_.add_if_cond(branch, changed);
+      builder_.push_stmts(builder_.add_if_stmts(branch));
+      builder_.create_set_mask_stmts(target, now, std::to_string(bit - first), std::to_string(bit - first + 1));
+      builder_.pop_stmts();
     }
   }
 }
@@ -7148,7 +8185,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
           // no place for them. A packed 2-D
           // array keeps them as a memory, or whole as one flat value.
           const auto mit = mem_info_.find(sym);
-          const bool kept = ct.kind == SymbolKind::FixedSizeUnpackedArrayType
+          const bool kept = ct.kind == SymbolKind::FixedSizeUnpackedArrayType && !flat_array_syms_.contains(sym)
                                 ? reg_syms_.contains(sym) || (!output_syms_.contains(sym) && (mit == mem_info_.end() || !mit->second.is_tuple))
                                 : packed_mem_regs_.contains(sym) || flat_array_inits_.contains(sym);
           if (ignored.empty() && !kept) {
@@ -7572,30 +8609,6 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     auto& async_loads = arm.loads;
     auto& partials = arm.partials;
     bool harvested = harvest_reset_arm(cond_stmt.ifTrue, arm, /*allow_loads=*/true, /*allow_mems=*/true);
-    // A symbol that ALSO has a continuous-assign driver is only PARTLY a
-    // register, so `full` (its whole declared width) is a denominator the reset
-    // slices can never reach — queueing it would only guarantee a spurious
-    // `unsupported-partial-async-reset` once the module has lowered. cvfpu's
-    // pipelines are exactly this shape (`assign q[0] = in;` + `FFL(q[i+1],
-    // q[i], …)`, 77 sites in CVA6). Take the pre-existing demote-to-synchronous
-    // path for those instead, which is what this reader did before the slice
-    // accumulator existed.
-    //
-    // Checked BEFORE the queueing loop below, not inside it: bailing out
-    // mid-loop would leave the SIBLING symbols already queued in
-    // pending_async_resets_ while this process is demoted to a synchronous
-    // reset, so finalize_pending_async_resets would either complete their
-    // coverage from stale slices (an async reset attr on a register whose reset
-    // was demoted) or report a partial-coverage error this process no longer
-    // owns.
-    if (harvested) {
-      for (const auto& [sym, p] : partials) {
-        if (!p.complete() && cont_assign_syms_.contains(sym)) {
-          harvested = false;
-          break;
-        }
-      }
-    }
     // A REGISTER MEMORY the arm writes takes this asynchronous reset only when
     // the memory lowering can state it exactly: one reset value per entry for
     // EVERY entry (a memory reset reloads the whole array; an entry the arm
@@ -7606,7 +8619,9 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     // only while every earlier guard is inactive (`if (arst) .. else if (brst)
     // <memory reset>` leaves the memory alone while arst is held), and one reset
     // pin cannot say that. Anything else keeps the previous lowering below.
-    // Checked here, before the queueing below, for the reason given above.
+    // Checked here, before the queueing below: bailing out in the middle of it
+    // would leave the SIBLING symbols queued in pending_async_resets_ while
+    // this process is demoted to a synchronous reset.
     for (const auto& [sym, entries] : arm.mems) {
       if (!harvested) {
         break;
@@ -7616,19 +8631,29 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       const bool every = static_cast<int64_t>(entries.size()) == mem_info_.at(sym).size;
       harvested = !peeled_any && every && one_writer && edge_pos == polarity;
     }
+    // The registers of a split variable have the rule of a memory: a later
+    // rung waits for the earlier guards.
+    for (const auto& [sym, p] : partials) {
+      harvested = harvested && !(peeled_any && split_state_.contains(sym));
+    }
+    for (const auto& [sym, expr] : async_loads) {
+      harvested = harvested && !(peeled_any && split_state_.contains(sym));
+    }
     if (harvested) {
       // A single process may cover the whole register, or generated sibling
       // processes may cover disjoint slices. Queue the latter until the entire
       // module has lowered; finalize_pending_async_resets requires exact whole-
       // register coverage under one reset control.
       for (const auto& [sym, p] : partials) {
-        if (p.complete()) {
+        // The register of a split variable needs a value for the bits it
+        // holds only, and those are known at the end too.
+        const bool split = split_state_.contains(sym);
+        if (p.complete() && !split) {
           reset_stores.emplace_back(sym, const_text(p.assemble()));
           continue;
         }
-        auto [it, inserted] = pending_async_resets_.try_emplace(sym);
-        auto& pending = it->second;
-        if (inserted) {
+        auto& pending = split ? state_part(*sym)->reset : pending_async_resets_[sym];
+        if (pending.parts.bits == 0) {
           pending.parts.bits = p.bits;
           pending.reset_ref = reset_ref_name;
           pending.edge_pos = edge_pos;
@@ -7704,6 +8729,9 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     for (const auto& [sym, expr] : async_loads) {
       auto ti = tinfo(sym->getType());
       auto value = fit_wrap(lower_rvalue(*expr), ti.bits, ti.is_signed);
+      if (const auto* part = state_part(*sym)) {
+        value = extract_field(value, part->lo, static_cast<int>(part->bits));
+      }
       emit_reg_reset_attrs(*sym, value, reset_ref_name, edge_pos, true);
     }
     for (const auto& [sym, entries] : arm.mems) {
@@ -7855,13 +8883,13 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
           }
           for (const auto& [sym, value] : arm.stores) {
             (void)value;
-            if (reset_attr_syms_.contains(sym) || cont_assign_syms_.contains(sym) || mem_syms_.contains(sym)) {
+            if (reset_attr_syms_.contains(sym) || split_state_.contains(sym) || mem_syms_.contains(sym)) {
               // Per-port Memory lowering has no reset-pin transition: its
               // `initial` only initializes power-on contents. Keep a synchronous
               // memory reset as an ordinary guarded write, including subsequent
               // reset assertions after data has been stored. Peeling this arm
               // would retain only `!reset && enable` writes and lose the reset.
-              ok = false;  // already reset, partly a register, or native memory
+              ok = false;  // already reset, one of several registers, or native memory
               break;
             }
             if (trailing && later_writes->contains(sym)) {
@@ -8133,8 +9161,9 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
     if (allow_mems && mem_decl_init_.contains(sym)) {
       return mem_entry(lhs, *sym, value);
     }
-    if (loop_depth > 0) {
-      return false;  // a harvested loop resets memory entries only
+    const bool split = split_state_.contains(sym);
+    if (loop_depth > 0 && !split && !flat_array_syms_.contains(sym)) {
+      return false;  // a harvested loop resets the entries of an array only
     }
     if (bit_regs_.contains(sym)) {
       Packed_lv lv;
@@ -8147,6 +9176,12 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
         out.bit_stores.push_back({sym, lv.const_off + bit, const_text(packed.slice(bit, bit))});
       }
       return true;
+    }
+    if (lhs.kind == ExpressionKind::NamedValue && split) {
+      // Its registers have some of the bits each.
+      auto* p = partial_of(sym);
+      p->bits = static_cast<uint64_t>(tinfo(sym->getType()).bits);
+      return p->add(0, static_cast<int64_t>(p->bits), value);
     }
     if (lhs.kind == ExpressionKind::NamedValue) {
       out.stores.emplace_back(sym, const_text(value));
@@ -8164,19 +9199,28 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
     if (!resolve_packed_lvalue(lhs, lv) || lv.base != sym || !lv.dyn_off.empty()) {
       return false;
     }
-    const uint64_t reg_bits = sym->getType().getBitWidth();
+    const uint64_t reg_bits = held_as_bits(*sym) ? static_cast<uint64_t>(tinfo(sym->getType()).bits) : sym->getType().getBitWidth();
     if (reg_bits == 0) {
       return false;
     }
+    // The bits outside the declared range are not written.
+    const auto lo = std::max(lv.const_off, lv.reach_lo);
+    const auto hi = std::min(lv.const_off + lv.width, lv.reach_hi + 1);
+    if (lo >= hi) {
+      return true;
+    }
+    const auto placed = [&](const slang::SVInt& v) {
+      return v.resize(static_cast<slang::bitwidth_t>(lv.width)).slice(static_cast<int32_t>(hi - lv.const_off - 1), static_cast<int32_t>(lo - lv.const_off));
+    };
     auto* p = partial_of(sym);
     p->bits = reg_bits;
-    if (!p->add(lv.const_off, lv.width, value)) {
+    if (!p->add(lo, hi - lo, placed(value))) {
       return false;
     }
     if (is_tracked(*sym)) {
       auto* drive = partial_of(&drive_symbol(*sym));
       drive->bits = reg_bits;
-      return drive->add(lv.const_off, lv.width, drive_digits(value));
+      return drive->add(lo, hi - lo, placed(drive_digits(value)));
     }
     return true;
   };
@@ -8220,6 +9264,20 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
         // a ref mis-resolves on recompile (LEC-refuted), so it needs the
         // attr-resolution work first (see provenance.md M6).
         auto cv = try_eval_const_net(as.right());
+        if (cv && cv->isUnpacked() && flat_array_syms_.contains(lhs_base_symbol(as.left()))) {
+          // The first element of an array or struct value holds the top bits.
+          std::vector<slang::SVInt> leaves;
+          const auto collect = [&](const auto& self, const slang::ConstantValue& value) -> bool {
+            if (value.isInteger()) {
+              leaves.push_back(value.integer());
+              return true;
+            }
+            return value.isUnpacked() && std::ranges::all_of(value.elements(), [&](const auto& element) { return self(self, element); });
+          };
+          if (collect(collect, *cv) && !leaves.empty()) {
+            cv = slang::SVInt::concat(std::span<slang::SVInt const>(leaves.data(), leaves.size()));
+          }
+        }
         if (!cv || !cv->isInteger()) {
           const auto* sym = lhs_base_symbol(as.left());
           if (sym == nullptr || !reg_syms_.contains(sym)) {
@@ -8314,6 +9372,13 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
 void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std::string_view initial, std::string_view reset_ref, bool edge_pos,
                                          bool initial_is_ref, bool async, int64_t bit) {
   declare_reg(sym);  // ensure declared (hoisting normally did)
+  // Of a split variable, `initial` is the value of the register that the current process writes.
+  auto* part = state_part(sym);
+  if (part != nullptr && std::exchange(part->has_reset, true)) {
+    emit_unsupported(sym.location, "dual-async-reset", absl::StrCat("a register of '", sym.name, "' has two asynchronous resets: a flop has one reset_pin"),
+                     "keep one asynchronous reset and make the other synchronous, or split the state");
+    return;
+  }
   if (!initial_is_ref && reset_ref != "false" && is_tracked(sym) && !reg_init_vals_.contains(&sym) && initial.starts_with("0ub")
       && initial.find_first_not_of('?', 3) == std::string_view::npos) {
     // Reset to z: only the companion has a value to restore.
@@ -8352,7 +9417,13 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
     } else if (!initial_is_ref) {
       auto decl_val = Dlop::from_pyrope(power_on);
       auto reset_val = Dlop::from_pyrope(initial);
-      if (bit >= 0 && decl_val && !decl_val->is_invalid()) {
+      if (part != nullptr && decl_val && reset_val && !decl_val->is_invalid() && !reset_val->is_invalid()) {
+        // Only the bits this register holds, and the source gives a value, can clash.
+        agrees = std::ranges::all_of(part->owned.at, [&](const auto& r) {
+          const auto of = [](const auto& value, int64_t lo, int64_t hi) { return value->get_mask_op_opt(static_cast<int>(lo), static_cast<int>(hi)); };
+          return !of(decl_val, r.first, r.second)->eq_op(*of(reset_val, r.first - part->lo, r.second - part->lo))->is_known_false();
+        });
+      } else if (bit >= 0 && decl_val && !decl_val->is_invalid()) {
         decl_val = decl_val->get_mask_op_opt(bit, bit + 1);
       } else if (const auto width = static_cast<int>(sym.getType().getBitstreamWidth()); bit < 0 && decl_val && reset_val && !decl_val->is_invalid()
                                                                                          && !reset_val->is_invalid() && !decl_val->has_unknowns()
@@ -8361,7 +9432,9 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
         decl_val = decl_val->get_mask_op_opt(0, width);
         reset_val = reset_val->get_mask_op_opt(0, width);
       }
-      agrees = decl_val && reset_val && !decl_val->is_invalid() && !reset_val->is_invalid() && decl_val->eq_op(*reset_val)->is_known_true();
+      agrees = agrees
+               || (part == nullptr && decl_val && reset_val && !decl_val->is_invalid() && !reset_val->is_invalid()
+                   && decl_val->eq_op(*reset_val)->is_known_true());
     }
     if (!agrees) {
       emit_unsupported(slang::SourceRange(sym.location, sym.location), "reset-init-mismatch",
@@ -8434,6 +9507,8 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
                                  : std::string(packed->get_mask_op_opt(static_cast<int>(f.off), static_cast<int>(f.off) + f.bits)->to_pyrope());
       targets.push_back({absl::StrCat(name, ".", f.name), lane, f.bits, f.is_signed});
     }
+  } else if (part != nullptr) {
+    targets.push_back({name, std::string(initial), static_cast<int>(part->bits), false});
   } else {
     const auto ti = tinfo(sym.getType());
     targets.push_back({name, std::string(initial), ti.bits, ti.is_signed});
@@ -8621,6 +9696,47 @@ void Slang_context::finalize_pending_async_resets() {
     }
     emit_reg_reset_attrs(*sym, const_text(pending.parts.assemble()), pending.reset_ref, pending.edge_pos);
   }
+  for (const auto* sym : emit_ordered(split_state_)) {
+    const auto& vs = sym->as<slang::ast::ValueSymbol>();
+    for (const auto& part : split_state_.at(sym)) {
+      const auto& pending = part.reset;
+      if (pending.parts.slices.empty()) {
+        continue;
+      }
+      const auto value = pending.invalid ? std::nullopt : part_reset_value(part, pending.parts);
+      if (!value) {
+        emit_unsupported(pending.loc, "unsupported-partial-async-reset",
+                         absl::StrCat("asynchronous reset slices of '", vs.name, "' must cover every bit its processes with that reset write"),
+                         "combine the slices under one reset, or use --reader yosys-slang");
+        continue;
+      }
+      cur_proc_ = part.procs.front();
+      emit_reg_reset_attrs(vs, *value, pending.reset_ref, pending.edge_pos);
+      cur_proc_ = nullptr;
+    }
+  }
+}
+
+// The reset value of one register of a split variable, if the slices give all
+// its bits one. The bits it has but no process writes are 0.
+std::optional<std::string> Slang_context::part_reset_value(const State_part& part, const Reset_slices& slices) {
+  Bit_ranges given;
+  Reset_slices value;
+  value.bits = static_cast<uint64_t>(part.bits);
+  for (const auto& slice : slices.slices) {
+    given.add(slice.lo, slice.lo + slice.width);
+    value.slices.push_back({slice.lo - part.lo, slice.width, slice.value});
+  }
+  if (!given.covers(part.owned)) {
+    return std::nullopt;
+  }
+  Bit_ranges rest;
+  rest.add(part.lo, part.lo + part.bits);
+  rest.remove(given);
+  for (const auto& [lo, hi] : rest.at) {
+    value.slices.push_back({lo - part.lo, hi - lo, slang::SVInt(static_cast<slang::bitwidth_t>(hi - lo), 0, false)});
+  }
+  return const_text(value.assemble());
 }
 
 // Extract a single-writer scalar latch's outer transparency guard before it
@@ -8699,8 +9815,18 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
   std::optional<Gate> reset_gate;
   if (cs->ifFalse != nullptr) {
     reset_gate = plain_gate(cs->conditions.front().expr);
-    if (!reset_gate || !harvest_reset_arm(cs->ifTrue, reset, false) || reset.stores.empty() || !reset.partials.empty() || !reset.bit_stores.empty()
-        || !reset.loads.empty()) {
+    if (!reset_gate || !harvest_reset_arm(cs->ifTrue, reset, false) || !reset.bit_stores.empty() || !reset.loads.empty()) {
+      return false;
+    }
+    for (const auto& [sym, slices] : reset.partials) {
+      const auto* part = state_part(*sym);
+      auto value = part != nullptr ? part_reset_value(*part, slices) : slices.complete() ? std::optional(const_text(slices.assemble())) : std::nullopt;
+      if (!value) {
+        return false;
+      }
+      reset.stores.emplace_back(sym, std::move(*value));
+    }
+    if (reset.stores.empty()) {
       return false;
     }
     s = unwrap(cs->ifFalse);
@@ -8746,16 +9872,25 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
     return false;
   }
   Write_collector wc;
+  wc.decided = [this](const slang::ast::ConditionalStatement& branch) { return const_cond_value(branch); };
+  wc.decided_case = [this](const slang::ast::CaseStatement& branch) { return known_case_arm(branch); };
   body.visit(wc);
   wc.nonblocking.insert(wc.blocking.begin(), wc.blocking.end());
+  absl::erase_if(wc.nonblocking, [this](const auto* sym) { return unread_latches_.contains(sym) || (writes_state(*sym) && state_part(*sym) == nullptr); });
   if (wc.nonblocking.empty()) {
     return false;
   }
   mirror_drive_writes(wc.nonblocking);
+  if (std::ranges::any_of(wc.nonblocking, [this](const auto* sym) { return latch_lanes_.contains({sym, cur_proc_}); })) {
+    return false;  // each of its latches opens on its own
+  }
   for (const auto* sym : wc.nonblocking) {
     const auto& ty = sym->getType().getCanonicalType();
-    if (!latch_syms_.contains(sym) || latch_writer_count_[sym] != 1 || !ty.isIntegral() || ty.isStruct() || ty.isUnion() || struct_var_info_.contains(sym)
-        || flat_port_syms_.contains(sym) || reset_attr_syms_.contains(sym) || sym == gate->sym || (reset_gate && sym == reset_gate->sym)) {
+    const auto* part = state_part(*sym);
+    const bool one_writer = part != nullptr ? part->latch && part->procs.size() == 1 : latch_writer_count_[sym] == 1;
+    const bool has_reset = part != nullptr ? part->has_reset : reset_attr_syms_.contains(sym);
+    if (!latch_syms_.contains(sym) || !one_writer || (!ty.isIntegral() && !held_as_bits(*sym)) || struct_var_info_.contains(sym)
+        || flat_port_syms_.contains(sym) || has_reset || sym == gate->sym || (reset_gate && sym == reset_gate->sym)) {
       return false;
     }
   }
@@ -8802,17 +9937,189 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
     builder_.add_if_cond(branch, remaining);
     builder_.push_stmts(builder_.add_if_stmts(branch));
   }
-  lower_statement(cs->ifTrue);
+  lower_latch_data(cs->ifTrue);
   if (!remaining.empty()) {
     builder_.pop_stmts();
   }
   return true;
 }
 
+// A statement without the plain blocks around it.
+const slang::ast::Statement& Slang_context::open_statement(const slang::ast::Statement& body) {
+  const auto* stmt = &body;
+  while (true) {
+    if (stmt->kind == StatementKind::List && stmt->as<slang::ast::StatementList>().list.size() == 1) {
+      stmt = stmt->as<slang::ast::StatementList>().list.front();
+      continue;
+    }
+    if (stmt->kind != StatementKind::Block) {
+      return *stmt;
+    }
+    const auto& block = stmt->as<slang::ast::BlockStatement>();
+    const auto& comp = body_->getCompilation();
+    if (block.blockKind != slang::ast::StatementBlockKind::Sequential || !synth_attributes(comp.getAttributes(block), 2).empty()
+        || (block.blockSymbol != nullptr && !synth_attributes(comp.getAttributes(*block.blockSymbol), 2).empty())) {
+      return *stmt;
+    }
+    stmt = &block.body;
+  }
+}
+
+// The `if` without an `else` that is all of what a latch process does.
+const slang::ast::ConditionalStatement* Slang_context::latch_gate(const slang::ast::Statement& stmt) {
+  const auto* branch = stmt.as_if<slang::ast::ConditionalStatement>();
+  return branch != nullptr && branch->ifFalse == nullptr && branch->conditions.size() == 1 && branch->conditions.front().pattern == nullptr
+                 && !const_cond_value(*branch)
+             ? branch
+             : nullptr;
+}
+
+// Lower what an open latch loads. When every path writes the same bits, those do
+// not hold and the process writes no other: a value of its own collects them,
+// because one that starts from the latch's output (what a write to some of the
+// bits reads) is a combinational loop.
+void Slang_context::lower_latch_data(const slang::ast::Statement& body) {
+  const auto* stmt = &open_statement(body);
+  if (const auto* branch = latch_gate(*stmt)) {
+    const auto cond = booleanize(lower_rvalue(*branch->conditions.front().expr));
+    set_pending_loc(branch->sourceRange);
+    const auto node = builder_.create_if_stmt(false);
+    clear_pending_loc();
+    builder_.add_if_cond(node, cond);
+    builder_.push_stmts(builder_.add_if_stmts(node));
+    lower_latch_data(branch->ifTrue);
+    builder_.pop_stmts();
+    return;
+  }
+  const auto drives = statement_bits(*stmt);
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> written;
+  for (const auto& [sym, bits] : drives) {
+    if (latch_syms_.contains(sym) && !bits.written().empty()) {
+      written.insert(sym);
+    }
+  }
+  std::vector<const slang::ast::ValueSymbol*> loaded;
+  std::vector<const slang::ast::ValueSymbol*> read_back;
+  std::vector<const slang::ast::ValueSymbol*> split_up;
+  for (const auto* sym : emit_ordered(written)) {
+    const auto& bits = drives.at(sym);
+    const auto all = bits.written();
+    const auto ti = tinfo(sym->getType());
+    const auto* part = state_part(*sym);
+    auto read = bits.reads;
+    read.add(bits.scans);
+    if (latch_lanes_.contains({sym, cur_proc_})) {
+      if (blocking_values_.contains(sym)) {
+        continue;
+      }
+      const auto declare = [&](std::string_view suffix, const std::string& start) {
+        auto value = suffixed_ref_of(lname_of(*sym), suffix);
+        builder_.create_declare_stmts(value, "mut", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
+        builder_.create_assign_stmts(value, start);
+        return value;
+      };
+      Latch_writes writes{.load = declare("__load", "0"), .open = declare("__open", "0")};
+      // A read of the variable sees what the latches have, under what was written before it.
+      const bool is_read = !read.empty() || bits.looks_back;
+      blocking_values_.emplace(sym, is_read ? declare("__current", lname_of(*sym)) : std::exchange(writes.load, {}));
+      latch_writes_.emplace(sym, std::move(writes));
+      split_up.push_back(sym);
+      continue;
+    }
+    // Another bit of an unsplit latch keeps its power-on value.
+    const bool contents = part == nullptr && !all.covers(0, ti.bits) && (reg_init_vals_.contains(sym) || mem_init_vals_.contains(sym));
+    if ((part == nullptr ? writes_state(*sym) : !part->latch) || blocking_values_.contains(sym) || (!sym->getType().isIntegral() && !held_as_bits(*sym))
+        || struct_var_info_.contains(sym) || flat_port_syms_.contains(sym)) {
+      continue;
+    }
+    absl::flat_hash_set<const slang::ast::ValueSymbol*> targets{sym};
+    mirror_drive_writes(targets);
+    if (!bits.always.covers(all) || read.overlaps(all) || contents) {
+      // A read that follows a write sees what it stored, not what the latch has at the end.
+      for (const auto* target : bits.looks_back ? emit_ordered(targets) : std::vector<const slang::ast::ValueSymbol*>{}) {
+        const auto type = tinfo(target->getType());
+        const auto value = suffixed_ref_of(lname_of(*target), "__current");
+        builder_.create_declare_stmts(value, "mut", int_max_str(type.bits, type.is_signed), int_min_str(type.bits, type.is_signed));
+        builder_.create_assign_stmts(value, lname_of(*target));
+        blocking_values_.emplace(target, value);
+        read_back_latches_.insert(target);
+        read_back.push_back(target);
+      }
+      continue;
+    }
+    for (const auto* target : emit_ordered(targets)) {
+      const auto type = tinfo(target->getType());
+      // What it reads of the variable is written by others.
+      std::vector<Placed_bits> pieces;
+      for (const auto& [lo, hi] : read.at) {
+        pieces.push_back({lo, hi, extract_field(to_pattern(lname_of(*target), type.bits, type.is_signed), lo, static_cast<int>(hi - lo))});
+      }
+      const auto start = join_bits(std::move(pieces), type.bits, [](int64_t, int64_t) { return std::string{"0"}; });
+      const auto value = suffixed_ref_of(lname_of(*target), "__open");
+      builder_.create_declare_stmts(value, "mut", int_max_str(type.bits, type.is_signed), int_min_str(type.bits, type.is_signed));
+      builder_.create_assign_stmts(value, read.empty() ? start : fit_wrap(start, type.bits, type.is_signed));
+      blocking_values_.emplace(target, value);
+      loaded.push_back(target);
+    }
+  }
+  lower_statement(*stmt);
+  for (const auto* sym : loaded) {
+    store_latch(*sym);
+    blocking_values_.erase(sym);
+  }
+  store_due_latches();
+  for (const auto* sym : split_up) {
+    const auto writes = latch_writes_.at(sym);
+    const auto value = writes.load.empty() ? blocking_values_.at(sym) : writes.load;
+    latch_writes_.erase(sym);
+    blocking_values_.erase(sym);
+    const auto& bits = drives.at(sym);
+    const auto store = [&](const State_part& part) {
+      const bool always = bits.always.covers(part.lo, part.lo + part.bits);
+      if (!always) {
+        const auto opens = booleanize(extract_field(writes.open, part.lo, 1));
+        const auto branch = builder_.create_if_stmt(false);
+        builder_.add_if_cond(branch, opens);
+        builder_.push_stmts(builder_.add_if_stmts(branch));
+      }
+      builder_.create_assign_stmts(part.net, extract_field(value, part.lo, static_cast<int>(part.bits)));
+      if (!always) {
+        builder_.pop_stmts();
+      }
+    };
+    const auto& parts = split_state_.at(sym);
+    store(*state_part(*sym));
+    for (const auto other : latch_lanes_.at({sym, cur_proc_})) {
+      store(parts[static_cast<size_t>(other)]);
+    }
+  }
+  for (const auto* sym : read_back) {
+    blocking_values_.erase(sym);
+    read_back_latches_.erase(sym);
+  }
+}
+
+void Slang_context::store_latch(const slang::ast::Symbol& sym) {
+  auto value = blocking_values_.at(&sym);
+  if (const auto* part = state_part(sym)) {
+    value = extract_field(value, part->lo, static_cast<int>(part->bits));
+  }
+  builder_.create_assign_stmts(reg_net_of(sym), value);
+}
+
+void Slang_context::store_due_latches() {
+  for (const auto* sym : emit_ordered(latches_due_)) {
+    store_latch(*sym);
+  }
+  latches_due_.clear();
+}
+
 void Slang_context::lower_comb_process(const slang::ast::Statement& body) {
   proc_kind_ = Proc_kind::comb;
-  if (!lower_latch_process(body)) {
+  if (!latch_procs_.contains(cur_proc_)) {
     lower_statement(body);
+  } else if (!lower_latch_process(body)) {
+    lower_latch_data(body);
   }
   proc_kind_ = Proc_kind::none;
 }
@@ -8945,6 +10252,8 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
 
   Write_collector wc;
   wc.skip_loop_controls = true;
+  wc.decided = [this](const slang::ast::ConditionalStatement& branch) { return const_cond_value(branch); };
+  wc.decided_case = [this](const slang::ast::CaseStatement& branch) { return known_case_arm(branch); };
   std::vector<const slang::ast::ImmediateAssertionStatement*> assertions;
   if (!options_.ignore_assertions) {
     wc.assertions = &assertions;
@@ -8976,7 +10285,7 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
     // `__store_clock_pin` / `__store_posclk` markers -- upass.attributes
     // deliberately does not propagate those to a Flop, so writing them here is
     // what left the register clockless.
-    if (!reg_syms_.contains(sym) || !sym->getType().getCanonicalType().isUnpackedArray() || flat_port_syms_.contains(sym)) {
+    if (!reg_syms_.contains(sym) || (!is_memory_array(*sym) && !port_clock_regs_.contains(sym))) {
       continue;
     }
     auto& ln = *builder_.lnast;
@@ -9016,7 +10325,7 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
     if (!reg_syms_.contains(sym)) {
       continue;
     }
-    if (sct.isUnpackedArray() && !flat_port_syms_.contains(sym)) {
+    if (is_memory_array(*sym)) {
       // declare_unpacked REFUSES an array it cannot linearize (a non-integral
       // element, a queue/dynamic/associative array) and leaves no Mem_info
       // behind, so `.at()` here would throw instead of diagnosing.
@@ -9049,12 +10358,17 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
       blocking_values_.emplace(sym, value);
       continue;
     }
-    if (!sct.isIntegral() && !flat_port_syms_.contains(sym)) {
+    if (!sct.isIntegral() && !flat_port_syms_.contains(sym) && !held_as_bits(*sym)) {
       emit_unsupported(sym->location, "blocking-ff-array", "blocking state must have integral elements");
       continue;
     }
-    auto value = builder_.create_lnast_tmp();
-    builder_.create_assign_stmts(value, reg_net_of(*sym));
+    // A named variable, not a temporary: SSA merges the writes of an `if` arm
+    // with what follows them only for a variable.
+    const auto type = tinfo(sym->getType());
+    const auto value = suffixed_ref_of(lname_of(*sym), "__current");
+    builder_.create_declare_stmts(value, "mut", int_max_str(type.bits, type.is_signed), int_min_str(type.bits, type.is_signed));
+    const auto state = lname_of(*sym);  // for a split variable, the value of all its bits
+    builder_.create_assign_stmts(value, packed_mem_regs_.contains(sym) ? builder_.create_get_mask_stmts(state, "0", std::to_string(type.bits)) : state);
     blocking_values_.emplace(sym, value);
   }
 
@@ -9109,7 +10423,7 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
 
   for (const auto* sym : emit_ordered(wc.blocking)) {
     if (auto it = blocking_values_.find(sym); it != blocking_values_.end()) {
-      builder_.create_assign_stmts(reg_net_of(*sym), it->second);
+      commit_written_bits(*sym, it->second);
     }
   }
   for (const auto& [sample, failure] : sampled_asserts) {
@@ -9154,7 +10468,8 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
       // minion's vpu_trans `id_trans_scoreboard_o:u96`, which reached
       // pass.opentimer as 96 bit-blasted flops with an unconnected CLK and
       // failed synthesis after ~4 hours.
-      if (bit_regs_.contains(sym) || !reg_syms_.contains(sym) || (sym->getType().getCanonicalType().isUnpackedArray() && !flat_port_syms_.contains(sym))) {
+      if (bit_regs_.contains(sym) || !reg_syms_.contains(sym) || is_memory_array(*sym) || port_clock_regs_.contains(sym)
+          || (writes_state(*sym) && state_part(*sym) == nullptr)) {
         continue;
       }
       auto name = reg_net_of(*sym);
@@ -9582,6 +10897,23 @@ std::string Slang_context::read_own_element(const Xmr_element& el, slang::Source
   const auto& sym = *el.sym;
   if (!declared_.contains(&sym) && !input_syms_.contains(&sym)) {
     declare_value_symbol(sym, false);
+  }
+  if (flat_array_syms_.contains(&sym)) {
+    const auto ti = tinfo(*el.type);
+    const auto* type = &sym.getType();
+    int64_t lo = 0;
+    for (const auto k : el.idx) {
+      const auto& arr = type->getCanonicalType().as<slang::ast::FixedSizeUnpackedArrayType>();
+      const auto at = arr.range.isDescending() ? k - arr.range.lower() : arr.range.upper() - k;
+      if (at < 0 || at >= static_cast<int64_t>(arr.range.width())) {
+        emit_warning(range, "select-out-of-range", "bitwidth", "constant array select is out of range: reads X");
+        return "0";
+      }
+      type = &arr.elementType;
+      lo += at * tinfo(*type).bits;
+    }
+    auto r = extract_field(to_int_value(read_symbol(sym, range)), lo, ti.bits);
+    return ti.is_signed ? builder_.create_sext_stmts(r, std::to_string(ti.bits - 1)) : r;
   }
   const auto mit = mem_info_.find(&sym);
   if (mit == mem_info_.end() || el.idx.size() != mit->second.rank()) {
