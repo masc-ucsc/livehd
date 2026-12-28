@@ -47,6 +47,7 @@ using livehd::cprop_testing::pin_key;
 using Pin = hhds::Pin_class;
 
 constexpr int kInputs = 4;
+constexpr int kLaneBits = 20;  // input width of the lane-reduction graphs
 constexpr int kOutputs = 2;
 constexpr int kMaxBits = 56;  // interior magnitudes stay far below the 64-bit output port
 
@@ -246,12 +247,12 @@ struct Dag {
     }
   }
 
-  void build(hhds::GraphLibrary& lib, const std::string& name) {
+  void create_ports(hhds::GraphLibrary& lib, const std::string& name, int input_bits) {
     auto io = lib.create_io(name);
     int pid = 0;
     for (int i = 0; i < kInputs; ++i) {
       io->add_input("i" + std::to_string(i), pid++);
-      io->set_bits("i" + std::to_string(i), 8);
+      io->set_bits("i" + std::to_string(i), input_bits);
       io->set_unsign("i" + std::to_string(i), true);
     }
     for (int i = 0; i < kOutputs; ++i) {
@@ -261,8 +262,89 @@ struct Dag {
     }
     graph = io->create_graph();
     for (int i = 0; i < kInputs; ++i) {
-      pool.push_back({graph->get_input_pin("i" + std::to_string(i)), 8});
+      pool.push_back({graph->get_input_pin("i" + std::to_string(i)), input_bits});
     }
+  }
+
+  // One 1-bit value per lane, every lane the same expression over single-bit
+  // reads one position further: the shape Cprop's bit-slice reductions turn
+  // into word tests. A lane is often itself a reduction of strided bits, so a
+  // rewrite of the inner one happens under the outer one.
+  std::vector<Pin> lanes(size_t count, int depth) {
+    const auto cell = [&](Ntype_op op, const std::vector<Pin>& operands) {
+      auto n = gu::create_typed_node(*graph, op);
+      for (const auto& operand : operands) {
+        gu::setup_sink_by_name(n, "as").connect_driver(operand);
+      }
+      gu::set_ubits(n.create_driver_pin(0), 1);
+      return n.create_driver_pin(0);
+    };
+    const auto bits = [&](const Pin& src, int first) {
+      std::vector<Pin> lane;
+      for (size_t i = 0; i < count; ++i) {
+        const int pos = first + static_cast<int>(i);
+        auto out = gu::create_get_mask(*graph, src, pos, pos + 1).create_driver_pin(0);
+        gu::set_ubits(out, 1);
+        lane.push_back(out);
+      }
+      return lane;
+    };
+    const auto combine = [&](Ntype_op op, const std::vector<std::vector<Pin>>& operands) {
+      std::vector<Pin> lane;
+      for (size_t i = 0; i < count; ++i) {
+        std::vector<Pin> row;
+        for (const auto& operand : operands) {
+          row.push_back(operand[i]);
+        }
+        lane.push_back(cell(op, row));
+      }
+      return lane;
+    };
+    const auto src = pool[pick(kInputs)].pin;
+    const auto what = depth == 0 ? 0 : pick(8);
+    if (what == 0) {
+      return bits(src, static_cast<int>(pick(kLaneBits - count + 1)));
+    }
+    if (what <= 4) {  // a strided reduction of one word per lane
+      const size_t terms = 4 + pick(2);
+      const int stride = 1 + static_cast<int>(pick(3));
+      const int room = kLaneBits - static_cast<int>(count) - stride * static_cast<int>(terms - 1);
+      const int first = static_cast<int>(pick(static_cast<size_t>(room) + 1));
+      std::vector<std::vector<Pin>> operands;
+      for (size_t t = 0; t < terms; ++t) {
+        operands.push_back(bits(src, first + stride * static_cast<int>(t)));
+      }
+      return combine(chance(50) ? Ntype_op::And : Ntype_op::Or, operands);
+    }
+    if (what == 5) {  // a negation
+      std::vector<Pin> lane;
+      for (const auto& pin : lanes(count, depth - 1)) {
+        lane.push_back(cell(Ntype_op::EQ, {pin, konst(0)}));
+      }
+      return lane;
+    }
+    static constexpr Ntype_op kOps[] = {Ntype_op::And, Ntype_op::Or, Ntype_op::Xor};
+    const auto op = kOps[pick(3)];
+    const auto a = lanes(count, depth - 1);
+    const auto b = lanes(count, depth - 1);
+    return combine(op, {a, b});
+  }
+
+  void build_lanes(hhds::GraphLibrary& lib, const std::string& name) {
+    create_ports(lib, name, kLaneBits);
+    for (int o = 0; o < kOutputs; ++o) {
+      const auto lane = lanes(4 + pick(3), 1 + static_cast<int>(pick(3)));
+      auto n = gu::create_typed_node(*graph, chance(50) ? Ntype_op::And : Ntype_op::Or);
+      for (const auto& pin : lane) {
+        gu::setup_sink_by_name(n, "as").connect_driver(pin);
+      }
+      gu::set_ubits(n.create_driver_pin(0), 1);
+      n.create_driver_pin(0).connect_sink(graph->get_output_pin("o" + std::to_string(o)));
+    }
+  }
+
+  void build(hhds::GraphLibrary& lib, const std::string& name) {
+    create_ports(lib, name, 8);
     const size_t nodes = 5 + pick(22);
     for (size_t i = 0; i < nodes; ++i) {
       add_node();
@@ -456,6 +538,43 @@ std::string proof_text(const std::shared_ptr<hhds::Graph>& ref, const std::share
   options.work_budget = 5;
   const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
   return result.verdict == livehd::lec::Verdict::Refuted ? "prove_equal: REFUTED" : "prove_equal: did not refute";
+}
+
+// LEC cannot stand in for this oracle: both of its sides go through the same folds.
+TEST(AegDiff, NestedLaneReductionsKeepTheirValue) {
+  const uint64_t iters = env_u64("LHD_AEG_FUZZ_ITERS", 1000);
+  const uint64_t seed = env_u64("LHD_AEG_FUZZ_SEED", 0x5eed0002);
+  size_t word_tests = 0;
+  for (uint64_t it = 0; it < iters; ++it) {
+    SCOPED_TRACE("LHD_AEG_FUZZ_SEED=" + std::to_string(seed) + " iteration=" + std::to_string(it));
+    hhds::GraphLibrary lib_orig, lib_opt;
+    Dag dag(seed + it * 0x10001ULL);
+    dag.build_lanes(lib_orig, "lanes");
+    ASSERT_TRUE(lib_opt.copy_from(lib_orig, "lanes"));
+    auto orig = lib_orig.find_io("lanes")->get_graph();
+    auto opt = lib_opt.find_io("lanes")->get_graph();
+    Cprop cp{};
+    (void)livehd::aegraph::optimize_body(cp, opt, livehd::aegraph::Options{.check = livehd::aegraph::Options::Check::full});
+    for (auto node : opt->body().nodes()) {
+      ASSERT_NE(gu::type_op_of(node), Ntype_op::Invalid) << dump(opt);
+      word_tests += gu::type_op_of(node) == Ntype_op::Ror;
+    }
+    // Reductions are nearly constant on uniform words: mix dense and sparse ones, and single-bit flips of all-ones / zero.
+    std::vector<std::vector<int64_t>> vectors;
+    for (int i = 0; i < 24; ++i) {
+      std::vector<int64_t> v;
+      for (int k = 0; k < kInputs; ++k) {
+        const uint64_t a = dag.rng(), b = dag.rng(), all = (uint64_t{1} << kLaneBits) - 1;
+        const auto mode = dag.pick(5);
+        const uint64_t word = mode == 0 ? a : mode == 1 ? a & b : mode == 2 ? a | b : (mode == 3 ? all : 0) ^ (uint64_t{1} << (a % kLaneBits));
+        v.push_back(static_cast<int64_t>(word & all));
+      }
+      vectors.push_back(std::move(v));
+    }
+    const auto failure = refinement_failure(orig, opt, vectors);
+    ASSERT_TRUE(failure.empty()) << failure << "\n  original:\n" << dump(orig) << "  optimized:\n" << dump(opt);
+  }
+  EXPECT_GT(word_tests, 0u) << "the generator should reach the word-test rewrite";
 }
 
 TEST(AegDiff, RandomDagsClassicAndAegraphRefineTheOriginal) {

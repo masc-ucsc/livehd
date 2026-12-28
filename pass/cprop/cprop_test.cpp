@@ -1820,6 +1820,46 @@ TEST(CpropBool, BitSliceReductionsBecomeWordTests) {
   }
 }
 
+// &{ (&a[i, i+4, i+8, i+12]) | b[i] } and its dual. The inner reduction of each
+// lane becomes a word test first; the outer one must not copy a lane from the
+// cells it had before (it built untyped cells, and the emitted logic ignored `a`).
+TEST(CpropBool, NestedBitSliceReductionsKeepTheirValue) {
+  Mux_graph f("bool_reduce_nested", 1, 16);
+  auto bit = [&](Test_pin src, int pos) {
+    auto out = gu::create_get_mask(*f.graph, src, pos, pos + 1).create_driver_pin(0);
+    gu::set_ubits(out, 1);
+    return out;
+  };
+  auto reduce = [&](Ntype_op outer, Ntype_op inner) {
+    auto root = f.node(outer, 1);
+    for (int i = 0; i < 4; ++i) {
+      auto lane = f.logic(inner, {bit(f.a, i), bit(f.a, i + 4), bit(f.a, i + 8), bit(f.a, i + 12)});
+      gu::setup_sink_pid(root, 0).connect_driver(f.logic(inner == Ntype_op::And ? Ntype_op::Or : Ntype_op::And, {lane, bit(f.b, i)}));
+    }
+    return root.create_driver_pin(0);
+  };
+  reduce(Ntype_op::And, Ntype_op::And).connect_sink(f.graph->get_output_pin("out"));
+  reduce(Ntype_op::Or, Ntype_op::Or).connect_sink(f.graph->get_output_pin("observe"));
+  optimize_state(f.graph);
+  for (auto n : f.graph->body().nodes()) {
+    EXPECT_NE(gu::type_op_of(n), Ntype_op::Invalid) << gu::debug_name(n);
+  }
+  for (int64_t av : {0xFFFF, 0x1111, 0x3333, 0x7777, 0xEEEE, 0xFFFE, 0x0, 0x1, 0x20, 0x400, 0x8000, 0x5A5A}) {
+    for (int64_t bv = 0; bv < 16; ++bv) {
+      int64_t all = 1, any = 0;
+      for (int i = 0; i < 4; ++i) {
+        const int64_t column = (av >> i) & 0x1111;
+        all &= (column == 0x1111 || ((bv >> i) & 1) != 0) ? 1 : 0;
+        any |= (column != 0 && ((bv >> i) & 1) != 0) ? 1 : 0;
+      }
+      auto values = f.inputs(0, av, bv);
+      EXPECT_EQ(mux_eval(f.output(), values), all) << av << " " << bv;
+      auto values2 = f.inputs(0, av, bv);
+      EXPECT_EQ(mux_eval(f.observed(), values2), any) << av << " " << bv;
+    }
+  }
+}
+
 // mask(a op b, W) pushes the window into a private bitwise op when at most one
 // operand needs a new window: `mask((a << 1) ^ k, 16)` keeps every step at 16
 // bits instead of computing a 17-bit value only to cut it back.

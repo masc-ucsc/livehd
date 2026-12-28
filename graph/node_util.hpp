@@ -1433,6 +1433,10 @@ template <class Node>
 // only bit 0 (per instance, set iff the child body holds state) and this write
 // would otherwise clobber that decision back to the conservative 1.
 inline void set_type_op(const hhds::Node_class& node, Ntype_op op) {
+  // An untyped cell would be dropped by the emitters and read as a constant by the folds: a silent miscompile.
+  if (op == Ntype_op::Invalid || op >= Ntype_op::Last_invalid) {
+    throw std::invalid_argument("set_type_op: not a cell type");
+  }
   const uint16_t cut = Ntype::is_loop_last(op) ? 1u : 0u;  // hhds bit 0 = is_loop_break
   node.set_type(static_cast<hhds::Type>((static_cast<uint16_t>(op) << 1) | cut));
 }

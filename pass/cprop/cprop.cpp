@@ -3259,6 +3259,32 @@ bool Cprop::vectorize_bit_reductions() {
     return term.leaves.size() <= kMaxLeaves && term.shape.size() <= 512;
   };
 
+  // Whether the cells under `p` are still the ones compute() describes. It is
+  // called only for a described pin, whose cone has at most kMaxLeaves leaves.
+  std::function<bool(const hhds::Pin_class&)> as_described;
+  as_described = [&](const hhds::Pin_class& p) -> bool {
+    if (const_bit(p).has_value() || bit_read(p).has_value()) {
+      return true;
+    }
+    if (p.is_invalid() || p.is_const() || is_graph_input_pin(p)) {
+      return false;
+    }
+    auto node = p.get_master_node();
+    if (auto x = negated_operand(node); !x.is_invalid()) {
+      return as_described(x);
+    }
+    const auto op = type_op_of(node);
+    if (op != Ntype_op::And && op != Ntype_op::Or && op != Ntype_op::Xor) {
+      return false;
+    }
+    for (auto sink : node.inp_sorted_pins()) {
+      if (!as_described(sink.get_driver_pin())) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const auto nodes = stable_nodes(current_graph);
   for (auto node : nodes) {
     if (node.is_invalid()) {
@@ -3323,7 +3349,14 @@ bool Cprop::vectorize_bit_reductions() {
       if (!ok || n > 4096) {
         continue;
       }
-      const auto& rep = members.front().term;
+      // A member whose cone an earlier step of this loop rewrote (an inner
+      // reduction is one word test now) still has its described value, but no
+      // longer the described cells: only an untouched one can be copied.
+      const auto rep_it = std::ranges::find_if(members, [&](const Member& m) { return as_described(m.sink.get_driver_pin()); });
+      if (rep_it == members.end()) {
+        continue;
+      }
+      const auto& rep = rep_it->term;
       for (const auto& leaf : rep.leaves) {
         ok = ok && lo + (leaf.pos - rep.leaves.front().pos) >= 0;
       }
@@ -3378,7 +3411,7 @@ bool Cprop::vectorize_bit_reductions() {
         }
         return word(type_op_of(m), operands);
       };
-      const auto f = build(members.front().sink.get_driver_pin());
+      const auto f = build(rep_it->sink.get_driver_pin());
       const auto masked = word(Ntype_op::And, {f, create_const(*current_graph, mask)});
       hhds::Pin_class result;
       if (op == Ntype_op::And) {
