@@ -10228,7 +10228,7 @@ void formal_verify_command(Options& opts, Result& res) {
   {
     int asserts = 0, covers = 0;
     int proven_unb = 0, proven_bnd = 0, refuted = 0, undet = 0, vacuous = 0;
-    int as_unchecked = 0, as_proven = 0, as_refuted = 0, as_unproven = 0;
+    int as_unchecked = 0, as_proven = 0, as_refuted = 0, as_unproven = 0, as_dropped = 0;
     for (const auto& p : r.props) {
       if (p.kind == "cover") {
         ++covers;
@@ -10239,6 +10239,8 @@ void formal_verify_command(Options& opts, Result& res) {
           ++as_unchecked;
         } else if (p.verdict == livehd::lec::Verdict::Proven) {
           ++as_proven;
+        } else if (p.verdict == livehd::lec::Verdict::Refuted && livehd::lec::is_candidate_message(p.msg)) {
+          ++as_dropped;  // a proposed fact the design does not keep
         } else if (p.verdict == livehd::lec::Verdict::Refuted) {
           ++as_refuted;
         } else {
@@ -10259,7 +10261,7 @@ void formal_verify_command(Options& opts, Result& res) {
         ++undet;
       }
     }
-    const int assumes = as_unchecked + as_proven + as_refuted + as_unproven;
+    const int assumes = as_unchecked + as_proven + as_refuted + as_unproven + as_dropped;
     int coi_max = -1, coi_state_max = 0, coi_sum = 0, coi_n = 0, coi_skipped = 0;
     for (const auto& p : r.props) {
       if (p.kind == "assume") {
@@ -10282,7 +10284,8 @@ void formal_verify_command(Options& opts, Result& res) {
     std::print("  failed (cex)  {:4}\n", refuted);
     std::print("  undetermined  {:4}\n", undet);
     std::print("  vacuous       {:4}  (dead guard: never true, checked nothing -- REFUTED-vacuous)\n", vacuous);
-    std::print("  assumes       {:4}  ({} unchecked, {} proven, {} refuted, {} unproven)\n", assumes, as_unchecked, as_proven, as_refuted, as_unproven);
+    std::print("  assumes       {:4}  ({} unchecked, {} proven, {} refuted, {} unproven{})\n", assumes, as_unchecked, as_proven, as_refuted, as_unproven,
+               as_dropped > 0 ? std::format(", {} proposed and dropped", as_dropped) : std::string{});
     if (!r.vacuous_scopes.empty()) {
       std::print("  CONTRADICTORY assume set in {} scope(s) — proofs there proved nothing (REFUTED-vacuous)\n", r.vacuous_scopes.size());
     }

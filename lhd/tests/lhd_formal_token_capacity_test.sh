@@ -7,7 +7,8 @@
 # ones it proves for every cycle:
 #   * FIFOs of 16, 64 and 128 entries prove `order` and `capacity` on every cycle;
 #   * a load that forks two lookups, and a 2-wide pipe, do too;
-#   * a design no candidate fits still passes (the candidates are dropped);
+#   * a design no candidate fits still passes (the candidates are dropped, and
+#     the summary counts them apart from refuted assumes);
 #   * a FIFO deeper than its `max` still refutes `capacity`.
 
 set -u
@@ -176,6 +177,7 @@ pub mod therm(offer:Bool, x:U4, take:Bool) -> (space:Bool@[], head:U4@[], avail:
 EOF
 verify therm 0 4 therm.prp
 row token.items.order PROVEN
+grep -qE '^  assumes .* 0 refuted, .* proposed and dropped\)' "$OUT" || fail "therm: dropped facts are not counted apart: $(grep '^  assumes' "$OUT")"
 
 # ── `max` is still a claim ──────────────────────────────────────────────────
 fifo small 16 4 8
