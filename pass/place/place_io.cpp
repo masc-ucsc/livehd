@@ -107,16 +107,26 @@ double io_spread_dbu(const ph::Floorplan& fp, double dbu) {
   return std::min(Io_spread_policy::max_pitch_um * dbu, Io_spread_policy::share * perimeter / double(movable));
 }
 std::pair<std::string, std::string> automatic_io_layers(const ph::Technology& tech, const Options& options) {
-  // Imported positions are frozen by the caller. Automatic left/right pins
-  // use the first horizontal signal layer; top/bottom pins use its next vertical
-  // one so an inward access stem follows the preferred direction. Signal layers
-  // honor route.layers (else the profile's): a LEF can list a backside stack first.
-  const auto signal = routing::signal_routing_layers(tech, options.legroute_options.route_layers);
-  auto horizontal = std::ranges::find_if(signal, [&](const auto& name) { return tech.layers.at(name).direction == "HORIZONTAL"; });
+  // A profile-free signal range starts at the cell pin metal. The detail router
+  // reaches cell pins there by via, but needs an actual track for an edge port.
+  // Keep the original range for a shallow stack without a crossing pair above it.
+  auto signal = routing::signal_routing_layers(tech, options.legroute_options.route_layers);
+  const auto is_h = [&](const auto& name) { return tech.layers.at(name).direction == "HORIZONTAL"; };
+  const auto is_v = [&](const auto& name) { return tech.layers.at(name).direction == "VERTICAL"; };
+  if (signal.size() > 2) {
+    const auto base = std::ranges::find(signal, tech.routing_layers[ph::routing_stack_base(tech)]);
+    if (base != signal.end() && std::any_of(std::next(base), signal.end(), is_h) && std::any_of(std::next(base), signal.end(), is_v)) {
+      signal.erase(signal.begin(), std::next(base));
+    }
+  }
+  // Prefer the next vertical layer after the horizontal one. On a short
+  // vertical-first stack the only available vertical layer can be below it.
+  const auto horizontal = std::ranges::find_if(signal, is_h);
   std::string layer = horizontal == signal.end() ? "" : *horizontal;
-  auto vertical = horizontal == signal.end()
-                      ? signal.end()
-                      : std::find_if(std::next(horizontal), signal.end(), [&](const auto& name) { return tech.layers.at(name).direction == "VERTICAL"; });
+  auto vertical = horizontal == signal.end() ? signal.end() : std::find_if(std::next(horizontal), signal.end(), is_v);
+  if (vertical == signal.end()) {
+    vertical = std::ranges::find_if(signal, is_v);
+  }
   std::string vertical_layer = vertical == signal.end() ? layer : *vertical;
   // Prefer the supplied pair when both layers belong to the active signal stack.
   if (tech.policy) {

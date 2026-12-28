@@ -940,9 +940,64 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       }
     }
     out.search_limited = search_limited;
-    if (out.detours) {
-      std::fprintf(stderr, "legroute: %zu detours off full edges\n", out.detours);
+  }
+  // A whole-tree detour can fail when some other branch needs a full edge. Bypass one
+  // overused edge per tree via the adjacent row or column, least critical nets first.
+  // Two new vertices keep the tree acyclic. Only use spare tracks on all three sides.
+  if (pattern_seed && margin_tiles && rounds && (out.rounds || out.rescue_connected)) {
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+      auto& tree = out.trees[*it];
+      if (tree.edges.size() + 3 > pattern_budget || !overused(tree)) {
+        continue;
+      }
+      ++S.gen;
+      for (const auto& [a, b] : tree.edges) {
+        S.tree_stamp[a] = S.tree_stamp[b] = S.gen;
+      }
+      toll = toll_of(nets[*it]);
+      for (auto& edge : tree.edges) {
+        const auto [a, b] = edge;
+        const bool h = g.row(a) == g.row(b);
+        if ((h ? use_h : use_v)[a] <= (h ? lim_h : lim_v)[a]) {
+          continue;
+        }
+        double best = INFINITY;
+        int shift = 0;
+        for (const int side : {-1, 1}) {
+          const int line = (h ? g.row(a) : g.col(a)) + side;
+          if (line < 0 || line >= (h ? g.rows : g.cols)) {
+            continue;
+          }
+          const int step = side * (h ? g.cols : 1);
+          if (S.tree_stamp[a + step] == S.gen || S.tree_stamp[b + step] == S.gen) {
+            continue;
+          }
+          const int off = std::min(step, 0);
+          const double cost = edge_cost(a + off, !h, false) + edge_cost(a + step, h, false) + edge_cost(b + off, !h, false);
+          if (cost < best) {
+            best = cost;
+            shift = step;
+          }
+        }
+        if (shift) {
+          --(h ? use_h : use_v)[a];
+          ++(h ? use_h : use_v)[a + shift];
+          ++(h ? use_v : use_h)[std::min(a, a + shift)];
+          ++(h ? use_v : use_h)[std::min(b, b + shift)];
+          edge = {a + shift, b + shift};
+          tree.edges.push_back(std::minmax(a, a + shift));
+          tree.edges.push_back(std::minmax(b, b + shift));
+          tree.steiner = {};
+          tree.maze = true;
+          tree.no_pattern = false;
+          ++out.detours;
+          break;
+        }
+      }
     }
+  }
+  if (out.detours) {
+    std::fprintf(stderr, "legroute: %zu detours off full edges\n", out.detours);
   }
   for (size_t k = 0; k < nets.size(); ++k) {
     out.unrouted += !out.trees[k].routed;

@@ -510,6 +510,61 @@ TEST(LegrouteGlobal, FullSourceUsesTwoLegalGuideForksOrLeavesTheBudgetUntouched)
   EXPECT_EQ(room.free_pins[5], 0);
 }
 
+TEST(LegrouteGlobal, BlockedSourceSplitsOnItsGuideWithinTheOriginalBudgets) {
+  auto g = grid(3, 1);
+  g.tile_w = g.tile_h = 10;
+  g.site = g.row_h = g.dbu = 1;
+  g.placeable_sites = {1, 0, 1};
+  g.blocked_buffer_centers = {false, true, false};
+  Global_net net;
+  net.endpoints = {0, 1, 2};
+  net.pin_tile = {1, 0, 0, 2, 2};
+  for (int tile : net.pin_tile) {
+    net.pin_xy.emplace_back(g.cx(g.col(tile)), g.cy(g.row(tile)));
+  }
+  Global_tree guide{
+      .routed = true, .edges = {{0, 1}, {1, 2}}
+  };
+  Legroute_options::Buffer_drive drive{"BUF", "A", "Y", 2, 1000};
+  drive.strengths.push_back({"BUF", 0.2, 1, 100, 1, 100, 2});
+  for (bool windows : {false, true}) {
+    Buffer_resources room;
+    room.edge_limit = room.edge_use = {1, 0, 1, 0, 0, 0};
+    room.free_sites = {1, 0, 1};
+    room.free_pins = {2, 0, 2};
+    if (windows) {
+      room.window_sites.assign(g.size(), 2);
+    }
+    const auto solve
+        = [&](size_t cells, double area) { return choose_buffer_tree(g, net, guide, drive, std::vector<double>(4, 10.), 3000, 1, cells, area, 1000, room); };
+    const auto before = room;
+    EXPECT_FALSE(solve(1, 2));
+    EXPECT_FALSE(solve(2, 1));
+    drive.strengths.front().intrinsic_ps = 1000;
+    EXPECT_FALSE(solve(2, 2));
+    EXPECT_STREQ(room.refusal, "sink delay");
+    drive.strengths.front().intrinsic_ps = 1;
+    EXPECT_EQ(room.edge_use, before.edge_use);
+    EXPECT_EQ(room.free_sites, before.free_sites);
+    EXPECT_EQ(room.free_pins, before.free_pins);
+    EXPECT_EQ(room.window_sites, before.window_sites);
+    const auto fit = solve(2, 2);
+    ASSERT_TRUE(fit);
+    EXPECT_TRUE(fit->recovered_forks);
+    EXPECT_EQ(fit->topology.root.size(), 2u);
+    ASSERT_EQ(fit->topology.branches.size(), 2u);
+    EXPECT_EQ(fit->topology.branches[0].tile, 0);
+    EXPECT_EQ(fit->topology.branches[1].tile, 2);
+    EXPECT_EQ(fit->max_added_ps, 0.);
+    EXPECT_EQ(room.edge_use, before.edge_use);
+    EXPECT_EQ(room.free_sites, std::vector<double>(3, 0));
+    EXPECT_EQ(room.free_pins, std::vector<double>(3, 0));
+    if (windows) {
+      EXPECT_EQ(room.window_sites, std::vector<double>(3, 0));
+    }
+  }
+}
+
 TEST(LegrouteGlobal, ForkOutsideTheGuidePaysForBothDirections) {
   auto g = grid(3, 1);
   g.tile_w = g.tile_h = 10;
@@ -1945,6 +2000,37 @@ TEST(LegrouteGlobal, PolishedAssignmentChargesEveryTreeAndAvoidsBlockedEdges) {
   }
   EXPECT_EQ(r.search_pops, pops);
   EXPECT_EQ(r.overflow_tracks, measured);
+}
+
+TEST(LegrouteGlobal, LocalDetourFreesAnEdgeDespiteOtherFullEdgesOnTheNet) {
+  // Both signals have to share the channel ends. One extra track beside the
+  // middle edge saves one unit of overflow without rerouting either end.
+  for (const bool horizontal : {true, false}) {
+    const auto g = horizontal ? grid(7, 2) : grid(2, 7);
+    const auto tile = [&](int i, int side = 0) { return horizontal ? g.tile(i, side) : g.tile(1 - side, i); };
+    std::vector<int> along(g.size(), 1), across(g.size(), 0);
+    for (int i : {2, 3}) {
+      across[tile(i)] = across[tile(i, 1)] = 1;
+    }
+    Global_net critical, other;
+    critical.crit = 1;
+    critical.endpoints = other.endpoints = {tile(0), tile(6)};
+    const auto route = [&] { return global_route(g, horizontal ? along : across, horizontal ? across : along, 1, {critical, other}, 1, 1, 1000, 1., true); };
+    const auto result = route();
+    EXPECT_EQ(result.unrouted, 0u);
+    EXPECT_EQ(result.overflow_tracks, 5u);
+    EXPECT_EQ(result.detours, 1u);
+    EXPECT_EQ(result.trees[0].edges.size(), 6u);
+    EXPECT_EQ(result.trees[1].edges.size(), 8u);
+    for (const auto& tree : result.trees) {
+      check_tree(g, tree, critical.endpoints);
+    }
+    // Closing either turn forbids the bypass.
+    across[tile(2, 1)] = 0;
+    const auto blocked = route();
+    EXPECT_EQ(blocked.overflow_tracks, 6u);
+    EXPECT_EQ(blocked.detours, 0u);
+  }
 }
 
 TEST(LegrouteGlobal, BoundedNegotiationPreservesTheConnectedTree) {

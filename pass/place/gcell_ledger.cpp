@@ -101,49 +101,57 @@ bool Route_ledger::attach(int net, int source, int target, Journal& journal) {
   // cells' rectangle, plus one gcell of detour. Requesting the chosen path can displace waiting nets only.
   const int x0 = std::min(source % cols_, target % cols_) - 1, x1 = std::max(source % cols_, target % cols_) + 1;
   const int y0 = std::min(source / cols_, target / cols_) - 1, y1 = std::max(source / cols_, target / cols_) + 1;
-  std::map<int, std::pair<int, int>> previous{
-      {target, {-1, -1}}
-  };
-  std::vector<int> queue{target};
-  for (size_t i = 0; i < queue.size(); ++i) {
-    int tile = queue[i];
-    if (tile == source || touches(tile)) {
-      Path extended = existing;
-      while (tile != target) {
-        const auto [next, edge] = previous.at(tile);
-        extended.push_back(edge);
-        tile = next;
-      }
-      if (!request(net, std::move(extended), &journal)) {
-        return false;
-      }
-      release(net, &journal);
-      return true;
-    }
-    const auto offer = [&](int next, int edge) {
-      if (next % cols_ < x0 || next % cols_ > x1 || next / cols_ < y0 || next / cols_ > y1 || previous.contains(next) || capacity_[edge] == 0) {
-        return;
-      }
-      if (usage(edge) >= capacity_[edge] && std::ranges::all_of(users_[edge], [&](int n) { return committed_[n]; })) {
-        return;
-      }
-      previous.emplace(next, std::pair{tile, edge});
-      queue.push_back(next);
+  // A shorter path through a waiting net can cut off that net's only detour.
+  // Find the shortest free extension first. Retry the same window with displacement
+  // only if a waiting reservation actually blocked the search.
+  bool waiting = false;
+  const auto search = [&](bool displace) {
+    std::map<int, std::pair<int, int>> previous{
+        {target, {-1, -1}}
     };
-    if (tile % cols_) {
-      offer(tile - 1, 2 * (tile - 1));
+    std::vector<int> queue{target};
+    for (size_t i = 0; i < queue.size(); ++i) {
+      int tile = queue[i];
+      if (tile == source || touches(tile)) {
+        Path extended = existing;
+        while (tile != target) {
+          const auto [next, edge] = previous.at(tile);
+          extended.push_back(edge);
+          tile = next;
+        }
+        if (!request(net, std::move(extended), &journal)) {
+          return false;
+        }
+        release(net, &journal);
+        return true;
+      }
+      const auto offer = [&](int next, int edge) {
+        if (next % cols_ < x0 || next % cols_ > x1 || next / cols_ < y0 || next / cols_ > y1 || previous.contains(next) || capacity_[edge] == 0) {
+          return;
+        }
+        if (!can_cross(net, edge, displace)) {
+          waiting = waiting || (!displace && can_cross(net, edge, true));
+          return;
+        }
+        previous.emplace(next, std::pair{tile, edge});
+        queue.push_back(next);
+      };
+      if (tile % cols_) {
+        offer(tile - 1, 2 * (tile - 1));
+      }
+      if (tile % cols_ + 1 < cols_) {
+        offer(tile + 1, 2 * tile);
+      }
+      if (tile >= cols_) {
+        offer(tile - cols_, 2 * (tile - cols_) + 1);
+      }
+      if (tile / cols_ + 1 < rows_) {
+        offer(tile + cols_, 2 * tile + 1);
+      }
     }
-    if (tile % cols_ + 1 < cols_) {
-      offer(tile + 1, 2 * tile);
-    }
-    if (tile >= cols_) {
-      offer(tile - cols_, 2 * (tile - cols_) + 1);
-    }
-    if (tile / cols_ + 1 < rows_) {
-      offer(tile + cols_, 2 * tile + 1);
-    }
-  }
-  return false;
+    return false;
+  };
+  return search(false) || (waiting && search(true));
 }
 void Route_ledger::restore(Journal& journal) {
   for (auto i = journal.rbegin(); i != journal.rend(); ++i) {

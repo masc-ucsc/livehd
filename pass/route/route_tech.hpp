@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <span>
 #include <string>
@@ -16,6 +17,9 @@
 #include "track_rules.hpp"
 
 namespace livehd::routing {
+// Search uses one bit per routed layer for both endpoints of a branch.
+inline constexpr size_t max_routed_layers = std::numeric_limits<unsigned>::digits;
+
 // What the track-interval router needs to know about a technology, read from the technology LEF.
 //
 // The router's model: every signal wire is a default-width interval on a track of a unidirectional layer, and every

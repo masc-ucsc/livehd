@@ -7032,8 +7032,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   // Terminals whose position came from the floorplan/previous frame; only the
   // rest get the default spread (and, on the ECO path, a slot from assign_io).
   std::unordered_set<std::string> imported_pos;
-  const auto io_signal_layers
-      = options.io_layers.empty() ? routing::signal_routing_layers(tech, options.legroute_options.route_layers) : options.io_layer_names(tech);
+  // Seed a new side pin on the same bank that assign_io uses for its edge slots.
+  const auto side_bank = std::ranges::find(banks, false, &Io_bank::vertical);
   auto add_terminal = [&](Pin p, const std::string& name, const std::string& direction, const std::string& bus, int bit) {
     ph::Terminal t;
     t.name = name;
@@ -7041,13 +7041,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     t.status = Status::PLACED;
     t.x = std::llround((v.fp.die.xl + v.fp.die.xh) / 2);
     t.y = std::llround(v.fp.die.yl);
-    auto layer = std::ranges::find_if(io_signal_layers, [&](const auto& layer_name) { return tech.layers.at(layer_name).direction == "HORIZONTAL"; });
-    if (layer == io_signal_layers.end()) {
+    if (side_bank == banks.end() || side_bank->layer.empty()) {
       throw std::runtime_error("LEF has no horizontal signal routing layer for IO pins");
     }
-    const double half = std::max(1.0, std::round(tech.layers.at(*layer).width * tech.dbu / 2));
+    const double half = std::max(1.0, std::round(tech.layers.at(side_bank->layer).width * tech.dbu / 2));
     t.shapes.push_back({
-        *layer, {-half, -half, half, half}
+        side_bank->layer, {-half, -half, half, half}
     });
     if (const auto it = imported_terms.find(name); it != imported_terms.end()) {
       const bool adjustable = (options.fp_place && options.fp_pin_adjust) || options.macro_pin_adjust;

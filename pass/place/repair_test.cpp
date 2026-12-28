@@ -960,6 +960,14 @@ TEST_F(Buffer_repair, OnlyTheDrivingRegionTightensThePhysicalTree) {
   ASSERT_EQ(drive.owner_limits->size(), 1u);
   EXPECT_EQ(drive.owner_limits->at("local"), 3u);
   EXPECT_GT(drive.fanout, 3u);
+  options.virtual_buffer_route_fanout = 3;
+  const auto constrained = global_buffer_drive(options, *placed.graph);
+  EXPECT_EQ(constrained.fanout, 3u);
+  for (const auto& strength : constrained.strengths) {
+    EXPECT_LE(strength.fanout, 3u);
+  }
+  options.virtual_buffer_route_fanout = options.virtual_buffer_fanout + 1;
+  EXPECT_EQ(global_buffer_drive(options, *placed.graph).fanout, drive.fanout);
 }
 
 TEST_F(Buffer_repair, WirelengthMovesOrCopiesOneRootOnAPrivatePlacement) {

@@ -91,6 +91,32 @@ Technology staggered_like() {
 }
 }  // namespace
 
+TEST(RouteTech, ConnectedStackKeepsUpperTerminalAccessAboveEightRoutedLayers) {
+  auto tech = staggered_like();
+  for (int i = 9; i <= 10; ++i) {
+    const auto lower = "M" + std::to_string(i - 1);
+    const auto upper = "M" + std::to_string(i);
+    const auto cut = "V" + std::to_string(i - 1);
+    tech.routing_layers.push_back(upper);
+    tech.layers[upper] = tech.layers.at("M8");
+    tech.layers[upper].direction = i == 9 ? "VERTICAL" : "HORIZONTAL";
+    tech.cut_layers[cut].spacing = {.04};
+    auto& via = tech.vias["via" + cut];
+    via.is_default = true;
+    via.shapes = {
+        {lower, {-.02, -.02, .02, .02}},
+        {upper, {-.02, -.02, .02, .02}},
+        {  cut, {-.01, -.01, .01, .01}}
+    };
+  }
+  const auto tracks = [](const auto&, bool) { return true; };
+  const auto stack = derive_tech_stack(tech, 1000, tracks, true, "M2:M10");
+  ASSERT_EQ(stack.layers.size(), 9u);
+  EXPECT_EQ(stack.layers.back().name, "M10");
+  EXPECT_EQ(stack.signal_end, 9);
+  EXPECT_EQ(derive_tech_stack(tech, 1000, tracks, true, "M2:M7").signal_end, 6);
+}
+
 TEST(RouteTech, RowPinAccessUsesReachableMetalAndEachRequiredPort) {
   auto tech = staggered_like();
   livehd::physical::Macro master;
@@ -1019,7 +1045,22 @@ TEST(RouteTech, ViaPadFitUsesTheMergedPreferredDefTracks) {
   EXPECT_THROW(derive_tech_stack(tech, 1000, all, false, {}, tracks), std::runtime_error);
 }
 
-TEST(RouteTech, DeepStackKeepsEightConnectedLayers) {
+TEST(RouteTech, SparseTopMetalKeepsPinGeometryWithoutInflatingSignalCapacity) {
+  auto tech = staggered_like();
+  tech.policy.reset();
+  tech.sites.clear();
+  tech.layers.at("M8").rules.spacing.front().distance = .20;
+  const auto tracks = [](const auto&, bool) { return true; };
+  const auto stack = derive_tech_stack(tech, 1000, tracks, true);
+  ASSERT_EQ(stack.layers.back().name, "M8");
+  EXPECT_EQ(stack.signal_end, 6);
+  EXPECT_EQ(livehd::routing::signal_routing_layers(tech).back(), "M7");
+  const auto signals = livehd::routing::derive_capacity_layers(tech, 1000, tracks, true);
+  EXPECT_EQ(signals.signals.back(), "M7");
+  EXPECT_EQ(derive_tech_stack(tech, 1000, tracks, true, "M2:M8").signal_end, 7);
+}
+
+TEST(RouteTech, DeepStackKeepsAllConnectedLayers) {
   auto tech = staggered_like();
   for (unsigned i = 8; i <= 10; ++i) {
     const auto upper = "M" + std::to_string(i + 1);
@@ -1032,7 +1073,14 @@ TEST(RouteTech, DeepStackKeepsEightConnectedLayers) {
     tech.cut_layers[via.shapes[2].layer] = tech.cut_layers.at("V7");
     tech.vias["up" + std::to_string(i)] = std::move(via);
   }
-  const auto stack = derive_tech_stack(tech, 1000, [](const auto&, bool) { return true; }, true);
+  const auto full = derive_tech_stack(tech, 1000, [](const auto&, bool) { return true; }, true);
+  ASSERT_EQ(full.layers.size(), 10u);
+  EXPECT_EQ(full.layers.front().name, "M2");
+  EXPECT_EQ(full.layers.back().name, "M11");
+  EXPECT_EQ(full.cuts.size(), full.layers.size());
+
+  // A break at the next layer still leaves the lower eight connected.
+  const auto stack = derive_tech_stack(tech, 1000, [](const auto& name, bool) { return name != "M10"; }, true);
   ASSERT_EQ(stack.layers.size(), 8u);
   EXPECT_EQ(stack.layers.front().name, "M2");
   EXPECT_EQ(stack.layers.back().name, "M9");

@@ -352,6 +352,11 @@ struct Fork_room {
   size_t stages = 0;
 
   void visit_windows(int tile, auto&& visit) const {
+    // Before the density-window retry a displaced fork can spend only its own tile's spare sites.
+    if (room.window_sites.empty()) {
+      visit(tile);
+      return;
+    }
     for (int r = std::max(0, g.row(tile) - 2); r <= std::min(g.rows - 1, g.row(tile) + 2); ++r) {
       for (int c = std::max(0, g.col(tile) - 2); c <= std::min(g.cols - 1, g.col(tile) + 2); ++c) {
         visit(g.tile(c, r));
@@ -362,7 +367,8 @@ struct Fork_room {
     double available = INFINITY;
     visit_windows(tile, [&](int w) {
       auto used = windows.find(w);
-      available = std::min(available, room.window_sites[w] - (used == windows.end() ? 0. : used->second));
+      const auto& sites = room.window_sites.empty() ? room.free_sites : room.window_sites;
+      available = std::min(available, sites[w] - (used == windows.end() ? 0. : used->second));
     });
     return available / sites_per_area;
   }
@@ -876,7 +882,23 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
     auto reference = best ? std::optional<Buffer_fit>{}
                           : fit(g, net, original.edges, drive, sink_ff, source_ohm, base_area, std::numeric_limits<size_t>::max(), INFINITY, room);
     if (!best && !reference) {
-      return stay_bare("tree fanout");
+      // Even an unlimited budget cannot put a fanout stage inside a macro. Try splitting the loads farther down
+      // their guide before leaving them all on the source. Only the direct net is a feasible timing reference.
+      if (g.buffer_site(net.pin_tile.front()) || sink_ff.size() <= drive.fanout || !comparable) {
+        return stay_bare("tree fanout");
+      }
+      auto split = fit(g, net, original.edges, drive, sink_ff, source_ohm, base_area, remaining, area_budget, room, true);
+      if (!split || !split->capacity_fit || split->masters.empty() || split->excess > 0 || split->electrical_excess > 0) {
+        return stay_bare("fork capacity");
+      }
+      const auto bare = unbuffered_delays(g, net, original.edges, drive, sink_ff, source_ohm);
+      if (!within_sink_budget(split->arrival_ps, bare, 0.)) {
+        return stay_bare("sink delay");
+      }
+      split->alternate = true;
+      split->recovered_forks = true;
+      describe_split(*split, std::vector<Sink_parent>(sink_ff.size(), {0, net.pin_tile.front()}), bare, net, g);
+      return book(*split);
     }
     const auto before = sink_parents(best ? best->topology : reference->topology, net);
     const auto baseline = best ? best->arrival_ps : std::move(reference->arrival_ps);

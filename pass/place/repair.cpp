@@ -2108,7 +2108,11 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
     throw std::runtime_error("no characterized identity buffer for global buffer planning" + refused_buffers(options, tech));
   }
   const auto [r, c] = wire_rc(options, tech);
-  const unsigned cap = std::max(2u, options.virtual_buffer_fanout);
+  // Honor the physical branching limit when reserving the tree, before its cells exist.
+  unsigned cap = std::max(2u, options.virtual_buffer_fanout);
+  if (options.plan_global_buffers && options.virtual_buffer_route_fanout) {
+    cap = std::min(cap, std::max(2u, options.virtual_buffer_route_fanout));
+  }
   const unsigned fanout = best->max_fanout ? unsigned(std::clamp(*best->max_fanout, 2., double(cap))) : cap;
   Legroute_options::Buffer_drive drive{best->name, best->inputs.front(), best->output, fanout, wire_limit(*best, r, c) * tech.dbu};
   if (options.plan_global_buffers) {

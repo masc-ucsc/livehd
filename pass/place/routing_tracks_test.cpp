@@ -1,6 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-#include "inou/lefdef/tests/policy.hpp"
 #include "routing_tracks.hpp"
 
 #include <algorithm>
@@ -9,9 +8,55 @@
 #include <set>
 
 #include "gtest/gtest.h"
+#include "inou/lefdef/tests/policy.hpp"
 #include "macro_tracks.hpp"
+#include "place_internal.hpp"
 
 namespace livehd::placement {
+TEST(RoutingTracks, AutomaticPortsUseTracksAboveTheCellPinLayer) {
+  physical::Technology tech;
+  tech.dbu = 1000;
+  tech.routing_layers = {"pin", "vertical", "horizontal", "upper"};
+  for (const auto& name : tech.routing_layers) {
+    auto& layer = tech.layers[name];
+    layer.width = .02;
+    layer.direction = name == "pin" || name == "horizontal" ? "HORIZONTAL" : "VERTICAL";
+  }
+  auto& cell = tech.macros["gate"];
+  cell.klass = "CORE";
+  cell.pins["A"] = {"INPUT", "SIGNAL", {{"pin", {0, 0, .1, .02}}}};
+  physical::Floorplan fp;
+  fp.die = {0, 0, 1000, 1000};
+  fp.tracks = {
+      {"Y",        "pin", 10, 20, 50},
+      {"X",   "vertical", 20, 20, 50},
+      {"Y", "horizontal", 30, 20, 50},
+      {"X",      "upper", 40, 20, 50}
+  };
+  Options options;
+  const auto slots = io_track_slots(tech, fp, io_banks(tech, options), 50, true);
+  ASSERT_EQ(slots.size(), 80U);
+  for (const auto& slot : slots) {
+    if (slot.x == fp.die.xl || slot.x == fp.die.xh) {
+      EXPECT_EQ(slot.layer, "horizontal");
+      EXPECT_EQ(std::llround(slot.y) % 50, 30);
+    } else {
+      EXPECT_EQ(slot.layer, "upper");
+      EXPECT_EQ(std::llround(slot.x) % 50, 40);
+    }
+  }
+  options.legroute_options.route_layers = "pin:horizontal";
+  EXPECT_EQ(automatic_io_layers(tech, options), std::make_pair(std::string("horizontal"), std::string("vertical")));
+  options.io_layers = "pin:vertical";
+  const auto explicit_banks = io_banks(tech, options);
+  ASSERT_EQ(explicit_banks.size(), 2U);
+  EXPECT_EQ(explicit_banks.front().layer, "pin");
+  EXPECT_EQ(explicit_banks.back().layer, "vertical");
+  options.io_layers.clear();
+  options.legroute_options.route_layers = "pin:vertical";
+  EXPECT_EQ(automatic_io_layers(tech, options), std::make_pair(std::string("pin"), std::string("vertical")));
+}
+
 TEST(RoutingTracks, PerimeterShapingPreservesPlacedSupplyPins) {
   physical::Floorplan fp;
   fp.die = {0, 0, 1000, 1000};

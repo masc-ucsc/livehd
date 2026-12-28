@@ -272,6 +272,96 @@ TEST(RouteCost, GlobalEdgeCostsUseThePhysicalTileOnEachLayer) {
   }
 }
 
+TEST(CongestionGcell, PortBridgesChargeThePerpendicularCrossingOnlyToTheirOwnNet) {
+  Router r;
+  auto hints = std::make_shared<livehd::gcell::Hints>();
+  hints->cols = hints->rows = 2;
+  hints->tile_w = hints->tile_h = 100;
+  r.hints = hints;
+  r.L.resize(1);
+  r.L[0].tc = {60, 120};
+  r.L[0].w = 20;
+  r.nets.resize(2);
+  r.resize_touched();
+  r.jogs.push_back({0, 0, 0, 1, 0, 50});
+  r.port_bridges[0] = {0};
+  r.L[0].horiz = true;
+  EXPECT_EQ(r.routed_gcell_edges(0), std::vector<int>{1});
+  r.L[0].horiz = false;
+  EXPECT_EQ(r.routed_gcell_edges(0), std::vector<int>{0});
+  EXPECT_TRUE(r.routed_gcell_edges(1).empty());
+}
+
+TEST(CongestionGcell, PermanentPortJogChecksBridgeSpacingAndCapacityBeforeChoosingASide) {
+  using Ledger = livehd::gcell::Route_ledger;
+  enum class Obstacle { none, pad, saturated, detour };
+  for (const auto obstacle : {Obstacle::none, Obstacle::pad, Obstacle::saturated, Obstacle::detour}) {
+    SCOPED_TRACE(int(obstacle));
+    Router r;
+    r.nets.resize(2);
+    r.nets[0].pins.resize(1);
+    r.own.resize(2);
+    r.own[0].push_back({0, 0, 1, 40, 60, 0});
+    r.L.resize(1);
+    auto& ly = r.L.front();
+    ly.name = "track";
+    ly.horiz = true;
+    ly.w = ly.spacing = 10;
+    ly.pitch = 40;
+    ly.tc = {25, 65, 105};
+    ly.stops = {50};
+    ly.tr.resize(3);
+    r.tech.layers[ly.name].width = .01;
+    r.pads.resize(1);
+    r.block(0, 1, 40, 60, 0);
+    if (obstacle == Obstacle::pad) {
+      // Clear of both landing tracks, directly in the bridge.
+      r.pad_metal(0, {45, 80, 55, 90, 1}, true);
+    } else if (obstacle != Obstacle::none) {
+      auto hints = std::make_shared<livehd::gcell::Hints>();
+      hints->cols = hints->rows = 2;
+      hints->tile_w = hints->tile_h = 100;
+      r.hints = hints;
+      // The upper landing needs edge 1. A waiting net occupies it.
+      std::vector<int> capacity(8, obstacle == Obstacle::detour ? 1 : 0);
+      capacity[1] = 1;
+      r.route_ledger.emplace(2, 2, std::move(capacity), std::vector<Ledger::Path>{{}, {1}});
+    }
+    ASSERT_TRUE(r.port_jog(0, 0));
+    ASSERT_EQ(r.jogs.size(), 1U);
+    const bool lower = obstacle == Obstacle::pad || obstacle == Obstacle::saturated;
+    EXPECT_EQ(r.jogs.front().ta, lower ? 0 : 2);
+    EXPECT_TRUE(ly.tr[lower ? 2 : 0].s.empty());
+    if (r.route_ledger) {
+      EXPECT_TRUE(r.route_ledger->path(0).empty());
+      EXPECT_EQ(r.route_ledger->path(1), Ledger::Path{1});
+      EXPECT_EQ(r.route_ledger->usage(1), 1);
+    }
+  }
+}
+
+TEST(CongestionGcell, DisplacedPinBorrowsOnlyAvailableEdgesAndLeavesReservationsUnchanged) {
+  Router r;
+  auto hints = std::make_shared<livehd::gcell::Hints>();
+  hints->cols = 4;
+  hints->rows = 1;
+  r.hints = hints;
+  r.leftovers = true;
+  r.opt.gcell_bind = true;
+  using Ledger = livehd::gcell::Route_ledger;
+  r.route_ledger.emplace(4, 1, std::vector<int>{1, 0, 1, 0, 0, 0, 0, 0}, std::vector<Ledger::Path>{{0}});
+  EXPECT_TRUE(r.ledger_binds());
+  std::vector<int> extra;
+  EXPECT_TRUE(r.extend_pin_guide(0, 1, 2, extra));
+  EXPECT_NE(std::ranges::find(extra, 2), extra.end());
+  EXPECT_EQ(r.route_ledger->usage(2), 0);
+  EXPECT_EQ(r.route_ledger->path(0), Ledger::Path{0});
+  extra.clear();
+  EXPECT_FALSE(r.extend_pin_guide(0, 1, 3, extra));
+  EXPECT_TRUE(extra.empty());
+  EXPECT_EQ(r.route_ledger->path(0), Ledger::Path{0});
+}
+
 TEST(RouteCost, AMinimumAreaLandingCanExtendAwayFromADeniedGcellEdge) {
   auto r = mux_router();
   auto hints = std::make_shared<livehd::gcell::Hints>();
@@ -402,7 +492,7 @@ TEST(RouteRules, ClockSpacingReservesLongUpperWiresAndKeepsPinAccessFree) {
   r.first_signal = 1;
   r.L.resize(5);
   r.nets.resize(1);
-  r.touched.resize(1);
+  r.resize_touched();
   r.keep_tracks.resize(1);
   auto& net = r.nets[0];
   net.clock = true;
@@ -414,7 +504,7 @@ TEST(RouteRules, ClockSpacingReservesLongUpperWiresAndKeepsPinAccessFree) {
     layer.pitch = 100;
     layer.minlen = 1;
     layer.tr[1].s.push_back({0, l == 4 ? 799 : 800, 0});
-    r.touched[0][l].insert(1);
+    r.tracks_for(0, l).insert(1);
   }
   r.reserve_spacing(0);
   EXPECT_TRUE(r.keep_tracks[0].empty());
@@ -473,6 +563,29 @@ TEST(RouteRules, StalledAtomicPassHandsOffOnlyWhenTheRemainingNetFits) {
   }
 }
 
+TEST(RouteRules, PairRetryChangesSearchDirectionWithoutReorderingPins) {
+  for (int pin : {0, 1}) {
+    auto r = mux_router();
+    r.resize_touched();
+    r.probe_skip.assign(r.nets.size(), 0);
+    r.keep_tracks.resize(r.nets.size());
+    const int ni = net_index(r, "a2");
+    ASSERT_GE(ni, 0);
+    auto& net = r.nets[ni];
+    ASSERT_EQ(net.pins.size(), 2U);
+    const auto driver = net.pins[0].name;
+    net.fail_why = "budget";
+    net.fail_pin = pin;
+    ASSERT_TRUE(r.route_net(ni)) << net.fail_why;
+    EXPECT_EQ(r.stat["pair_direction_retries"], pin);
+    EXPECT_EQ(net.pins[0].name, driver);
+    for (const auto& p : net.pins) {
+      EXPECT_TRUE(p.conn);
+      EXPECT_GE(p.used, 0);
+    }
+  }
+}
+
 TEST(RouteRules, BlockedLandingsSkipSearchUntilTheTrackIsFreed) {
   const std::string comps
       = "COMPONENTS 3 ;\n- drv sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
@@ -483,7 +596,7 @@ TEST(RouteRules, BlockedLandingsSkipSearchUntilTheTrackIsFreed) {
     Router r;
     r.opt.retry_failed_branch = true;
     r.setup(lefs(), def);
-    r.touched.resize(r.nets.size());
+    r.resize_touched();
     r.probe_skip.assign(r.nets.size(), 0);
     r.keep_tracks.resize(r.nets.size());
     const int ni = net_index(r, "n");
@@ -546,7 +659,7 @@ TEST(RouteRules, LandingProbeFindsOnlyARippableSignalAndLeavesItsMetal) {
 
 TEST(RouteRules, CrossingProbeAndRejectedRepairPreserveFailedNetsPocket) {
   auto r = mux_router();
-  r.touched.resize(r.nets.size());
+  r.resize_touched();
   r.probe_skip.assign(r.nets.size(), 0);
   r.keep_tracks.resize(r.nets.size());
   const int ni = net_index(r, "a2"), blocker = net_index(r, "s0");
@@ -685,7 +798,7 @@ END LIBRARY
   ASSERT_GE(net, 0);
   ASSERT_EQ(r.nets[net].pins.size(), 2u);
   ASSERT_NE(r.nets[net].pins[0].port, r.nets[net].pins[1].port);
-  r.touched.resize(r.nets.size());
+  r.resize_touched();
   r.probe_skip.assign(r.nets.size(), 0);
   r.keep_tracks.resize(r.nets.size());
   ASSERT_TRUE(r.route_net(net)) << r.nets[net].fail_why;
@@ -700,7 +813,7 @@ TEST(RouteRepair, LegalizationStartsAdoptedWiresAtTheirExistingPins) {
   r.setup(lefs(), def);
   const int net = net_index(r, "a2");
   ASSERT_GE(net, 0);
-  r.touched.resize(r.nets.size());
+  r.resize_touched();
   r.probe_skip.assign(r.nets.size(), 0);
   r.keep_tracks.resize(r.nets.size());
   ASSERT_TRUE(r.route_net(net)) << r.nets[net].fail_why;
@@ -883,7 +996,7 @@ TEST(RouteRules, DetourBoundFailsALongerPath) {
     Router r;
     r.opt.detour_max = bound;
     r.setup(lefs(), write("detour.def", frame(comps, nets)));
-    r.touched.resize(r.nets.size());
+    r.resize_touched();
     r.probe_skip.assign(r.nets.size(), 0);
     r.keep_tracks.resize(r.nets.size());
     const int a = net_index(r, "a");
@@ -915,7 +1028,7 @@ TEST(RouteRules, DetourBoundIsWaivedForANetThatKeepsEndingOnIt) {
     r.opt.detour_max = 0.2;
     r.opt.detour_waive_after = waive_after;
     r.setup(lefs(), write("detour_waive.def", frame(comps, nets)));
-    r.touched.resize(r.nets.size());
+    r.resize_touched();
     r.probe_skip.assign(r.nets.size(), 0);
     r.keep_tracks.resize(r.nets.size());
     const int a = net_index(r, "a");
@@ -935,6 +1048,14 @@ TEST(RouteRules, DetourBoundIsWaivedForANetThatKeepsEndingOnIt) {
 }  // namespace
 
 namespace {
+TEST(RouteRules, TerminalStopFitsAFullWidthJogOrKeepsTheNarrowLanding) {
+  EXPECT_EQ(terminal_stop(100, 140, 40, 5), 120);
+  EXPECT_EQ(terminal_stop(101, 160, 40, 5), 125);
+  EXPECT_EQ(terminal_stop(-159, -100, 40, 5), -135);
+  EXPECT_EQ(terminal_stop(101, 109, 40, 5), 105);
+  EXPECT_GT(terminal_stop(101, 104, 40, 5), 104);
+}
+
 TEST(RouteRules, CoordinatedRouteReachesAPinBetweenCrossingTracks) {
   const std::string pins
       = "COMPONENTS 0 ;\nEND COMPONENTS\nPINS 2 ;\n"
@@ -991,7 +1112,7 @@ TEST(RouteRules, NearbyTerminalsRetryDistinctViaApproachesInTheLocalWindow) {
         r.block(layer, track, 6050, 6150, -2);
       }
     }
-    r.touched.resize(r.nets.size());
+    r.resize_touched();
     r.probe_skip.assign(r.nets.size(), 0);
     r.keep_tracks.resize(r.nets.size());
     const int ni = net_index(r, "n");
@@ -1957,7 +2078,7 @@ Router via_heavy_router(const char* name) {
   r.opt.via_cost = 0;
   r.opt.via_reduce_work = 0;  // no budget: the test net is tiny
   r.setup(lefs(), write(name, frame(kInvPair, kInvNet)));
-  r.touched.resize(r.nets.size());
+  r.resize_touched();
   r.probe_skip.assign(r.nets.size(), 0);
   r.keep_tracks.resize(r.nets.size());
   const double m2 = r.L[0].cost, m3 = r.L[1].cost;

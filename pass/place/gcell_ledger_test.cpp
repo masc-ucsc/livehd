@@ -68,6 +68,33 @@ TEST(RouteLedger, SiteMoveRetainsGuideAndRollsBack) {
   EXPECT_TRUE(changes.empty());
   EXPECT_EQ(blocked.path(0), (Route_ledger::Path{0}));
 }
+TEST(RouteLedger, AttachUsesFreeTracksBeforeDisplacingAWaitingNet) {
+  // A waiting net owns 0-1. Taking 0-1-2-3 would also consume 1-2, the
+  // only other way out of tile 1. The second row is free for the new pin.
+  Route_ledger ledger(4, 2, {1, 1, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0}, {{0}, {}});
+  Route_ledger::Journal changes;
+  EXPECT_FALSE(ledger.request(1, {0, 2, 4}, &changes));
+  EXPECT_TRUE(changes.empty());
+  ASSERT_TRUE(ledger.attach(1, 0, 3, changes));
+  EXPECT_EQ(ledger.path(0), (Route_ledger::Path{0}));
+  EXPECT_EQ(ledger.path(1), (Route_ledger::Path{1, 7, 8, 10, 12}));
+  ledger.restore(changes);
+  EXPECT_TRUE(ledger.path(1).empty());
+  EXPECT_EQ(ledger.usage(1), 0);
+  EXPECT_EQ(ledger.usage(0), 1);
+}
+TEST(RouteLedger, AttachStillDisplacesWhenTheFreePathLeavesTheLocalWindow) {
+  // The waiting net can detour through row 2. The moving pin must
+  // stay within one row of its original and new tiles.
+  Route_ledger ledger(2, 3, {1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 0}, {{0}, {}});
+  Route_ledger::Journal changes;
+  ASSERT_TRUE(ledger.attach(1, 0, 1, changes));
+  EXPECT_EQ(ledger.path(1), (Route_ledger::Path{0}));
+  EXPECT_EQ(ledger.path(0), (Route_ledger::Path{1, 3, 5, 7, 8}));
+  ledger.restore(changes);
+  EXPECT_EQ(ledger.path(0), (Route_ledger::Path{0}));
+  EXPECT_TRUE(ledger.path(1).empty());
+}
 }  // namespace livehd::gcell
 
 TEST(GlobalBuffers, LocalLoadsThatFitStayOnTheirDriver) {

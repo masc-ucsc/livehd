@@ -312,8 +312,8 @@ void select_connected_cuts(Tech_stack& out, const ph::Technology& tech, int64_t 
     }
   }
   // Choose a connected chain with the most signal layers in range, then the most layers overall.
-  // For equal chains, ascending LEF order prefers the nearer metal. The router's layer state has three bits.
-  constexpr size_t max_layers = 8;
+  // For equal chains, ascending LEF order prefers the nearer metal.
+  constexpr size_t max_layers = max_routed_layers;
   struct Path {
     std::pair<int, int> length{};
     size_t next = 0;
@@ -436,6 +436,22 @@ std::string profile_signal_limits(const ph::Technology& tech, const std::string&
   return names.front() + ":" + names.back();
 }
 
+// An upper redistribution layer can have a dense placement grid but a minimum spacing
+// greater than its pitch. Its tracks cannot each carry a signal. Keep the metal for
+// terminal access without advertising those tracks as global or detailed wire capacity.
+size_t automatic_signal_end(const ph::Technology& tech, size_t base) {
+  size_t end = tech.routing_layers.size();
+  while (end > base + 3) {
+    const auto& metal = tech.layers.at(tech.routing_layers[end - 1]);
+    const double pitch = metal.direction == "HORIZONTAL" ? metal.pitch_y : metal.pitch_x;
+    if (pitch <= 0 || ph::ordinary_spacing(metal) <= pitch) {
+      break;
+    }
+    --end;
+  }
+  return end;
+}
+
 Tech_stack connected_stack(const ph::Technology& tech, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks, std::string_view limits,
                            bool route_escape) {
   const auto& order = tech.routing_layers;
@@ -450,9 +466,12 @@ Tech_stack connected_stack(const ph::Technology& tech, int64_t dbu, const std::f
     limits = profile_limits;
   }
   out.pin_horiz = pin_shapes_horizontal(tech, out.pin_layer);
-  const auto [first, last] = signal_layer_range(order, limits);
-  const auto pin = std::ranges::find(order, out.pin_layer);
-  select_connected_cuts(out, tech, dbu, has_tracks, size_t(pin - order.begin()), first, last, 2, route_escape);
+  auto [first, last] = signal_layer_range(order, limits);
+  const size_t pin = std::ranges::find(order, out.pin_layer) - order.begin();
+  if (limits.empty()) {
+    last = automatic_signal_end(tech, pin);
+  }
+  select_connected_cuts(out, tech, dbu, has_tracks, pin, first, last, 2, route_escape);
   return out;
 }
 }  // namespace
@@ -468,7 +487,8 @@ std::vector<std::string> signal_routing_layers(const ph::Technology& tech, std::
     limits = profile_limits;
   }
   if (limits.empty()) {
-    return {order.begin() + static_cast<std::ptrdiff_t>(ph::routing_stack_base(tech)), order.end()};
+    const auto base = ph::routing_stack_base(tech);
+    return {order.begin() + static_cast<std::ptrdiff_t>(base), order.begin() + static_cast<std::ptrdiff_t>(automatic_signal_end(tech, base))};
   }
   const auto [first, last] = signal_layer_range(order, limits);
   return {order.begin() + static_cast<std::ptrdiff_t>(first), order.begin() + static_cast<std::ptrdiff_t>(last)};
