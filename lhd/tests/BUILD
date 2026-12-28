@@ -630,6 +630,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# Tokens by identity and age: a `kill` that takes the youngest tokens, counted;
+# an `order` hop after a `tag` hop kept as a map by tag; each token's status.
+sh_test(
+    name = "lhd_formal_token_kill_test",
+    size = "large",
+    srcs = ["lhd_formal_token_kill_test.sh"],
+    data = ["//lhd"],
+)
+
 # Second part: claims that read state, `kill`, clauses of a `pipe`, fluid ports
 # as points, and the home check.
 sh_test(
