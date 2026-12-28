@@ -1946,7 +1946,9 @@ int apply_reader_forwards(hhds::Graph& g, const std::vector<std::pair<hhds::Node
 // (after the active-low lowering, before any slot gate: transparency does not
 // depend on the phase). Exempt are the latch itself and the nodes in its own
 // din/enable/reset cone: that is where the hold arm reads Q, and moving such a
-// read onto the open value would close a combinational loop.
+// read onto the open value would close a combinational loop. A node of that cone
+// that something else reads too (`if (en) t = d; y = t; if (c) t = ~d;`) has both
+// kinds of reader, so the latch gets copies of its own (split_latch_cone).
 absl::flat_hash_set<hhds::Class_index> latch_own_cone(const hhds::Node_class& l) {
   absl::flat_hash_set<hhds::Class_index> seen;
   std::vector<hhds::Pin_class> work;
@@ -1977,13 +1979,84 @@ absl::flat_hash_set<hhds::Class_index> latch_own_cone(const hhds::Node_class& l)
   return seen;
 }
 
+// Gives the latch copies of those nodes of its cone that read Q, when anything else reads one of them. Returns the
+// copies: they are the ones that keep reading Q. `budget`: how many nodes can still be copied; past it the cone stays
+// shared, and the other readers see the held value.
+std::optional<absl::flat_hash_set<hhds::Class_index>> split_latch_cone(hhds::Graph& g, const hhds::Node_class& l, const hhds::Pin_class& q,
+                                                                       const absl::flat_hash_set<hhds::Class_index>& cone, int64_t& budget) {
+  absl::flat_hash_map<hhds::Class_index, hhds::Node_class> copy_of;
+  std::vector<hhds::Node_class> order;
+  std::vector<hhds::Pin_class> work{q};
+  bool shared = false;
+  while (!work.empty()) {
+    const auto p = work.back();
+    work.pop_back();
+    for (const auto& e : p.out_edges()) {
+      const auto n = e.sink.get_master_node();
+      const auto id = n.get_class_index();
+      if (id == l.get_class_index()) {
+        continue;
+      }
+      if (!cone.contains(id)) {
+        shared = shared || p.get_class_index() != q.get_class_index();
+      } else if (copy_of.try_emplace(id).second) {
+        order.push_back(n);
+        for (const auto& out : n.out_pins_snapshot()) {
+          work.push_back(out);
+        }
+      }
+    }
+  }
+  if (!shared || budget < static_cast<int64_t>(order.size())) {
+    return std::nullopt;
+  }
+  budget -= static_cast<int64_t>(order.size());
+  absl::flat_hash_set<hhds::Class_index> copies;
+  for (const auto& n : order) {  // semantics only and no names, as in apply_reader_forwards
+    auto neo = gu::create_typed_node(g, gu::type_op_of(n));
+    gu::carry_attr<livehd::attrs::lut_t>(n, neo);
+    for (const auto& out : n.out_pins_snapshot()) {
+      copy_width_sign(out, neo.create_driver_pin(out.get_port_id()));
+    }
+    copies.insert(neo.get_class_index());
+    copy_of.at(n.get_class_index()) = neo;
+  }
+  const auto copy = [&](const hhds::Pin_class& p) {
+    if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
+      return p;
+    }
+    const auto it = copy_of.find(p.get_master_node().get_class_index());
+    return it == copy_of.end() ? p : it->second.get_driver_pin(p.get_port_id());
+  };
+  for (const auto& n : order) {
+    const auto& neo = copy_of.at(n.get_class_index());
+    for (const auto& sink : n.inp_pins_snapshot()) {
+      for (const auto& drv : sink.get_driver_pins()) {
+        copy(drv).connect_sink(gu::setup_sink_pid(neo, sink.get_port_id()));
+      }
+    }
+  }
+  for (const char* pin : {"din", "enable", "reset_pin", "negreset", "initial"}) {
+    if (const auto d = sink_driver(l, pin); !d.is_invalid()) {
+      if (const auto own = copy(d); own.get_class_index() != d.get_class_index()) {
+        drop_sink(l, pin);
+        own.connect_sink(gu::setup_sink_by_name(l, pin));
+      }
+    }
+  }
+  return copies;
+}
+
 // Returns the number of reader inputs moved onto the open value.
-int make_data_latch_transparent(hhds::Graph& g, const hhds::Node_class& l) {
+int make_data_latch_transparent(hhds::Graph& g, const hhds::Node_class& l, int64_t& budget) {
   const auto q = l.get_driver_pin(0);
   if (q.is_invalid()) {
     return 0;
   }
-  const auto cone = latch_own_cone(l);
+  auto cone = latch_own_cone(l);
+  if (auto own = split_latch_cone(g, l, q, cone, budget)) {
+    cone = std::move(*own);
+  }
   absl::flat_hash_set<hhds::Class_index> made;  // the muxes built here read Q
   const auto mux = [&](const hhds::Pin_class& sel, const hhds::Pin_class& if0, const hhds::Pin_class& if1) {
     auto m = gu::create_typed_node(g, Ntype_op::Mux);
@@ -2805,6 +2878,10 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
   }
 
   std::vector<hhds::Pin_class> orphaned_clocks;  // old clock_pin drivers the rebind below disconnects
+  int64_t copy_budget = 4096;                    // nodes that split_latch_cone can copy
+  for ([[maybe_unused]] const auto node : g->body().nodes()) {
+    copy_budget += 4;
+  }
   for (const auto& e : plan.elems) {
     if (e.is_latch) {
       // The value a CLOCK-gated latch passes through, read BEFORE anything below
@@ -2878,7 +2955,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
       gu::set_type_op(e.node, Ntype_op::Flop);
       ++r.latches_retyped;  // clock_pin is bound by the shared rebind below
       if (e.cc.role != lc::Net_role::Clock && opts.transparent_data_latch) {
-        r.data_latch_reads += make_data_latch_transparent(*g, e.node);
+        r.data_latch_reads += make_data_latch_transparent(*g, e.node, copy_budget);
         ++r.data_latches_transparent;
       }
     } else if (!e.cc.rising) {

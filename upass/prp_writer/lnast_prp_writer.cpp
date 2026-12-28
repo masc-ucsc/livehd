@@ -4211,6 +4211,13 @@ void Lnast_prp_writer::collect_folded_attrs(Lnast_nid stmts_nid) {
       }
     }
     folded_keys_.insert(var0 + "\x01" + key);  // record (var,orig-key) for write_attr_set skip
+    if (key == "__store_clock_pin" || key == "__store_posclk") {
+      // The clock of the stores that follow. A Pyrope memory has one clock.
+      const auto [it, first] = store_clocks_.try_emplace(var0 + "\x01" + key, val);
+      if (!first && it->second != val && mixed_clock_memories_.insert(var0).second) {
+        unimplemented_.emplace_back(std::format("memory `{}` is written on several clocks or edges, and a Pyrope memory has one", var0));
+      }
+    }
 
     if (key == "sync") {
       key = "async";

@@ -1677,8 +1677,13 @@ upass::Vote uPass_bitwidth::process_set_mask(std::string_view dst_name, Bundle& 
   const auto low = range_of_operand(src[2]);
   const auto high = src.size() > 3 ? range_of_operand(src[3]) : low.add(Lnast_range::constant(1));
   if (!src[0].name.empty() && high.is_constant()) {
-    const auto base = ssa_base_name(src[0].name);
-    if (auto env = decl_envelope_of(base); env && high.min > storage_bits_for_env(*env)) {
+    // The bits are those of the variable written. The operand may be a narrower
+    // value that a copy propagation found in it.
+    auto env = decl_envelope_of(ssa_base_name(dst_name));
+    if (!env) {
+      env = decl_envelope_of(ssa_base_name(src[0].name));
+    }
+    if (env && high.min > storage_bits_for_env(*env)) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
           .code = "bit-range-overflow",

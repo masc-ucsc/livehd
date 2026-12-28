@@ -5055,7 +5055,14 @@ bool check(hhds::Graph* g) {
       if (const auto hp = latch_hold_path(l)) {
         d_open = hp->value;
       }
-      comb_reach(d_open, l, hit);
+      // A hold mux holds nothing while the latch is open. One that never closes
+      // (`if (en) q = d; q[7:4] = c;` writes some bits every time) has no other
+      // phase, so there the hold arm is a loop as well.
+      const auto en = gu::get_driver_of_sink_name(l, "enable");
+      const bool never_closes = en.is_invalid() || (en.is_const() && (posclk_is_false(l) ? en.is_known_false() : en.is_known_true()));
+      const auto q = l.get_driver_pin(0);
+      const bool unwritten = !q.is_invalid() && !d_open.is_invalid() && d_open.get_class_index() == q.get_class_index();
+      comb_reach(d_open, never_closes && !unwritten ? hhds::Node_class{} : l, hit);
       if (hit.contains(self_ix)) {
         reject("rule B, transparent self-update", "latch `" + latch_label(l) + "` has a combinational path from its Q back to its own D",
                "while the window is open a real latch would re-evaluate this path continuously; the "

@@ -22,11 +22,13 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/hash/hash.h"
 #include "slang_location.hpp"
 #include "slang_release.hpp"
 #include "synth_policy.hpp"
@@ -174,6 +176,7 @@ struct Slang_module_state {
   absl::flat_hash_map<const slang::ast::SubroutineSymbol*, bool> initializer_functions_;
   absl::flat_hash_map<const slang::ast::Symbol*, std::string> sym_lname_;
   absl::flat_hash_set<std::string>                            used_names_;
+  absl::flat_hash_map<std::string, int> next_suffix_;  // where unique_suffixed goes on
   absl::flat_hash_set<const slang::ast::Symbol*>              input_syms_;
   // Inputs that could be the implicit clock (a 1-bit `clk`/`clock`); more than
   // one makes it ambiguous (user ruling 2026-09-27 (10)).
@@ -187,14 +190,20 @@ struct Slang_module_state {
   // for-header counters with no observable use outside their owning loops.
   absl::flat_hash_set<const slang::ast::Symbol*>              elaboration_counters_;
   absl::flat_hash_map<const slang::ast::Symbol*, std::string> blocking_values_;
+  // Latches that their own process reads after writing: the reads see the
+  // variable in blocking_values_, and each statement that writes it stores it in
+  // the latch too (which decides when the latch is open). Those still to store:
+  absl::flat_hash_set<const slang::ast::Symbol*> read_back_latches_;
+  absl::flat_hash_set<const slang::ast::Symbol*> latches_due_;
+  absl::flat_hash_set<const slang::ast::Symbol*> unread_latches_;       // see drop_unread_latches
+  absl::flat_hash_set<const slang::ast::Symbol*> blocking_state_syms_;  // clocked with `=`
   // Bulk commit of a blocking array snapshot requires a single writer process.
   absl::flat_hash_map<const slang::ast::Symbol*, unsigned>    array_writer_count_;
-  // Symbols that ALSO have a continuous-assign driver. A packed array whose
-  // element 0 is `assign`ed while [1..N] are flops (the cvfpu pipeline idiom,
-  // `assign q[0] = in; FFL(q[i+1], q[i], …)`) is only PARTLY register, so its
-  // async-reset slices can never cover the whole symbol -- see
-  // finalize_pending_async_resets.
-  absl::flat_hash_set<const slang::ast::Symbol*>              cont_assign_syms_;
+  // The COMBINATIONAL drivers of each variable: continuous assigns, instance and
+  // gate outputs, and processes that hold nothing. A clocked variable that is
+  // also here is only PARTLY register: see split_state_.
+  absl::flat_hash_map<const slang::ast::Symbol*, std::vector<const slang::ast::Symbol*>> comb_writers_;
+  absl::flat_hash_set<const slang::ast::Symbol*> constant_entries_;  // those like `assign s[0] = '0;`, see split_mixed_state
   // net_driver_census memo: per parent scope, every net's continuous-assign
   // driver census from ONE scan of that scope (and its instantiated generate
   // scopes). The per-net rescan was O(nets x assigns) -- 36% of the XiangShan
@@ -231,22 +240,16 @@ struct Slang_module_state {
   absl::flat_hash_set<const slang::ast::Symbol*>                           edge_control_syms_;
   absl::flat_hash_map<const slang::ast::Symbol*, unsigned>                 latch_writer_count_;
   absl::flat_hash_set<const slang::ast::Symbol*> latch_syms_;  // level-sensitive latch state vars (subset of reg_syms_)
-  // PARTIALLY-REGISTERED vars: some bits driven by a continuous `assign`, the
-  // rest nonblocking-written by an edge process. IEEE 1800 allows that (the two
-  // drivers must not overlap, which slang enforces), and it is how bedrock's
-  // br_delay and cvfpu's pipelines spell a delay line whose stage 0 IS the
-  // input: `assign stages[0] = in;` + `always_ff stages[i] <= stages[i-1];`.
-  //
-  // Such a var is TWO nets sharing a name, and lowering it as one register
-  // silently registers the continuous bits -- one extra cycle of delay on
-  // every one of them, and the whole array reading 0 out of reset instead of
-  // the live input (br_delay's `out_stages`, LEC-REFUTED). So it is split:
-  //   <name>       a COMBINATIONAL composite -- what every READ resolves to,
-  //                seeded from the flop's q and overwritten by the continuous
-  //                driver;
-  //   <name>___q   the actual flop -- what an EDGE-PROCESS WRITE targets.
-  // Maps the symbol to the flop's net name; empty for everything else.
-  absl::flat_hash_map<const slang::ast::Symbol*, std::string> partial_reg_shadow_;
+  absl::flat_hash_set<const slang::ast::Symbol*> latch_procs_;  // the processes that write them
+  // The unpacked arrays in split_state_. A memory has no combinational entry,
+  // so such an array (any number of dimensions, any element with a bit layout)
+  // is one flat value in Verilog order, accessed like an unpacked struct.
+  // So is a combinational array that a driver reads before another one has
+  // written it, where it does not become a flat bus anyway (keeps_array_form).
+  static constexpr int64_t kMaxFlatBusBits = 65536;
+  static constexpr int64_t kMaxFlatArrayBits = int64_t{1} << 20;
+  absl::flat_hash_set<const slang::ast::Symbol*> flat_array_syms_;
+  std::vector<const slang::ast::ValueSymbol*> undecided_arrays_;          // still to declare, in one form or the other
   absl::flat_hash_set<const slang::ast::Symbol*>              mem_syms_;  // unpacked arrays lowered as memories
   // Memories on the chunked write-enable model -> their ONE chunk width (the
   // wensize attr is emitted with the first chunked write).
@@ -318,6 +321,91 @@ struct Slang_module_state {
   using Reset_selection = std::tuple<const slang::ast::ValueSymbol*, std::vector<const slang::ast::Symbol*>, std::optional<int64_t>>;
   absl::flat_hash_map<Reset_selection, std::string> selected_reset_wires_;
   absl::flat_hash_map<const slang::ast::ValueSymbol*, Pending_async_reset> pending_async_resets_;
+
+  // Bits [lo, hi) of a variable, as disjoint ranges.
+  struct Bit_ranges {
+    std::map<int64_t, int64_t> at;  // lo -> hi
+
+    bool empty() const { return at.empty(); }
+    void add(int64_t lo, int64_t hi);
+    void add(const Bit_ranges& other);
+    void remove(const Bit_ranges& other);
+    void keep(const Bit_ranges& other);  // only what `other` has too
+    bool covers(int64_t lo, int64_t hi) const;
+    bool covers(const Bit_ranges& other) const;
+    bool overlaps(int64_t lo, int64_t hi) const;
+    bool overlaps(const Bit_ranges& other) const;
+  };
+  // What one driver does to the bits of one variable, found from the source (slang_drive_bits.cpp). Loops with constant
+  // bounds count iteration by iteration and arms that never run do not count.
+  struct Drive_bits {
+    Bit_ranges always;        // written on every path
+    Bit_ranges fixed;         // written on some path, at a constant position
+    Bit_ranges moving;        // what a write at a runtime position can reach
+    Bit_ranges reads;         // read before the driver itself has written them, at a constant position
+    Bit_ranges scans;         // what such a read at a runtime position can reach
+    bool vague = false;       // written in a statement whose paths are not known, such as a `while` loop
+    bool delayed = false;     // written with `<=`
+    bool looks_back = false;  // read where the driver may have written it before, with `=`
+
+    Bit_ranges written() const;
+  };
+  using Drive_map = absl::flat_hash_map<const slang::ast::ValueSymbol*, Drive_bits>;
+  std::unordered_map<const slang::ast::Symbol*, Drive_map> drive_maps_;  // of each driver (and subroutine) asked about
+
+  // Variables with SEVERAL KINDS OF DRIVER: some bits combinational and the
+  // rest clocked, or bits on different clocks. Verilog allows that as long as
+  // no bit has two drivers, and it is how bedrock's br_delay and cvfpu's
+  // pipelines spell a delay line whose stage 0 IS the input:
+  // `assign stages[0] = in;` + `always_ff stages[i] <= stages[i-1];`.
+  //
+  // One register cannot hold such a variable: it would register the
+  // combinational bits (one extra cycle of delay on every one of them,
+  // LEC-REFUTED on br_delay) and give every bit one clock. So it is split:
+  //   <name>       a COMBINATIONAL composite -- what every READ resolves to,
+  //                made of the registers' q and overwritten by the
+  //                combinational drivers;
+  //   <name>___q   a register -- what a clocked process WRITES. One per event
+  //                list (clock and asynchronous resets), and one per latch
+  //                process; it has the bits its processes write and no others.
+  // Nothing here checks that a combinational and a clocked driver are disjoint
+  // (slang does it only in its driver analysis, which this reader does not
+  // run): where they are not, the combinational driver wins.
+  struct State_part {
+    std::string net;
+    std::vector<const slang::ast::ProceduralBlockSymbol*> procs;
+    int64_t lo = 0;  // the register is the bits [lo, lo + bits) of the variable
+    int64_t bits = 0;
+    Bit_ranges owned;           // those of them that its processes write
+    Pending_async_reset reset;  // slices of the asynchronous reset value, if any
+    bool has_reset = false;
+    bool latch = false;
+  };
+  absl::flat_hash_map<const slang::ast::Symbol*, std::vector<State_part>> split_state_;
+  // The clocked and latch processes that write each variable.
+  absl::flat_hash_map<const slang::ast::Symbol*, std::vector<const slang::ast::ProceduralBlockSymbol*>> state_writers_;
+  // Where each name of the module is used: the processes, and null for anything else. Made when first needed.
+  std::optional<absl::flat_hash_map<const slang::ast::Symbol*, absl::flat_hash_set<const slang::ast::Symbol*>>> references_;
+  // The part of a split variable that each of them writes; -1 when its only writes are in arms that never run.
+  absl::flat_hash_map<std::pair<const slang::ast::Symbol*, const slang::ast::ProceduralBlockSymbol*>, int> state_part_of_;
+  // Is `sym` split, and is the process being lowered one of its clocked or latch writers?
+  bool writes_state(const slang::ast::Symbol& sym) const { return state_part_of_.contains({&sym, cur_proc_}); }
+  State_part* state_part(const slang::ast::Symbol& sym);  // the part it writes, if any
+  // What shared_bits() found, for a variable and the first of the processes.
+  std::unordered_map<std::pair<const slang::ast::Symbol*, const slang::ast::Symbol*>, Bit_ranges,
+                     absl::Hash<std::pair<const slang::ast::Symbol*, const slang::ast::Symbol*>>>
+      shared_bits_;
+  // The procedural block being lowered.
+  const slang::ast::ProceduralBlockSymbol* cur_proc_ = nullptr;
+  // Bits that the driver being lowered reads and a driver emitted after it writes: they come from the settled value of
+  // the variable, `net`.
+  struct Late_bits {
+    Bit_ranges bits;
+    Bit_ranges own;  // what the driver writes itself
+    std::string net;
+    bool leaves = false;  // `net` is a bundle with one leaf per field
+  };
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, Late_bits> late_bits_;
 
   absl::flat_hash_set<const slang::ast::Symbol*> reg_declared_;
   // Unpacked-array (memory) info per declared array symbol (2s-D).
@@ -444,6 +532,8 @@ struct Slang_module_state {
   // equivalent Pyrope memory. Populated by the runtime-index pre-pass; the
   // declare + element read/write consult it to route through the memory path.
   absl::flat_hash_set<const slang::ast::Symbol*>                           packed_mem_regs_;
+  absl::flat_hash_set<const slang::ast::Symbol*> port_clock_regs_;       // the ones written on several clocks
+  absl::flat_hash_map<const slang::ast::Symbol*, bool> several_clocks_;  // memo of written_on_several_clocks
   // Per-ENTRY async-reset values for a packed 2-D reg whose reset arm loads a
   // pattern rather than one repeated value (`spec_table <= '{33,…,1,0}` — how
   // firtool spells an index-initialized rename/free-list table). The reset
@@ -849,6 +939,11 @@ private:
   void                       emit_synth_marker(const livehd::synth_attr::Policy& policy, std::string_view target = "");
   void emit_module_io(const slang::ast::InstanceSymbol& symbol, const Lnast_nid& in_tup, const Lnast_nid& out_tup);
   void collect_state_vars(const slang::ast::Scope& body);
+  void note_latch_writer(const slang::ast::ValueSymbol& sym, const slang::ast::ProceduralBlockSymbol& pbs, bool is_new);
+  std::vector<std::pair<const slang::ast::ValueSymbol*, const slang::ast::ProceduralBlockSymbol*>> roaming_writers_;
+  void settle_roaming_writers();
+  std::string start_own_writes(const slang::ast::ValueSymbol& sym);
+  void drop_unread_latches();
   // Module bodies emit DRIVERS (continuous assigns, processes, instances) in
   // dataflow dependency order, not source order: LNAST/tolg resolve reads
   // sequentially, while verilog wires are order-free nets. Combinational
@@ -856,6 +951,21 @@ private:
   void lower_members(const slang::ast::Scope& scope);
   void lower_process(const slang::ast::ProceduralBlockSymbol& pbs);
   bool lower_latch_process(const slang::ast::Statement& body);
+  void store_latch(const slang::ast::Symbol& sym);
+  void store_due_latches();
+  // One statement: at its end, the latches that it wrote are stored.
+  struct Latch_stores {
+    Slang_context& ctx;
+    absl::flat_hash_set<const slang::ast::Symbol*> before;
+    explicit Latch_stores(Slang_context& c) : ctx(c), before(std::exchange(c.latches_due_, {})) {}
+    ~Latch_stores() {
+      ctx.store_due_latches();
+      ctx.latches_due_ = std::move(before);
+    }
+    Latch_stores(const Latch_stores&) = delete;
+    Latch_stores& operator=(const Latch_stores&) = delete;
+  };
+  void lower_latch_data(const slang::ast::Statement& body);
   void lower_comb_process(const slang::ast::Statement& body);
   void lower_ff_process(const slang::ast::SignalEventControl& clock, const slang::ast::Statement& body,
                         std::vector<const slang::ast::Statement*>& prologue, const std::vector<std::string>& inactive_async_guards);
@@ -981,6 +1091,7 @@ private:
   // Emit the comp_type_array declare for an unpacked array (reg or mut).
   // Returns false (with a diagnostic) for shapes the reader cannot lower.
   bool                   declare_unpacked(const slang::ast::ValueSymbol& sym, bool is_reg);
+  bool keeps_array_form(const slang::ast::ValueSymbol& sym) const;
 
   // True iff `sym`'s canonical type is a packed 2-D array of an integral element
   // wider than 1 bit (a true `reg [N-1:0][W-1:0]`, W>1 — NOT a 1-D packed vector
@@ -1405,6 +1516,7 @@ private:
   void lower_assign(const slang::ast::AssignmentExpression& expr);
   void lower_assign_value(const slang::ast::AssignmentExpression& expr, bool release);
   void assign_to(const slang::ast::Expression& lhs, const std::string& rhs);
+  void write_old_value(const slang::ast::ValueSymbol& sym);
   // An unpacked aggregate cannot travel through lower_rvalue's scalar string.
   // Recognize the SV zero-fill assignment pattern and emit element/field stores
   // directly (the LNAST/Pyrope `reg array:[N]T = 0` broadcast semantics).
@@ -1417,6 +1529,48 @@ private:
   void assign_to_pattern(const slang::ast::Expression& lhs, std::span<const slang::ast::Expression* const> elems,
                          const std::string& rhs);
   void note_write(const slang::ast::Symbol& sym, bool nonblocking, slang::SourceLocation loc);
+  // The bits [lo, hi) of a variable that a chain of selects of it can touch.
+  struct Bit_reach {
+    const slang::ast::ValueSymbol* sym = nullptr;
+    int64_t lo = 0;
+    int64_t hi = 0;
+    bool exact = false;   // it touches all of them
+    bool placed = false;  // bit 0 of the selection is at first..last of the variable, and it has `width` bits
+    int64_t first = 0;
+    int64_t last = 0;
+    int64_t width = 0;
+  };
+  std::optional<Bit_reach> reach_of(const slang::ast::Expression& chain);
+  std::optional<bool> known_condition(const slang::ast::Expression& cond);
+  struct Bit_walk;
+  const Drive_map& drive_map(const slang::ast::Symbol& driver);
+  const Drive_bits& drive_bits(const slang::ast::Symbol& driver, const slang::ast::ValueSymbol& sym);
+  Drive_map statement_bits(const slang::ast::Statement& stmt);
+  // Those of `syms` that a level-sensitive process writes in full each time it runs, although one path does not show it:
+  // no input decides what is written, or only a few bits do and each value of them leads to the same bits.
+  struct Cause_scan;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> stateless_writes(const slang::ast::ProceduralBlockSymbol& pbs,
+                                                                       const std::vector<const slang::ast::ValueSymbol*>& syms);
+  std::string read_late(const slang::ast::Expression& expr, const Bit_reach& reach);
+  // Copy the bits this clocked process writes from its private value to its register.
+  void commit_written_bits(const slang::ast::ValueSymbol& sym, const std::string& value);
+  const Bit_ranges& shared_bits(const slang::ast::ValueSymbol& sym, const std::vector<const slang::ast::ProceduralBlockSymbol*>& procs);
+  // Bits [lo, hi) of a value being put together, as an unsigned pattern.
+  struct Placed_bits {
+    int64_t lo;
+    int64_t hi;
+    std::string text;
+  };
+  std::string join_bits(std::vector<Placed_bits> pieces, int64_t total, const std::function<std::string(int64_t, int64_t)>& rest);
+  std::vector<std::string> event_list(const slang::ast::ProceduralBlockSymbol& pbs);
+  bool written_on_several_clocks(const slang::ast::Symbol& sym);
+  void split_mixed_state();
+  bool state_is_read(const slang::ast::ValueSymbol& sym);
+  bool is_latch_only(const slang::ast::Symbol& sym) const;
+  void settle_flat_contents(const slang::ast::ValueSymbol& sym);
+  void emit_split_inits(const slang::ast::ValueSymbol& sym);
+  static std::optional<std::string> part_reset_value(const State_part& part, const Reset_slices& slices);
+  std::string state_value(const slang::ast::ValueSymbol& sym);
   const slang::ast::ValueSymbol*       resolve_base_symbol(const slang::ast::Expression& base);
   void                                 lower_unpacked_write(const slang::ast::Expression& lhs, const std::string& rhs);
   // Walk a (possibly nested) element-select chain on an unpacked array down to
@@ -1446,7 +1600,7 @@ private:
   Unpacked_address build_unpacked_address(const Mem_info& mi, const std::vector<const slang::ast::Expression*>& sels);
   void             note_out_of_range(const Unpacked_address& addr, std::string_view what);
   void             emit_if_in_range(const Unpacked_address& addr, const std::function<void()>& emit);
-  std::string emit_guarded_read(const Unpacked_address& addr, int bits, const std::function<std::string(const std::string&)>& read);
+  std::string emit_guarded_read(const Unpacked_address& addr, int bits, bool is_signed, const std::function<std::string(const std::string&)>& read);
   bool        current_assign_nonblocking_ = false;
 
   // A packed assignment target resolved to a single contiguous bit-slice of a
@@ -1548,6 +1702,10 @@ private:
   const slang::ast::ValueSymbol* resolve_mem_element_base(const slang::ast::Expression&               base,
                                                           std::vector<const slang::ast::Expression*>& sels, Mem_info& mi_out);
 
+  // Is this packed array accessed by entry here? A process that writes it with
+  // `=` works on a copy, which is a plain vector.
+  bool packed_by_entry(const slang::ast::ValueSymbol& sym) const { return packed_mem_regs_.contains(&sym) && !blocking_values_.contains(&sym); }
+
   // True when tolg keeps this linearized array as a MEMORY cell rather than
   // scalar-replacing it into a packed bus: a clocked array, or a combinational
   // one carrying `initial` power-on contents (declare_unpacked emits those as
@@ -1589,6 +1747,10 @@ private:
     bool is_signed = false;
   };
   static bool        bit_layout_type(const slang::ast::Type& t);
+  // An aggregate that is not a packed type but is kept as one flat value: its selects are bit positions in it.
+  bool held_as_bits(const slang::ast::ValueSymbol& sym) const;
+  // An unpacked array with one entry per element, not a flat value.
+  bool is_memory_array(const slang::ast::ValueSymbol& sym) const;
   static int64_t     field_bit_offset(const slang::ast::Type& t, const slang::ast::FieldSymbol& field);
   // Width/sign of a type. A fixed hardware aggregate (unpacked array/struct of
   // integral leaves) reports its FLAT bitstream width, unsigned -- the packed
@@ -1629,6 +1791,7 @@ private:
   // An `if` guard already decided at elaboration time (see lower_conditional):
   // true/false when every `&&&` condition folds without x/z, else nullopt.
   std::optional<bool>                 const_cond_value(const slang::ast::ConditionalStatement& stmt);
+  std::optional<const slang::ast::Statement*> known_case_arm(const slang::ast::CaseStatement& stmt);
   std::optional<int64_t>              try_eval_int(const slang::ast::Expression& expr);
   // Like try_eval, but folds references to constant nets/vars by chasing their
   // single constant driver (a `wire x = <const>` initializer or an

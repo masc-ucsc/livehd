@@ -34,6 +34,15 @@ bool Slang_context::bit_layout_type(const slang::ast::Type& t) {
   return false;
 }
 
+bool Slang_context::held_as_bits(const slang::ast::ValueSymbol& sym) const {
+  const auto& t = sym.getType();
+  return flat_array_syms_.contains(&sym) || (t.isStruct() && !t.isIntegral() && bit_layout_type(t));
+}
+
+bool Slang_context::is_memory_array(const slang::ast::ValueSymbol& sym) const {
+  return sym.getType().getCanonicalType().isUnpackedArray() && !flat_port_syms_.contains(&sym) && !flat_array_syms_.contains(&sym);
+}
+
 int64_t Slang_context::field_bit_offset(const slang::ast::Type& t, const slang::ast::FieldSymbol& field) {
   const auto& ct = t.getCanonicalType();
   if (ct.isIntegral()) {

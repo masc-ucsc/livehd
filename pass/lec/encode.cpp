@@ -1580,7 +1580,8 @@ std::string cone_digest_over(const std::vector<hhds::Occurrence_pin>& starts, co
       return std::format("in:{}:{}", pin.get_pin_name(), gu::bits_of(pin));
     }
     if (pin.is_const()) {
-      return std::format("k:{}:{}", gu::const_of(pin).to_verilog(), gu::bits_of(pin));
+      // The Pyrope spelling keeps the sign, which to_verilog() drops: -C and C would be one constant.
+      return std::format("k:{}:{}", gu::const_of(pin).to_pyrope(), gu::bits_of(pin));
     }
     return {};
   };

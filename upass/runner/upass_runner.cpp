@@ -24527,8 +24527,8 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
           mode = upass::Mode::mut_kind;
         } else if (tok == "const") {
           mode = upass::Mode::const_kind;
-        } else if (tok == "reg") {
-          mode = upass::Mode::reg_kind;
+        } else if (tok == "reg" || tok == "latch") {
+          mode = upass::Mode::reg_kind;  // a store changes the next state, not what a read sees
         } else if (tok == "wire") {
           mode = upass::Mode::wire_kind;  // single-driver combinational net
         } else if (tok == "await") {
