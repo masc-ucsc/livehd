@@ -201,6 +201,13 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
       net.constant = std::ranges::none_of(d.macro[size_t(net.pins[size_t(net.driver)].comp)]->pins,
                                           [](const auto& pin) { return pin.second.direction != "OUTPUT" && !power_use(pin.second.use); });
     }
+    // A gated clock left for signal routing needs real guide edges. Do not
+    // charge its clock proxy as well, or offer it a data repeater. A physical
+    // clock wire or an explicit clock remains owned by the clock stage.
+    if (opt.guide_signal_clocks && net.clock && !net.power && fn.wires.empty() && (fn.use.empty() || fn.use == "SIGNAL")) {
+      net.clock = false;
+      net.propagated_clock = true;
+    }
     net.routed = !net.clock && !net.power && net.pins.size() >= 2;
     if (net.routed) {
       for (const auto& p : net.pins) {

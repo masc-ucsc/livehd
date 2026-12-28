@@ -2066,8 +2066,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with route: a search state whose moves were expanded is not reopened by a cheaper arrival (a weighted search keeps its "
      "weight as the bound)"},
     {"dr.leftover_tube", "2", Synth_set_option::Kind::file,
-     "with dr.gcell_bind: in the repair passes a net with gcell hints first searches inside its gcells widened by this "
-     "many (guided with dr.guide_heur), then in the unbound windows; 0: off"},
+     "widen the guide by this many gcells during repair. With live edge reservations the guide stays binding and zero uses the normal "
+     "margin. Without reservations zero disables the initial guided attempt"},
     {"route.io_layers", "", Synth_set_option::Kind::file,
      "inclusive LOW:HIGH range in LEF signal-layer order for automatic IO pins and chunk contacts, with both H and V directions. "
      "Empty keeps the technology's default IO pair and the chunk track policy"},
@@ -2083,7 +2083,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.route_trunk_discount", "0", Synth_set_option::Kind::file,
      "additional fraction off clock wire cost on a higher layer with better wire-plus-via delay (0 to 1); clocks have no row minimum"},
     {"dr.port_access_retry", "false", Synth_set_option::Kind::boolean, "retry nearby terminals with distinct via approaches before widening the search"},
-    {"dr.retry_failed_branch", "false", Synth_set_option::Kind::boolean,
+    {"dr.retry_failed_branch", "true", Synth_set_option::Kind::boolean,
      "on a routing retry, visit the Steiner branch of the last trapped sink before its siblings"},
     {"dr.retry_branch_history", "0", Synth_set_option::Kind::integer, "visit branches to this many recently trapped sinks first on a routing retry"},
     {"dr.pin_window_probes", "0", Synth_set_option::Kind::integer, "maximum diagnostic eight-sink searches for post-route pin windows (0 disables)"},

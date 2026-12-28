@@ -42,6 +42,9 @@ struct Legroute_options {
   // The share of an edge's tracks (the narrower tile's, per direction) the routed trees may take.
   double capacity_share = 1;
   bool keep_edge_capacity = false;
+  // Only for the final handoff. The detail signal router also owns unwired
+  // signal nets that reach a LEF clock pin without a DEF clock designation.
+  bool guide_signal_clocks = false;
   bool fund_deferred_tree = false;  // retry starved data trees, largest first, on the frame whose plan is realized
   std::string virtual_clock_master;
   unsigned virtual_clock_leaf_fanout = 0, virtual_clock_trunk_fanout = 0;

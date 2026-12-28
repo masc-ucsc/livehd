@@ -607,6 +607,45 @@ TEST(LegrouteGrid, CellInsideAMacroBodyStartsInTheNearestGcellWithCapacity) {
   EXPECT_EQ(plan.unrouted, 0u);
 }
 
+TEST(LegrouteGrid, FinalGuidesIncludeImplicitClockSinksWithoutDoubleCharging) {
+  Fixture f(64, 4);
+  const auto driver = f.cell("inv", 0, 0);
+  const auto sink = f.cell("dff", 2600, 500);
+  f.net(
+      {
+          {driver,   "Y"},
+          {  sink, "CLK"}
+  },
+      0, "SIGNAL");
+  Legroute_options opt;
+  const auto before = lr::build_design(f.tech, f.fp, f.timing, opt);
+  ASSERT_EQ(before.nets.size(), 1U);
+  EXPECT_TRUE(before.nets[0].clock);
+  EXPECT_FALSE(before.nets[0].routed);
+  opt.guide_signal_clocks = true;
+  for (const auto& use : {"SIGNAL", ""}) {
+    f.fp.nets[0].use = use;
+    const auto after = lr::build_design(f.tech, f.fp, f.timing, opt);
+    EXPECT_TRUE(after.nets[0].routed);
+    EXPECT_FALSE(after.nets[0].clock);
+    EXPECT_TRUE(after.nets[0].propagated_clock);
+    EXPECT_TRUE(after.nets[0].pins[1].clock);
+  }
+  opt.keep_edge_capacity = true;
+  opt.retained_tile_width = 500;
+  opt.tile_rows = 2;
+  gcell::Hints guides;
+  legroute_plan(f.tech, f.fp, {}, opt, {}, nullptr, 0, nullptr, nullptr, &guides);
+  ASSERT_TRUE(guides.nets.contains("n0"));
+  EXPECT_EQ(guides.nets.at("n0").kind, gcell::Hints::routed);
+  EXPECT_FALSE(guides.nets.at("n0").edges.empty());
+  f.fp.nets[0].wires.emplace_back();
+  EXPECT_FALSE(lr::build_design(f.tech, f.fp, f.timing, opt).nets[0].routed);
+  f.fp.nets[0].wires.clear();
+  f.fp.nets[0].use = "CLOCK";
+  EXPECT_FALSE(lr::build_design(f.tech, f.fp, f.timing, opt).nets[0].routed);
+}
+
 TEST(LegrouteGrid, CriticalityFollowsTheSlackWindowAndSkipsClockPowerAndResetNets) {
   Fixture f(64, 4);
   const auto ff = f.cell("dff", 0, 0);

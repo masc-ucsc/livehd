@@ -1126,7 +1126,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {            "synth.clock.tree.time_inverted_capture", "false"},
            {                                "synth.dr.post_size", "false"},
            {                         "synth.dr.post_size_rounds",     "2"},
-           {                      "synth.dr.retry_failed_branch", "false"},
+           {                      "synth.dr.retry_failed_branch", "true"},
            {                        "synth.dr.port_access_retry", "false"},
            {                     "synth.dr.retry_branch_history",     "0"},
            {                               "synth.dr.pocket_rip",     "0"},

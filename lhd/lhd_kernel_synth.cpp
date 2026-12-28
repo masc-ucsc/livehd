@@ -15129,7 +15129,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           if (place_options.buffers_after_gr) {
             place_options.legroute_options.retained_guides = placed.buffer_plan;
           }
-          auto hints = std::make_shared<livehd::gcell::Hints>(livehd::placement::global_route_hints(*request.floorplan, place_options, &global));
+          auto signal_options = place_options;
+          signal_options.legroute_options.guide_signal_clocks = true;
+          auto hints = std::make_shared<livehd::gcell::Hints>(livehd::placement::global_route_hints(*request.floorplan, signal_options, &global));
           if (!gr_rcx.empty() || rcx_timing) {
             export_gr(*request.floorplan, *hints, global.capacity_grid);
             if (rcx_timing && !request.pin_slack.empty()) {
@@ -15220,7 +15222,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (truthy(synth_set(opts, "dr.port_access_retry", "false"))) {
           args.emplace_back("--port-access-retry");
         }
-        if (truthy(synth_set(opts, "dr.retry_failed_branch", "false"))) {
+        if (truthy(synth_set(opts, "dr.retry_failed_branch", "true"))) {
           args.emplace_back("--retry-failed-branch");
         }
         if (truthy(synth_set(opts, "dr.access_patterns", "true"))) {
