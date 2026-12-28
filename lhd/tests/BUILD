@@ -648,6 +648,16 @@ sh_test(
     data = ["//lhd"],
 )
 
+# Lanes next to `stage` hops, tokens that cross a hop in the cycle they enter,
+# `stable` and `when` with lanes, children of several points, a join at a later
+# point, and a forked token with lanes.
+sh_test(
+    name = "lhd_formal_token_lanes_test",
+    size = "large",
+    srcs = ["lhd_formal_token_lanes_test.sh"],
+    data = ["//lhd"],
+)
+
 # Second part: claims that read state, `kill`, clauses of a `pipe`, fluid ports
 # as points, and the home check.
 sh_test(

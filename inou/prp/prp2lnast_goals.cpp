@@ -21,11 +21,12 @@
 //                (every tag has its entry when a claim indexes the token or is
 //                assumed)
 //   lanes        `lanes=N` at a point: up to N tokens in one cycle, lane 0 the
-//                oldest; the hops next to it are `order`, and count
+//                oldest; the hops next to it are `order`, which count, or
+//                `stage` lane to lane
 //   fork, join   `fork=p.q` at the first point of a token: a child of token `p`
-//                that starts at its point `q` with the parent's number;
-//                `join=(c, ..)` at the next point of `p`: the parent waits there
-//                for those children
+//                that starts at its point `q`; `join=(c, ..)` at a later point
+//                of `p`: the parent waits there for those children, which keep
+//                the order of the fork point
 //   early        `early=s[i]` where a token writes the cell `i` of the array `s`
 //                before it commits, `commit=m` where it commits through the map
 //                `m`: one token, one cell and one map index are followed
@@ -833,6 +834,18 @@ private:
   };
   [[nodiscard]] std::optional<std::vector<Kill_term>> age_kill(const Tok& t) const;
   std::string term_cond(const Tok& t, const Kill_term& k);
+  // Whether lane `p` of the point before `i` enters the hop to `i`, and how
+  // many lanes before it do.
+  [[nodiscard]] static std::string enter_lane(const Tok& t, size_t i, int p) {
+    return t.lanes_at(i - 1) > 1 ? std::format("{}_enter{}", pre(t, i), p) : pre(t, i) + "_enter";
+  }
+  [[nodiscard]] static std::string entered_before(const Tok& t, size_t i, int p) {
+    std::string out = "0";
+    for (int q = 0; q < p; ++q) {
+      out += std::format(" + (if {} {{ 1 }} else {{ 0 }})", enter_lane(t, i, q));
+    }
+    return out;
+  }
   [[nodiscard]] static std::string label_of(const Tok& t, std::string_view rule) { return std::format("token.{}.{}", t.label.empty() ? t.t.name : t.label, rule); }
   [[nodiscard]] static size_t point_index(const Tok& t, const std::string& name) {
     for (size_t i = 0; i < t.t.points.size(); ++i) {
@@ -995,13 +1008,18 @@ private:
     if (point == val.home) {
       return std::format("{}_v{}{}", pre(t), v, t.lanes_at(point) > 1 ? std::format("[{}]", lane) : std::string{});
     }
-    if (t.counts(point) && t.wide(point)) {  // no token crosses in the cycle it enters
-      return std::format("{}_v{}", pre(t, point), v);
+    if (t.counts(point) && t.wide(point)) {  // lane `lane`: a token of the hop, or one that enters and leaves at once
+      std::string thru = std::format("{}_v{}", pre(t, point), v);
+      for (int p = t.lanes_at(point - 1); p-- > 0;) {
+        thru = std::format("if {} and ({}) == {} - {}_len {{ {} }} else {{ {} }}", enter_lane(t, point, p), entered_before(t, point, p), lane, pre(t, point),
+                           value_in(t, v, point - 1, p), thru);
+      }
+      return std::format("(if {0}_len > {1} {{ {0}_v{2} }} else {{ {3} }})", pre(t, point), lane, v, thru);
     }
     const auto& pair = t.t.points[point].pair;
     const auto here = std::format("{}_v{}", pre(t, point), v);
     if (pair == "stage") {
-      return here;
+      return t.lanes_at(point) > 1 ? std::format("{}_l{}", here, lane) : here;
     }
     if (pair == "tag") {
       if (follows_one(t, point)) {
@@ -2970,7 +2988,14 @@ void Contract_goals::lower_token(Tok& t) {
     for (size_t i = 1; i < pts.size(); ++i) {
       const auto n = pre(t, i);
       const int depth = t.depth(i);
-      if (pts[i].pair == "stage") {
+      if (pts[i].pair == "stage" && t.lanes_at(i) > 1) {  // one stage per lane, lane to lane
+        for (int j = 0; j < t.lanes_at(i); ++j) {
+          ghost_reg(t, std::format("{}_occ{}", n, j), "Bool", "false", at, false);
+          if (t.follows(i)) {
+            ghost_reg(t, std::format("{}_s{}", n, j), "Bool", "false", at, false);
+          }
+        }
+      } else if (pts[i].pair == "stage") {
         ghost_reg(t, n + "_occ", "Bool", "false", at, false);
         if (t.follows(i)) {
           ghost_reg(t, n + "_s", "Bool", "false", at, false);  // it holds the followed token
@@ -2978,11 +3003,7 @@ void Contract_goals::lower_token(Tok& t) {
       } else if (t.counts(i)) {
         ghost_reg(t, n + "_acc", "U32", "0", at, false);  // tokens that entered the hop
         ghost_reg(t, n + "_del", "U32", "0", at, false);  // tokens that left it
-        if (t.parent >= 0 && i == 1) {  // a child has its parent's number
-          add(t.scope, std::format("const {}_k = {}_k", n, pre(toks_[static_cast<size_t>(t.parent)], t.fork + 1)), at);
-        } else {
-          ghost_reg(t, n + "_k", "U32", "nil", at, false);  // never written: the followed token is the k-th to enter
-        }
+        ghost_reg(t, n + "_k", "U32", "nil", at, false);  // never written: the followed token is the k-th to enter
         if (t.follows(i - 1)) {
           ghost_reg(t, n + "_ok", "Bool", "false", at, false);  // its values were known when it entered
         }
@@ -3038,7 +3059,14 @@ void Contract_goals::lower_token(Tok& t) {
         }
         const auto type = val.type.empty() ? std::format("{}_v{}", pre(t), v) : val.type;
         const auto name = std::format("{}_v{}", n, v);
-        if (pts[i].pair == "stage") {
+        if (pts[i].pair == "stage" && t.lanes_at(i) > 1) {
+          if (!val.type.starts_with("[") || !val.type.contains(']')) {
+            throw Open{std::format("a value of `{}`, which has lanes, needs a declared array type `[N]T`", pts[val.home].name)};
+          }
+          for (int j = 0; j < t.lanes_at(i); ++j) {
+            ghost_reg(t, std::format("{}_l{}", name, j), val.type.substr(val.type.find(']') + 1), "nil", at, false);
+          }
+        } else if (pts[i].pair == "stage") {
           ghost_reg(t, name, type, "nil", at, val.type.empty());
         } else if (tag && follows_one(t, i)) {
           ghost_reg(t, name, type, "nil", at, val.type.empty());
@@ -3077,7 +3105,7 @@ void Contract_goals::lower_token(Tok& t) {
       const auto valid = field(t, i, "valid", "");
       std::vector<std::string> any;
       for (int j = 0; j < t.lanes_at(i); ++j) {
-        add(t.scope, std::format("const {}_valid{} = {}[{}]", n, j, valid, j), at);
+        add(t.scope, valid.empty() ? std::format("const {0}_valid{1} = {0}_occ{1}", n, j) : std::format("const {}_valid{} = {}[{}]", n, j, valid, j), at);
         any.push_back(std::format("{}_valid{}", n, j));
       }
       add(t.scope, std::format("const {}_valid = {}", n, join_with(any, " or ")), at);
@@ -3093,8 +3121,14 @@ void Contract_goals::lower_token(Tok& t) {
       };
       if (i > 0 && t.lanes_at(i - 1) > 1) {  // tokens enter in lane order
         std::vector<std::string> any;
+        const auto when = pts[i].fields.find("when");
         for (int j = 0; j < t.lanes_at(i - 1); ++j) {
-          add(t.scope, std::format("const {}_enter{} = {}_leaves{}", n, j, pre(t, i - 1), j), at);
+          std::string w;
+          if (when != pts[i].fields.end()) {  // the condition of the token of each lane
+            Read r{.tok = &t, .point = i - 1, .scope = t.scope, .lane = j};
+            w = " and (" + render(when->second, r) + ")";
+          }
+          add(t.scope, std::format("const {}_enter{} = {}_leaves{}{}", n, j, pre(t, i - 1), j, w), at);
           any.push_back(std::format("{}_enter{}", n, j));
         }
         add(t.scope, std::format("const {}_enter = {}", n, join_with(any, " or ")), at);
@@ -3128,6 +3162,9 @@ void Contract_goals::lower_token(Tok& t) {
           add(t.scope, std::format("const {}_{} = {}", n, e, join_with(list, " or ")), at);
         }
         add(t.scope, std::format("const {}_ngone = {}", n, count(n + "_gone", lanes)), at);
+        if (checks_stability(pts[i])) {
+          add(t.scope, std::format("const {}_stable = {}", n, field(t, i, "stable", "false")), at);
+        }
         continue;
       }
       add(t.scope, std::format("const {}_drop = {}{}", n, field(t, i, "drop", "false"), t.t.kill == nullptr ? "" : " or " + killed[i]), at);
@@ -3158,7 +3195,8 @@ void Contract_goals::lower_token(Tok& t) {
     }
     // Whether the values read at a point are the followed token's (`_sure`).
     // Lane `j` of a point past a hop that counts shows the j-th oldest token of
-    // the hop: a token takes a cycle to cross a hop next to lanes.
+    // the hop, or, past the hop's tokens, one that enters and leaves at once:
+    // the one of the lane before it that enters as the (j - len)-th.
     for (size_t i = 1; i < pts.size(); ++i) {
       const auto n = pre(t, i);
       const auto prev_sure = [&](int p) {
@@ -3169,13 +3207,21 @@ void Contract_goals::lower_token(Tok& t) {
       };
       if (t.counts(i) && t.wide(i)) {
         for (int j = 0; j < t.lanes_at(i); ++j) {
-          add(t.scope, std::format("const {0}_sure{1} = {0}_ok and {0}_fk == {1} and {0}_len > {1}", n, j), at);
+          std::string thru = "false";
+          for (int p = t.lanes_at(i - 1); p-- > 0;) {
+            thru = std::format("if {} and ({}) == {} - {}_len {{ {} }} else {{ {} }}", enter_lane(t, i, p), entered_before(t, i, p), j, n, prev_sure(p), thru);
+          }
+          add(t.scope, std::format("const {0}_sure{1} = if {0}_len > {1} {{ {0}_ok and {0}_fk == {1} }} else {{ {2} }}", n, j, thru), at);
         }
         if (t.lanes_at(i) == 1) {
           add(t.scope, std::format("const {0}_sure = {0}_sure0", n), at);
         }
       } else if (t.counts(i)) {
         add(t.scope, std::format("const {0}_sure = if {0}_len != 0 {{ {0}_ok and {0}_fk == 0 }} else {{ {1} }}", n, prev_sure(0)), at);
+      } else if (t.follows(i) && t.lanes_at(i) > 1) {
+        for (int j = 0; j < t.lanes_at(i); ++j) {
+          add(t.scope, std::format("const {0}_sure{1} = {0}_s{1}", n, j), at);
+        }
       } else if (t.follows(i)) {
         add(t.scope, std::format("const {0}_sure = {0}_s", n), at);
       }
@@ -3219,7 +3265,32 @@ void Contract_goals::lower_token(Tok& t) {
   }
   for (size_t i = 0; i < pts.size(); ++i) {
     const auto n = pre(t, i);
-    if (checks_stability(pts[i])) {
+    if (checks_stability(pts[i]) && t.lanes_at(i) > 1) {  // each lane keeps its token's payload
+      const std::string verb(from_environment(t, i) ? environment() : "assert");
+      const auto d = pts[i].fields.find("data");
+      std::string value;
+      std::string elem;
+      if (d != pts[i].fields.end()) {
+        Read r{.scope = t.scope};
+        value = render(d->second, r);
+        const auto path = dotted(d->second);
+        const auto type = path ? type_of(*path, t.scope) : std::string{};
+        elem = type.starts_with("[") && type.contains(']') ? type.substr(type.find(']') + 1) : std::string{};
+      }
+      std::vector<std::string> each;
+      for (int j = 0; j < t.lanes_at(i); ++j) {
+        ghost_reg(t, std::format("{}_held{}", n, j), "Bool", "false", at, false);
+        std::string same;
+        if (!value.empty() && !elem.empty()) {
+          const auto was = std::format("{}_data_was{}", n, j);
+          ghost_reg(t, was, elem, "nil", at, false);
+          same = std::format(" and ({})[{}] == {}", value, j, was);
+          held_[&t].emplace_back(was, std::format("({})[{}]", value, j));
+        }
+        each.push_back(std::format("(!{0}_held{1} or ({0}_valid{1}{2}))", n, j, same));
+      }
+      check(t.scope, verb, join_with(each, " and "), label(std::format("stable.{}", pts[i].name)), at);
+    } else if (checks_stability(pts[i])) {
       const std::string verb(from_environment(t, i) ? environment() : "assert");
       ghost_reg(t, n + "_held", "Bool", "false", at, false);
       std::string same;
@@ -3258,7 +3329,18 @@ void Contract_goals::lower_token(Tok& t) {
     }
     const auto& pair = pts[i].pair;
     const std::string arrives(from_environment(t, i) ? environment() : "assert");
-    if (pair == "stage") {
+    if (pair == "stage" && t.lanes_at(i) > 1) {
+      std::vector<std::string> same;
+      std::vector<std::string> kept;
+      for (int j = 0; j < t.lanes_at(i); ++j) {
+        same.push_back(std::format("{0}_valid{1} == {0}_occ{1}", n, j));
+        kept.push_back(std::format("!({0}_enter{1} and {0}_valid{1} and !{0}_gone{1})", n, j));
+      }
+      if (pts[i].fields.contains("valid")) {
+        check(t.scope, "assert", join_with(same, " and "), label(std::format("stage.{}", pts[i].name)), at);
+      }
+      check(t.scope, "assert", join_with(kept, " and "), label(std::format("overwritten.{}", pts[i].name)), at);
+    } else if (pair == "stage") {
       if (pts[i].fields.contains("valid")) {
         check(t.scope, "assert", std::format("{0}_valid == {0}_occ", n), label(std::format("stage.{}", pts[i].name)), at);
       }
@@ -3287,15 +3369,16 @@ void Contract_goals::lower_token(Tok& t) {
         check(t.scope, "assert", std::format("!({1} and !{0}_gone and {0}_len >= {2})", n, enters[i], t.max), label("capacity" + suffix), at);
       }
     } else if (t.wide(i)) {
-      // Lane `j` shows the j-th oldest token of the hop, which a token takes a
-      // cycle to cross; lanes fill from lane 0 and let tokens go oldest first.
+      // Lane `j` shows the j-th oldest token of the hop, or past the hop's
+      // tokens one that enters now; lanes fill from lane 0 and let tokens go
+      // oldest first.
       const auto suffix = pts.size() == 2 ? std::string{} : "." + pts[i].name;
       const int lanes = t.lanes_at(i);
       std::vector<std::string> owed;
       std::vector<std::string> first;
       for (int j = 0; j < lanes; ++j) {
         const auto l = lanes == 1 ? std::string{} : std::to_string(j);
-        owed.push_back(std::format("(!{0}_valid{1} or {0}_len > {2}) and !({0}_gone{1} and {0}_len <= {2})", n, l, j));
+        owed.push_back(std::format("(!{0}_valid{1} or {0}_len + {0}_nenter > {2}) and !({0}_gone{1} and {0}_len + {0}_nenter <= {2})", n, l, j));
         if (j > 0) {
           first.push_back(std::format("!({0}_valid{1} and !{0}_valid{2}) and !({0}_gone{1} and !{0}_gone{2})", n, j, j - 1));
         }
@@ -3596,11 +3679,24 @@ void Contract_goals::resolve_forks() {
 }
 
 // `join=(c, ..)` at a point of a parent: the parent reaches it only when its
-// children with its number finished. The child numbered k is owed while k is
-// among the numbers that entered its hop and did not leave, this cycle's moves
-// counted.
+// children finished. Tokens keep their order from the fork point on: the m-th
+// token to leave the fork point has the m-th child of each kind, and is the
+// m-th to reach the join point. So the token at the join point (lane `l`) is
+// numbered by the tokens that left that point before it, and its child is owed
+// while that number is among the children started and not finished, this
+// cycle's moves counted.
 void Contract_goals::lower_joins() {
-  std::set<std::string> owing;
+  std::set<const Tok*> counting;
+  const auto moved = [&](const Tok& t, size_t q, std::string_view event) {
+    if (t.lanes_at(q) == 1) {
+      return std::format("(if {}_{} {{ 1 }} else {{ 0 }})", pre(t, q), event);
+    }
+    std::vector<std::string> ones;
+    for (int l = 0; l < t.lanes_at(q); ++l) {
+      ones.push_back(std::format("(if {}_{}{} {{ 1 }} else {{ 0 }})", pre(t, q), event, l));
+    }
+    return "(" + join_with(ones, " + ") + ")";
+  };
   for (size_t pi = 0; pi < toks_.size(); ++pi) {
     auto& p = toks_[pi];
     const auto& pts = p.t.points;
@@ -3615,28 +3711,56 @@ void Contract_goals::lower_joins() {
         items.assign(it->second->kids.begin(), it->second->kids.end());
       }
       try {
-        if (j == 0 || !p.counts(j) || p.wide(j)) {
-          throw Open{"the join point follows the fork point by one `order` or `one` hop of a token that counts, with no lanes"};
-        }
-        std::vector<std::string> owed;
+        std::vector<const Tok*> kids;
+        size_t first = j;
         for (const Ast* item : items) {
           const auto name = dotted(item);
           const Tok* c = name ? token_named(*name) : nullptr;
-          if (c == nullptr || c->parent != static_cast<int>(pi) || c->fork + 1 != j || c->t.points.empty()) {
-            throw Open{std::format("`{}` is no token that `{}` starts at `{}` with `fork`", raw(item), p.t.name, pts[j - 1].name)};
+          if (c == nullptr || c->parent != static_cast<int>(pi) || c->fork >= j || c->t.points.empty()) {
+            throw Open{std::format("`{}` is no token that `{}` starts with `fork` at a point before `{}`", raw(item), p.t.name, pts[j].name)};
           }
-          const auto n = pre(*c, 1);
-          if (owing.insert(n).second) {
-            add(p.scope, std::format("const {0}_acc2:U32 = ({0}_acc + (if {0}_enter {{ 1 }} else {{ 0 }}))#[0..<32]", n), p.t.decl);
-            add(p.scope, std::format("const {0}_del2:U32 = ({0}_del + (if {0}_gone {{ 1 }} else {{ 0 }}))#[0..<32]", n), p.t.decl);
-            add(p.scope, std::format("const {0}_kq:U32 = ({0}_k - {0}_del2)#[0..<32]", n), p.t.decl);
-            add(p.scope, std::format("const {0}_live:U32 = ({0}_acc2 - {0}_del2)#[0..<32]", n), p.t.decl);
-          }
-          owed.push_back(std::format("{0}_kq < {0}_live", n));
+          kids.push_back(c);
+          first = std::min(first, c->fork);
         }
-        const auto n = pre(p, j);
-        add(p.scope, std::format("const {0}_isf = if {0}_len != 0 {{ {0}_fk == 0 }} else {{ {0}_acc == {0}_k }}", n), p.t.decl);
-        check(p.scope, "assert", std::format("!({0}_here and {0}_isf and ({1}))", n, join_with(owed, " or ")), label, p.t.decl);
+        for (size_t q = first + 1; q <= j; ++q) {
+          const auto& f = pts[q].fields;
+          if (pts[q].pair == "tag" || f.contains("drop") || f.contains("when") || f.contains("beats") || p.t.kill != nullptr) {
+            throw Open{std::format("the parent keeps its order from the fork point to `{}`: `{}` has a `tag` hop, `drop`, `when`, `beats` or `kill`",
+                                   pts[j].name, pts[q].name)};
+          }
+        }
+        const auto num = pre(p, j) + "_num";
+        ghost_reg(p, num, "U32", "0", p.t.decl, false);
+        early_next_[&p].push_back(std::format("{0} = ({0} + {1})#[0..<32]", num, moved(p, j, "gone")));
+        std::vector<std::pair<std::string, std::string>> windows;  // per child: started, finished, this cycle's moves counted
+        for (const Tok* c : kids) {
+          const auto born = pre(*c) + "_born";
+          const auto done = pre(*c) + "_done";
+          const size_t last = c->t.points.size() - 1;
+          if (counting.insert(c).second) {
+            ghost_reg(*c, born, "U32", "0", c->t.decl, false);
+            ghost_reg(*c, done, "U32", "0", c->t.decl, false);
+            add(c->scope, std::format("const {0}2:U32 = ({0} + {1})#[0..<32]", born, moved(*c, 0, "leaves")), c->t.decl);
+            add(c->scope, std::format("const {0}2:U32 = ({0} + {1})#[0..<32]", done, moved(*c, last, "gone")), c->t.decl);
+            early_next_[c].push_back(std::format("{0} = {0}2", born));
+            early_next_[c].push_back(std::format("{0} = {0}2", done));
+          }
+          windows.emplace_back(born + "2", done + "2");
+        }
+        std::vector<std::string> lanes;
+        for (int l = 0; l < p.lanes_at(j); ++l) {
+          const auto here = p.lanes_at(j) == 1 ? pre(p, j) + "_here" : std::format("{}_here{}", pre(p, j), l);
+          std::vector<std::string> owed;
+          std::string ahead = "0";  // the tokens of the lanes before it, which are older
+          for (int m = 0; m < l; ++m) {
+            ahead += std::format(" + (if {}_here{} {{ 1 }} else {{ 0 }})", pre(p, j), m);
+          }
+          for (const auto& [born, done] : windows) {
+            owed.push_back(std::format("({0} + {1} - {2})#[0..<32] < ({3} - {2})#[0..<32]", num, ahead, done, born));
+          }
+          lanes.push_back(std::format("!({} and ({}))", here, join_with(owed, " or ")));
+        }
+        check(p.scope, "assert", join_with(lanes, " and "), label, p.t.decl);
       } catch (const Open& o) {
         open(p.t.decl, label, o.why);
       }
@@ -3823,26 +3947,37 @@ void Contract_goals::build() {
       if (t.lanes_at(i) == 1) {
         continue;
       }
-      if (!t.counted) {
-        t.why_open = std::format("`{}` has lanes, and the token does not count its tokens: an `order` hop, no `tag` hop, no `kill`", pts[i].name);
-      } else if ((i > 0 && pts[i].pair != "order") || (i + 1 < pts.size() && pts[i + 1].pair != "order")) {
-        t.why_open = std::format("a hop next to `{}`, which has lanes, is not `order`", pts[i].name);
-      } else if (pts[i].fields.contains("stable") || pts[i].fields.contains("beats") || pts[i].fields.contains("when") || pts[i].fields.contains("tag")
-                 || (i + 1 < pts.size() && pts[i + 1].fields.contains("when"))) {
-        t.why_open = std::format("`{}` has lanes, with `stable`, `beats`, `tag` or `when` next to it", pts[i].name);
+      // A hop next to a point with lanes is `order`, which counts, or `stage`
+      // between points of as many lanes, which moves each lane to the same lane.
+      for (const size_t h : {i, i + 1}) {
+        if (h == 0 || h >= pts.size() || !t.why_open.empty()) {
+          continue;
+        }
+        const bool stage = pts[h].pair == "stage" && t.lanes_at(h) == t.lanes_at(h - 1);
+        if (!stage && !(pts[h].pair == "order" && t.counted)) {
+          t.why_open = std::format("a hop next to `{}`, which has lanes, is neither an `order` hop of a token that counts its tokens nor a `stage` "
+                                   "between points of as many lanes",
+                                   pts[i].name);
+        }
+      }
+      if (t.why_open.empty() && (pts[i].fields.contains("beats") || pts[i].fields.contains("tag"))) {
+        t.why_open = std::format("`{}` has lanes, with `beats` or `tag`", pts[i].name);
       }
     }
     if (t.parent < 0 || !t.why_open.empty()) {
       continue;
     }
-    const auto& p = toks_[static_cast<size_t>(t.parent)];
-    if (pts.size() != 2) {
-      t.why_open = "a forked token has two points: the parent's point it starts at, and where it finishes";
-    } else if (t.lanes_at(0) > 1 || t.lanes_at(1) > 1) {
-      t.why_open = "a forked token has no lanes";
-    } else if (!t.counted || !p.counted || t.fork + 1 >= p.t.points.size() || !p.counts(t.fork + 1) || p.t.points[t.fork + 1].fields.contains("when")) {
-      t.why_open = std::format("the parent `{}` leaves `{}` by an `order` or `one` hop with no `when`, and neither token has a `tag` hop or `kill`",
-                               p.t.name, p.t.points[t.fork].name);
+    // Children finish in the order they started: a child's number is its
+    // order among the children of its kind, and a parent's the order it left
+    // the fork point.
+    for (size_t i = 1; i < pts.size() && t.why_open.empty(); ++i) {
+      const auto& f = pts[i].fields;
+      if (pts[i].pair == "tag" || f.contains("drop") || f.contains("when") || f.contains("beats")) {
+        t.why_open = std::format("a forked token finishes in the order it started: `{}` has a `tag` hop, `drop`, `when` or `beats`", pts[i].name);
+      }
+    }
+    if (t.why_open.empty() && (!t.counted || t.t.kill != nullptr || toks_[static_cast<size_t>(t.parent)].t.kill != nullptr)) {
+      t.why_open = "a forked token, and its parent, count their tokens, and no `kill` takes them";
     }
   }
   // One arbitrary tag is enough to prove a claim, not to use one: what is
@@ -3914,7 +4049,11 @@ void Contract_goals::build() {
     }
     for (size_t i = 0; i < pts.size(); ++i) {
       const auto n = pre(t, i);
-      if (checks_stability(pts[i])) {
+      if (checks_stability(pts[i]) && t.lanes_at(i) > 1) {
+        for (int j = 0; j < t.lanes_at(i); ++j) {
+          add(t.scope, std::format("{0}_held{1} = {0}_stable and {0}_here{1} and !{0}_takes{1}", n, j), t.t.decl);
+        }
+      } else if (checks_stability(pts[i])) {
         add(t.scope, std::format("{0}_held = {0}_stable and {0}_here and !{0}_takes", n), t.t.decl);
       }
     }
@@ -3941,7 +4080,18 @@ void Contract_goals::build() {
           vals.push_back(v);
         }
       }
-      if (pts[i].pair == "stage") {
+      if (pts[i].pair == "stage" && t.lanes_at(i) > 1) {
+        for (int j = 0; j < t.lanes_at(i); ++j) {
+          std::vector<std::string> in{std::format("{}_occ{} = true", n, j)};
+          for (const auto v : vals) {
+            in.push_back(std::format("{}_v{}_l{} = {}", n, v, j, value_in(t, v, i - 1, j)));
+          }
+          if (t.follows(i)) {
+            in.push_back(std::format("{}_s{} = {}", n, j, t.follows(i - 1) ? std::format("{}_sure{}", pre(t, i - 1), j) : std::string{"true"}));
+          }
+          add(t.scope, std::format("if {0}_enter{1} {2} elif {0}_gone{1} {{ {0}_occ{1} = false }}", n, j, body_of(in)), t.t.decl);
+        }
+      } else if (pts[i].pair == "stage") {
         std::vector<std::string> in{n + "_occ = true"};
         for (const auto v : vals) {
           in.push_back(std::format("{}_v{} = {}", n, v, value_in(t, v, i - 1)));
