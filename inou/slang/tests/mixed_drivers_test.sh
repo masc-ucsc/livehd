@@ -386,6 +386,8 @@ pair constant_gate "$IO" "localparam P = 1; wire lock = 0; logic [3:0] s, t; ass
   "logic [3:0] t; assign v = {24'd0, t, 4'd9}; always_latch if (en) t = e[3:0];"
 # A shift by nearly 2^31 leaves the sign, or nothing.
 pair far_shift "$IO" "wire signed [7:0] x = d; wire signed [15:0] y = x >>> 2147483640; assign v = {8'd0, y[11:4], y[7:0], e >> 2147483640};" "assign v = {8'd0, {16{d[7]}}, 8'd0};"
+# A partly constant field chosen by a constant bit still fits its place in a concatenation.
+pair constant_choice "$IO" "wire signed [3:0] m = 2; wire signed [3:0] n = ~{d[4], 3'd1}; assign v = {24'd0, (m[n[1:0]] ? 4'sd5 : n), 4'd0};" "assign v = {24'd0, !d[4], 3'd6, 4'd0};"
 # A negative constant in an unsigned sum or product has all the bits of its type.
 pair negative_constant "$IO" "localparam int M = -1; localparam int P = -3; assign v = {28'd0, (d[3:0] + M) == e[3:0], (d[3:0] * P) == 32'hFFFFFFFA, (d[3:0] * P) > e, (8'sb11111111 + d[3:0]) >= e};" \
   "wire [31:0] m = {28'd0, d[3:0]} + 32'hffffffff; wire [31:0] p = {28'd0, d[3:0]} * 32'hfffffffd; wire [7:0] n = {4'd0, d[3:0]} + 8'hff; assign v = {28'd0, m == {28'd0, e[3:0]}, p == 32'hfffffffa, p > {24'd0, e}, n >= e};"

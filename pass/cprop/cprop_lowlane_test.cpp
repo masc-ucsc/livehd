@@ -254,6 +254,28 @@ TEST(CpropLowLane, RewritesKeepTheValue) {
   }
 }
 
+// The replacement equals the operation, so it takes over the width the operation carried.
+TEST(CpropLowLane, KeepsTheWidthOfTheOperation) {
+  for (const bool is_signed : {false, true}) {
+    Fixture f(is_signed ? "keeps_width_signed" : "keeps_width_unsigned");
+    const auto top = f.mux(f.s, f.orr(f.shl(f.a, 3), f.k(6)), f.orr(f.shl(f.b, 3), f.k(5)));
+    if (is_signed) {
+      gu::set_sbits(top, 19);
+    } else {
+      gu::set_ubits(top, 19);
+    }
+    top.connect_sink(f.g->get_output_pin("o"));
+    const auto old = top.get_master_node();
+    Cprop cp{true};
+    livehd::aegraph::fold_with(cp, f.g);
+    ASSERT_TRUE(old.is_invalid()) << "expected the rewrite";
+    const auto now = f.g->get_output_pin("o").get_driver_pin();
+    EXPECT_EQ(gu::type_op_of(now.get_master_node()), Ntype_op::Or);
+    EXPECT_EQ(gu::bits_of(now), 19);
+    EXPECT_EQ(gu::is_unsign(now), !is_signed);
+  }
+}
+
 // Off by default: plain Cprop leaves the operation alone.
 TEST(CpropLowLane, OffByDefault) {
   Fixture f("off_by_default");

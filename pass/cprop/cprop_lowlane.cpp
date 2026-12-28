@@ -624,6 +624,8 @@ bool Cprop::low_lane(hhds::Node_class& node) {
   }
   const auto out = node.get_driver_pin(0);
   const auto name = std::string{gu::pin_name_of(out)};
+  const auto bits = gu::bits_of(out);
+  const bool is_unsigned = gu::is_unsign(out);
   if (!collapse_forward_for_pin(node, result)) {
     for (auto n : b.made()) {
       if (!n.is_invalid() && !n.has_out_edges()) {
@@ -631,6 +633,16 @@ bool Cprop::low_lane(hhds::Node_class& node) {
       }
     }
     return false;
+  }
+  // Equal in unlimited precision, so the width known for the node holds for its replacement. pass.bitwidth can derive a
+  // range one bit looser from the new operands; a Concat lane then needs this stamp to be read through a mask instead of
+  // being refused as wider than its window.
+  if (bits > 0 && !result.is_const() && gu::bits_of(result) == 0 && Ntype::is_comb(gu::type_op_of(result.get_master_node()))) {
+    if (is_unsigned) {
+      gu::set_ubits(result, bits);
+    } else {
+      gu::set_sbits(result, bits);
+    }
   }
   // The value keeps its name when the rewrite built its new driver.
   if (!name.empty() && !result.is_const() && gu::pin_name_of(result).empty()) {
