@@ -61,7 +61,10 @@ void emit_legacy_model(const DesignScan& design, const CertificateIR& cert, cons
   }
   if (wf) {
     out << "import LeanSemanticPrimitives.Translation.LegacyCertWF\n\nopen OpBridge\n\n";
-  } else if (names.memory_values || options.emit_fast_bridge) {
+  } else if ((names.memory_values && options.emit_cert) || options.emit_fast_bridge) {
+    // The certificate part of a memory decodes it with OpBridge's `memdec`; without that part the
+    // model reads and writes `LMem` values only, so it stays Mathlib-free (a `formal.proofs` file
+    // about it compiles against formal/lean/.olean-dev).
     out << "import LeanSemanticPrimitives.Translation.OpBridge\n\nopen OpBridge\n\n";
   } else if (options.emit_cert && legacy_cert_large(cert)) {
     // A large certificate part looks its sources and nodes up in `OpBridge.BT` trees, and nothing above

@@ -15,6 +15,7 @@ import Pyrope.Progress
 import Pyrope.Bits
 import Pyrope.Refines
 import Pyrope.HopsN
+import Pyrope.Ring
 
 -- Model.lean
 #audit_axioms Pyrope.Model.after_unique
@@ -172,3 +173,11 @@ import Pyrope.HopsN
 #audit_axioms Pyrope.Hops.chain_proj
 #audit_axioms Pyrope.Hops.projN_above
 #audit_axioms Pyrope.Hops.chain_run
+
+-- Ring.lean
+#audit_axioms Pyrope.Ring.get_mask_low
+#audit_axioms Pyrope.Ring.ring_add
+#audit_axioms Pyrope.Ring.ring_slot_ne
+#audit_axioms Pyrope.Ring.count_diff
+#audit_axioms Pyrope.Ring.add_ofNat_inj
+#audit_axioms Pyrope.Ring.add_ofNat_add

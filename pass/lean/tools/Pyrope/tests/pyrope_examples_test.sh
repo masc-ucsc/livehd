@@ -35,10 +35,11 @@ export LEAN_PATH="$L/.olean-dev"
 mkdir -p "$OUT"
 rm -rf "${OUT:?}"/*
 
-# An example whose unit is not the file's only top: its top and the run's extra settings
-# (`formal.refines` checks a product of two versions of a unit).
+# An example whose unit is not the file's only top, or that needs settings: its top and the run's
+# extra settings (`formal.refines` checks a product of two versions of a unit; a model with a memory
+# is Mathlib-free without its certificate part).
 declare -A TOP=([lags]=lag2)
-declare -A ARGS=([lags]="--set formal.refines=lag1 --set formal.refines_within=1")
+declare -A ARGS=([lags]="--set formal.refines=lag1 --set formal.refines_within=1" [fifo16]="--set formal.lean.emit_cert=false")
 
 # verify <example> <proofs> <log>: the export and the proof check; the exit code of lhd
 verify() {
@@ -90,6 +91,8 @@ check stg3 '«stg3».«token».«t».«stage».«s1»' '«stg3».«token».«t»
   '«stg3».«token».«t».«overwritten».«s2»' '«stg3».«token».«t».«stage».«s3»' '«stg3».«token».«t».«overwritten».«s3»' \
   '«stg3».«ensures».«payload»'
 gate stg3 Stg3Proof.chain
+check fifo16 '«fifo16».«token».«items».«order»' '«fifo16».«token».«items».«capacity»' '«fifo16».«ensures».«data»'
+gate fifo16 Fifo16Proof.queue
 check lags '«refines_lag2».«refines».«t»' '«refines_lag2».«refines».«t».«lag»' '«refines_lag2».«refines».«t».«within»'
 gate lags LagProof.refines LagProof.within
 

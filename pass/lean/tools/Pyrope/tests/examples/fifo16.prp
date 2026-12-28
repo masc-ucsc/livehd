@@ -1,0 +1,21 @@
+// The FIFO `fifo16` of lhd/tests/lhd_formal_token_count_test.sh (`fifo fifo16 16 4`), unchanged: 16 entries in a memory.
+pub mod fifo16(offer:Bool, x:U4, take:Bool) -> (space:Bool@[], head:U4@[], avail:Bool@[])
+  token items(enq=(valid=offer, retry=!space, data=x), deq=(valid=avail, retry=!take, data=head), pair=order)
+  ensures[items](head == x, "data")
+{
+  reg mem:[16]U4:[ordering="old"] = 0
+  reg rd:U4:[ordering="old"] = 0
+  reg wr:U4:[ordering="old"] = 0
+  reg n:U5:[ordering="old"] = 0
+  space = n < 16
+  avail = n != 0
+  head = mem[rd]
+  const pop = take and avail
+  const push = offer and space
+  if push {
+    mem[wr] = x
+    wrap wr += 1
+  }
+  if pop { wrap rd += 1 }
+  if push and !pop { wrap n += 1 } elif pop and !push { wrap n -= 1 }
+}
