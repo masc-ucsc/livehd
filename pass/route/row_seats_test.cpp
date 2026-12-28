@@ -159,5 +159,37 @@ TEST(RowSeats, FillsRowsToTheLastSite) {
     EXPECT_TRUE(taken[i].first != taken[i - 1].first || taken[i].second >= taken[i - 1].second + 2 * kSite) << i;
   }
 }
+
+TEST(RowSeats, TheStretchBehindTheNextGapCanBeNearer) {
+  const auto seats = seat_cells(
+      {
+          {   0,   0, 100},
+          {   0, 110, 400},
+          {kRow, 185, 400}
+  },
+      std::vector<Floating_cell>{{95, 40, 120}}, kSite, anywhere);
+  EXPECT_EQ(seats[0], (Seat{
+                          {110, 0}
+  }));  // 15 and 40 away, not 90 and 60
+}
+
+TEST(RowSeats, ALegalCellAcrossTheEdgeOfAMarginStays) {
+  const std::vector<Row_stretch> row{
+      {0,   0, 200, false},
+      {0, 200, 260,  true}
+  };
+  const auto seats = seat_cells(row,
+                                std::vector<Floating_cell>{
+                                    {180, 0, 40,  true},
+                                    {150, 0, 40, false}
+  },
+                                kSite, anywhere);
+  EXPECT_EQ(seats[0], (Seat{
+                          {180, 0}
+  }));
+  EXPECT_EQ(seats[1], (Seat{
+                          {140, 0}
+  }));
+}
 }  // namespace
 }  // namespace livehd::routing

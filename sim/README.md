@@ -32,6 +32,16 @@ command, which writes the same descriptor (`kernel.dut.json`, through
 
 [`sim/formats`](formats/README.md) lists every simulation file format, native and Lean.
 
+## Kernel learning
+
+With a named `--workdir W`, `--set sim.learn=on` collects missing kernel
+counts in `W/sim/eval_kernels.txt`. Run the same design again with the default
+`sim.learn=auto` to use existing counts for branch weights and hot-first JIT
+layout without adding counters. `sim.learn=off` and `lhd.incremental=false`
+disable automatic profile use and collection. Explicit `sim.eval_counts=true`
+still requests instrumentation. The `sim.tune.*` options select reusable
+performance settings such as `sim.tune.region`.
+
 ## Developer event trace
 
 Set `LHD_SIM_EVENTS` before launching `lhd` to append diagnostics to an

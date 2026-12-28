@@ -384,6 +384,9 @@ inline constexpr std::string_view kRetiredPlaceTimeOptions[] = {
     "place.preroute.stage_budget_ms",
 };
 inline std::string_view retired_set_hint(std::string_view method, std::string_view flag) {
+  if (method == "sim" && flag == "tune.profile") {
+    return "use --set sim.learn=auto|on|off";
+  }
   if (((method == "pass.abc" || method == "pass.bsyn") && flag == "threads") || (method == "synth" && flag == "place.threads")) {
     return "use --set lhd.jobs=<N> (0 = the available CPUs): the one concurrency knob for ABC, placement, BSYN, formal "
            "and the LLVM build";

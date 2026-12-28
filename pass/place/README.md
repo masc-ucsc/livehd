@@ -61,35 +61,39 @@ the design, timing and physical inputs. The search refines the interval
 of passing and failing utilizations before stopping at the GR checkpoint.
 The selected utilization and placement density go in `place_search.txt`
 in the workdir. The next run on that workdir starts from them, and keeps
-that core as long as the design still routes in it. Only when it does not
-fit any more does the search go on. `lhd.incremental=false` searches the
-range around it again.
+that core as long as the design still routes in it. This is
+`synth.place.tune=auto`. An explicit `synth.place.area_search.start`
+sets the first target. Use `synth.place.tune=on` to repeat the search
+from the configured start or `off` to leave the file unread and unchanged.
+The automatic core search still runs when no starting value is available.
+`lhd.incremental=false` searches the range around the remembered point again.
 
 ```sh
 --set synth.place=true --set synth.route=true --until global_router
 ```
 
-### Placement calibration
+### Placement learning
 
-If placement, GR or DR fails without calibration, the final diagnostic
+If placement, GR or DR fails without active learning, the final diagnostic
 suggests a probe. Intermediate retries that recover and runs already
-using calibration do not issue that warning.
+measuring the design do not issue that warning.
 
 Add these flags to a synthesis command with a named workdir, technology
 inputs and clock constraints. Omit the last pair for a complete route.
 
 ```sh
 --workdir W --set synth.place=true --set synth.route=true \
-  --set synth.place.calibrate=true --until global_router
+  --set synth.place.learn=on --until global_router
 ```
 
-Repeat with the same workdir and calibration enabled, removing
-`--until global_router`. The probe stops at the GR checkpoint and records
-a setup estimate and local routing demand. A full run can also start cold.
-It collects the router's detours and failures and verifies the selected
-point. Calibration is off by default. It never uses hold to rank trials.
+The probe stops at the GR checkpoint and records a setup estimate and
+local routing demand. Remove `--until global_router` to run detailed routing.
+The default `synth.place.learn=auto` uses a compatible profile without
+requesting extra trials or rewriting the profile. Keep `on` for the full run
+to record detours, failures and the verified result. A full run can also
+start cold. Use `off` to ignore the profile. Hold never ranks trials.
 
-* On generated cores with automatic utilization, calibration starts from
+* On generated cores with automatic utilization, learning starts from
   the best compatible measured target. A detailed result takes precedence
   over an estimate. Failed targets can move the next attempt toward a
   larger core, including a fresh macro plan. Explicit frames stay fixed.
@@ -103,12 +107,12 @@ point. Calibration is off by default. It never uses hold to rank trials.
   `blocked_ports` and `failed_nets` for the last observation. A boundary
   failure does not increase pressure on the cells connected to the port.
 * The first passing point normally ends the search.
-  `synth.place.calibrate.extra=2` requests up to two additional neighboring
+  `synth.place.learn.extra=2` requests up to two additional neighboring
   targets. Each step is at most five percentage points. The search uses
   measured points on either side and respects the search bounds and
   `synth.place.area_restarts`. Restoring a previous winner can cost another
   placement and route. Trials compare setup deficit first, then die area.
-  Set `synth.place.calibrate.area_um2` to a positive soft die area budget
+  Set `synth.place.learn.area_um2` to a positive soft die area budget
   to favor additional setup margin within that budget. The default is zero.
 * Each color records crowded cells, busy tracks, maze use, detours and
   failed pins. Placement blocks supply a fallback for cells without a
@@ -139,8 +143,19 @@ The profile is tied to the design, synthesis settings, timing and
 technology inputs and build. Changing the extra-trial budget is allowed.
 `lhd.incremental=false` ignores previous measurements. A calibration
 invocation keeps synthesis reuse but bypasses completed physical replay
-so that it can measure the new placement. Normal automatic placement
-still reads the selected point from `place_search.txt`.
+so that it can measure the new placement. Without a matching profile, ordinary automatic placement can still read
+the selected point from `place_search.txt`. A forced `synth.place.tune=on`
+search starts from the configured range even with a saved profile.
+
+Two independent learning modes also default to `auto`. Each consumes
+matching history, `on` also saves it, and `off` ignores it.
+
+* `synth.place.legroute.plan.learn` saves the tile inflation round that
+  passed the real-capacity check in `place_cache/plan_tile_fit`. The
+  gate checks capacity again even on a match.
+* `synth.place.virtual_buffers.learn` saves buffer counts, flop locations
+  and routing shortages in `realization.tsv` with late buffer realization
+  (`synth.place.virtual_buffers.after_gr`).
 
 ### Cell density
 
@@ -382,8 +397,10 @@ timing and exit status.
 
 The trainer atomically publishes `W/macro_seed/selected.json`, a `livehd.placement.state`
 record containing the fixed instance names, masters, orientations and micron coordinates.
-An empty pose list selects the free control. Incremental native placement in that workdir
-reads the record without searching. Explicit placement-state and hint inputs take priority.
+An empty pose list selects the free control. With the default
+`synth.place.macro.seed_method=auto`, incremental native placement reads the
+selection without searching. `synth.place.learn=off` ignores that workdir
+selection. Explicit placement-state and hint inputs take priority.
 To reproduce the control explicitly, set
 `synth.place.macro.seed_method=free`. To use a selection in another workdir, set
 `synth.place.macro.seed_state=/absolute/path/to/selected.json`. Retrain after changing

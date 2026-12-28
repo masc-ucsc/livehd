@@ -121,8 +121,8 @@ bool pin_shapes_horizontal(const physical::Technology& tech, const std::string& 
 std::pair<std::size_t, std::size_t> signal_layer_range(const std::vector<std::string>& order, std::string_view limits);
 // The LEF routing layers signal wires may use, bottom-up in LEF order: the inclusive LOW:HIGH `limits` (route.layers), else
 // the detected technology profile's signal metals (the router's default), else every layer from the lowest standard-cell
-// signal-pin metal up. Pick "the first horizontal routing layer" for pins from here, not from Technology::routing_layers: a
-// LEF can list metals signals never use.
+// signal-pin metal up, without top metals whose spacing is larger than their track pitch. Pick "the first horizontal
+// routing layer" for pins from here, not from Technology::routing_layers: a LEF can list metals signals never use.
 std::vector<std::string> signal_routing_layers(const physical::Technology& tech, std::string_view limits = {});
 // Through-wire metals for global capacity. On stacks with a dedicated pin layer, escape is the first
 // reachable metal above it. Two-metal estimates use both directions, including the pin metal.
@@ -131,7 +131,7 @@ struct Capacity_layers {
   std::vector<std::string> signals;
 };
 Capacity_layers derive_capacity_layers(const physical::Technology&, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks,
-                                       bool route_escape, std::string_view limits = {});
+                                       bool route_escape, std::string_view limits = {}, std::span<const physical::Track> tracks = {});
 // Why no landing on a pin is legal: the reason of the candidate that came closest.
 struct Pin_refusal {
   int rank = 0;

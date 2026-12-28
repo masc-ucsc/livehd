@@ -1540,10 +1540,13 @@ livehd::placement::Options placement_options(const Options& opts) {
   }
   check_inputs_exist(out.lefs);
   out.floorplan = synth_set(opts, "place.floorplan", "");
-  out.macro_seed = synth_set(opts, "place.macro.seed_method", "free");
+  out.macro_seed = synth_set(opts, "place.macro.seed_method", "auto");
+  if (out.macro_seed == "auto") {
+    out.macro_seed = "free";  // A compatible learned pose, if present, is supplied through seed_state.
+  }
   out.macro_seed_state = synth_set(opts, "place.macro.seed_state", "");
   if (out.macro_seed != "free" && out.macro_seed != "color-quadratic" && out.macro_seed != "hierarchy-spread") {
-    throw Lhd_error{"usage", "unknown macro seed " + out.macro_seed, "expected free, color-quadratic or hierarchy-spread"};
+    throw Lhd_error{"usage", "unknown macro seed " + out.macro_seed, "expected auto, free, color-quadratic or hierarchy-spread"};
   }
   out.arrangement_search = synth_set(opts, "place.macro.arrangement_search", "auto");
   if (out.arrangement_search != "auto" && out.arrangement_search != "true" && out.arrangement_search != "false") {
@@ -3339,8 +3342,11 @@ std::string synth_set(const Options& opts, std::string_view flag, std::string_vi
       // The ICG output is a new clock source. Only a late placement handoff defers its automatic tree.
       if (truthy(synth_set(opts, "place", "false"))) {
         const auto realize = synth_set(opts, "place.virtual_data_buffers.realize", "auto");
-        if (realize == "auto" || !truthy(realize) || truthy(synth_set(opts, "clock.tree", synth_set(opts, "route", "false")))
-            || truthy(synth_set(opts, "clock.tree.after_gr", "false")) || truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto"))) {
+        // The physical clock tree takes the gated clocks only when it is built (Options::clock_tree).
+        const bool clock_tree
+            = truthy(synth_set(opts, "place.virtual_clock_buffers.realize", "auto"))
+              && (truthy(synth_set(opts, "clock.tree", synth_set(opts, "route", "false"))) || truthy(synth_set(opts, "clock.tree.after_gr", "false")));
+        if (realize == "auto" || !truthy(realize) || clock_tree || truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto"))) {
           return "0";
         }
       }
@@ -3676,12 +3682,12 @@ struct Placement_trial {
 // Only diagnose a terminal failure. A failed search point can be followed
 // by a clean route, and a GR verdict can be superseded by a legal-frame DR.
 static void suggest_calibration(const Options& opts) {
-  if (!truthy(synth_set(opts, "place.calibrate", "false"))) {
+  if (synth_set(opts, "place.learn", "auto") != "on") {
     livehd::diag::warn("lhd.synth", "placement-calibration", "unsupported")
-        .msg("Placement or routing failed. A calibration run may help choose density and pin spacing.")
+        .msg("Placement or routing failed. A learning run may help choose density and pin spacing.")
         .hint(
             "Rerun lhd synth with the same inputs and --workdir W --set synth.place=true "
-            "--set synth.place.calibrate=true --until global_router, then repeat in the same workdir without --until global_router.")
+            "--set synth.place.learn=on --until global_router, then repeat in the same workdir without --until global_router.")
         .emit();
   }
 }
@@ -3746,6 +3752,9 @@ static void synth_command_flow(Options& opts, Result& res) {
   // a tenth, unless a start is given. An incremental run on the same workdir keeps that core while the design still
   // routes in it: each further point costs a synthesis and a placement, and a core that moves with every edit helps no one
   const auto memo = fs::path(opts.workdir) / "place_search.txt";
+  const auto tune = synth_set(opts, "place.tune", "auto");
+  const auto learn = synth_set(opts, "place.learn", "auto");
+  const bool measure = learn == "on";
   using Calibration = livehd::placement::Calibration;
   std::shared_ptr<Calibration> calibration;
   const auto profile = fs::path(opts.workdir) / "place_calibration.json";
@@ -3754,28 +3763,31 @@ static void synth_command_flow(Options& opts, Result& res) {
   const bool detailed = truthy(synth_set(opts, "route", "false")) && !gr_probe;
   const double lower = lo, upper = hi;
   unsigned extra = 0;
-  if (truthy(synth_set(opts, "place.calibrate", "false")) && !(active_steps && active_steps->restarting())) {
-    if (!truthy(synth_set(opts, "place", "false")) || opts.workdir.empty() || opts.workdir_scratch) {
-      throw Lhd_error{"usage", "placement calibration needs synth.place=true and a named --workdir", ""};
+  const bool can_measure = !opts.workdir.empty() && !opts.workdir_scratch && truthy(synth_set(opts, "place", "false"));
+  const bool can_reuse = opts.incremental && can_measure;
+  // Cold auto runs retain ordinary placement, including its cache and core search.
+  if (!(active_steps && active_steps->restarting()) && (measure || (learn == "auto" && tune != "on" && can_reuse && fs::is_regular_file(profile)))) {
+    if (!can_measure) {
+      throw Lhd_error{"usage", "synth.place.learn=on needs synth.place=true and a named --workdir", ""};
     }
-    const double budget = placement_number(opts, "place.calibrate.extra", "0");
+    const double budget = placement_number(opts, "place.learn.extra", "0");
     if (budget < 0 || budget > 32 || budget != std::trunc(budget)) {
-      throw Lhd_error{"usage", "synth.place.calibrate.extra must be an integer from 0 to 32", ""};
+      throw Lhd_error{"usage", "synth.place.learn.extra must be an integer from 0 to 32", ""};
     }
-    extra = static_cast<unsigned>(budget);
+    extra = measure ? static_cast<unsigned>(budget) : 0;
     calibration = std::make_shared<Calibration>();
-    calibration->area_limit = placement_number(opts, "place.calibrate.area_um2", "0");
+    calibration->area_limit = placement_number(opts, "place.learn.area_um2", "0");
     if (calibration->area_limit < 0) {
-      throw Lhd_error{"usage", "synth.place.calibrate.area_um2 must be nonnegative", ""};
+      throw Lhd_error{"usage", "synth.place.learn.area_um2 must be nonnegative", ""};
     }
-    Options base = opts;
-    std::erase_if(base.sets, [](const auto& kv) { return kv.first == "synth.place.calibrate.extra"; });
-    identity = synth_fingerprint(base, res, true);
-    if (opts.incremental && !identity.empty()) {
+    identity = synth_fingerprint(opts, res, true);
+    if (can_reuse && !identity.empty()) {
       calibration->load(profile, identity);
-      if (search) {
-        cur = calibration->seed(lo, hi, detailed).value_or(cur);
-      }
+    }
+    if (!measure && !calibration->reused) {
+      calibration.reset();
+    } else if (search && tune != "on") {
+      cur = calibration->seed(lo, hi, detailed).value_or(cur);
     }
     if (!search) {
       cur = placement_utilization(opts);
@@ -3791,7 +3803,7 @@ static void synth_command_flow(Options& opts, Result& res) {
     area_feedback->initial_utilization = utilization_cap;
   }
   bool remembered = false;
-  if (!calibration && search && !opts.workdir.empty() && fs::exists(memo)
+  if (!calibration && search && tune == "auto" && !opts.workdir.empty() && fs::exists(memo)
       && std::ranges::none_of(opts.sets, [](const auto& kv) { return kv.first == "synth.place.area_search.start"; })) {
     std::ifstream in(memo);
     std::string key;
@@ -3898,8 +3910,13 @@ static void synth_command_flow(Options& opts, Result& res) {
     if (automatic_pins && !winner && trial && !trial->complete && calibration->port_limited()) {
       calibration->planned_pins = true;
     }
-    calibration->save(profile, identity);
-    res.outputs.push_back(profile.string());
+    if (calibration->reused) {
+      res.recipe_steps.emplace_back("pass.place.learn.loaded");
+    }
+    if (measure) {
+      calibration->save(profile, identity);
+      res.outputs.push_back(profile.string());
+    }
   };
   const auto run_attempt = [&](unsigned growths) {
     if (area_feedback) {
@@ -4054,7 +4071,7 @@ static void synth_command_flow(Options& opts, Result& res) {
           fail_physical(opts, {"unroutable", "the restored placement failed detailed routing", "inspect the final routing findings"});
         }
       }
-      if (!opts.workdir.empty()) {
+      if (tune != "off" && !opts.workdir.empty()) {
         std::ofstream out(memo);
         out << "utilization " << std::format("{:.4f}", utilization_at(winner->point)) << "\ndensity " << std::format("{:.17g}", density_at(winner->point))
             << '\n';
@@ -4867,9 +4884,17 @@ std::string synth_fingerprint(const Options& opts, const Result& res, bool physi
   // Display-only switches (`--stats`) must not make a finished run look new:
   // re-showing the stats is exactly what a replay is for.
   Options base = opts;
-  std::erase_if(base.sets, [](const auto& kv) { return kv.first == "lhd.stats"; });
+  // The producer (on) and consumer (auto, often omitted) must agree on
+  // the design key. Keep the modes in the completed-run fingerprint.
+  std::erase_if(base.sets, [physical_history](const auto& kv) {
+    const auto& key = kv.first;
+    return key == "lhd.stats"
+           || (physical_history
+               && (key == "synth.place.tune" || key == "synth.place.learn" || key == "synth.place.learn.extra" || key == "synth.place.virtual_buffers.learn"
+                   || key == "synth.place.legroute.plan.learn"));
+  });
   std::string buf = compute_run_id(base);
-  buf += option_identity(opts.sets);
+  buf += option_identity(base.sets);
   return std::format("{:016x}", lh::woothash64(buf.data(), buf.size(), 1021));
 }
 }  // namespace
@@ -5115,7 +5140,8 @@ void synth_command(Options& opts, Result& res) {
   // seed also invalidates a bare synth replay. An explicit method (including free) takes priority.
   if (opts.incremental && !opts.workdir.empty() && truthy(synth_set(opts, "place", "false")) && synth_set(opts, "place.macro", "none") == "none"
       && synth_set(opts, "place.mode", "full") == "full" && synth_set(opts, "place.chunk.run", "flow") == "flow"
-      && synth_set(opts, "place.macro.seed_method", "").empty() && synth_set(opts, "place.macro.seed_state", "").empty()) {
+      && synth_set(opts, "place.learn", "auto") != "off" && synth_set(opts, "place.macro.seed_method", "auto") == "auto"
+      && synth_set(opts, "place.macro.seed_state", "").empty()) {
     const auto selected = fs::absolute(opts.workdir) / "macro_seed/selected.json";
     if (fs::is_regular_file(selected)) {
       const bool authored = opts.metadata && std::ranges::any_of(opts.metadata->records().GetArray(), [&](const auto& r) {
@@ -5176,9 +5202,11 @@ void synth_command(Options& opts, Result& res) {
     }
     return key;
   };
-  if (!truthy(synth_set(opts, "place.calibrate", "false")) && !truthy(synth_set(opts, "place.virtual_buffers.history", "false"))
-      && synth_set(opts, "place.chunk.run", "flow") == "flow" && !step_plan && opts.replayed && !fingerprint.empty() && opts.incremental && opts.emits.empty()
-      && opts.emit_dirs.empty()) {
+  const bool measuring = synth_set(opts, "place.learn", "auto") == "on" || synth_set(opts, "place.virtual_buffers.learn", "auto") == "on"
+                         || synth_set(opts, "place.legroute.plan.learn", "auto") == "on" || synth_set(opts, "place.tune", "auto") == "on"
+                         || synth_set(opts, "tune", "auto") == "on";
+  if (!measuring && synth_set(opts, "place.chunk.run", "flow") == "flow" && !step_plan && opts.replayed && !fingerprint.empty() && opts.incremental
+      && opts.emits.empty() && opts.emit_dirs.empty()) {
     std::error_code ec;
     if (const auto entry = manifest_get(root, "synth");
         entry && fs::exists(root + "/qor.json", ec) && fs::exists(root + "/net", ec) && fs::is_regular_file(lint_path, ec)
@@ -5561,7 +5589,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   std::optional<livehd::Hhds_graph_library::Scoped_instance> placed_cover;
   // An ordinary first attempt keeps physical replay and avoids building a
   // per-cell profile unless it hands a macro frame to final placement.
-  const auto calibration = area_feedback && (area_feedback->replanning || truthy(synth_set(opts, "place.calibrate", "false"))) ? area_feedback : nullptr;
+  // Only an explicit measurement or a matching workdir profile needs to
+  // bypass physical replay. A normal retry must still store its result.
+  const bool learning = area_feedback && (area_feedback->reused || synth_set(opts, "place.learn", "auto") == "on");
+  const auto calibration = learning || (area_feedback && area_feedback->replanning) ? area_feedback : nullptr;
   const auto prediction = clock_plan ? clock_plan->json() : std::string{};
   const auto plan_key = clock_plan ? std::format("clock_{:016x}", livehd::hash_util::fnv1a64(prediction)) : std::string{};
   const double gui_invocation_start_s = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -5744,16 +5775,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     run_sta = false;
   }
   place_options.liberty = liberty;
-  const bool learn_realization = truthy(synth_set(opts, "place.virtual_buffers.history", "false"));
+  const auto buffer_learning = synth_set(opts, "place.virtual_buffers.learn", "auto");
+  const bool learn_realization = buffer_learning == "on";
+  const auto tile_learning = synth_set(opts, "place.legroute.plan.learn", "auto");
   const fs::path realization_path = fs::path(opts.workdir) / "realization.tsv";
   std::string realization_identity;
   livehd::gcell::Realization_history learned;
   if (learn_realization) {
-    if (opts.workdir.empty()) {
-      throw Lhd_error{"usage", "realization history requires --workdir for the next invocation", ""};
+    if (opts.workdir.empty() || opts.workdir_scratch) {
+      throw Lhd_error{"usage", "synth.place.virtual_buffers.learn=on requires --workdir", ""};
     }
     if (!place_options.buffers_after_gr) {
-      throw Lhd_error{"usage", "realization history requires synth.place.virtual_buffers.after_gr", ""};
+      throw Lhd_error{"usage", "synth.place.virtual_buffers.learn=on requires synth.place.virtual_buffers.after_gr", ""};
     }
   }
   const bool fast_policy = truthy(synth_set(opts, "place.policy.fast", "false"));
@@ -6899,12 +6932,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if ((place_options.macro_seed != "free" || place_options.macro_replay_poses) && (!place_options.full || place_options.macro_mode != "none")) {
     throw Lhd_error{"usage", "macro seed selection requires native full placement", ""};
   }
-  if (learn_realization) {
+  const bool reuse_realization
+      = buffer_learning != "off" && opts.incremental && user_workdir && place_options.buffers_after_gr && fs::is_regular_file(realization_path);
+  if (learn_realization || reuse_realization) {
     realization_identity = synth_fingerprint(opts, res, true);
     if (!realization_identity.empty()) {
       // The compiled design also captures included RTL headers and frontend file lists.
       realization_identity += physical_design_digest(lg_dir);
     }
+  }
+  if (reuse_realization) {
     std::ifstream record(realization_path);
     std::string header, version, id;
     std::getline(record, header);
@@ -6960,8 +6997,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // A completed physical replay retains only the last tree, without intermediate guides or coupling nodes.
   // A later trial of a core search places with what the earlier ones measured. It is stored as well: the next run starts at its size,
   // and after an edit it keeps the core and the memories.
-  if (!truthy(synth_set(opts, "place.calibrate", "false")) && !planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session
-      && !physical_rcx && !rcx_timing && !gr_checkpoint) {
+  if (!learning && !planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session && !physical_rcx && !rcx_timing
+      && !gr_checkpoint) {
     auto dependencies = place_options.lefs;
     std::string libraries = sta_liberty + "," + resolve_macro_liberty(opts);
     std::replace(libraries.begin(), libraries.end(), ',', ' ');
@@ -10968,7 +11005,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // place_resume: the restart enters before fp_plan.frame (IO resynthesis, buffer cleanup and the timing seed are skipped;
     // the IO flow is rebuilt from its checkpoint)
     const bool place_resume = flow_steps && flow_steps->resumes_at("fp_plan.frame");
-    if (physical_cache && !learn_realization && place_options.chunk_manifest.empty() && !steps_resume && !steps_rerun) {
+    const bool can_restore = physical_cache && !learn_realization && !place_options.legroute_options.history && tile_learning != "on"
+                             && place_options.chunk_manifest.empty() && !steps_resume && !steps_rerun;
+    if (can_restore) {
       Phase_timer phase(res, "physical_cache.lookup");
       const auto restored_net = root + "/repaired_net";
       const auto record_path = native_tmap ? livehd::synth::Physical_record::path((fs::path(opts.workdir) / mapper->cache_dir).string()) : std::string{};
@@ -11069,7 +11108,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         res.outputs.push_back(net_dir);
       }
     }
-    if (!restored && physical_cache && !learn_realization && place_options.chunk_manifest.empty() && physical_cache->reason() != "no completed generation") {
+    if (!restored && can_restore && physical_cache->reason() != "no completed generation") {
       // A warm run that places again should say why: a full re-place of a large design costs as much as the cold run.
       livehd::diag::warn("synth", "physical-cache-miss", "io").msg("completed placement not restored: {}", physical_cache->reason()).emit();
     }
@@ -11269,14 +11308,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // trials use only the physical cache and its validated DEF hint above.
       const bool gate_trials = place_options.clock_gated_leaves || place_options.clock_gate_raise_trials || place_options.clock_gate_merge_trials
                                || place_options.clock_gate_clone_trials || place_options.clock_gate_leaf_trials;
-      if (!calibration && !planning && !rcx_timing && !clock_audit && !gate_trials && user_workdir && opts.incremental && !gui_session) {
-        place_options.cache_dir = opts.workdir + "/place_cache";
-        if (clock_plan) {
-          place_options.cache_dir += "/" + plan_key;
+      if (!planning && !rcx_timing && !clock_audit && !gate_trials && user_workdir && opts.incremental && !gui_session) {
+        const auto cache_dir = opts.workdir + "/place_cache" + (clock_plan ? "/" + plan_key : "");
+        if (!calibration) {
+          place_options.cache_dir = cache_dir;
         }
-        // Finalization drops the ordinary placement cache. Only the matching tile history follows it.
-        if (truthy(synth_set(opts, "place.legroute.plan.history", "false"))) {
-          place_options.legroute_plan.history_file = place_options.cache_dir + "/plan_tile_fit";
+        // A learning run still checks real capacity. Its tile hints can be
+        // reused independently of the completed placement.
+        const auto tile_file = cache_dir + "/plan_tile_fit";
+        if (tile_learning == "on" || (tile_learning == "auto" && fs::is_regular_file(tile_file))) {
+          place_options.legroute_plan.history_file = tile_file;
+          place_options.legroute_plan.save_history = tile_learning == "on";
         }
       }
       Eprp_var timing_options;

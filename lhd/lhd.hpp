@@ -590,6 +590,8 @@ std::string canonical_set_key(std::string_view key, std::string_view ctx);
 bool is_meta_command(const Options& opts);
 int  run_meta_command(const Options& opts);
 
+inline constexpr bool valid_tune_mode(std::string_view value) { return value == "auto" || value == "on" || value == "off"; }
+
 // The `sim.*` command-namespace options. NOT pass labels — the `lhd sim`
 // command (sim_command) consumes them directly — but they ride the same
 // --set/--config syntax, so they must appear in `lhd list options` /
@@ -734,12 +736,11 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
     {"checkpoint_every",
      "0", Sim_set_option::Kind::non_neg_num,
      "deterministic cadence: checkpoint every N cycles (0 = time-based, the default)", Sim_set_option::Stage::run},
-    // ---- sim.tune.*: the profile-guided tuner (sim_profile.md). Only knobs that
-    // change SPEED, never a simulated value, may live here (the registry check
-    // below enforces it), plus the tuner's own controls.
-    {"tune.profile",
+    {"learn",
      "auto", Sim_set_option::Kind::tune_mode,
-     "kernel-profile guided JIT layout (auto|on|off): only `on` with --workdir collects eval_kernels.txt on the first run and uses it on later runs; auto/off ignore it", Sim_set_option::Stage::both},
+     "auto uses existing kernel counts for JIT layout and branch weights, on also collects missing counts in --workdir, off ignores them",
+     Sim_set_option::Stage::both},
+    // sim.tune.* holds reusable settings. sim_tune_registry_ok checks that they affect speed only.
     {"tune.dirty",
      "auto", Sim_set_option::Kind::tri,
      "legacy generated-driver color activation option (auto|on|off); native kernels schedule activity from the design", Sim_set_option::Stage::codegen,
@@ -756,7 +757,7 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
      Sim_set_option::Tune::perf_g,
      "lw"},
     {"tune.backend",
-     "llvm", Sim_set_option::Kind::backend,
+     "auto", Sim_set_option::Kind::backend,
      "llvm|auto selects the native simulator; the removed slop backend reports unsupported", Sim_set_option::Stage::codegen,
      Sim_set_option::Tune::perf_g,
      "be"},
@@ -788,8 +789,7 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
 consteval bool sim_tune_registry_ok() {
   for (const auto& s : kSimSetOptions) {
     const bool in_tune = s.name.starts_with("tune.");
-    const bool control
-        = s.name == "tune.profile" || s.name == "tune.export" || s.name == "tune.profile_dir" || s.name == "tune.profile_stride";
+    const bool control = s.name == "tune.export" || s.name == "tune.profile_dir" || s.name == "tune.profile_stride";
     const bool knob   = s.tune != Sim_set_option::Tune::none;
     const bool manual = s.tune == Sim_set_option::Tune::manual;  // a speed knob outside the tune vector
     if (in_tune != (control || knob) || (control && knob) || (knob && !manual) == s.tv_key.empty()) {
@@ -812,7 +812,7 @@ static_assert(sim_tune_registry_ok(), "sim.tune.* holds only speed knobs (a tv1 
 // namespaces (`--set synth.adder=cla`, `--set color.reuse_min_ge=0`, ...).
 struct Synth_set_option {
   // `source_only`: a source attribute with no run-wide value; --set is refused.
-  enum class Kind { boolean, auto_boolean, file, integer, mapper, source_only };
+  enum class Kind { boolean, auto_boolean, tune_mode, file, integer, mapper, source_only };
   std::string_view name;
   std::string_view default_value;
   Kind             kind;
@@ -916,12 +916,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "total cell and hard macro area / generated core area, in (0,1). Default 0 searches growable cores with legroute enabled, "
      "from area_search.start between area_search.min and area_search.max, at most area_restarts placements. "
      "Without core search, the implicit estimate is 0.30"},
-    {"place.calibrate", "false", Synth_set_option::Kind::boolean,
-     "learn per-color routing pressure and setup vs area in the workdir. Use --until global_router for a GR probe"},
-    {"place.calibrate.area_um2", "0", Synth_set_option::Kind::file,
+    {"place.tune", "auto", Synth_set_option::Kind::tune_mode,
+     "automatic core search: auto keeps a working utilization or density, on searches the configured range again, off ignores and leaves place_search.txt unchanged"},
+    {"place.learn", "auto", Synth_set_option::Kind::tune_mode,
+     "auto uses compatible per-color routing pressure and setup vs area, on measures and saves them in --workdir, off ignores them. Use --until global_router for a probe"},
+    {"place.learn.area_um2", "0", Synth_set_option::Kind::file,
      "soft die area budget in square microns. Within budget, optimize setup even after meeting the clock (0 disables)"},
-    {"place.calibrate.extra", "0", Synth_set_option::Kind::integer,
-     "additional neighboring targets after a successful calibration point, bounded by place.area_restarts"},
+    {"place.learn.extra", "0", Synth_set_option::Kind::integer, "additional neighboring targets with place.learn=on (0..32), bounded by place.area_restarts"},
     {"place.area_search", "false", Synth_set_option::Kind::boolean, "INTERNAL: core search state, set by the driver: failures go back to the search"},
     {"place.area_search.start", "0.8", Synth_set_option::Kind::file, "core search: the first utilization tried"},
     {"place.area_search.min", "0.25", Synth_set_option::Kind::file, "core search: the lowest utilization considered"},
@@ -1550,8 +1551,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.legroute.plan.dense", "true", Synth_set_option::Kind::boolean,
      "use bounded real-capacity routing to steer local tile spreading, then verify the winner at full effort. "
      "With utilization=0 search up to 80% unless area_search.max is set"},
-    {"place.legroute.plan.history", "false", Synth_set_option::Kind::boolean,
-     "stop tile inflation at a previously successful matching placement and congestion map, then recheck real capacity"},
+    {"place.legroute.plan.learn", "auto", Synth_set_option::Kind::tune_mode,
+     "auto reuses a matching tile inflation stopping point and rechecks capacity, on also records it, off ignores it"},
     {"place.legroute.plan.rounds", "2", Synth_set_option::Kind::integer,
      "with legroute: maximum routing-feedback placement rounds; each candidate is rerouted before acceptance"},
     {"place.legroute.plan.iterations", "400", Synth_set_option::Kind::integer, "with legroute: GP iteration budget per feedback round (at least 50 are run)"},
@@ -1896,8 +1897,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.preroute.max_sites", "0", Synth_set_option::Kind::integer, "maximum original-net pin X span in sites; 0 unlimited"},
     {"place.final.independent_timing", "false", Synth_set_option::Kind::boolean,
      "start final cells with synthesis weights, then refresh timing after density settles instead of inheriting macro weights"},
-    {"place.macro.seed_method", "", Synth_set_option::Kind::file,
-     "macro arrangement: free, color-quadratic, or hierarchy-spread (default: trained workdir state if present, otherwise free)"},
+    {"place.macro.seed_method", "auto", Synth_set_option::Kind::file,
+     "macro arrangement: auto uses a learned workdir state unless place.learn=off, otherwise free. "
+     "Explicit free, color-quadratic or hierarchy-spread overrides it"},
     {"place.macro.seed_state", "", Synth_set_option::Kind::file, "replay a measured memory arrangement at the macro stage from a placement state JSON file"},
     {"place.macro.measure", "false", Synth_set_option::Kind::boolean,
      "report macro handoff area, WNS, TNS and estimated single-clock MHz in macro_handoff.json"},
@@ -2066,14 +2068,16 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with route: a search state whose moves were expanded is not reopened by a cheaper arrival (a weighted search keeps its "
      "weight as the bound)"},
     {"dr.leftover_tube", "2", Synth_set_option::Kind::file,
-     "widen the guide by this many gcells during repair. With live edge reservations the guide stays binding and zero uses the normal "
-     "margin. Without reservations zero disables the initial guided attempt"},
+     "widen the guide by this many gcells during repair. With live edge reservations the guide binds the first repair of a net, zero uses "
+     "the normal margin, and a net that found no route in it may leave it within the edge capacities. Without reservations zero disables "
+     "the initial guided attempt"},
     {"route.io_layers", "", Synth_set_option::Kind::file,
      "inclusive LOW:HIGH range in LEF signal-layer order for automatic IO pins and chunk contacts, with both H and V directions. "
      "Empty keeps the technology's default IO pair and the chunk track policy"},
     {"route.layers", "", Synth_set_option::Kind::file,
      "inclusive LOW:HIGH signal-wire range for global capacity and detailed routing; lower layers remain available for pin "
-     "access. Empty: the technology profile's signal metals, else every connected layer"},
+     "access. Empty: the technology profile's signal metals, else every connected layer except top metals whose spacing does not fit "
+     "their track pitch"},
     {"dr.trunk_min_rows", "32", Synth_set_option::Kind::integer,
      "minimum projected branch span in standard-cell row heights for an ordinary signal to receive an upper-metal discount"},
     {"dr.hi_cost", "1", Synth_set_option::Kind::file,
@@ -2215,7 +2219,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "clocks ideal up to gate, register and memory clock pins and omits their RC from synthesis map.spef. true builds "
      "trees under fanout.clock_max at synthesis export or enables physical clock synthesis when requested with placement. "
      "Gated clocks independently follow clock.icg_fanout"},
-    {"place.virtual_buffers.history", "false", Synth_set_option::Kind::boolean, "Reuse buffer counts, flop positions and routing shortages from this workdir."},
+    {"place.virtual_buffers.learn", "auto", Synth_set_option::Kind::tune_mode,
+     "auto reuses compatible buffer counts, flop positions and routing shortages, on also records them after routing, off ignores them"},
     {"place.pcrs.reset_after_gr", "false", Synth_set_option::Kind::boolean, "Realize PCRS reset distribution after data buffers and route reset nets last."},
     {"clock.tree.after_gr", "false", Synth_set_option::Kind::boolean,
      "Build and site the clock on the selected global route before realizing data buffers. With either mapper the gated clocks then stay whole (synth.clock.icg_fanout auto resolves to 0)."},
@@ -2496,13 +2501,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "lock"},
     {"ware", "", Synth_set_option::Kind::source_only,
      "no run-wide value; true|false whether the region's arithmetic/shift modules are explored; run-wide control is "
-     "synth.tune.profile"},
+     "synth.tune"},
     {"abc", "", Synth_set_option::Kind::source_only, "no run-wide value; the ABC flow script for the region (run-wide: pass.abc.flow)"},
-    {"tune.profile", "auto", Synth_set_option::Kind::file,
-     "auto replays compatible decisions; on explicitly explores; off ignores stored decisions. Read by the abc mapper only"},
+    {"tune", "auto", Synth_set_option::Kind::tune_mode,
+     "ABC arithmetic options: auto reuses compatible values, on tunes unpinned values, off ignores stored tuning"},
     {"tune.validate", "structural", Synth_set_option::Kind::file, "structural|region|design: validation required before storing a tuned choice"},
     {"tune.export", "", Synth_set_option::Kind::file, "export compatible synthesis decisions as versioned JSON"},
-    {"tune.attempts", "24", Synth_set_option::Kind::integer, "maximum arithmetic candidates per region during explicit profiling"},
+    {"tune.attempts", "24", Synth_set_option::Kind::integer, "maximum arithmetic candidates per region with synth.tune=on"},
     {"tune.patience", "3", Synth_set_option::Kind::integer, "stop exploring a region after this many consecutive non-improving candidates (0 = never)"},
     {"tune.min_share", "0.02", Synth_set_option::Kind::file,
      "skip regions below this fraction of the mapped area (area objective); regions are explored most-critical / largest first"},
@@ -2630,6 +2635,12 @@ struct Synth_set_rename {
   std::string_view old_name, hint;
 };
 inline constexpr Synth_set_rename kSynthSetRenames[] = {
+    {"tune.profile", "use --set synth.tune=auto|on|off"},
+    {"place.calibrate", "use --set synth.place.learn=auto|on|off (true becomes on, false becomes off)"},
+    {"place.calibrate.extra", "use --set synth.place.learn.extra=<count>"},
+    {"place.calibrate.area_um2", "use --set synth.place.learn.area_um2=<area>"},
+    {"place.legroute.plan.history", "use --set synth.place.legroute.plan.learn=auto|on|off (true becomes on, false becomes off)"},
+    {"place.virtual_buffers.history", "use --set synth.place.virtual_buffers.learn=auto|on|off (true becomes on, false becomes off)"},
     {"flatten", "remove this setting to preserve colors or use --set synth.flatten_debug_only=true for a single debug region"},
     {"reduce", "the repeated-cone extraction was removed (2026-12-16); drop the setting"},
     {"grow", "an explicit synth.color group always takes the cones next to it (2026-12-16); drop the setting"},

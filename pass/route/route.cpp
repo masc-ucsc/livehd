@@ -266,6 +266,7 @@ struct Net {
   std::vector<Cut> bars;  // pin jogs in use: first-layer metal across the tracks
   std::string fail_why;
   int detour_fails = 0;                 // attempts of this net that ended on the detour bound (opt.detour_waive_after)
+  bool guide_failed = false;            // its last repair search inside its guide failed: the next ones may leave the guide
   std::vector<int> fail_pocket_owners;  // routed nets bounding the failed pin's pocket
   int rips = 0;
   double slack = 1e30;
@@ -1270,6 +1271,9 @@ struct Router {
   // with it: owner id -10 - component.
   bool comp_obstacles(int ci, bool insert) {
     const auto& c = fp.components[ci];
+    if (!insert && !margin_guests.empty() && !margin_guests[size_t(ci)] && over_margin(c.place.x, c.place.y, cinfo[ci].w)) {
+      return false;
+    }
     if (!insert && !global_site(ci, int(c.place.x), int(c.place.y), false)) {
       return false;
     }
@@ -1472,6 +1476,10 @@ struct Router {
   std::map<int, std::vector<std::pair<int, int>>> row_parts;  // row y -> its ROW statements as [lo, hi), sorted
   std::map<int, int> gap_width;                               // pseudo cell -> width
   std::vector<ph::Rect> halo_rects;                           // opt.macro_halo: each macro body with its margin
+  std::vector<char> margin_guests;  // seat_all: the cells that placement put into a margin; the others keep out of them. Empty: no limit
+  bool over_margin(int64_t x, int64_t y, int64_t w) const {
+    return std::ranges::any_of(halo_rects, [&](const ph::Rect& r) { return x < r.xh && x + w > r.xl && y < r.yh && y + row_h > r.yl; });
+  }
   // A row can come as several ROW statements with space between them, and a placement blockage or a macro can cover
   // part of it. Each such stretch becomes a fixed pseudo cell of that row, so the row planner, the slides and the
   // pushes treat it like any other cell that does not move.
@@ -5238,7 +5246,7 @@ struct Router {
       auto& covered = margins[y];
       for (const auto& r : halo_rects) {
         if (r.yl < y + row_h && r.yh > y) {
-          covered.emplace_back(int(r.xl), int(std::ceil(r.xh)));
+          covered.emplace_back(first + int(std::floor((r.xl - first) / site)) * site, first + int(std::ceil((r.xh - first) / site)) * site);
         }
       }
       std::ranges::sort(covered);
@@ -5278,12 +5286,14 @@ struct Router {
       }
       return false;
     };
+    std::vector<char> guests(cinfo.size(), 1);
     std::vector<int> floating;
     std::vector<livehd::routing::Floating_cell> cells;
     for (size_t c = 0; c < cinfo.size(); ++c) {
       if (const auto& ci = cinfo[c]; !ci.settled && ci.movable) {
         floating.push_back(int(c));
         cells.push_back({ci.gx, ci.gy, (ci.w + site - 1) / site * site, in_margin(ci)});
+        guests[c] = cells.back().in_margin;
       }
     }
     const auto seats = livehd::routing::seat_cells(std::move(stretches), cells, site, [&](size_t i, int64_t y) { return row_takes(floating[i], int(y)); });
@@ -5297,7 +5307,7 @@ struct Router {
       place.x = x;
       place.y = y;
       place.orientation = site_orientation(c, y);
-      const bool fits = comp_obstacles(c, false);
+      const bool fits = comp_obstacles(c, false) && pins_reachable_basic(c);
       place = keep;
       if (fits) {
         apply_site(c, x, y);
@@ -5306,6 +5316,7 @@ struct Router {
         count_settled(c, x, y);
       }
     }
+    margin_guests = halo_rects.empty() ? std::vector<char>{} : std::move(guests);
     plan_rows();  // around the cells that have a site now
     for (size_t c = 0; c < cinfo.size(); ++c) {
       if (!cinfo[c].settled) {
@@ -5314,6 +5325,7 @@ struct Router {
       }
       stat["legalize_only_unsettled"] += !cinfo[c].settled;
     }
+    margin_guests.clear();
     stat["legalize_only_settled"] = stat["settle_cells"];
   }
   void count_settled(int c, int x, int y) {
@@ -7688,8 +7700,10 @@ struct Router {
     // gcell_margin. A net the global router could not route, or routed over an edge's limit, is not bound.
     bool hint_net = false;
     Window hint_box{0, 0, 0, 0};
-    // When a ledger is present, keep the repair search in its guide on every retry.
-    const bool guided_repair = route_ledger && !opt.recovery_only && opt.gcell_bind && leftovers;
+    // When a ledger is present, a repair keeps every window in the guide. The guide can hold no legal path (it ends at the
+    // border of the gcell grid, and other nets fill it), so after one such failure only the first window is bound, until the
+    // net routes. The request of the final path keeps the edge capacities either way.
+    const bool guided_repair = route_ledger && !opt.recovery_only && opt.gcell_bind && leftovers && !net.guide_failed;
     const bool tube_try = guided_repair || (hints && opt.gcell_bind && leftovers && !opt.recovery_only && opt.leftover_tube > 0);
     const int bind_margin = tube_try && opt.leftover_tube > 0 ? opt.leftover_tube : opt.gcell_margin;
     bool tube_net = false;
@@ -7727,11 +7741,9 @@ struct Router {
           } else if (extend_pin_guide(ni, nearest, g, extensions)) {
             ++stat["gcell_pin_guide_extensions"];
           } else {
+            // No free track near the guide. Search without it: the request of the final path still keeps every edge capacity.
             ++stat["gcell_pin_guide_rejections"];
-            net.failed = true;
-            net.fail_pin = int(i);
-            net.fail_why = "global-edge-capacity";
-            return false;
+            stale = true;
           }
         }
       }
@@ -7762,6 +7774,9 @@ struct Router {
           hint_box.yh = int(std::max<int64_t>(hint_box.yh, gy + hints->tile_h));
         }
         ++stat[tube_try ? "tube_bound_routes" : "gcell_bound_routes"];
+        if (guided_repair && !dry_run) {
+          net.guide_failed = true;  // until it routes
+        }
       } else if (!tube_try) {
         ++stat[!hn ? "gcell_unbound_no_hint" : hn->kind == livehd::gcell::Hints::unresolved ? "gcell_unbound_unresolved" : "gcell_unbound_overflow"];
       }
@@ -8861,6 +8876,7 @@ struct Router {
     }
     retry_sinks.erase(ni);
     set_routed(net, true);
+    net.guide_failed = false;
     net.routed_by = route_phase == rb_pass0_first && net.calls > 0 ? rb_pass0_retry : route_phase;
     net.victim = false;
     record_used_escapes(ni);

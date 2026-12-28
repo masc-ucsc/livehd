@@ -53,6 +53,20 @@ pair register_bits "logic [1:0] q; assign o = q; $CK begin automatic int n = 2; 
   "logic [1:0] q; assign o = q; $CK q <= rst ? 0 : y[1:0];"
 pair register_hold "logic [1:0] q; assign o = q; $CK begin automatic int n = 2; if (rst) q <= 0; else for (int j = 0; j < n; j++) if (x[j]) q <= y[1:0]; else q <= q; end" \
   "logic [1:0] q; assign o = q; $CK if (rst) q <= 0; else if (x[1]) q <= y[1:0];"
+# The hold comes first in the body: it takes back what an earlier iteration wrote.
+pair hold_first "logic [1:0] q; assign o = q; $CK begin automatic int n = 2; if (rst) q <= 0; else for (int j = 0; j < n; j++) if (x[j]) q <= q; else q <= y[1:0] + 2'(j); end" \
+  "logic [1:0] q; assign o = q; $CK if (rst) q <= 0; else if (!x[1]) q <= y[1:0] + 1;"
+pair hold_then_bit "logic [1:0] q; assign o = q; $CK begin automatic int n = 2; for (int j = 0; j < n; j++) begin q <= q; q[j] <= y[j]; end end" \
+  "logic [1:0] q; assign o = q; $CK q[1] <= y[1];"
+pair hold_memory "logic [1:0] m [2] = '{0, 0}; assign o = {m[1], m[0]}; $CK begin automatic int n = 2; for (int j = 0; j < n; j++) begin m <= m; if (x[j]) m[j] <= y[1:0]; end end" \
+  "logic [1:0] p = 0, q = 0; assign o = {q, p}; $CK if (x[1]) q <= y[1:0]; $CK p <= p;"
+pair hold_record "typedef struct {logic [1:0] a; logic b;} rec; rec s; assign o = {s.a, s.b}; $CK begin automatic int n = 2; for (int j = 0; j < n; j++) if (x[j]) s <= s; else begin s.a <= y[1:0] + 2'(j); s.b <= c; end end" \
+  "logic [2:0] s; assign o = s; $CK if (!x[1]) s <= {2'(y[1:0] + 1), c};"
+# A register that the loop only reads has its old value there, and a local that is copied to a register keeps its own bits.
+pair register_before "logic [2:0] q, p; assign o = p; $CK begin automatic int n = 2; if (rst) q <= 2; else begin q <= 5; for (int j = 0; j < n; j++) p <= q ^ x[2:0]; end end" \
+  "logic [2:0] q, p; assign o = p; $CK if (rst) q <= 2; else begin p <= q ^ x[2:0]; q <= 5; end"
+pair local_bits "logic [3:0] r; assign o = r; $CK begin automatic int n = 2; automatic logic [3:0] t = 0; if (rst) r <= 9; else for (int j = 0; j < n; j++) begin t[j] = y[j]; r <= t; end end" \
+  "logic [3:0] r; assign o = r; $CK r <= rst ? 9 : {2'd0, y[1:0]};"
 pair latch_arm "logic [1:0] q; assign o = q; always_latch if (x[1]) q = x[1:0]; else if (en) begin automatic logic a = 0; for (int k = 0; k < 2; k++) begin a = ~a; q = y[1:0]; end end" \
   "logic [1:0] q; assign o = q; always_latch if (x[1] | en) q = x[1] ? x[1:0] : y[1:0];"
 # Only some paths of the process write only some bits of the latch: those after the break.

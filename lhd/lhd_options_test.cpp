@@ -90,6 +90,32 @@ TEST(LhdOptions, AutomaticPlacementDensityStaysBelowHardCapAfterRestartSerializa
   EXPECT_THROW(lhd::placement_search_density(.99, std::numeric_limits<double>::denorm_min()), lhd::Lhd_error);
 }
 
+TEST(LhdOptions, TuneAndLearnModes) {
+  const auto listed = lhd::list_set_options();
+  for (const std::string name : {"synth.tune", "synth.place.tune", "synth.place.learn", "synth.place.legroute.plan.learn", "synth.place.virtual_buffers.learn",
+                                 "sim.learn", "formal.lec.learn"}) {
+    SCOPED_TRACE(name);
+    const auto row = std::ranges::find_if(listed, [&](const auto& o) { return o.name == name; });
+    ASSERT_NE(row, listed.end());
+    EXPECT_EQ(row->default_value, "auto");
+    lhd::Options opts;
+    opts.command = name.starts_with("synth.") ? "synth" : name.starts_with("sim.") ? "sim" : "lec";
+    for (const auto* value : {"auto", "on", "off"}) {
+      opts.sets = {
+          {name, value}
+      };
+      EXPECT_NO_THROW(lhd::check_known_set_passes(opts));
+    }
+    for (const auto* value : {"true", "false", "invalid"}) {
+      opts.sets = {
+          {name, value}
+      };
+      EXPECT_THROW(lhd::check_known_set_passes(opts), lhd::Lhd_error);
+    }
+  }
+  EXPECT_EQ(lhd::retired_set_hint("sim", "tune.profile"), "use --set sim.learn=auto|on|off");
+}
+
 TEST(LhdOptions, EachMapperReadsItsOwnOptions) {
   lhd::Options opts;
   opts.sets = {
@@ -564,6 +590,22 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     return labels;
   };
   for (const auto* method : {"pass.bsyn", "pass.abc"}) {
+    // The gated clocks wait for the physical clock tree only when it is built.
+    for (const auto& [realize, limit] : {
+             std::pair{ "auto",  "0"},
+             std::pair{"false", "24"}
+    }) {
+      EXPECT_EQ(merged(
+                    {
+                        {                              "synth.place",  "true"},
+                        { "synth.place.virtual_data_buffers.realize",  "true"},
+                        {                         "synth.clock.tree",  "true"},
+                        {"synth.place.virtual_clock_buffers.realize", realize}
+      },
+                    method)
+                    .at("icg_fanout"),
+                limit);
+    }
     EXPECT_EQ(merged({}, method).at("max_fanout"), "48");
     EXPECT_EQ(merged({}, method).at("icg_fanout"), "24");
     EXPECT_EQ(merged(
@@ -1255,7 +1297,7 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {      "synth.place.legroute.share_from_profile",          "false"},
       {            "synth.place.legroute.plan.inflate",           "tile"},
       {              "synth.place.legroute.plan.dense",           "true"},
-      {            "synth.place.legroute.plan.history",          "false"},
+      {              "synth.place.legroute.plan.learn",           "auto"},
       {"synth.place.legroute.plan.tile_min_congestion",           "0.95"},
       {      "synth.place.legroute.plan.tile_exponent",              "2"},
       {     "synth.place.legroute.plan.tile_max_ratio",              "3"},

@@ -33,7 +33,7 @@ def run(*args):
     assert p.returncode == 0, (args, p.stdout, p.stderr, result.read_text() if result.exists() else '')
     return json.loads(result.read_text())
 
-PROFILE = ('--set', 'synth.tune.profile=on')  # trials run only on explicit request
+PROFILE = ('--set', 'synth.tune=on')  # trials run only on explicit request
 
 def synth(name, src, lib, *opts):
     j = run('synth', '--set', 'synth.mapper=abc', src, '--top', 'top', '--set', f'synth.liberty={lib}', '--set', 'synth.timing=false',

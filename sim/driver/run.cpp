@@ -156,7 +156,7 @@ Run_result run(const Run_request& request, const Run_phase& with_phase) {
     run_config += " --set " + shell_quote("sim.stop_after_fail=" + request.stop_after_fail);
   }
   if (request.use_profile) {
-    run_config += " --set sim.tune.profile=on";
+    run_config += " --set sim.learn=on";
   }
   if (!request.ckpt_dir.empty()) {
     run_config += " --ckpt-dir " + shell_quote(request.ckpt_dir);

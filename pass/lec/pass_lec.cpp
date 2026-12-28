@@ -213,6 +213,9 @@ void Pass_lec::setup() {
                        "cubes. A decisive case-split verdict is used; otherwise it falls back to the monolithic solve",
                        "4");
   m.add_label_optional("profile", "solver profile for a single engine: internal|lazy|eager-kissat|eager-cms|intblast|witness", "internal");
+  m.add_label_optional(
+      "learn", "auto reuses and records strategy and state-pair hints in --workdir, on derives fresh hints, off ignores hints. Verdict caching is independent",
+      "auto");
   m.add_label_optional("portfolio", "proof engine:profile list; auto chooses the measured eligible arms", "auto");
   m.add_label_optional("effort",
                        "LEC effort preset: quick-check (256 input vectors), test "

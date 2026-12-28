@@ -15557,7 +15557,8 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     // range derived for it, else its declared type.
     const auto entry_range = [&](const std::string& n) {
       const auto& actual = out.actual_names.at(n);
-      if (!out.registers.contains(n)) {
+      // A register enters with what it holds (Q), also one that the loop only reads, not with the value stored before the loop.
+      if (!facts.regs.contains(n)) {
         if (const auto v = symbol_table_.known_const_scalar(actual); v && v->is_integer() && v->get_signed_bits() <= 62) {
           return Lnast_range::constant(v->to_just_i64());
         }
@@ -16158,7 +16159,11 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
         auto dst = body->get_first_child(nid);
         auto value = dst.is_invalid() ? dst : body->get_sibling_next(dst);
         if (!value.is_invalid() && plan.registers.contains(std::string(body->get_name(dst))) && Lnast_ntype::is_ref(body->get_type(value))) {
-          register_writes[std::string(body->get_name(value))] = body->get_name(dst);
+          // Not a variable of the source: its own bits are under its partial writes.
+          const auto name = body->get_name(value);
+          if (Lnast::is_tmp(name) || upass::ssa_base_name(src.get(), name) == body->get_name(dst)) {
+            register_writes[std::string(name)] = body->get_name(dst);
+          }
         }
       }
       for (auto child : body->children(nid)) {

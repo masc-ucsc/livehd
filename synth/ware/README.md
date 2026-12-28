@@ -138,7 +138,9 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   `die_area_um2` and `frequency_mhz`. The fast timer reports frequency
   only for a verified single full cycle and shows the critical endpoint.
   Provisional cells can overlap and a good estimate still needs GR.
-* **synth.place.legroute.plan.history** lets a repeated tile-based solve
+* **synth.place.legroute.plan.learn=on** records the stopping point.
+  The default `auto` uses a matching record and `off` ignores it.
+  A matching record lets a repeated tile-based solve
   stop inflating cells at an accepted placement whose congestion pattern
   previously passed the real-capacity check. A workdir with incremental
   reuse enabled holds the fingerprint in `place_cache/plan_tile_fit`.

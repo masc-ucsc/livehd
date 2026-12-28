@@ -14,6 +14,7 @@
 // stamped) that upass/func_extract produces for a pyrope lambda, so SSA
 // harvests io_meta from it and tolg lowers it with the exact Verilog name.
 
+#include <algorithm>
 #include <deque>
 #include <functional>
 #include <map>
@@ -933,6 +934,8 @@ private:
   // the NEAREST enclosing loop matters — a `break` binds to it — so this must be
   // pushed by every loop lowering, not only the ones that own a break flag.
   std::vector<bool>                loop_rolled_;
+  // Does the text being lowered run more than once? Then a later statement of it can have written before an earlier one.
+  [[nodiscard]] bool in_rolled_loop() const { return std::find(loop_rolled_.begin(), loop_rolled_.end(), true) != loop_rolled_.end(); }
   // The `broken` flag of the NEAREST enclosing loop, or nullptr when that loop
   // has none of its own (a rolled LNAST `for`, whose break is a marker uPass
   // lowers, or a while/repeat/foreach that pushed the sentinel).
@@ -1594,6 +1597,7 @@ private:
     int64_t step = 0;  // from one of those positions to the next, when there are several
   };
   std::optional<Bit_reach> reach_of(const slang::ast::Expression& chain);
+  bool keeps_value(const slang::ast::AssignmentExpression& e);
   std::optional<bool> known_condition(const slang::ast::Expression& cond);
   struct Bit_walk;
   const Drive_map& drive_map(const slang::ast::Symbol& driver);

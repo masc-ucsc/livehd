@@ -73,6 +73,24 @@ OUT=$("$LHD" lec --set formal.effort=proof --ref "$W/eq1.v" --impl "$W/eq2.v" --
 cat >"$W/eq3.v" <<'EOF'
 module eq(input logic a, input logic b, output logic y); assign y = b & a; endmodule
 EOF
+# A different proof in a copy of the workdir must ignore hints when disabled
+# or refreshing. Off must preserve the existing hints while caching the proof.
+for mode in off on; do
+  mkdir -p "$W/$mode"
+  cp "$W/hints/formal_cache.json" "$W/$mode/"
+  OUT=$("$LHD" lec --set formal.effort=proof --ref "$W/eq1.v" --impl "$W/eq3.v" --top eq --set formal.lec.hier=false \
+    --set formal.lec.semdiff=none --set "formal.lec.learn=$mode" --workdir "$W/$mode" 2>&1) || fail "$mode hint proof failed: $OUT"
+  echo "$OUT" | grep -q 'strategy hint tried' && fail "$mode replayed a hint: $OUT"
+done
+python3 - "$W" <<'PYHINTS' || fail "disabled learning rewrote hints or lost proof caching"
+import json, sys
+from pathlib import Path
+def cached(name):
+    return json.loads((Path(sys.argv[1]) / name / 'formal_cache.json').read_text())
+seed, disabled = cached('hints'), cached('off')
+assert seed['hints'] and seed['hints'] == disabled['hints']
+assert len(disabled['verdicts']) > len(seed['verdicts'])
+PYHINTS
 OUT=$("$LHD" lec --set formal.effort=proof --ref "$W/eq1.v" --impl "$W/eq3.v" --top eq --set formal.lec.hier=false \
   --set formal.lec.solver=cvc5 --set formal.solver=invalid \
   --set formal.lec.semdiff=none --workdir "$W/hints" 2>&1); RC=$?

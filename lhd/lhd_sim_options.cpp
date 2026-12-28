@@ -87,7 +87,7 @@ std::pair<std::string, std::string> sim_set_value_error(const Sim_set_option& op
     case K::backend     : return livehd::sim::parse_tune_backend(value).ok ? std::pair<std::string, std::string>{} : bad("auto|slop|llvm");
     case K::tri         : return livehd::sim::parse_tune_dirty(value).ok ? std::pair<std::string, std::string>{} : bad("auto|on|off");
     case K::tune_mode:
-      return value == "auto" || value == "on" || value == "off" ? std::pair<std::string, std::string>{} : bad("auto|on|off (a mode, not a boolean)");
+      return valid_tune_mode(value) ? std::pair<std::string, std::string>{} : bad("auto|on|off (a mode, not a boolean)");
     case K::fence:
       return livehd::sim::parse_tune_fence(value).ok
                  ? std::pair<std::string, std::string>{}

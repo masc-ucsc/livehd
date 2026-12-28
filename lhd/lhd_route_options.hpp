@@ -261,7 +261,7 @@ inline constexpr Route_setting route_settings[] = {
      "A search state whose moves were expanded is not reopened by a cheaper arrival."                                                                                                                           },
     {                "leftover_tube",
      flat_route, Route_value::integer,
-     "Repair guide margin in gcells. Live edge reservations keep the guide binding. Zero keeps the normal margin with reservations and disables the initial guided attempt without them."                                                                                                },
+     "Repair guide margin in gcells. Live edge reservations bind the first repair of a net to its guide; later ones may leave it within the edge capacities. Zero keeps the normal margin with reservations and disables the initial guided attempt without them."                                                                                                },
     {          "retry_failed_branch",                              flat_route,    Route_value::flag,                                                     "On a retry, visit the last trapped sink branch first."},
     {            "port_access_retry",
      flat_route,    Route_value::flag,

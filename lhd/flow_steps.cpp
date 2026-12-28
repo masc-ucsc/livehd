@@ -111,15 +111,17 @@ constexpr Prefix_rule kRules[] = {
     // "stop" field), so a stopped run is resumed with --from detail_router.route --set ...continue_on_failure=true
     {"synth.place.legroute.continue_on_failure",  true,       "detail_router.route",    Option_class::semantic},
     // the final local repair runs after the gate's verdict, in the final placement
+    {         "synth.place.legroute.plan.learn",  true,             "global_router",    Option_class::semantic},
     {             "synth.place.legroute.repair",  true,             "global_router",    Option_class::semantic},
     {       "synth.place.legroute.repair_moves",  true,             "global_router",    Option_class::semantic},
     {       "synth.place.legroute.repair_reach",  true,             "global_router",    Option_class::semantic},
     {        "synth.place.legroute.rescue_pops",  true,             "global_router",    Option_class::semantic},
     {      "synth.place.legroute.verdict_frame",  true,       "detail_router.route",    Option_class::semantic},
     // the unplaced wire estimate of technology mapping (pass.tmap.size, inside pass.abc) sizes its die with these
-    {                   "synth.place.calibrate",  true,                  "pass.abc",    Option_class::semantic},
-    {          "synth.place.calibrate.area_um2",  true,                  "pass.abc",    Option_class::semantic},
-    {             "synth.place.calibrate.extra",  true,                  "pass.abc",    Option_class::semantic},
+    {                        "synth.place.tune",  true,                  "pass.abc",    Option_class::semantic},
+    {                       "synth.place.learn",  true,                  "pass.abc",    Option_class::semantic},
+    {              "synth.place.learn.area_um2",  true,                  "pass.abc",    Option_class::semantic},
+    {                 "synth.place.learn.extra",  true,                  "pass.abc",    Option_class::semantic},
     {                 "synth.place.utilization",  true,                  "pass.abc",    Option_class::semantic},
     {           "synth.place.area_search.start",  true,                  "pass.abc",    Option_class::semantic},
     // Realization can change the mapped netlist before placement starts.

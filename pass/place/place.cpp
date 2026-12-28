@@ -12202,7 +12202,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       // realization takes it too when every net has a global route; the failure stays reported.
       result.stable_global_route
           = verdict_report.has_value() && !growth_pending && (!failure.failed || (options.legroute_continue_on_failure && verdict_report->unrouted == 0));
-      if (learn_gate && verdict_report && !growth_pending && !selected_fit.empty()) {
+      if (learn_gate && options.legroute_plan.save_history && verdict_report && !growth_pending && !selected_fit.empty()) {
         std::error_code ec;
         fs::create_directories(fs::path(gate_file).parent_path(), ec);
         if (!ec) {

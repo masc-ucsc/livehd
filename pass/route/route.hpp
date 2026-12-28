@@ -233,7 +233,8 @@ struct Settings {
   bool guide_heur = false;
   // search_closed: a state whose moves were expanded is not opened again by a cheaper arrival (weighted A* without
   // reopening keeps its weight as the bound). leftover_tube widens a guided repair by this many gcells. Live reservations
-  // keep the guide binding, with zero selecting the normal margin. Without a ledger, zero skips the guided attempt.
+  // bind the first repair of a net to its guide, with zero selecting the normal margin; after it fails, the net may leave
+  // the guide within the edge capacities. Without a ledger, zero skips the guided attempt.
   bool search_closed = false;
   int leftover_tube = 0;
   // seed: salt of the tie order of the main net order; nets whose order key ties keep their input order

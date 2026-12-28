@@ -57,6 +57,24 @@ assert {row[1] for row in rows} == {"busy", "idle"}, rows
 kernels = {instance: {row[2] for row in rows if row[1] == instance} for instance in counts}
 assert kernels["busy"] == kernels["idle"] and kernels["busy"], rows
 PYCOUNTS
+# The first explicit learning run collects counts, then the default consumes
+# them without instrumentation. Off ignores the same workdir's counts.
+for mode in cold on auto off; do
+  flags=(--workdir "$W/learn")
+  if [[ "$mode" == on || "$mode" == off ]]; then flags+=(--set "sim.learn=$mode"); fi
+  LHD_SIM_LNAST_GATE=1 "$LHD" sim "lg:$W/good/" "$W/profile.prp" "${flags[@]}" \
+    --result-json "$W/$mode.json" >"$W/$mode.out" 2>&1 || { cat "$W/$mode.out"; fail "sim.learn $mode"; }
+  python3 - "$W/$mode.json" "$mode" "$W/learn/sim/eval_kernels.txt" <<'PYMODE'
+import json, sys
+from pathlib import Path
+result = json.loads(Path(sys.argv[1]).read_text())
+mode = sys.argv[2]
+assert ('sim.learn.collect' in result['recipe']) == (mode == 'on'), result['recipe']
+assert ('sim.learn.loaded' in result['recipe']) == (mode == 'auto'), result['recipe']
+assert bool(result['tests'][0].get('evaluations')) == (mode == 'on')
+assert Path(sys.argv[3]).exists() == (mode != 'cold')
+PYMODE
+done
 if "$LHD" sim "lg:$W/good/" "$D/icg_good_tb.prp" --run-only --workdir "$W/sgood" --set sim.eval_counts=true >"$W/run_counts.out" 2>&1; then
   fail "sim.eval_counts=true on an uninstrumented --run-only workdir should fail"
 fi

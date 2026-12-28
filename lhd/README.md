@@ -815,6 +815,37 @@ For a rectangular grid, use `--set route.grid=2x2` in place of the placement pla
 
 Every completed invocation returns the standard result envelope. The `qor.complete` flag requires zero open nets and zero native geometry findings. Inspect `qor.unrouted` and `qor.violations` for the counts. `lhd route verify` checks the existing wires. A named workdir keeps its findings under `W/route-verify`. `--result-json FILE` saves the envelope. `W/route` points to the latest completed checkpoint. Earlier trials remain in `W/route-runs`. Repeating a chunk operation in the same workspace reuses compatible worker packets. Use `reuse:CHECKPOINT` to choose a specific source or `--set lhd.incremental=false` for fresh workers. `lhd route --help` and `lhd list options route` describe the routing settings.
 
+## Tuning options and learning from a design
+
+Use `tune` for values of existing options. For example, a search can
+choose a density that you then set explicitly in another project.
+Use `learn` for hints tied to a design in a named `--workdir`. Keep the
+same workdir on subsequent runs. A hint guides the next solve. The
+current design still has to pass its routing or proof checks.
+
+These modes default to `auto`. Use `on` to request measurement and
+`off` to ignore that source of results. The budgets, paths and explicit
+choices under each option keep their own types and defaults.
+
+| Option | What `on` does | What `auto` does |
+|---|---|---|
+| `synth.tune` | ABC tries unpinned arithmetic options. `synth.tune.export` writes the selections as JSON. | Apply compatible options from metadata or the workdir. |
+| `synth.place.tune` | Repeat the automatic utilization or density search from the configured start. | Check the previous values in `place_search.txt` first and keep them if feasible. |
+| `synth.place.learn` | Measure setup, area and routing pressure by color. `synth.place.learn.extra` adds nearby trials. | Start from compatible measurements in `place_calibration.json`. |
+| `synth.place.legroute.plan.learn` | Record the successful tile inflation stopping point. | Reuse a matching point and recheck capacity. |
+| `synth.place.virtual_buffers.learn` | Record buffer counts, flop positions and routing shortages after routing. | Use matching `realization.tsv` data for placement. |
+| `sim.learn` | Collect missing kernel counts. | Use existing counts for branch weights and JIT layout. |
+| `formal.lec.learn` | Derive fresh strategy and state-pair hints when a proof is needed. | Reuse eligible hints and remember successful decisions. |
+
+For [placement learning](../pass/place/README.md#placement-learning), add
+`--set synth.place.learn=on --until global_router` to a placed and routed
+synthesis command. Drop both options on the next run to use the measurements
+through detailed routing. The default `synth.place.macro.seed_method=auto`
+also accepts the selection from `scripts/macro_seed.py`. Set
+`synth.place.tune=off` and `synth.place.learn=off` to ignore the saved
+size, routing profile and learned macro poses. Explicit macro seeds,
+solver choices and exact verdict caching have independent controls.
+
 ## Synthesis defaults
 
 `lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W`
@@ -831,7 +862,7 @@ inputs bypass the native seed when no mapper was specified.
 
 `qor.abc.mapper` names the flow that produced the netlist and `qor.bsyn.selected`
 reports the solution of a timed backward search. `pass.abc.*` options apply to the
-ABC flow and `pass.bsyn.*` to BSYN. `synth.fanout.replicate` and `synth.tune.*` are read
+ABC flow and `pass.bsyn.*` to BSYN. `synth.fanout.replicate`, `synth.tune` and `synth.tune.*` are read
 by the ABC flow only.
 
 ### Maximum frequency per clock

@@ -5,7 +5,7 @@
 // The CLI reads the test verdicts, exit code and `--result-json` results.
 //
 // Supported driver arguments: --list-tests, --test NAME (repeatable), --seed N, --init-zero,
-// --result-json PATH, --set KEY=VALUE (sim.unknown_zero, sim.warn_undefined, sim.tune.profile=on: others ignored),
+// --result-json PATH, --set KEY=VALUE (sim.unknown_zero, sim.warn_undefined, sim.learn=on: others ignored),
 // --no-checkpoint / --ckpt-dir DIR, --restart-cycle N, +param=VALUE.
 
 #include <sys/wait.h>
@@ -2212,7 +2212,7 @@ int main(int argc, char** argv) {
       } else if (constexpr std::string_view stop = "sim.stop_after_fail="; kv.starts_with(stop)) {
         const auto cycles = kv.substr(stop.size());
         stop_after_fail = cycles == "none" ? -1 : std::strtoll(cycles.c_str(), nullptr, 10);
-      } else if (kv == "sim.tune.profile=on") {
+      } else if (kv == "sim.learn=on") {
         use_profile = true;
       } else if (kv == "sim.init_zero=true") {
         init_zero = true;
@@ -2416,7 +2416,7 @@ int main(int argc, char** argv) {
     // When a profile from an earlier run (`eval_kernels.txt`) is present, place hot kernels first (in call order)
     // and cold/never-called kernels last so hot code packs tightly into consecutive pages.
     std::map<std::string, uint64_t> profile_calls;
-    // Only with --set sim.tune.profile=on (lhd passes it when a --workdir holds the profile).
+    // Only with --set sim.learn=on (lhd passes it when a --workdir holds the profile).
     if (const auto prof = use_profile ? livehd::file_utils::read_file(simdir + "/eval_kernels.txt") : std::nullopt; prof && !prof->empty()) {
       std::istringstream pin(*prof);
       std::string pline;

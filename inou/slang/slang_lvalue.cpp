@@ -206,6 +206,9 @@ void Slang_context::note_write(const slang::ast::Symbol& sym, bool nonblocking, 
 }
 
 void Slang_context::lower_assign(const slang::ast::AssignmentExpression& expr) {
+  if (proc_kind_ != Proc_kind::none && keeps_value(expr)) {
+    return;
+  }
   if (expr.timingControl != nullptr) {
     emit_warning(expr.timingControl->sourceRange, "intra-assign-timing", "unsupported", "intra-assignment timing control is ignored (synthesis semantics)");
   }
@@ -532,7 +535,7 @@ bool Slang_context::lower_unpacked_whole_copy(const slang::ast::Expression& raw_
     return false;
   }
   const bool hold = &lsym == &rsym;
-  if (hold && (lmi.is_tuple || !current_assign_nonblocking_ || proc_kind_ != Proc_kind::seq || !proc_assign_style_.contains(&lsym))) {
+  if (hold && (lmi.is_tuple || !current_assign_nonblocking_ || proc_kind_ != Proc_kind::seq || !(proc_assign_style_.contains(&lsym) || in_rolled_loop()))) {
     return true;
   }
 
@@ -652,7 +655,7 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
       }
       if (rhs == name && wname == name && !bit_regs_.contains(&sym)) {
         // `q <= q;` holds the register, which one that this process has not written yet does anyway.
-        if (proc_kind_ == Proc_kind::seq && proc_assign_style_.contains(&sym)) {
+        if (proc_kind_ == Proc_kind::seq && (proc_assign_style_.contains(&sym) || in_rolled_loop())) {
           note_write(sym, true, lhs.sourceRange.start());
           write_old_value(sym);
         }
@@ -716,6 +719,18 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
         // can turn this value into one: write the bits of the register instead.
         if (!mi.is_tuple && current_assign_nonblocking_ && reg_syms_.contains(&sym)) {
           builder_.create_set_mask_stmts(wname, value, "0", std::to_string(total_bits));
+        } else if (!mi.is_tuple && reg_syms_.contains(&sym) && blocking_values_.contains(&sym) && sym.getType().isUnpackedArray()) {
+          // The value of a clocked process with `=` is an array: one store for each entry.
+          for (int64_t entry = 0; entry < mi.size; ++entry) {
+            auto piece = extract_field(value, entry * mi.elem_bits, mi.elem_bits);
+            if (mi.elem_signed) {
+              piece = builder_.create_sext_stmts(piece, std::to_string(mi.elem_bits - 1));
+            }
+            const auto store = builder_.add_child(Lnast_ntype::create_store());
+            builder_.lnast->add_child(store, Lnast_node::create_ref(wname));
+            builder_.add_value_child_pub(store, std::to_string(entry));
+            builder_.add_value_child_pub(store, piece);
+          }
         } else {
           builder_.create_assign_stmts(wname, value);
         }

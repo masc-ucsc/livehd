@@ -88,7 +88,9 @@ echo "$out" | grep -q '"name":"pass.opentimer.top"' && fail "pass.opentimer.top 
 echo "$out" | grep -q '"name":"lhd.top"' || fail "lhd.top missing: $out"
 echo "$out" | grep -q '"name":"lhd.stats"' || fail "lhd.stats missing: $out"
 # Incremental partition defaults and the separate per-color memory target.
-for entry in 'synth.mapper:bsyn' 'lhd.ram_budget_gb:8'; do
+for entry in 'synth.mapper:bsyn' 'lhd.ram_budget_gb:8' 'synth.tune:auto' 'synth.place.tune:auto' 'synth.place.learn:auto' \
+  'synth.place.virtual_buffers.learn:auto' 'synth.place.legroute.plan.learn:auto' 'synth.place.macro.seed_method:auto' \
+  'sim.tune.backend:auto' 'sim.learn:auto' 'formal.lec.learn:auto'; do
   flag=${entry%:*}
   expected=${entry##*:}
   description=$("$LHD" describe "$flag") || fail "cannot describe $flag"
@@ -363,6 +365,14 @@ done
 public_options=$("$LHD" list options)
 # The exhaustive spelling matrix runs through parse_args and validation in
 # //lhd:lhd_options_test. Keep CLI envelope coverage for each namespace here.
+for pair in synth.tune.profile:synth.tune sim.tune.profile:sim.learn synth.place.calibrate:synth.place.learn \
+  synth.place.calibrate.extra:synth.place.learn.extra synth.place.calibrate.area_um2:synth.place.learn.area_um2 \
+  synth.place.virtual_buffers.history:synth.place.virtual_buffers.learn synth.place.legroute.plan.history:synth.place.legroute.plan.learn; do
+  retired=${pair%:*}
+  echo "$public_options" | grep -Fq "\"name\":\"$retired\"" && fail "$retired remains listed"
+  "$LHD" compile "$PRP" --set "$retired=on" -q >"$W/renamed.json" 2>&1 && fail "$retired remains accepted"
+  grep -Fq "use --set ${pair#*:}=" "$W/renamed.json" || fail "$retired needs a migration hint: $(cat "$W/renamed.json")"
+done
 for retired in compile.cgen.verbose formal.stats pass.abc.stats sim.flatten; do
   echo "$public_options" | grep -q "\"name\":\"$retired\"" && fail "$retired remains listed"
   "$LHD" compile "$PRP" --set "$retired=1" -q >"$W/retired.json" 2>&1 && fail "$retired remains accepted"

@@ -439,11 +439,27 @@ std::string profile_signal_limits(const ph::Technology& tech, const std::string&
 // An upper redistribution layer can have a dense placement grid but a minimum spacing
 // greater than its pitch. Its tracks cannot each carry a signal. Keep the metal for
 // terminal access without advertising those tracks as global or detailed wire capacity.
-size_t automatic_signal_end(const ph::Technology& tech, size_t base) {
+// DEF tracks, where there are any, count instead of the pitch.
+size_t automatic_signal_end(const ph::Technology& tech, size_t base, int64_t dbu = 1, std::span<const ph::Track> tracks = {}) {
   size_t end = tech.routing_layers.size();
   while (end > base + 3) {
     const auto& metal = tech.layers.at(tech.routing_layers[end - 1]);
-    const double pitch = metal.direction == "HORIZONTAL" ? metal.pitch_y : metal.pitch_x;
+    const bool horiz = metal.direction == "HORIZONTAL";
+    std::vector<int64_t> at;
+    for (const auto& t : tracks) {
+      if (t.supported() && t.layer == tech.routing_layers[end - 1] && t.axis == (horiz ? "Y" : "X")) {
+        for (int64_t i = 0; i < t.count; ++i) {
+          at.push_back(t.start + i * t.step);
+        }
+      }
+    }
+    std::ranges::sort(at);
+    at.erase(std::unique(at.begin(), at.end()), at.end());
+    double pitch = horiz ? metal.pitch_y : metal.pitch_x;
+    for (size_t i = 1; i < at.size(); ++i) {
+      const double gap = double(at[i] - at[i - 1]) / double(dbu);
+      pitch = i == 1 ? gap : std::min(pitch, gap);
+    }
     if (pitch <= 0 || ph::ordinary_spacing(metal) <= pitch) {
       break;
     }
@@ -453,7 +469,7 @@ size_t automatic_signal_end(const ph::Technology& tech, size_t base) {
 }
 
 Tech_stack connected_stack(const ph::Technology& tech, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks, std::string_view limits,
-                           bool route_escape) {
+                           bool route_escape, std::span<const ph::Track> tracks) {
   const auto& order = tech.routing_layers;
   if (order.size() < 2) {
     throw std::runtime_error("the technology LEF has no routing layer above the pin layer");
@@ -469,7 +485,7 @@ Tech_stack connected_stack(const ph::Technology& tech, int64_t dbu, const std::f
   auto [first, last] = signal_layer_range(order, limits);
   const size_t pin = std::ranges::find(order, out.pin_layer) - order.begin();
   if (limits.empty()) {
-    last = automatic_signal_end(tech, pin);
+    last = automatic_signal_end(tech, pin, dbu, tracks);
   }
   select_connected_cuts(out, tech, dbu, has_tracks, pin, first, last, 2, route_escape);
   return out;
@@ -595,7 +611,7 @@ std::vector<int> Row_pin_access::positions(const Tracks_seen& seen, const std::s
 }
 
 Capacity_layers derive_capacity_layers(const ph::Technology& tech, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks,
-                                       bool route_escape, std::string_view limits) {
+                                       bool route_escape, std::string_view limits, std::span<const ph::Track> tracks) {
   const auto& order = tech.routing_layers;
   if (order.size() == 2) {
     const auto [first, last] = signal_layer_range(order, limits);
@@ -618,7 +634,7 @@ Capacity_layers derive_capacity_layers(const ph::Technology& tech, int64_t dbu, 
     }
     return {{}, order};
   }
-  const auto path = connected_stack(tech, dbu, has_tracks, limits, route_escape);
+  const auto path = connected_stack(tech, dbu, has_tracks, limits, route_escape, tracks);
   Capacity_layers result{path.cuts.front().upper, {}};
   const int bottom = std::max(path.first_signal, int(!route_escape));
   if (path.signal_end - bottom < 2) {
@@ -632,7 +648,7 @@ Capacity_layers derive_capacity_layers(const ph::Technology& tech, int64_t dbu, 
 
 Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks, bool keep_unfit_top,
                              std::string_view limits, std::span<const ph::Track> tracks) {
-  auto out = connected_stack(tech, dbu, has_tracks, limits, true);
+  auto out = connected_stack(tech, dbu, has_tracks, limits, true, tracks);
   out.grid = int(ph::manufacturing_grid_dbu(tech, dbu).value_or(1));
   const Up up{dbu, out.grid};
   const auto at = [&](double um) { return int(std::llround(um * double(dbu))); };

@@ -51,7 +51,8 @@ fixture kept_loop "for (k = 0; k < 4; k = k + 1) m[k] = 8'h11 * (k + 1); q = 8'h
 fixture kept_list "m[0] = 8'h01; m[1] = 8'h02; m[2] = 8'h03; m[3] = 8'h04;"
 fixture kept_header_counter "for (int i = 0; i < 4; i++) m[i] = 8'(i + 5);"
 fixture kept_branch 'if (0) $readmemh("absent.hex", m); else q = 60;'
-for t in kept_loop kept_list kept_header_counter kept_branch; do
+fixture kept_body_counter "for (k = 0; k < 4; k = k + 1) begin m[k] = k; k = k + 1; m[k] = k + 16; end"
+for t in kept_loop kept_list kept_header_counter kept_branch kept_body_counter; do
   compile "$t"
   if grep -q '"initial-ignored"' "$W/$t.jsonl" 2>/dev/null; then
     cat "$W/$t.jsonl" >&2
@@ -63,6 +64,7 @@ grep -Eq "INIT\([0-9]+'sh44332211\)" "$W/kept_loop_out.v" || fail "kept_loop los
 grep -Eq "initial q = .*3c" "$W/kept_loop_out.v" || fail "kept_loop lost its register power-on value"
 grep -Eq "INIT\([0-9]+'sh4030201\)" "$W/kept_list_out.v" || fail "kept_list lost its memory contents"
 grep -Eq "INIT\([0-9]+'sh8070605\)" "$W/kept_header_counter_out.v" || fail "kept_header_counter lost its memory contents"
+grep -Eq "INIT\([0-9]+'sh13021100\)" "$W/kept_body_counter_out.v" || fail "kept_body_counter does not step the counter that its body writes"
 
 # Verilog functions default to static lifetime. This table uses only scratch
 # locals assigned on every path. A read of retained state must still warn.

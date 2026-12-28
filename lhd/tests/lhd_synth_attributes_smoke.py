@@ -91,7 +91,7 @@ source = work / "auto.prp"
 source.write_text('pub comb auto::[timecheck=false](a:U32,b:U32)->(y:Bool) { y=a<b }')
 plain, _ = synth("auto", source)
 assert sum(r["ware_trials"] for r in plain["qor"]["abc"]["regions"]) == 0
-profile, profile_log = synth("auto", source, "synth.tune.profile=on", "synth.tune.validate=region")
+profile, profile_log = synth("auto", source, "synth.tune=on", "synth.tune.validate=region")
 pins = [json.loads(l) for l in profile_log.splitlines() if '"synth-tune-pin"' in l]
 assert pins and all(Path(p["span"]["file"]).name == "auto.prp" and p["span"]["start_line"] == 1 for p in pins), pins
 assert all("pin it with ::[synth." in p["message"] for p in pins), pins
@@ -109,7 +109,7 @@ local.write_text('''pub comb local::[timecheck=false](a:U16,b:U16,c:U16)->(x:U16
  x=requested
  y=(b+c)#[0..=15]
 }''')
-local_profile, _ = synth("local", local, "synth.adder=brent", "synth.tune.profile=on", "synth.tune.attempts=1")
+local_profile, _ = synth("local", local, "synth.adder=brent", "synth.tune=on", "synth.tune.attempts=1")
 assert sum(r["ware_trials"] for r in local_profile["qor"]["abc"]["regions"]) > 0
 applied = json.loads((work / "local/synth_tune/applied.json").read_text())
 assert any(o["choices"]["adder"]["value"] == "brent"
@@ -129,7 +129,7 @@ assert any(d["physical_instances"] == 2 for d in shared_groups["definitions"]), 
 
 for validation in ("structural", "region", "design"):
     shutil.rmtree(work / "auto/synth_tune", ignore_errors=True)
-    synth("auto", source, "synth.mapper=abc", "synth.tune.profile=on", "synth.tune.validate=" + validation, "synth.tune.attempts=1")
+    synth("auto", source, "synth.mapper=abc", "synth.tune=on", "synth.tune.validate=" + validation, "synth.tune.attempts=1")
     store = json.loads((work / "auto/synth_tune/state.json").read_text())
     assert any(v["validation"] == validation for v in store["decisions"].values()), store
 print("local auto, shared implementation reuse and tuning validation passed")
@@ -217,7 +217,7 @@ def explore(tag, *settings):
  x=(a+b)#[0..=63]
  y=(c+d)#[0..=8]
 }}''')
-    doc, _ = synth(f"rank_{tag}", src, "synth.tune.profile=on", *settings)
+    doc, _ = synth(f"rank_{tag}", src, "synth.tune=on", *settings)
     return sum(r["ware_trials"] for r in doc["qor"]["abc"]["regions"])
 
 full = explore("full", "synth.tune.patience=0", "synth.tune.min_share=0")

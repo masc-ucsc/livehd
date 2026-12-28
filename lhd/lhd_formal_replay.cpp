@@ -429,7 +429,7 @@ Replay_run Formal_replay::run_sim(const Replay_stim& stim, const std::string& ta
   }
   const auto log = std::format("{}/sim/{}.log", dir_, test);
   const auto lhd_bin = livehd::file_utils::get_exe_path() + "/lhd";
-  const auto cmd = std::format("{} sim lg:{} {} --workdir {} --probe {} --set sim.init_zero=true --set sim.tune.profile=off --diag-fmt pretty > {} 2>&1",
+  const auto cmd = std::format("{} sim lg:{} {} --workdir {} --probe {} --set sim.init_zero=true --set sim.learn=off --diag-fmt pretty > {} 2>&1",
                                quote(lhd_bin), quote(dir_ + "/lg"), quote(tb), quote(std::format("{}/sim/w_{}", dir_, tag)), quote(probe), quote(log));
   if (std::system(cmd.c_str()) != 0) {
     run.error = std::format("lhd sim failed: {}", tail_of(log));

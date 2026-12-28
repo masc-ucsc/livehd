@@ -710,6 +710,10 @@ def check_macro_seed():
     ret = subprocess.run(['lhd/lhd', 'synth', *args, '--workdir', str(root / 'stale-work'), '--set', 'synth.place.macro.arrangement_search=false'],
                          capture_output=True, timeout=25)
     assert ret.returncode == 0 and b'macro-seed-stale' in ret.stdout + ret.stderr, (ret.stdout, ret.stderr)
+    # Learned workdir poses can be disabled independently of explicit pose inputs.
+    ignored = subprocess.run([*ret.args, '--set', 'synth.place.learn=off', '--set', 'synth.place.macro.seed_method=auto'],
+                             capture_output=True, timeout=25)
+    assert ignored.returncode == 0 and b'macro-seed-stale' not in ignored.stdout + ignored.stderr, (ignored.stdout, ignored.stderr)
     # Multiple homes force routing-track snapping at chunk edges. Every candidate must
     # consume the same accepted boxes, members and cut-net contacts.
     args[args.index('synth.place.fp=centroid')] = 'synth.place.fp=chunks'
@@ -729,7 +733,7 @@ def check_macro_backoff():
     # tile does not limit every core size in the backoff search.
     fixed = ['place.utilization=0.3875']
     for case, share, flags in [('grow', .05, []), ('recover', .26, ['place.area_search.start=0.75']), ('fixed', .05, ['place.die=0,0,25,25']),
-                               ('untimed', .05, fixed), ('calibrated', .05, fixed + ['place.calibrate=true'])]:
+                               ('untimed', .05, fixed), ('calibrated', .05, fixed + ['place.learn=on'])]:
         work = root / case
         cmd = ['lhd/lhd', 'synth', str(source), '--top', 'top', '--workdir', str(work), '--until', 'global_router',
                '--result-json', str(root / (case + '.json'))]
@@ -743,7 +747,7 @@ def check_macro_backoff():
         assert p.returncode == (7 if failed else 0), p.stderr[-1200:]
         memo = work / 'place_search.txt'
         assert memo.exists() == (case == 'recover')
-        count = p.stderr.count('--set synth.place.calibrate=true --until global_router')
+        count = p.stderr.count('--set synth.place.learn=on --until global_router')
         assert count == int(failed or case == 'untimed'), p.stderr[-1200:]
         result = json.loads((root / (case + '.json')).read_text())
         if case == 'fixed':

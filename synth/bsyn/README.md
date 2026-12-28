@@ -130,7 +130,7 @@ also offers Brent–Kung and Sklansky. Disabling covers keeps local pricing.
 
 The memory choice precedes seed construction. There is no timing retry
 between flops and SRAM. ABC keeps its own search policy,
-including optional profiling with `synth.tune.profile=on`. A fixed family
+including arithmetic option tuning with `synth.tune=on`. A fixed family
 disables the corresponding automatic trial. Color and source policies
 still apply when generating the individual operations.
 

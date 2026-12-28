@@ -1058,6 +1058,13 @@ TEST(RouteTech, SparseTopMetalKeepsPinGeometryWithoutInflatingSignalCapacity) {
   const auto signals = livehd::routing::derive_capacity_layers(tech, 1000, tracks, true);
   EXPECT_EQ(signals.signals.back(), "M7");
   EXPECT_EQ(derive_tech_stack(tech, 1000, tracks, true, "M2:M8").signal_end, 7);
+  // The tracks of a DEF can leave room for the spacing that the LEF pitch does not.
+  const bool horiz = tech.layers.at("M8").direction == "HORIZONTAL";
+  const std::vector<livehd::physical::Track> sparse{
+      {horiz ? "Y" : "X", "M8", 0, 8, 400}
+  };
+  EXPECT_EQ(derive_tech_stack(tech, 1000, tracks, true, {}, sparse).signal_end, 7);
+  EXPECT_EQ(livehd::routing::derive_capacity_layers(tech, 1000, tracks, true, {}, sparse).signals.back(), "M8");
 }
 
 TEST(RouteTech, DeepStackKeepsAllConnectedLayers) {

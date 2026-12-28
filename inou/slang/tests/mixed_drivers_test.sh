@@ -245,6 +245,8 @@ FIRST='wire [2:0] w = d[0] ? 0 : d[1] ? 1 : d[2] ? 2 : d[3] ? 3 : 7;'
 pair return_first "$IO" 'function automatic logic [2:0] f(input logic [3:0] x); for (int i = 0; i < 4; i++) if (x[i]) return 3'"'(i); return 7; endfunction assign v = f(d[3:0]);" \
   "$FIRST assign v = {29'd0, w};"
 pair return_always "$IO" 'function automatic logic f(input logic x); for (int i = 0; i < 2; i++) return x ^ i[0]; endfunction assign v = f(en);' "assign v = {31'd0, en};"
+pair return_itself "$IO" 'function automatic logic [7:0] f(input logic [7:0] x); f = x + 1; if (x[0]) return f; f = f + 1; endfunction assign v = f(d);' \
+  "assign v = {24'd0, 8'(d + (d[0] ? 1 : 2))};"
 pair return_foreach "$IO" 'function automatic logic [2:0] f(input logic [0:3] x); foreach (x[i]) if (x[i]) return 3'"'(i); return 7; endfunction assign v = f({d[0], d[1], d[2], d[3]});" \
   "$FIRST assign v = {29'd0, w};"
 pair return_repeat "$IO" 'function automatic logic [2:0] f(input logic [3:0] x); int i; i = 0; repeat (4) begin i = i + 1; if (x[i-1]) return 3'"'(i - 1); end return 7; endfunction assign v = f(d[3:0]);" \
@@ -391,6 +393,19 @@ pair constant_choice "$IO" "wire signed [3:0] m = 2; wire signed [3:0] n = ~{d[4
 # A negative constant in an unsigned sum or product has all the bits of its type.
 pair negative_constant "$IO" "localparam int M = -1; localparam int P = -3; assign v = {28'd0, (d[3:0] + M) == e[3:0], (d[3:0] * P) == 32'hFFFFFFFA, (d[3:0] * P) > e, (8'sb11111111 + d[3:0]) >= e};" \
   "wire [31:0] m = {28'd0, d[3:0]} + 32'hffffffff; wire [31:0] p = {28'd0, d[3:0]} * 32'hfffffffd; wire [7:0] n = {4'd0, d[3:0]} + 8'hff; assign v = {28'd0, m == {28'd0, e[3:0]}, p == 32'hfffffffa, p > {24'd0, e}, n >= e};"
+
+# `x = x` holds: a latch does not load there.
+pair latch_self_part "$IO" "logic [7:0] x; assign v = x; always_latch if (en) x[3:0] = d[3:0]; else if (c) x = e; else x = x;" \
+  "logic [3:0] h, l; assign v = {24'd0, h, l}; always_latch if (!en & c) h = e[7:4]; always_latch if (en | c) l = en ? d[3:0] : e[3:0];"
+pair latch_self_whole "$IO" "logic [7:0] x, y; assign v = {16'd0, y, x}; always_latch if (en) x = d; else x = x; always_latch case (a) 0: y = d; 1: y = e; default: y[7:0] = y[7:0]; endcase" \
+  "logic [7:0] x, y; assign v = {16'd0, y, x}; always_latch if (en) x = d; always_latch if (!a[1]) y = a[0] ? e : d;"
+pair latch_self_loop "$IO" "logic [7:0] x; assign v = x; always @* begin automatic int n; n = 2; if (en) for (int i = 0; i < n; i++) x = d + 8'(i); else x = x; end" \
+  "logic [7:0] x; assign v = x; always_latch if (en) x = d + 8'd1;"
+# The whole of an unpacked array written with `=`: each entry gets its own value.
+pair whole_constant "$IO" "logic [7:0] s [2]; assign v = {16'd0, s[1], s[0]}; $CK if (en) s = '{8'h12, 8'h34}; else if (c) s = '{d, e};" \
+  "logic [7:0] x, y; assign v = {16'd0, y, x}; $CK if (en) begin x <= 8'h12; y <= 8'h34; end else if (c) begin x <= d; y <= e; end"
+pair whole_then_entry "$IO" "logic [7:0] s [2]; assign v = {16'd0, s[1], s[0]}; $CK begin s = '{8'h12, 8'h34}; if (en) s[a[0]] = d; end" \
+  "logic [7:0] x, y; assign v = {16'd0, y, x}; $CK begin x <= en & !a[0] ? d : 8'h12; y <= en & a[0] ? d : 8'h34; end"
 
 refused() {  # NAME CODE STATEMENTS [DECL [OTHER_MODULES]]
   cat >"$W/$1.sv" <<SV

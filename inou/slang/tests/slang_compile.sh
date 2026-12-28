@@ -138,7 +138,7 @@ run_roundtrip_sim() { # <file> <base> <scratch>
     cat "$wd"/lg.log
     return 1
   }
-  ${LHD} sim lg:"$wd"/lg "$tb" --set sim.tune.profile=off \
+  ${LHD} sim lg:"$wd"/lg "$tb" --set sim.learn=off \
     --set compile.upass.inline=false --set compile.unknown_zero=true \
     --workdir "$wd"/simrun --result-json "$wd"/simrun.json -q >"$wd"/simrun.log 2>&1 || {
     echo "FAIL(${base}): native simulation of $tb failed"

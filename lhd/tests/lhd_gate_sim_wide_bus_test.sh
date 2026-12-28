@@ -43,5 +43,5 @@ test wide.random {
 }
 TB
 "$LHD" sim lg:"$W/net" lg:"$W/models" "$W/tb.prp" --set lhd.jobs=8 \
-  --set sim.tune.profile=off --workdir "$W/sim" -q
+  --set sim.learn=off --workdir "$W/sim" -q
 echo "PASS: gate-level sim reads a split wide input bus"

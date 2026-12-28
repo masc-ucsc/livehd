@@ -329,7 +329,9 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
           current_assign_nonblocking_ = false;  // a function-body return is a blocking write
           if (!assign_struct_whole_value(*func_ret_sym_, v, stmt.sourceRange.start())) {
             note_write(*func_ret_sym_, /*nonblocking=*/false, stmt.sourceRange.start());
-            builder_.create_assign_stmts(lname_of(*func_ret_sym_), v);
+            if (const auto result = lname_of(*func_ret_sym_); v != result) {  // `return f;` in f: it has the value
+              builder_.create_assign_stmts(result, v);
+            }
           }
           current_assign_nonblocking_ = saved_nb;
           clear_pending_loc();

@@ -290,9 +290,9 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
   m.add_label_optional("stats", "report one mapped QoR row per (definition, color); incremental rows include resynth=1|0", "false");
   m.add_label_optional("adder",
                        "auto|rca|cska|cla|prefix|brent|sklansky: auto starts from rca (untimed) or brent (with a delay budget); it compares "
-                       "mapped area or critical-path timing, including inlined arithmetic, only under synth.tune.profile=on",
+                       "mapped area or critical-path timing, including inlined arithmetic, only under synth.tune=on",
                        "auto");
-  m.add_label_optional("tune_profile", "INTERNAL: synth.tune.profile", "auto");
+  m.add_label_optional("tune_profile", "INTERNAL: synth.tune", "auto");
   m.add_label_optional("tune_validate", "INTERNAL: synth.tune.validate", "structural");
   m.add_label_optional("tune_metadata", "INTERNAL class-tagged metadata", "[]");
   m.add_label_optional("tune_design", "INTERNAL metadata design scope", "");

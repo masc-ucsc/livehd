@@ -437,7 +437,7 @@ void sim_command(Options& opts, Result& res) {
   bool vcd_on = false;
   std::optional<bool> random_bypass;
   std::optional<std::string> optional_gates;
-  std::string tune_profile = "auto";
+  std::string learn = "auto";
   for (const auto& [k, v] : opts.sets) {
     if (k == "sim.compile_only") {
       compile_only = str_tools::parse_bool(v).value_or(false);
@@ -447,8 +447,8 @@ void sim_command(Options& opts, Result& res) {
       random_bypass = str_tools::parse_bool(v).value_or(false);
     } else if (k == "compile.clock.optional_gates") {
       optional_gates = v;
-    } else if (k == "sim.tune.profile") {
-      tune_profile = v;
+    } else if (k == "sim.learn") {
+      learn = v;
     } else if (k == "sim.dump_bitcode") {
       opts.sim_dump_bitcode = str_tools::parse_bool(v).value_or(false);
     } else if (k == "sim.vcd") {
@@ -473,18 +473,14 @@ void sim_command(Options& opts, Result& res) {
                       "omit compile.clock.optional_gates or set it to keep, split or bits"};
     }
   }
-  // Incremental PGO: sim.tune.profile=on applies only when there is a place to keep the profile (--workdir; a temp
-  // sim dir is discarded). Then the first run with no kernel profile in simdir collects eval_kernels.txt, and later
-  // runs consume it (hot-first JIT layout and branch weights). Otherwise (off/auto, or no --workdir) the profile is
-  // neither collected nor consumed, even if a stale eval_kernels.txt sits in the workdir.
-  const bool profile_use = !opts.workdir.empty() && (tune_profile == "on" || tune_profile == "true" || tune_profile == "1");
-  bool profile_collect = false;
-  if (!run_only && !eval_counts && profile_use) {
-    std::error_code pec;
-    if (!fs::exists(fs::path(simdir) / "eval_kernels.txt", pec)) {
-      eval_counts = true;
-      profile_collect = true;
-    }
+  // Explicit eval_counts is independent instrumentation. Learning only adds
+  // counters on a cold setup, never on an ordinary auto run or a replay.
+  const bool persistent = !opts.workdir.empty() && !opts.workdir_scratch && opts.incremental;
+  const bool profile_use = persistent && learn != "off" && fs::is_regular_file(fs::path(simdir) / "eval_kernels.txt");
+  const bool profile_collect = persistent && learn == "on" && !profile_use && !run_only && !eval_counts;
+  eval_counts |= profile_collect;
+  if (profile_collect || profile_use) {
+    res.recipe_steps.emplace_back(profile_collect ? "sim.learn.collect" : "sim.learn.loaded");
   }
   if (run_only && opts.sim_dump_bitcode) {
     throw Lhd_error{"usage", "sim.dump_bitcode requires simulator setup", "use --setup-only to write LLVM bitcode"};

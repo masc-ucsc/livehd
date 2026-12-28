@@ -86,8 +86,9 @@ Compare the final DEF with the input to measure displacement.
 `lhd synth` does this by itself. `legalize_frame` gives every cell a legal site
 before the guides and the first wire (`row_seats.hpp`), and the router starts
 from there. The rows are packed one cell at a time from left to right. A cell
-goes to the row where it and the cells that it pushes aside move the least. The
-rows of a foreign site, the wrong orientation and the closed part of the macro
+goes to the row where it moves the least itself. The cells already in that row
+make room for it, and each group of cells that abut stands where its cells move
+least together. The rows of a foreign site, the wrong orientation and the closed part of the macro
 margins are left out. `--set synth.dr.sites_first=false` lets a cell take its
 site when a net first needs it. Full rows then leave the last cells no room near
 their nets, and more nets stay open.

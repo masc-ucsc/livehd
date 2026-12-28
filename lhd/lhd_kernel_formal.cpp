@@ -6282,7 +6282,7 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   }
   // A counterexample replay is an observation run: it must never create or
   // consult a sim tune store inside the lec/formal workdir.
-  cmd += shell_quote(simfail_path) + " --set sim.vcd=true --set sim.tune.profile=off --workdir " + shell_quote(opts.workdir);
+  cmd += shell_quote(simfail_path) + " --set sim.vcd=true --set sim.learn=off --workdir " + shell_quote(opts.workdir);
   // Forward any explicit sim-runtime header locations (sim.hlop_dir /
   // sim.iassert_dir) to the child sim host-compile — needed when `../hlop`
   // isn't beside the cwd (e.g. under `bazel test`, where the caller passes
@@ -7285,7 +7285,10 @@ void lec_command(Options& opts, Result& res) {
     // the formal path creates --workdir, and only `save()` ever needed it to
     // already exist.
     ensure_dir(opts.workdir);
-    vcache = std::make_unique<livehd::formal::Verdict_cache>(opts.workdir, livehd::fold_salt_mix(livehd::kFormalSrcSalt));
+    using Hints = livehd::formal::Verdict_cache::Hints;
+    const auto learn = label("learn", "auto");
+    const auto policy = learn == "off" ? Hints::off : learn == "on" ? Hints::refresh : Hints::reuse;
+    vcache = std::make_unique<livehd::formal::Verdict_cache>(opts.workdir, livehd::fold_salt_mix(livehd::kFormalSrcSalt), policy);
     // Keep the worker view separate from the driver's mutable cache. Copying
     // the set with every Lec_options would cost O(definitions * cached cones).
     if (!vcache->cone_digests().empty()) {
@@ -8507,7 +8510,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
   }
   // A counterexample replay is an observation run: it must never create or
   // consult a sim tune store inside the lec/formal workdir.
-  cmd += shell_quote(simfail_path) + " --set sim.vcd=true --set sim.tune.profile=off --workdir " + shell_quote(opts.workdir);
+  cmd += shell_quote(simfail_path) + " --set sim.vcd=true --set sim.learn=off --workdir " + shell_quote(opts.workdir);
   for (const auto& [k, v] : opts.sets) {
     if ((k == "sim.hlop_dir" || k == "sim.iassert_dir" || k == "sim.vcd_fake_delay") && !v.empty()) {
       cmd += " --set " + shell_quote(k + "=" + v);

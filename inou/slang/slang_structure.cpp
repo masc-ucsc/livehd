@@ -525,6 +525,17 @@ void definite_blocking_writes(const slang::ast::Statement& stmt, absl::flat_hash
         return;
       }
       const auto& a = e.as<slang::ast::AssignmentExpression>();
+      if (!nonblocking && !a.isCompound() && !a.isNonBlocking()) {
+        const auto whole = [](const slang::ast::Expression* v) {
+          while (v->kind == ExpressionKind::Conversion && v->type->getBitWidth() == v->as<slang::ast::ConversionExpression>().operand().type->getBitWidth()) {
+            v = &v->as<slang::ast::ConversionExpression>().operand();
+          }
+          return v->kind == ExpressionKind::NamedValue ? &v->as<slang::ast::NamedValueExpression>().symbol : nullptr;
+        };
+        if (const auto* sym = whole(&a.left()); sym != nullptr && sym == whole(&a.right())) {
+          return;  // `x = x;` holds
+        }
+      }
       if (a.isNonBlocking() != nonblocking) {
         return;  // a `<=` in a level-sensitive block is the M1 latch idiom unless collect_state_vars proves it logic
       }
@@ -3422,6 +3433,21 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
           readmem_calls_.insert(&e);
         } else {
           drop(e.sourceRange, absl::StrCat("a call to ", call.isSystemCall() ? name : call.getSubroutineName()));
+        }
+        return;
+      }
+      // The body of a loop writes the counter of a loop around it.
+      const slang::ast::Expression* target = nullptr;
+      if (const auto* assign = e.as_if<slang::ast::AssignmentExpression>()) {
+        target = &assign->left();
+      } else if (const auto* unary = e.as_if<slang::ast::UnaryExpression>(); unary != nullptr && slang::ast::OpInfo::isLValue(unary->op)) {
+        target = &unary->operand();
+      }
+      if (target != nullptr && target->kind == ExpressionKind::NamedValue && eval_ctx_
+          && eval_ctx_->findLocal(&target->as<slang::ast::NamedValueExpression>().symbol) != nullptr) {
+        if (!try_eval(e)) {
+          drop(e.sourceRange, "a write to a loop counter that is not a constant");
+          initial_jump_ = Initial_jump::block;  // what the loops store after it is not known
         }
         return;
       }

@@ -44,6 +44,23 @@ size_t join(const Stretch& s, const Floating_cell& cell, Group& group) {
 std::vector<std::optional<std::pair<int64_t, int64_t>>> seat_cells(std::vector<Row_stretch> stretches, std::span<const Floating_cell> cells, int64_t site,
                                                                    const std::function<bool(size_t cell, int64_t y)>& allowed) {
   std::ranges::sort(stretches, {}, [](const Row_stretch& s) { return std::tuple(s.y, s.lo); });
+  std::vector<std::optional<std::pair<int64_t, int64_t>>> seats(cells.size());
+  // A cell that stands legally across the edge of a margin fits into neither part. It keeps its place, and both parts end there.
+  for (size_t c = 0; c < cells.size(); ++c) {
+    const auto& cell = cells[c];
+    const auto right = std::ranges::upper_bound(stretches, std::pair(cell.y, cell.x), {}, [](const Row_stretch& s) { return std::pair(s.y, s.lo); });
+    if (!cell.in_margin || right == stretches.begin() || right == stretches.end()) {
+      continue;
+    }
+    const auto left = std::prev(right);
+    const int64_t end = cell.x + cell.width;
+    if (left->y == cell.y && right->y == cell.y && left->hi == right->lo && end > left->hi && end <= right->hi && (cell.x - left->lo) % site == 0
+        && allowed(c, cell.y)) {
+      seats[c] = {cell.x, cell.y};
+      left->hi = cell.x;
+      right->lo = end;
+    }
+  }
   std::vector<std::pair<int64_t, std::vector<Stretch>>> rows;
   for (const auto& s : stretches) {
     if (rows.empty() || rows.back().first != s.y) {
@@ -56,6 +73,9 @@ std::vector<std::optional<std::pair<int64_t, int64_t>>> seat_cells(std::vector<R
   std::ranges::stable_sort(order, {}, [&](size_t c) { return cells[c].x; });
   for (const size_t c : order) {
     const auto& cell = cells[c];
+    if (seats[c]) {
+      continue;
+    }
     double least = std::numeric_limits<double>::infinity();
     Stretch* best = nullptr;
     // Both return false once a step further in the same direction can't be nearer than the best place so far.
@@ -82,7 +102,8 @@ std::vector<std::optional<std::pair<int64_t, int64_t>>> seat_cells(std::vector<R
       }
       if (allowed(c, row.first)) {
         const auto here = std::ranges::partition_point(row.second, [&](const Stretch& s) { return s.room.hi <= cell.x; });
-        for (auto s = here; s != row.second.end() && try_stretch(*s, dy); ++s) {
+        // The cell can stick out of `here`: the stretch behind it may still be nearer.
+        for (auto s = here; s != row.second.end() && (try_stretch(*s, dy) || s == here); ++s) {
         }
         for (auto s = here; s != row.second.begin() && try_stretch(*std::prev(s), dy); --s) {
         }
@@ -103,7 +124,6 @@ std::vector<std::optional<std::pair<int64_t, int64_t>>> seat_cells(std::vector<R
       best->used += cell.width;
     }
   }
-  std::vector<std::optional<std::pair<int64_t, int64_t>>> seats(cells.size());
   for (const auto& s : rows | std::views::values | std::views::join) {
     for (size_t g = 0; g < s.groups.size(); ++g) {
       int64_t x = s.room.lo + std::llround((s.groups[g].x - double(s.room.lo)) / double(site)) * site;

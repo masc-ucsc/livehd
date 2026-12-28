@@ -1507,10 +1507,10 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   if (!abc) {
     return;  // the tuning store below holds ABC recipes
   }
-  const auto profile = synth_set(opts, "tune.profile", "auto");
+  const auto profile = synth_set(opts, "tune", "auto");
   const auto validate = synth_set(opts, "tune.validate", "structural");
-  if (profile != "auto" && profile != "on" && profile != "off") {
-    throw Lhd_error{"usage", "synth.tune.profile expects auto|on|off", ""};
+  if (!valid_tune_mode(profile)) {
+    throw Lhd_error{"usage", "synth.tune expects auto|on|off", ""};
   }
   if (validate != "structural" && validate != "region" && validate != "design") {
     throw Lhd_error{"usage", "synth.tune.validate expects structural|region|design", ""};
@@ -1660,6 +1660,9 @@ void check_known_set_passes(const Options& opts) {
                                : pass == "lhd"   ? std::string_view{"lhd"}
                                : pass == "synth" ? std::string_view{"synth"}  // retired synth.* keys carry hints too
                                                  : set_pass_method(pass);
+    if (key == "formal.lec.learn" && !valid_tune_mode(value)) {
+      throw Lhd_error{"usage", "formal.lec.learn expects auto|on|off", ""};
+    }
     if (const auto hint = retired_set_hint(option_method, flag); !hint.empty()) {
       throw Lhd_error{"usage", std::format("--set/--config '{}' is no longer a public option", key), std::string{hint}};
     }
@@ -1787,6 +1790,9 @@ void check_known_set_passes(const Options& opts) {
                         std::format("the synth.* namespace takes: {}; pass tuning rides the pass namespaces (abc.*, color.*, "
                                     "opentimer.*)",
                                     known)};
+      }
+      if (opt->kind == Synth_set_option::Kind::tune_mode && !valid_tune_mode(value)) {
+        throw Lhd_error{"usage", std::format("{} expects auto|on|off", key), ""};
       }
       if (opt->kind == Synth_set_option::Kind::mapper && find_mapper(value) == nullptr) {
         throw Lhd_error{"usage", std::format("synth.mapper expects bsyn|abc, got '{}'", value),

@@ -44,7 +44,7 @@ std::string save_pairs(const Name_pairs& pairs) {
 
 }  // namespace
 
-Verdict_cache::Verdict_cache(std::string workdir, uint64_t salt) : workdir_(std::move(workdir)), salt_(salt) {
+Verdict_cache::Verdict_cache(std::string workdir, uint64_t salt, Hints policy) : workdir_(std::move(workdir)), salt_(salt), hint_policy_(policy) {
   const auto content = livehd::file_utils::read_file(workdir_ + "/formal_cache.json");
   if (!content) {
     return;
@@ -190,6 +190,9 @@ void Verdict_cache::insert(const std::string& key, Cached_verdict v) {
 }
 
 std::optional<Strategy_hint> Verdict_cache::hint(const std::string& entity) const {
+  if (hint_policy_ != Hints::reuse) {
+    return std::nullopt;
+  }
   std::lock_guard lock(mutex_);
   auto it = hints_.find(entity);
   if (it == hints_.end()) {
@@ -199,12 +202,18 @@ std::optional<Strategy_hint> Verdict_cache::hint(const std::string& entity) cons
 }
 
 void Verdict_cache::set_hint(const std::string& entity, Strategy_hint h) {
+  if (hint_policy_ == Hints::off) {
+    return;
+  }
   std::lock_guard lock(mutex_);
   hints_[entity] = std::move(h);
   dirty_ = true;
 }
 
 std::optional<Pair_hint> Verdict_cache::pair_hint(const std::string& entity) const {
+  if (hint_policy_ != Hints::reuse) {
+    return std::nullopt;
+  }
   std::lock_guard lock(mutex_);
   auto it = pair_hints_.find(entity);
   if (it == pair_hints_.end()) {
@@ -214,12 +223,18 @@ std::optional<Pair_hint> Verdict_cache::pair_hint(const std::string& entity) con
 }
 
 void Verdict_cache::set_pair_hint(const std::string& entity, Pair_hint h) {
+  if (hint_policy_ == Hints::off) {
+    return;
+  }
   std::lock_guard lock(mutex_);
   pair_hints_[entity] = std::move(h);
   dirty_ = true;
 }
 
 void Verdict_cache::clear_pair_hint(const std::string& entity) {
+  if (hint_policy_ == Hints::off) {
+    return;
+  }
   std::lock_guard lock(mutex_);
   if (pair_hints_.erase(entity) > 0) {
     dirty_ = true;

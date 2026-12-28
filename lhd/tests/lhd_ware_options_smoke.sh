@@ -37,7 +37,7 @@ def combo(job):
           '--set','lhd.jobs=1',
           '--workdir',w/name,'--emit-dir',f'lg:{w}/{name}-net','--emit',f'verilog:{w}/{name}.v']
     if explore:
-        args+=['--set','synth.tune.profile=on']  # candidate trials/cache run only on explicit request
+        args+=['--set','synth.tune=on']  # candidate trials/cache run only on explicit request
     run(*args)
     net=(w/f'{name}.v').read_text()
     assert (f'__ware_{macro}_' in net)==explore, (name,net)

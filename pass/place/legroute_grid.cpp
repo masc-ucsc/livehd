@@ -560,7 +560,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   };
   routing::Capacity_layers stack;
   try {
-    stack = routing::derive_capacity_layers(tech, fp.dbu, has_tracks, d.opt.route_escape, d.opt.route_layers);
+    stack = routing::derive_capacity_layers(tech, fp.dbu, has_tracks, d.opt.route_escape, d.opt.route_layers, fp.tracks);
   } catch (const std::runtime_error& e) {
     throw std::invalid_argument(std::string("legroute: ") + e.what());
   }

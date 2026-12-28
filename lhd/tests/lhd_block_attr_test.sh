@@ -108,7 +108,7 @@ def synth(name, attrs, *opts, explore=True):
     source.write_text(fixture.replace('color=2, ware=true, delay=500',attrs))
     j = run('synth','--set','synth.mapper=abc',source,'--top',top,'--set',f'synth.liberty={lib}','--set','synth.timing=false',
             '--workdir',d/'work','--emit-dir',f'lg:{d}/net', '--emit',f'verilog:{d}/mapped.v',
-            *(('--set','synth.tune.profile=on') if explore else ()),*opts)
+            *(('--set','synth.tune=on') if explore else ()),*opts)
     rows = j['qor']['abc']['regions']
     # The comparison gets a module of its own only when its architectures are explored.
     assert len(rows)==(2 if explore else 1) and all(r['color']==2 for r in rows), rows
@@ -127,7 +127,7 @@ for enabled in ('true','false'):
         assert a[key] == b[key], (key,a,b)
 assert cases['attr_false'][0]['ware_trials']==0
 assert cases['attr_true'][0]['ware_trials']>0
-# Without synth.tune.profile=on the source ware=true hint still pins the region
+# Without synth.tune=on the source ware=true hint still pins the region
 # but no trial runs: exploration is explicit.
 dflt, _ = synth('attr_default', 'color=2, ware=true, delay=500', explore=False)
 assert dflt['ware_trials']==0, dflt
@@ -155,7 +155,7 @@ source.write_text("""mod mixed(a:U64,b:U64,c:U64,d:U64) -> (y:U1@[0],z:U1@[0]) {
 }
 """)
 j=run('synth','--set','synth.mapper=abc',source,'--top','mixed.mixed','--set',f'synth.liberty={lib}',
-      '--set','synth.timing=false','--set','synth.tune.profile=on','--workdir',d/'work','--emit-dir',f'lg:{d}/net')
+      '--set','synth.timing=false','--set','synth.tune=on','--workdir',d/'work','--emit-dir',f'lg:{d}/net')
 rows={r['color']:r for r in j['qor']['abc']['regions'] if r['module'].startswith('__ware_lt_')}
 assert rows[2]['ware_trials']==0 and rows[3]['ware_trials']>0,rows
 assert rows[3]['delay'] <= rows[2]['delay'],rows

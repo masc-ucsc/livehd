@@ -55,7 +55,7 @@ search = ['--until', 'global_router', '--set', 'synth.place.legroute.plan.dense=
           '--set', 'synth.place.utilization=0',
           '--set', 'synth.place.area_search.max=0.7', '--set', 'synth.place.area_search.tolerance=0.03']
 start = ['--set', 'synth.place.area_search.start=0.6']
-hint = '--set synth.place.calibrate=true --until global_router'
+hint = '--set synth.place.learn=on --until global_router'
 group = sys.argv[1] if len(sys.argv) > 1 else 'all'
 if group in ('capacity', 'all'):
     passes = run('passes', fixed + ['--set', 'synth.place.legroute.real_share=0.8'])
@@ -92,10 +92,11 @@ if group in ('capacity', 'all'):
     for attempt, share in enumerate(['0.8', '0.8', '0.9']):
         command = history_base + ['--workdir', str(history), '--until', 'global_router',
                                   '--set', 'synth.place.legroute.capacity_share=0.05',
-                                  '--set', 'synth.place.legroute.plan.history=true', '--set', 'synth.place.legroute.plan.dense=false',
+                                  '--set', 'synth.place.legroute.plan.learn=on', '--set', 'synth.place.legroute.plan.dense=false',
                                   '--set', f'synth.place.legroute.real_share={share}']
         if attempt == 1:
             # Restart at the same placement. Repeating GP may change the seed.
+            command[command.index('synth.place.legroute.plan.learn=on')] = 'synth.place.legroute.plan.learn=auto'
             command.extend(['--from', 'global_router'])
         p = subprocess.run(command, capture_output=True, text=True, timeout=180)
         assert p.returncode == 0, p.stderr[-1500:]
@@ -121,7 +122,7 @@ if group in ('capacity', 'all'):
         plan = json.loads((work / 'synth/place/final/legroute_plan_selection.json').read_text())
         assert plan['verdict']['model'] == 'real'
         assert plan['dense']['net_pops'] == 2000 and plan['dense']['global_rounds'] == 2
-        assert ('--set synth.place.calibrate=true --until global_router' in p.stderr) == (name == 'dense_cut'), p.stderr[-1200:]
+        assert ('--set synth.place.learn=on --until global_router' in p.stderr) == (name == 'dense_cut'), p.stderr[-1200:]
         if name == 'dense_fit':
             assert not plan['failure']['failed'] and plan['outcome'] == 'fits', plan['failure']
             assert plan['rounds_run'] == 1 and plan['gate']['resumes'] == 0, plan['gate']
@@ -154,6 +155,14 @@ if group in ('search', 'all'):
     assert trial['qor']['place']['global_route']['verdict'] == 'passed'
     point = (root / 'gr_search/place_search.txt').read_text().split()
     assert float(point[1]) == 0.675, point
+    # Both forced retuning and disabled reuse skip a saved start. Only retuning updates it.
+    (root / 'retune').mkdir()
+    memo = root / 'retune/place_search.txt'
+    for mode in ('off', 'on'):
+        memo.write_text('utilization 0.4000\ndensity 0.4500\n')
+        run('retune', search + ['--set', 'synth.place.legroute.real_share=0.8', '--set', f'synth.place.tune={mode}'])
+        assert 'starts from the remembered' not in (root / 'retune.log').read_text()
+        assert float(memo.read_text().split()[1]) == (0.4 if mode == 'off' else 0.7)
 
     # Explicit cell density seeds the first trial, including the literal 0.5. With
     # the same workdir, changing the seed must override the previous winner.
@@ -224,7 +233,7 @@ floor = search + ['--set', 'synth.place.area_search.start=0.26', '--set', 'synth
 run('floor', floor, code=7)
 floor_log = (root / 'floor.log').read_text()
 assert 'utilization 0.2600 not routable' in floor_log and 'utilization 0.2500 not routable' in floor_log, floor_log[-1200:]
-run('calibrated_fail', floor + ['--set', 'synth.place.calibrate=true'], code=7)
+run('calibrated_fail', floor + ['--set', 'synth.place.learn=on'], code=7)
 assert hint not in (root / 'calibrated_fail.log').read_text()
 # Pin a single attempt just below the hard bin cap, as in the first trial.
 single = feedback + ['--set', 'synth.place.utilization=0.79', '--set', f'synth.place.density={math.nextafter(0.8, 0.0)}']

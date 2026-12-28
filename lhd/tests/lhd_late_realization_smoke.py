@@ -42,7 +42,7 @@ for option in ('synth.mapper=bsyn', 'synth.backsynth.virtual_buffers=true', 'syn
                'synth.place.virtual_buffers.after_gr=true', 'synth.place.virtual_buffers.repeaters=true',
                'synth.place.virtual_buffers.gcell_plan=true', 'synth.clock.tree.after_gr=true',
                'synth.place.pcrs.reset_after_gr=true', 'synth.dr.gcell_repair=true',
-               'synth.place.virtual_buffers.history=true', f'synth.sdc={sdc}', f'synth.liberty={root}/cells.lib',
+               'synth.place.virtual_buffers.learn=on', f'synth.sdc={sdc}', f'synth.liberty={root}/cells.lib',
                'synth.rcx_rules=',
                f'synth.lef=inou/lefdef/tests/data/sky130hd.tlef,{root}/cells.lef'):
     command.extend(['--set', option])
@@ -51,7 +51,12 @@ cold_pin_layers = {}
 for iteration in range(3):
     if iteration == 2:
         header.write_text("`define MASK 1'b1\n")
-    subprocess.run(command, check=True)
+    # Only the producer needs to request learning. The consumer defaults to auto.
+    trial = command.copy()
+    if iteration == 1:
+        index = trial.index('synth.place.virtual_buffers.learn=on')
+        del trial[index - 1:index + 1]
+    subprocess.run(trial, check=True)
     value = json.loads(result.read_text())
     recipe = value['recipe']
     assert ('pass.place.realization_history.loaded' in recipe) == (iteration == 1), recipe

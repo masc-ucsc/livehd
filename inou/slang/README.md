@@ -293,9 +293,14 @@ Key invariants the lowering maintains:
   `if (a != 0)`. Refused by name: more than 2^20 bits (`mixed-drivers`),
   `$readmem` contents (`readmem-mixed-drivers`), an asynchronous reset that
   leaves out bits its process writes (`unsupported-partial-async-reset`), the
-  same bits on two clocks (`multiple-clock-drivers`), and a latch that an open
-  path writes at a runtime position (`always_latch if (en) s[i] = d;`,
-  `latch-contract`). Not checked: a bit with both a combinational and a clocked
+  same bits on two clocks (`multiple-clock-drivers`), a latch that loads what
+  it holds (`always_latch if (en) s[0] = s[0] + d;`, `latch-contract`), a latch
+  that is read and written in parts with `<=` on paths that are not known
+  (`latch-partial-write`), an asynchronous reset that waits for another one
+  which leaves the register alone (`async-reset-priority`), and a loop whose
+  body writes its counter under a runtime condition (`loop-counter-write`). A
+  latch written at a runtime position (`always_latch if (en) s[i] = d;`) is one
+  latch for each group of bits. Not checked: a bit with both a combinational and a clocked
   driver, which is illegal, takes the combinational one;
 - the parts of a concatenated target are written from the left, as Yosys and
   Verilator do: in `{i, w[i]} = x;` the second part selects with the new `i`;

@@ -108,7 +108,10 @@ class Verdict_cache {
 public:
   // Loads <workdir>/formal_cache.json when present. A salt mismatch drops the
   // verdict records (stale prover) but keeps the hints.
-  Verdict_cache(std::string workdir, uint64_t salt);
+  // Controls only the two entity-keyed hints. A refresh still accepts
+  // exact verdicts and derives fresh hints when a proof is needed.
+  enum class Hints { reuse, refresh, off };
+  Verdict_cache(std::string workdir, uint64_t salt, Hints policy = Hints::reuse);
 
   std::optional<Cached_verdict> lookup(const std::string& key);
   void                          insert(const std::string& key, Cached_verdict v);
@@ -153,6 +156,7 @@ public:
 private:
   std::string                                       workdir_;
   uint64_t                                          salt_;
+  Hints hint_policy_;
   bool                                              dirty_  = false;
   int                                               hits_   = 0;
   int                                               stores_ = 0;

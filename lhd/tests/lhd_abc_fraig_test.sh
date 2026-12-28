@@ -40,4 +40,4 @@ TB
 # test checks -- every one of the 65536 inputs through the mapped netlist --
 # does not depend on the backend.
 "$LHD" sim lg:"$W/impl" "$W/tb.prp" --set lhd.jobs=8 \
-  --set sim.tune.profile=off --set sim.tune.backend=llvm --workdir "$W/sim" -q
+  --set sim.learn=off --set sim.tune.backend=llvm --workdir "$W/sim" -q

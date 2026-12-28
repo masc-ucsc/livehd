@@ -204,4 +204,135 @@ TEST(LhdFake2n, CutSelectionAndDetailedRoute) {
     EXPECT_EQ(vias["hop34"], 0);
   }
 }
+
+std::string lane(const std::string& body) {
+  std::ifstream in(root("base") + "lane.def");
+  std::string def(std::istreambuf_iterator<char>(in), {});
+  const auto first = def.find("COMPONENTS 5"), last = def.find("END DESIGN");
+  def.replace(first, last - first, body);
+  return def;
+}
+rt::Frame lane_frame(const std::string& name, const std::string& body) {
+  rt::Frame frame;
+  frame.lefs = lefs("base");
+  frame.input_def = testing::TempDir() + "/" + name + ".def";
+  frame.output_def = testing::TempDir() + "/" + name + "_routed.def";
+  std::ofstream(frame.input_def) << lane(body);
+  return frame;
+}
+
+// The guide was made before a cell moved. When no edge near the way from the guide to the pin has a free track, the net is searched without it.
+TEST(LhdFake2n, AGuideThatCannotReachAMovedPinDoesNotLoseTheNet) {
+  auto frame = lane_frame("moved_pin",
+                          "COMPONENTS 2 ;\n- a I32 + PLACED ( 192 504 ) FS ;\n- b I32 + PLACED ( 2400 504 ) FS ;\nEND COMPONENTS\n"
+                          "NETS 1 ;\n- n ( a Y ) ( b A ) ;\nEND NETS\n");
+  auto hints = std::make_shared<livehd::gcell::Hints>();
+  hints->tile_w = hints->tile_h = 168;
+  hints->cols = 23;
+  hints->rows = 8;
+  hints->site_capacity.assign(23 * 8, 1000);
+  hints->edge_capacity.assign(2 * 23 * 8, 4);
+  for (int r = 0; r < 6; ++r) {
+    hints->edge_capacity[2 * (r * 23 + 9)] = 0;  // no track beside the guide, free ones in the two upper rows
+  }
+  auto& net = hints->nets["n"];
+  for (int c = 1; c <= 5; ++c) {
+    net.gcells.push_back(3 * 23 + c);
+    if (c < 5) {
+      net.edges.insert(net.edges.end(), {3 * 23 + c, 3 * 23 + c + 1});
+    }
+  }
+  net.pins = 2;
+  hints->cells = {
+      {"a", 3 * 23 + 1},
+      {"b", 3 * 23 + 5}
+  };
+  frame.gcell_hints = hints;
+  ph::Floorplan routed;
+  const auto result = rt::route_frame(frame,
+                                      rt::parse_settings({"--gcell-bind", "--gcell-bind-overflow", "--gcell-margin", "1", "--gcell-repair", "--leftover-tube",
+                                                          "2", "--final-passes", "3", "--verify"}),
+                                      &routed);
+  ASSERT_EQ(routed.nets.size(), 1u);
+  EXPECT_FALSE(routed.nets.front().wires.empty()) << result.stats;
+  EXPECT_TRUE(result.findings.empty()) << result.stats;
+}
+
+// Metal closes the guide of a net. The first repair search in it fails, and the next one goes round through gcells with free tracks.
+TEST(LhdFake2n, ARepairLeavesAGuideWithoutAPath) {
+  auto frame = lane_frame("closed_guide",
+                          "COMPONENTS 3 ;\n- a I32 + FIXED ( 192 504 ) FS ;\n- b I32 + FIXED ( 2400 504 ) FS ;\n- wall WALL + FIXED ( 1152 0 ) N ;\n"
+                          "END COMPONENTS\nNETS 1 ;\n- n ( a Y ) ( b A ) ;\nEND NETS\n");
+  std::string metal;
+  for (int m = 1; m <= 6; ++m) {
+    metal += "  LAYER M" + std::to_string(m) + " ;\n   RECT 0 0 0.192 1.008 ;\n";
+  }
+  frame.lefs.push_back(testing::TempDir() + "/wall.lef");
+  std::ofstream(frame.lefs.back()) << "VERSION 5.8 ;\nMACRO WALL\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 0.192 BY 1.008 ;\n OBS\n"
+                                   << metal  // rows 0..5
+                                   << " END\nEND WALL\nEND LIBRARY\n";
+  auto hints = std::make_shared<livehd::gcell::Hints>();
+  hints->tile_w = hints->tile_h = 168;
+  hints->cols = 23;
+  hints->rows = 8;
+  hints->site_capacity.assign(23 * 8, 1000);
+  hints->edge_capacity.assign(2 * 23 * 8, 4);
+  auto& net = hints->nets["n"];
+  for (int c = 1; c <= 14; ++c) {
+    net.gcells.push_back(3 * 23 + c);
+    if (c < 14) {
+      net.edges.insert(net.edges.end(), {3 * 23 + c, 3 * 23 + c + 1});
+    }
+  }
+  net.pins = 2;
+  hints->cells = {
+      {"a",  3 * 23 + 1},
+      {"b", 3 * 23 + 14}
+  };
+  frame.gcell_hints = hints;
+  ph::Floorplan routed;
+  const auto result = rt::route_frame(frame,
+                                      rt::parse_settings({"--gcell-bind", "--gcell-bind-overflow", "--gcell-margin", "1", "--gcell-repair", "--leftover-tube",
+                                                          "2", "--final-passes", "2", "--verify"}),
+                                      &routed);
+  ASSERT_EQ(routed.nets.size(), 1u);
+  EXPECT_FALSE(routed.nets.front().wires.empty()) << result.stats;
+  EXPECT_TRUE(result.findings.empty()) << result.stats;
+}
+
+// A legal site under a blockage of the first routed metal leaves no landing for the pins.
+TEST(LhdFake2n, SeatsKeepThePinsReachable) {
+  auto frame = lane_frame("reach",
+                          "COMPONENTS 1 ;\n- a I32 + PLACED ( 960 504 ) FS ;\nEND COMPONENTS\n"
+                          "PINS 1 ;\n- o + NET n + DIRECTION OUTPUT + USE SIGNAL + LAYER M4 ( -50 -12 ) ( 50 12 ) + FIXED ( 3790 408 ) N ;\nEND PINS\n"
+                          "BLOCKAGES 1 ;\n- LAYER M2 RECT ( 768 504 ) ( 1344 672 ) ;\nEND BLOCKAGES\n"
+                          "NETS 1 ;\n- n ( a Y ) ( PIN o ) ;\nEND NETS\n");
+  ph::Floorplan legal;
+  EXPECT_EQ(rt::legalize_frame(frame, rt::parse_settings({"--prelegal"}), legal).at("legalize_only_unsettled"), 0);
+  const auto& at = legal.components.front().place;
+  EXPECT_FALSE(at.y == 504 && at.x + 96 > 768 && at.x < 1344) << at.x << ' ' << at.y;
+}
+
+// No free site outside the margin of a macro: a logic cell keeps its position instead of a site in the margin.
+TEST(LhdFake2n, LogicWithoutASeatStaysOutOfMargins) {
+  std::string cells;
+  int n = 2;
+  for (int r = 0; r < 8; ++r) {
+    for (int x = 0; x + 96 <= 3840; x += 96) {
+      const bool open = (r == 2 || r == 3) && x + 96 > 1440 && x < 2880;  // the macro and its margin
+      if (!open) {
+        cells += "- f" + std::to_string(n++) + " I32 + FIXED ( " + std::to_string(x) + ' ' + std::to_string(r * 168) + (r % 2 ? " ) FS ;\n" : " ) N ;\n");
+      }
+    }
+  }
+  auto frame = lane_frame("margin", "COMPONENTS " + std::to_string(n) + " ;\n- macro BLOCK1 + FIXED ( 1920 336 ) N ;\n- logic I32 + PLACED ( 480 336 ) N ;\n"
+                                        + cells + "END COMPONENTS\nNETS 0 ;\nEND NETS\n");
+  frame.lefs.push_back(testing::TempDir() + "/margin_block.lef");
+  std::ofstream(frame.lefs.back()) << "VERSION 5.8 ;\nMACRO BLOCK1\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 0.480 BY 0.336 ;\nEND BLOCK1\nEND LIBRARY\n";
+  ph::Floorplan legal;
+  const auto stats = rt::legalize_frame(frame, rt::parse_settings({"--prelegal", "--macro-halo", "480,0"}), legal);
+  EXPECT_EQ(stats.at("legalize_only_unsettled"), 1);
+  const auto logic = std::ranges::find_if(legal.components, [](const ph::Component& c) { return c.name.str() == "logic"; });
+  EXPECT_EQ(logic->place.x, 480);
+}
 }  // namespace

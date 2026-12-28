@@ -214,6 +214,25 @@ std::optional<Slang_context::Bit_reach> Slang_context::reach_of(const slang::ast
   }
 }
 
+// `x = x;`, also `x[3:0] = x[3:0];`: a blocking store of what the variable has is no write, so a latch holds there.
+bool Slang_context::keeps_value(const slang::ast::AssignmentExpression& e) {
+  if (e.isNonBlocking() || e.isCompound() || e.timingControl != nullptr) {
+    return false;
+  }
+  const auto* rhs = &e.right();
+  while (rhs->kind == ExpressionKind::Call) {
+    const auto& call = rhs->as<slang::ast::CallExpression>();
+    if (!call.isSystemCall() || (call.getSubroutineName() != "$signed" && call.getSubroutineName() != "$unsigned") || call.arguments().size() != 1) {
+      return false;
+    }
+    rhs = call.arguments()[0];
+  }
+  const auto to = reach_of(e.left());
+  const auto from = reach_of(*rhs);
+  return to && from && to->exact && from->exact && to->placed && from->placed && to->sym == from->sym && to->first == from->first && to->width == from->width
+         && to->lo == from->lo && to->hi == from->hi;
+}
+
 // Can evaluating this do more than give a value?
 static bool acts(const slang::ast::Expression& e) {
   bool found = false;
@@ -835,7 +854,13 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
         }
         break;
       case StatementKind::Timed              : return run(stmt.as<slang::ast::TimedStatement>().stmt);
-      case StatementKind::ExpressionStatement: stmt.as<slang::ast::ExpressionStatement>().expr.visit(*this); return Flow::next;
+      case StatementKind::ExpressionStatement: {
+        const auto& expr = stmt.as<slang::ast::ExpressionStatement>().expr;
+        if (const auto* assign = expr.as_if<slang::ast::AssignmentExpression>(); assign == nullptr || !ctx.keeps_value(*assign)) {
+          expr.visit(*this);
+        }
+        return Flow::next;
+      }
       case StatementKind::VariableDeclaration: {
         const auto& var = stmt.as<slang::ast::VariableDeclStatement>().symbol;
         if (const auto* init = var.getInitializer(); init != nullptr && var.lifetime == slang::ast::VariableLifetime::Automatic) {

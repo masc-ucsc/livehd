@@ -618,7 +618,7 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `dff_cell` | explicit Liberty DFF cell for `register=true`, with unused asynchronous controls tied inactive (empty selects the smallest-area plain posedge D-flop, including QN cells, falling back to a clear/preset flop when necessary). An explicit name disables the drive ladder. | `` |
 | `memory` | kernel-owned: set from `synth.memory` (flops = `true`, macro = `false`, auto, sram; `pass.abc.memory` is retired). Lower memory RTL and ABC-map its body in a separate module (`true`), preserve its native implementation (`false`), or decide per memory (`auto`: fold within `memory_max_bits`, or over 3 ports whatever the size); every mode retains the memory instance boundary | `auto` |
 | `memory_max_bits` | kernel-owned: set from `synth.memory.max_bits` (`pass.abc.memory_max_bits` is retired). With `memory=auto`, fold a memory whose `bits x size` is within this many bits and keep a larger one native, with a one-line note naming it (`0` = no size limit); `true`/`false` ignore it | `1024` |
-| `adder` | `auto` starts with RCA for an untimed map and with Brent-Kung when a `delay` budget is set (an SDC clock gives one), and trials the others under `synth.tune.profile=on`; an explicit `rca`/`cska`/`cla`/`prefix`/`brent` disables adder selection | `auto` |
+| `adder` | `auto` starts with RCA for an untimed map and with Brent-Kung when a `delay` budget is set (an SDC clock gives one), and trials the others under `synth.tune=on`; an explicit `rca`/`cska`/`cla`/`prefix`/`brent` disables adder selection | `auto` |
 | `cells` | the delay of a cell in the mapper's cover. `unit` counts every cell as one level (`read_lib -s`'s unit-delay GENLIB): the smallest area, and the least delay when the levels are alike. `timed` gives each cell its own delay (the gain-100 GENLIB): faster when the unit cover leans on two-stage AND-OR cells, and larger (lhdsuite with an unreachable period: a little faster, noticeably larger). `synth.covers` tries its recipes with `timed` | `unit` |
 | `mfs` | keep the built-in timing flow's `&mfs` steps (don't-care resubstitution after each of its four LUT mappings). Area work: on the lhdsuite `mul_three` they are 75% of the pass (117 s against 28 s) for 1% of slack. `false` drops them; `synth.covers` maps its recipes without | `true` |
 | `barrel` | `auto` trials reversed mux stages; explicit `log`/`reverse` fixes stage order | `auto` |
@@ -646,7 +646,7 @@ The option namespace matches the command path (`lhd pass abc`); after the
 Technology mapping requires a Liberty cell library. Set `synth.liberty=cells.lib`
 on the command line or in the config file. The CLI passes the resolved library
 to the ABC pass through its internal `library` label.
-Automatic ware selection runs only with `synth.tune.profile=on`, and a Pyrope
+Automatic ware selection runs only with `synth.tune=on`, and a Pyrope
 synthesis section or a `region_opts` entry can leave its color out (see below).
 
 When a delay target is requested (`delay`, or a `region_opts` `delay` supplied
@@ -1041,7 +1041,7 @@ headroom, so physical-footprint admission remains a separate check.
 
 By default an operator maps with the logic of its color. `pass abc` moves
 operators into modules of their own only when something works on those modules:
-the trials of `synth.tune.profile=on` or the replay of their stored choices. Then every large adder (>8 result bits), multiplier, divider,
+the trials of `synth.tune=on` or the replay of their stored choices. Then every large adder (>8 result bits), multiplier, divider,
 wide LT/GT comparison (>8 operand bits) and runtime SHL/SRA shifter (>8 result
 bits) is extracted. Constant shifts remain wiring. The coloring has no say in it.
 
