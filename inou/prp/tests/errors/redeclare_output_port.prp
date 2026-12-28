@@ -1,0 +1,12 @@
+/*
+:name: redeclare_output_port
+:type: error
+:error: redeclaration of parameter or output 'z' in the same scope
+:help: rename the local variable
+*/
+
+pub mod Collision(a:U8) -> (z:U8@[]) {
+  z = a
+  mut z:U8 = 0
+  z += 1
+}

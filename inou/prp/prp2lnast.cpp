@@ -694,9 +694,14 @@ void prp_collect_generic_names(const Lnast* ln, const Lnast_nid& func_def, absl:
 
 void Prp2lnast::check_undeclared_writes() const {
   std::vector<absl::flat_hash_set<std::string>> scope_stack;
+  // Streamed functions carry their signature on the root IO node.
+  // streamed_scope_names_ also contains imports and captured constants.
+  absl::flat_hash_set<std::string> sig;
+  prp_collect_sig_targets(lnast.get(), lnast->get_root(), sig);
   for (auto c = lnast->get_first_child(lnast->get_root()); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
     if (Lnast_ntype::is_stmts(lnast->get_type(c))) {
-      check_writes_in_scope(c, scope_stack, /*barrier=*/0, streamed_scope_names_);
+      absl::flat_hash_set<std::string> written;
+      check_writes_in_scope(c, scope_stack, /*barrier=*/0, sig, written, streamed_scope_names_);
     }
   }
 }
@@ -707,6 +712,7 @@ void Prp2lnast::check_undeclared_writes() const {
 // ENCLOSING scope is variable shadowing. Both resolved against `scope_stack` (a
 // scoped symbol table built in this single walk); see the header.
 void Prp2lnast::check_writes_in_scope(const Lnast_nid& scope_stmts, std::vector<absl::flat_hash_set<std::string>>& scope_stack, size_t barrier,
+                                      const absl::flat_hash_set<std::string>& ports, absl::flat_hash_set<std::string>& written_ports,
                                       const absl::flat_hash_set<std::string>& seed_here, const absl::flat_hash_set<std::string>& readonly_here) const {
   scope_stack.emplace_back(seed_here.begin(), seed_here.end());
   readonly_frames_.resize(scope_stack.size());
@@ -738,7 +744,7 @@ void Prp2lnast::check_writes_in_scope(const Lnast_nid& scope_stmts, std::vector<
 
     // A bare `stmts` block (e.g. the for-loop unroll wrapper) is a nested scope.
     if (Lnast_ntype::is_stmts(ct)) {
-      check_writes_in_scope(c, scope_stack, barrier);
+      check_writes_in_scope(c, scope_stack, barrier, ports, written_ports);
       continue;
     }
 
@@ -774,7 +780,7 @@ void Prp2lnast::check_writes_in_scope(const Lnast_nid& scope_stmts, std::vector<
         }
       }
       if (!body_stmts.is_invalid()) {
-        check_writes_in_scope(body_stmts, scope_stack, barrier, binds, index_binds);
+        check_writes_in_scope(body_stmts, scope_stack, barrier, ports, written_ports, binds, index_binds);
       }
       continue;
     }
@@ -811,6 +817,14 @@ void Prp2lnast::check_writes_in_scope(const Lnast_nid& scope_stmts, std::vector<
     auto check_shadowing = [&](const Lnast_nid& node, const std::string& name) {
       if (tick_loop_var_decls_.contains(node)) {
         return;  // synthesized tick loop var — `lhd sim` owns its collision errors
+      }
+      // A port may declare storage (e.g. reg q) before its first
+      // assignment. A later declaration silently discards earlier
+      // writes, including those in a nested arm of the same function.
+      if (lvl == barrier && written_ports.contains(name) && is_var_mode(third_child_name(node))) {
+        report_error(node, "redeclaration", "name", std::format("redeclaration of parameter or output '{}' in the same scope", name),
+                     "rename the local variable or assign the output without a new declaration");
+        return;
       }
       if (!name.empty() && is_var_mode(third_child_name(node)) && in_enclosing(name)) {
         report_error(node, "variable-shadowing", "name", std::format("variable shadowing: '{}' is already declared in an enclosing scope", name),
@@ -849,6 +863,9 @@ void Prp2lnast::check_writes_in_scope(const Lnast_nid& scope_stmts, std::vector<
       if (!name.empty() && !prp_name_is_tmp(name) && !is_declared(name)) {
         report_error(c, "assign-no-decl", "name", std::format("assignment to undeclared variable '{}' (declare it with `mut`/`const` first)", name));
       } else if (!name.empty() && !prp_name_is_tmp(name)) {
+        if (ports.contains(name)) {
+          written_ports.insert(name);
+        }
         // The innermost frame declaring the name decides: a `for` index is the
         // const position (05b-statements.md); writing one used to be accepted
         // and changed every later use in that iteration. (A non-`ref` lambda
@@ -877,10 +894,11 @@ void Prp2lnast::check_writes_in_scope(const Lnast_nid& scope_stmts, std::vector<
           // Params/outputs belong to the body's OWN scope: seed it with `sig`, and
           // make the body a FRESH namespace (barrier = its frame) — a lambda does
           // not see outer runtime vars. A NESTED re-declaration still shadows.
-          check_writes_in_scope(cc, scope_stack, /*barrier=*/scope_stack.size(), sig);
+          absl::flat_hash_set<std::string> written;
+          check_writes_in_scope(cc, scope_stack, /*barrier=*/scope_stack.size(), sig, written, sig);
         } else {
           // An if/match arm: a nested scope that still sees the enclosing frames.
-          check_writes_in_scope(cc, scope_stack, barrier);
+          check_writes_in_scope(cc, scope_stack, barrier, ports, written_ports);
         }
       }
     }

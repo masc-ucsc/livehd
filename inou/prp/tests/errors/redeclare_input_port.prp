@@ -1,0 +1,14 @@
+/*
+:name: redeclare_input_port
+:type: error
+:error: redeclaration of parameter or output 'a' in the same scope
+:help: rename the local variable
+*/
+
+pub comb Collision(a:U8=1) -> (z:U8) {
+  if a == 1 {
+    a = 3
+  }
+  const a:U8 = 2
+  z = a
+}
