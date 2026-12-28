@@ -1062,10 +1062,15 @@ LEAN_PATH=$PWD/formal/lean/.olean-dev LEAN=~/.elan/toolchains/<the pin of formal
 `lhd formal verify new.prp --top U --set formal.refines=old.prp` checks a change of `U`
 instead of its contract (lhd/lhd_formal_refines.hpp). The old version is a .prp file that
 declares a lambda of the same name, or another lambda of the design file with the same ports.
-The relation is on the tokens `U` declares. A point whose `valid` is an input is where tokens
-come in (only the first point may be one). A point whose `valid` and `data` are outputs, and
-whose `retry` reads inputs, is where tokens leave: every such point is compared. A point that
-reads no port is inside the unit, and a token whose first point is one starts inside the unit.
+The relation is on the tokens `U` declares. Tokens come in at the first point when its
+`valid` is one input port and its `data` and `tag` are inputs. Every other point that reads a
+port is compared, each version's view of it: its expressions read that version's outputs and
+the inputs as that version sees them, so a point may mix inputs and outputs (`valid=ov and
+ordy`). A point that reads no port is inside the unit, and a token whose first point is not
+where tokens come in starts inside the unit. `U` may be a `fluid` with one fluid input `P` and
+one fluid output `Q`, whose token names them as points (`token op(req, resp)`): the product
+gives each version `P` as a fluid argument, valid while a token is offered, takes the token
+when the version's `P.[retry]` is low, and drives `Q.[retry]` from its input `Q_retry`.
 
 - **Input coupling.** A token arrives when the first point's `valid` input is 1, with its
   `data` and `tag` inputs, and stays offered to each version until that version takes it
@@ -1103,8 +1108,8 @@ check because it needs nothing written for the pair; LiveHD's refinement checker
 
 A caller that only passes tokens sees no difference between the versions. A caller that looks
 at when `U` takes a token, such as an arbiter that grants by `retry`, may: check it with
-`formal.refines_context`. Not covered: liveness without the bounded response, points named by a
-fluid `port`, and a point that mixes inputs and outputs.
+`formal.refines_context`. Not covered: liveness without the bounded response, and a `fluid`
+with more than one input or output.
 
 ## Inspecting simulator code
 
