@@ -8,7 +8,6 @@
 // neutral: the backend only converts its mapped network (abc_cells.cpp).
 #include <functional>
 #include <optional>
-#include <set>
 #include <string_view>
 #include <vector>
 
@@ -51,8 +50,6 @@ public:
     // The design is large enough that a primary clock net is also bounded
     // (Driver_options::input_clock_min).
     bool primary_clock_tree = false;
-    // (module gid, input port) driven from a cell in some parent: a derived clock.
-    const std::set<std::pair<hhds::Gid, std::string>>* derived_ports = nullptr;
     // Resetless power-on init values are dropped (plain DFF cell) instead of kept
     // on a native flop; synth.drop_init.
     bool drop_init = false;

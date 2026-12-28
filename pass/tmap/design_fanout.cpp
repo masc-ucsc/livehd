@@ -28,6 +28,7 @@
 #include "cell.hpp"
 #include "cell_netlist.hpp"
 #include "hhds/attrs/name.hpp"
+#include "io_decls.hpp"
 #include "node_util.hpp"
 #include "pass/timing/bind_graph.hpp"
 #include "pass/timing/virtual_tree.hpp"
@@ -288,6 +289,110 @@ using Key = std::pair<hhds::Gid, uint64_t>; // a definition pin
 Key key_of(const hhds::Pin_class &pin) {
   const auto index = pin.get_definition_index();
   return {index.gid, static_cast<uint64_t>(index.value)};
+}
+
+// A shared bank can have more loads behind one clock port than a parent buffer is allowed to drive.
+// A tree inside the bank would also change the occurrences on the ideal clock. Give only the calls
+// that need a different clock distribution their own definition, sharing identical variants.
+bool separate_clock_inputs(hhds::GraphLibrary& library, const fast::Bound_graph& bound, const std::vector<uint8_t>& roles, const std::vector<bool>& primary,
+                           const Design_fanout_options& options, const std::deque<std::vector<hhds::Hier_attr_step>>& paths,
+                           const std::vector<uint32_t>& parent, std::set<Key>& ideal_keys, bool rebound) {
+  if (paths.size() <= 1 || (options.clock_max == 0) == (options.icg_fanout == 0)) {
+    return false;  // No shared boundary between ideal and realized clocks.
+  }
+  const auto& nl = *bound.netlist;
+  const auto walk = [&](uint32_t net, auto visit) {
+    for (const auto sink : nl.sinks_of(net)) {
+      const auto cell = nl.cell_of(sink);
+      auto ctx = bound.cell_context[cell];
+      if (!ctx || bound.cell_node[cell].is_invalid()) {
+        continue;
+      }
+      auto pin = gu::find_sink_pin(bound.cell_node[cell], nl.pin_type(sink).name);
+      while (ctx != kNone && ctx && !pin.is_invalid()) {
+        const auto from = pin.get_driver_pin();
+        if (from.is_invalid() || from.is_const() || !visit(key_of(from), ctx) || !gu::is_graph_input_pin(from)) {
+          break;
+        }
+        const auto& site = paths[ctx].back();
+        const auto inst = library.get_graph(site.site_gid)->get_node(hhds::Class_index{site.site_value});
+        pin = gu::find_sink_pin(inst, gu::pin_name_of(from));
+        ctx = parent[ctx];
+      }
+    }
+  };
+  // A definition pin that carries an ideal clock in any occurrence must stay direct. Its caller
+  // can usually buffer the other occurrences, without changing the shared definition.
+  const bool ideal_primary = !options.clock_max;
+  std::set<std::pair<Key, uint32_t>> climbed;
+  for (uint32_t net = 0; net < nl.nets(); ++net) {
+    if ((roles[net] & attrs::signal_clock) && primary[net] == ideal_primary) {
+      walk(net, [&](Key key, uint32_t ctx) {
+        ideal_keys.insert(key);
+        return climbed.emplace(key, ctx).second;
+      });
+    }
+  }
+  if (rebound || ideal_keys.empty()) {
+    return false;
+  }
+  // Count the loads through every wrapper, including wrappers with no cells of their own.
+  // Process children first. A shared wrapper needs a copy only when its child bindings differ.
+  using Variant = std::pair<std::set<uint64_t>, std::map<hhds::Nid, hhds::Gid>>;
+  std::map<std::pair<size_t, uint32_t>, Variant, std::greater<>> pending;
+  const auto cap = ideal_primary ? options.icg_fanout : options.clock_max;
+  for (uint32_t net = 0; net < nl.nets(); ++net) {
+    if (!(roles[net] & attrs::signal_clock) || primary[net] == ideal_primary || nl.sinks_of(net).size() <= cap) {
+      continue;
+    }
+    std::map<std::pair<Key, uint32_t>, size_t> loads;
+    walk(net, [&](Key key, uint32_t ctx) {
+      if (ideal_keys.contains(key) && ++loads[{key, ctx}] == static_cast<size_t>(cap) + 1) {
+        pending[{paths[ctx].size(), ctx}].first.insert(key.second);
+      }
+      return true;
+    });
+  }
+  if (pending.empty()) {
+    return false;
+  }
+  std::map<hhds::Gid, std::map<Variant, hhds::Gid>> variants;
+  while (!pending.empty()) {
+    auto next = pending.extract(pending.begin());
+    const auto ctx = next.key().second;
+    auto& variant = next.mapped();
+    auto graph = library.get_graph(bound.root);
+    if (ctx) {
+      const auto& site = paths[ctx].back();
+      graph = library.get_graph(site.site_gid)->get_node(hhds::Class_index{site.site_value}).get_subnode_graph();
+      auto& copies = variants[graph->get_gid()];
+      const auto [it, fresh] = copies.try_emplace(variant);
+      if (fresh) {
+        unsigned suffix = copies.size();
+        auto name = std::format("{}__clock_{}", graph->get_name(), suffix);
+        while (library.find_io(name)) {
+          name = std::format("{}__clock_{}", graph->get_name(), ++suffix);
+        }
+        const auto io = library.create_io(name);
+        gu::copy_io_decls(*graph->get_io(), *io);
+        auto copy = io->create_graph();
+        if (!library.replace_body_from(name, *graph)) {
+          throw std::runtime_error(std::format("cannot specialize clock inputs of {}", graph->get_name()));
+        }
+        graph = std::move(copy);
+        it->second = graph->get_gid();
+      }
+      const auto up = parent[ctx];
+      pending[{paths[up].size(), up}].second[site.site_value] = it->second;
+      if (!fresh) {
+        continue;
+      }
+    }
+    for (const auto& [id, child] : variant.second) {
+      graph->get_node(hhds::Class_index{id}).set_subnode(library.find_io(child));
+    }
+  }
+  return true;
 }
 
 // The loads behind one entry of a region, in the order the binding lists them.
@@ -964,7 +1069,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   // another level in front when dealing out the root's direct slots.
   std::set<Key> distribution;
   std::map<std::string, std::map<int, uint32_t>> outputs;  // port -> bit -> the buffer it gets
-  {
+  for (bool rebound = false;; rebound = true) {
     fast::Fanout_binding binding;
     std::optional<fast::Synth_timing> session;
     std::optional<fast::Cell_types> logic_types;
@@ -990,7 +1095,6 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     const auto& netlist = *bound.netlist;
     std::set<Key> listed; // sinks already in an entry (a second occurrence of
                           // their region)
-    std::set<Key> primary_clock_keys;  // filled before the net loop, read by settle
     // Of the net being walked, when its planned tree is realized: the plan's
     // buffer.
     uint32_t plan_cell = kNone;
@@ -1025,7 +1129,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       uint32_t context;
       hhds::Pin_class from, pin;
       float ff;
-      bool entry;  // false: the load stays a load of the net itself (see primary_clock_keys)
+      bool entry;  // false: the load stays a load of the net itself (see ideal_clock_keys)
     };
     std::vector<Behind> found;
     std::vector<std::pair<Key, uint32_t>> behind;
@@ -1089,6 +1193,13 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           break;
         }
       }
+    }
+    std::vector<bool> primary_clock;
+    const auto roles = fanout_roles(bound, binding, cells, gate_of, &primary_clock);
+    std::set<Key> ideal_clock_keys;
+    if (separate_clock_inputs(library, bound, roles, primary_clock, options, paths, parent_of, ideal_clock_keys, rebound)) {
+      // Drop the old binding and time the specialized definitions before planning any edits.
+      continue;
     }
     // Of the net being settled: the loads it has inside a context after its
     // entries (one per entry, the loads of its own driver pin's region one
@@ -1508,7 +1619,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
             add(sink, loads);
             continue;
           }
-          if (is_clock && primary_clock_keys.contains(key_of(inner))) {
+          if (is_clock && ideal_clock_keys.contains(key_of(inner))) {
             add(sink, std::max<uint64_t>(1, loads_inside(*inner_ctx)));  // every load inside is a plain load here
             continue;
           }
@@ -1675,8 +1786,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
            (tree.uses.empty() || tree.uses.front().weight <= net_cap))) {
         return total;
       }
-      if (is_clock && depth > 0 && primary_clock_keys.contains(key_of(pin))) {
-        // The primary clock reads this pin too: the level above deals out its loads, past the cap when one use has more.
+      if (is_clock && depth > 0 && ideal_clock_keys.contains(key_of(pin))) {
+        // An ideal clock reads this pin too: the level above deals out its loads, past the cap when one use has more.
         left_over |= !dry && total > net_cap;
         return total;
       }
@@ -1731,48 +1842,6 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       for (const auto& e : session->engine().electrical_pins()) {
         if (const auto net = netlist.net_of(e.pin); net != kNone) {
           over_limit[net] = true;
-        }
-      }
-    }
-    std::vector<bool> primary_clock;
-    const auto roles = fanout_roles(bound, binding, cells, gate_of, &primary_clock);
-    // The definition pins that carry a primary clock in some occurrence, from its loads up through the module inputs.
-    // A cell there would sit on the primary clock in that occurrence before clock distribution, so a gated clock that
-    // reaches the same definition elsewhere neither enters nor builds a tree there: its tree stays in its own region.
-    if (options.icg_fanout >= 2 && !options.clock_max) {
-      std::set<std::pair<Key, uint32_t>> climbed;
-      for (const auto& [driver, source] : binding.sources) {
-        const auto net = netlist.net_of(driver);
-        if (!source.primary || net == kNone || !(roles[net] & attrs::signal_clock)) {
-          continue;
-        }
-        const auto source_key = key_of(source.pin);
-        for (const auto sink : netlist.sinks_of(net)) {
-          const auto cell = netlist.cell_of(sink);
-          const auto& node = bound.cell_node[cell];
-          if (node.is_invalid()) {
-            continue;
-          }
-          auto from = node.get_sink_pin(netlist.pin_type(sink).name).get_driver_pin();
-          auto ctx = bound.cell_context[cell];
-          while (!from.is_invalid() && key_of(from) != source_key && climbed.emplace(key_of(from), ctx).second) {
-            primary_clock_keys.insert(key_of(from));
-            const auto& path = paths[ctx];
-            if (!from.get_master_node().is_input_node() || ctx == 0 || path.empty()) {
-              break;
-            }
-            const auto parent = context_of.find(path_key(ctx, path.size() - 1));
-            const auto graph = library.get_graph(path.back().site_gid);
-            if (parent == context_of.end() || !graph) {
-              break;
-            }
-            const auto inst = graph->get_node(hhds::Class_index{path.back().site_value});
-            if (inst.is_invalid()) {
-              break;
-            }
-            from = inst.get_sink_pin(gu::pin_name_of(from)).get_driver_pin();
-            ctx = parent->second;
-          }
         }
       }
     }
@@ -2113,7 +2182,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         // A load behind a definition pin of the primary clock counts on its own: no entry takes it.
         const auto bit = binding.entry_of.find(sink);
         const bool overfull = wide && broadcast && bit != binding.entry_of.end() && pin_loads.at(bit->second) > net_cap;
-        const bool entry = (!broadcast || overfull) && (!clock || !primary_clock_keys.contains(key_of(from)));
+        const bool entry = (!broadcast || overfull) && (!clock || !ideal_clock_keys.contains(key_of(from)));
         auto key = entry ? key_of(from) : key_of(pin);
         // Only aliases of the same input bit are interchangeable in every occurrence. A flat color has no input port, so its
         // loads share the bit of the driver, each through an extract of its own. A tree of the driver deals out a wide net.
@@ -2241,6 +2310,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         }
       }
     }
+    break;
   } // the session is gone before the graphs change
 
   // The decl of each kind is taken on its first cell: a design without one

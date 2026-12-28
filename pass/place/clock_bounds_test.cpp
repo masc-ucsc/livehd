@@ -3,6 +3,10 @@
 
 #include <algorithm>
 #include <limits>
+#include <map>
+#include <numeric>
+#include <random>
+#include <utility>
 
 #include "gtest/gtest.h"
 
@@ -215,6 +219,134 @@ TEST(ClockBounds, BalancePassesLackingSlackOnToTheNextLeaves) {
   EXPECT_NEAR(x[1], 6, .2);  // the margin counts
   EXPECT_EQ(x[2], 0);
   EXPECT_EQ(x[3], 0);
+}
+TEST(ClockBounds, OnlyPathsThatLimitThePeriodWait) {
+  // A period of 100 ps. The leaves 1 and 2 launch into each other and both paths miss by 200 ps, so neither can wait for the other and
+  // 300 ps stay the period in reach. The paths into the leaves 3 and 4 fail as well, at 250 and 290 ps.
+  const std::vector<double> budgets(6, 1000);
+  const std::vector<size_t> alone(6, 0);
+  std::vector<double> from_zero = budgets;
+  from_zero[0] = 0;
+  std::vector<Leaf_slack_edge> edges{
+      {1, 2, -200, 0},
+      {2, 1, -200, 0},
+      {1, 3, -150, 0},
+      {1, 4, -190, 0}
+  };
+  std::vector<Leaf_clock> clocks(6, {0, 100});
+  auto x = balance_leaf_slacks(from_zero, alone, edges);
+  EXPECT_NEAR(x[3], 150, .2);
+  EXPECT_NEAR(x[4], 190, .2);
+  x = balance_leaf_slacks(from_zero, alone, edges, clocks, .9);
+  EXPECT_EQ(x[3], 0) << "faster than 270 ps already";
+  EXPECT_NEAR(x[4], 20, .2) << "down to 270 ps";
+  // Another clock has a period of its own in reach, and so have the paths of ports.
+  clocks[3].id = 1;
+  EXPECT_NEAR(balance_leaf_slacks(from_zero, alone, edges, clocks, .9)[3], 150, .2);
+  clocks[3].id = 0;
+  edges[2].from = 0;
+  EXPECT_NEAR(balance_leaf_slacks(from_zero, alone, edges, clocks, .9)[3], 150, .2);
+  // Within reach every failing path counts.
+  edges = {
+      {1, 2, -20, 0},
+      {1, 3,  -5, 0}
+  };
+  x = balance_leaf_slacks(from_zero, alone, edges, clocks, .9);
+  EXPECT_NEAR(x[2], 20, .2);
+  EXPECT_NEAR(x[3], 5, .2);
+  EXPECT_THROW((void)balance_leaf_slacks(from_zero, alone, edges,
+                                         {
+                                             {0, 100}
+  },
+                                         .9),
+               std::invalid_argument);
+}
+// The worst setup slack by clock and apart for the paths of ports, and the worst hold slack, with these delays. The arrival of each leaf too.
+struct Balanced {
+  std::map<std::pair<size_t, bool>, double> setup;
+  double hold = 0;
+  std::vector<double> arrival;
+};
+Balanced balanced(const std::vector<double>& delays, const std::vector<size_t>& above, const std::vector<Leaf_slack_edge>& edges,
+                  const std::vector<Leaf_clock>& clocks) {
+  Balanced result;
+  for (size_t i = 0; i < delays.size(); ++i) {  // here a leaf comes after the one above it
+    result.arrival.push_back(delays[i] + (above[i] ? result.arrival[above[i]] : 0.));
+  }
+  for (const auto& e : edges) {
+    const double slack = e.slack_ps - e.margin_ps + result.arrival[e.to] - result.arrival[e.from];
+    auto& worst = e.hold ? result.hold : result.setup[{clocks[e.to ? e.to : e.from].id, !e.from || !e.to}];
+    worst = std::min(worst, slack);
+  }
+  return result;
+}
+TEST(ClockBounds, LeavingOutThePathsThatDoNotLimitThePeriodMakesNoLimitingOneSlower) {
+  // The path from leaf 3 to leaf 1 limits the period. A hold path ties leaf 1 to leaf 2: it can only wait when leaf 2 does, although the
+  // path into leaf 2 is fast enough.
+  const std::vector<Leaf_slack_edge> tied{
+      {3, 1, -240, 0},
+      {1, 3, 0, 0},
+      {3, 2, -65, 0},
+      {1, 2, 5, 0, true}
+  };
+  const std::vector<size_t> alone(4, 0);
+  const std::vector<Leaf_clock> clock(4, {0, 500});
+  const auto all = balanced(balance_leaf_slacks({0, 400, 400, 400}, alone, tied), alone, tied, clock);
+  const auto limiting = balanced(balance_leaf_slacks({0, 400, 400, 400}, alone, tied, clock, .9), alone, tied, clock);
+  EXPECT_NEAR(all.setup.at({0, false}), -170, .2);
+  EXPECT_NEAR(limiting.setup.at({0, false}), -170, .2);
+  // The same over many graphs, with ports, gates and two clocks. No leaf arrives later than without the share, and no hold path gets worse
+  // than the worst one without any delay.
+  std::mt19937 random(1);
+  const auto any = [&](int lo, int hi) { return lo + int(random() % unsigned(hi - lo + 1)); };
+  double padding = 0, less = 0;
+  for (int graph = 0; graph < 200; ++graph) {
+    constexpr int leaves = 16;
+    std::vector<double> budgets(leaves, 300);
+    budgets[0] = 0;
+    std::vector<size_t> above(leaves, 0);
+    std::vector<Leaf_clock> clocks(leaves, {0, 500});
+    for (int i = 2; i < leaves; ++i) {
+      if (any(0, 5) == 0) {
+        above[i] = size_t(any(1, i - 1));
+      }
+      clocks[i].id = size_t(any(0, 3) == 0);
+    }
+    std::vector<Leaf_slack_edge> edges;
+    for (int i = 0; i < 3 * leaves; ++i) {
+      const bool hold = any(0, 3) == 0;
+      const int from = any(hold, leaves - 1), to = any(hold, leaves - 1);
+      if (from != to) {
+        edges.push_back({size_t(from), size_t(to), double(hold ? any(-20, 60) : any(-240, 200)), hold ? 5. : 0., hold});
+      }
+    }
+    const auto before = balance_leaf_slacks(budgets, above, edges), after = balance_leaf_slacks(budgets, above, edges, clocks, .9);
+    const auto none = balanced(std::vector<double>(leaves, 0), above, edges, clocks);
+    const auto was = balanced(before, above, edges, clocks), is = balanced(after, above, edges, clocks);
+    for (const auto& [group, slack] : was.setup) {
+      EXPECT_GE(is.setup.at(group), slack - .01) << "graph " << graph;
+    }
+    EXPECT_GE(is.hold, none.hold - .01) << "graph " << graph;
+    for (int i = 0; i < leaves; ++i) {
+      EXPECT_GE(after[i], 0);
+      EXPECT_LE(is.arrival[i], was.arrival[i] + .01) << "graph " << graph << " leaf " << i;
+    }
+    padding += std::accumulate(before.begin(), before.end(), 0.);
+    less += std::accumulate(after.begin(), after.end(), 0.);
+  }
+  EXPECT_LT(less, .95 * padding);
+}
+TEST(ClockBounds, APathWithinALeafCountsForThePeriodInReach) {
+  const std::vector<size_t> alone(5, 0);
+  const std::vector<Leaf_clock> clock(5, {0, 500});
+  std::vector<Leaf_slack_edge> edges{
+      {1, 2, -150, 0},
+      {2, 1, -150, 0},
+      {1, 3, -140, 0}
+  };
+  EXPECT_NEAR(balance_leaf_slacks({0, 400, 400, 400, 400}, alone, edges, clock, .9)[3], 55, .2);  // 585 ps are 90% of the period in reach
+  edges.push_back({4, 4, -300, 0});                                                               // no delay helps this one
+  EXPECT_EQ(balance_leaf_slacks({0, 400, 400, 400, 400}, alone, edges, clock, .9), std::vector<double>(5, 0));
 }
 TEST(ClockBounds, BalanceKeepsTheWorstHoldPathAndTheBudget) {
   const std::vector<size_t> alone(5, 0);

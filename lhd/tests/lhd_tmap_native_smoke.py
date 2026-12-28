@@ -224,7 +224,8 @@ for tag, extra, cap in [
     ('gated_early', ['synth.place.virtual_data_buffers.realize=true', 'synth.fanout.max=16', 'synth.fanout.reset_max=18'], 24),
     ('gated_clock', ['synth.fanout.clock_max=4', 'synth.fanout.max=0', 'synth.fanout.reset_max=0'], 4),
     ('gated_override', ['synth.fanout.clock_max=4', 'synth.clock.icg_fanout=10'], 10),
-    ('gated_late', ['synth.place.virtual_clock_buffers.realize=false'], 0),
+    ('gated_ideal_primary', ['synth.place.virtual_clock_buffers.realize=false'], 24),
+    ('gated_late', ['synth.place.virtual_clock_buffers.realize=true', 'synth.clock.icg_fanout=0'], 0),
     ('gated_defer_data', ['synth.place.virtual_data_buffers.realize=false'], 24),
 ]:
     code, _, buffers, text = gated(tag, '--set', 'synth.fanout.audit=true', *[a for item in extra for a in ('--set', item)])

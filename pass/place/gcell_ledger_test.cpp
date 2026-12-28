@@ -1,6 +1,9 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "gcell_ledger.hpp"
 
+#include <map>
+#include <set>
+
 #include "gcell_hints.hpp"
 #include "gtest/gtest.h"
 namespace livehd::gcell {
@@ -130,6 +133,50 @@ TEST(GlobalBuffers, SideLoadsDoNotDeepenTheTrunkAtEveryTile) {
   }
   ASSERT_FALSE(depth.empty());
   EXPECT_EQ(*std::ranges::max_element(depth), 3u);  // four root outputs can reach 4^4 leaves
+}
+TEST(GlobalBuffers, OneStageTakesEveryLoadBehindIt) {
+  // A trunk of 24 tiles with a load on every third one and a branch of six tiles with two loads halfway. The reach is five tiles.
+  constexpr int columns = 25;
+  constexpr double reach = 50, step = 10;
+  std::vector<std::pair<int, int>> edges;
+  std::vector<int> pins{0};
+  std::map<int, int> up;
+  const auto wire = [&](int from, int to) {
+    edges.emplace_back(from, to);
+    up[to] = from;
+  };
+  for (int tile = 1; tile < columns; ++tile) {
+    wire(tile - 1, tile);
+    if (tile % 3 == 0) {
+      pins.push_back(tile);
+    }
+  }
+  for (int row = 1; row <= 6; ++row) {
+    wire(12 + (row - 1) * columns, 12 + row * columns);
+  }
+  pins.push_back(12 + 4 * columns);
+  pins.push_back(12 + 6 * columns);
+  const auto plan = livehd::gcell::cut_buffer_tree(edges, pins, 32, reach, columns, 10, 10);
+  ASSERT_FALSE(plan.branches.empty());
+  // The tracks of all stages: each drives one tree of the route's edges down to its own loads.
+  size_t tracks = 0;
+  const auto measure = [&](int from, const std::vector<int>& loads) {
+    std::set<int> used;
+    for (int load : loads) {
+      double length = 0;
+      for (int tile = load < 0 ? plan.branches.at(-1 - load).tile : pins.at(1 + load); tile != from; tile = up.at(tile)) {
+        used.insert(tile);
+        length += step;
+      }
+      EXPECT_LE(length, reach);
+    }
+    tracks += used.size();
+  };
+  for (const auto& stage : plan.branches) {
+    measure(stage.tile, stage.loads);
+  }
+  measure(pins.front(), plan.root);
+  EXPECT_EQ(tracks, edges.size());  // no edge carries two wires of the net
 }
 TEST(GlobalBuffers, LoadsBeyondAMacroGetTheirStageBeforeTheWayOverIt) {
   // One row of tiles. No stage can stand on tiles 4 to 12, the reach is five tiles.

@@ -976,11 +976,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "reported (legroute_plan_selection.json comfort_failure). comfort: the steering plan's own overflow decides"},
     {"place.legroute.verdict_frame", "gate", Synth_set_option::Kind::file,
      "with legroute and route: gate | legal, the frame the stop judges. gate: the gate's own frame "
-     "(place.legroute.verdict). legal: the frame the router gets: right before the detailed route the router's own "
-     "legalizer seats every cell of the handed-over frame in memory (route settings and gcell hints, no wire) and one "
-     "plan at real capacity on that legal placement decides; overflow tracks, nets not connected or a gcell over 100% "
+     "(place.legroute.verdict). legal: the frame the router gets, with a legal site for every cell (as dr.sites_first): one "
+     "plan at real capacity on that placement decides; overflow tracks, nets not connected or a gcell over 100% "
      "stop before pass 0 (error class unroutable, route/legal_verdict.json with both frames); the gate's verdict is "
-     "then reported only. The router still legalizes the handed-over frame itself"},
+     "then reported only"},
     {"place.legroute.short_demand", "0.85", Synth_set_option::Kind::file,
      "with legroute: the plan is short of tracks when in both directions the routed demand over capacity (whole grid, "
      "the selected plan round) is at least this and short_edges of the direction's gcell edges overflow (or a tenth of "
@@ -1279,7 +1278,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "score verified rising-launch to inverted-capture paths with the primary clock waveform in PCRS trials; omit ambiguous phase paths"},
     {"clock.tree.windows", "true", Synth_set_option::Kind::boolean,
      "share the slack of slow paths between their neighbours: unless timing accepts a balanced clock tree, a leaf that captures a "
-     "failing path is padded until this path is as late as the ones the leaf launches, in a few timed rounds. A round is kept "
+     "failing path (where the clock is out of reach, one slower than 90% of the period in reach) is padded until this path is as "
+     "late as the ones the leaf launches, in a few timed rounds. A round is kept "
      "when setup improves, and none plans padding that makes a hold path worse than the worst one of the tree without it"},
     {"clock.tree.pad_limit_ps", "off", Synth_set_option::Kind::file,
      "most delay clock balancing adds to one arm, in ps: off pads each early arm up to the latest one, auto is "
@@ -1473,11 +1473,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "weak local density-slope force on FP/macro GP macros, relative to ordinary force and centroid reference (0..1)"},
     {"place.macro.density_pull.range", "4", Synth_set_option::Kind::file, "density-pull side-strip reach in local-density bin pitches (0..32, positive)"},
     {"place.local_density_range", "4", Synth_set_option::Kind::file, "electrostatic screening length in local-bin pitches"},
-    {"place.cell_repulsion.weight", "1", Synth_set_option::Kind::file,
+    {"place.cell_repulsion.weight", "0.1", Synth_set_option::Kind::file,
      "pairwise short-range repulsion between standard cells in GP, relative to the ordinary force (frozen once it starts); 0: off"},
     {"place.cell_repulsion.reach", "1.5", Synth_set_option::Kind::file,
      "cell repulsion reach: cells push apart closer than this many times the sum of their disc radii (0..4]"},
-    {"place.cell_repulsion.start", "100", Synth_set_option::Kind::integer, "first global GP step of the cell repulsion"},
+    {"place.cell_repulsion.start", "0.5", Synth_set_option::Kind::file,
+     "density overflow (0..1] at which the cell repulsion starts, once the cells have spread out of their first clump; 1: at the first step"},
     {"place.local_density_reach", "1.5", Synth_set_option::Kind::file,
      "local spreading reach in average movable cell sides (technology independent); > 0 replaces place.local_density_range"},
     {"place.local_density_jitter", "0.01", Synth_set_option::Kind::file, "deterministic cell jitter fraction when local spreading is enabled (0..0.1)"},
@@ -1934,9 +1935,14 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "limit cone resynthesis to the combinational driver of this physical flip-flop's data input (exact instance name)"},
     {"route", "false", Synth_set_option::Kind::boolean,
      "route the placed design as a last stage of this command: placement hands the router its "
-     "wished positions and the router gives the cells their sites, so nothing legalizes before it. Needs full placement with "
+     "wished positions and the cells get their legal sites there (dr.sites_first), so nothing legalizes before it. Needs full placement with "
      "timing and turns the native clock tree on (an imported floorplan keeps its own). The delivered DEF is the routed one"},
-    {"dr.abacus", "false", Synth_set_option::Kind::boolean, "use Abacus positions as site-selection targets during detailed routing"},
+    {"dr.sites_first", "true", Synth_set_option::Kind::boolean,
+     "with route: give every cell a legal site before the route guides and the first wire, all cells of the rows at once with little movement. "
+     "Repeaters stay in the outer part of the macro margins, other cells keep out of them. false: a cell takes its site when a net first needs it, "
+     "which leaves nets open in full rows"},
+    {"dr.abacus", "false", Synth_set_option::Kind::boolean,
+     "with dr.sites_first=false: use Abacus positions as site-selection targets during detailed routing"},
     {"dr.work_limit", "0", Synth_set_option::Kind::file,
      "with route: search expansions one run of the routing loop may spend; the nets not reached stay unrouted (reason "
      "work_limit). Deterministic: the same count on any machine and load. Replaces the retired CPU-seconds "
@@ -1975,8 +1981,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"dr.hold_max_cells", "0", Synth_set_option::Kind::integer, "with dr.hold_repair: delay cells per round at most (0: no cap)"},
     {"dr.hold_protect_fanout", "0", Synth_set_option::Kind::integer,
      "with dr.hold_repair: preserve existing routed signal nets with at least this many loads (0 disables)"},
-    {"dr.hold_route_attempts", "3", Synth_set_option::Kind::integer,
-     "maximum localized route attempts per hold-repair round, dropping the fixes implicated by each new finding"},
+    {"dr.hold_route_attempts", "8", Synth_set_option::Kind::integer,
+     "maximum localized route attempts per hold-repair round; each takes out the fixes behind the new findings of the one before and "
+     "routes only what that opens"},
     {"dr.hold_keep_wns", "true", Synth_set_option::Kind::boolean,
      "with dr.hold_repair: every delayed pin keeps at least the design's setup WNS of before the repair (and the margin), so "
      "the frequency the design reaches does not change; false: only the margin"},
@@ -2204,9 +2211,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "later stage: auto and true build data and reset trees, including primary inputs, when its netlist is final; "
      "false keeps them virtual and times them with the same model. See virtual_clock_buffers.realize for clocks"},
     {"place.virtual_clock_buffers.realize", "auto", Synth_set_option::Kind::auto_boolean,
-     "In synthesis only, auto leaves primary clocks ideal up to gate, register and memory clock pins and omits their RC "
-     "from map.spef. Gated clocks follow clock.icg_fanout. true also builds primary trees under fanout.clock_max and "
-     "includes their RC. false also defers automatic gated trees. Placement and routing retain their own clock policy"},
+     "Realize primary clocks. auto resolves to false for synthesis alone and true with placement. false leaves primary "
+     "clocks ideal up to gate, register and memory clock pins and omits their RC from synthesis map.spef. true builds "
+     "trees under fanout.clock_max at synthesis export or enables physical clock synthesis when requested with placement. "
+     "Gated clocks independently follow clock.icg_fanout"},
     {"place.virtual_buffers.history", "false", Synth_set_option::Kind::boolean, "Reuse buffer counts, flop positions and routing shortages from this workdir."},
     {"place.pcrs.reset_after_gr", "false", Synth_set_option::Kind::boolean, "Realize PCRS reset distribution after data buffers and route reset nets last."},
     {"clock.tree.after_gr", "false", Synth_set_option::Kind::boolean,
@@ -2216,14 +2224,16 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.virtual_buffers.alternate_trees", "true", Synth_set_option::Kind::boolean,
      "Compare whole-net Steiner splits when planning global-route buffer stages."},
     {"place.virtual_buffers.critical_sinks", "true", Synth_set_option::Kind::boolean,
-     "Keep the sinks that set a critical net's slack off the fanout stages when planning global-route buffer stages."},
+     "Keep the sinks that set a critical net's slack off the fanout stages when planning global-route buffer stages. false: only the "
+     "fanout and the distance place the stages, so that timed_trees, smaller buffers for nets with slack and replan have no effect."},
     {"place.virtual_buffers.timed_trees", "true", Synth_set_option::Kind::boolean,
      "On a critical net, or one that stages by count and distance would make critical, place and size the global-route buffer stages by "
      "each sink's slack with wire RC. The tree is kept when the modeled worst slack of the net improves and no sink that arrives later "
      "becomes critical."},
     {"place.virtual_buffers.replan", "4", Synth_set_option::Kind::integer,
-     "Rounds that time the realized late buffers, plan the same global route again with the slack each sink really has (counted and "
-     "slack-timed trees both), and keep the plan with the best realized timing. 0: realize the gate's plan."},
+     "Rounds that realize the late buffers, time them and plan them again: up to this many for the nets that miss their setup time, then "
+     "as many in which nets with slack give some of it for fewer and smaller buffers. All other nets keep their trees. A plan stays when "
+     "its realized setup timing is better, or about the same with less area. 0: realize the gate's plan."},
     {"place.virtual_buffers.planned_strengths", "true", Synth_set_option::Kind::boolean,
      "With repeaters and gcell_plan, time each estimated tree with the buffer strength and source shielding the global-route plan will choose."},
     {"place.virtual_buffers.repeaters", "auto", Synth_set_option::Kind::auto_boolean,

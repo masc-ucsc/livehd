@@ -67,7 +67,7 @@ void set_wire(Wire_model& wire, const Netlist& netlist, std::span<const uint32_t
       continue;
     }
     if (!wire.sink_res_kohm.empty()) {
-      wire.sink_res_kohm[pin] = 0;
+      wire.sink_res_kohm[pin] = Wire_model::from_delay;
     }
     for (size_t k = 0; k < C; ++k) {
       wire.sink_delay_ps[static_cast<size_t>(pin) * C + k] = solved.delay[i * C + k];

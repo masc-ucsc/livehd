@@ -24,6 +24,15 @@ namespace livehd::placement {
 namespace lr {
 struct Route_memo;
 }
+// A later plan of the same placement. Every net keeps the tree it has in the best plan so far and its way through it, so that two plans
+// differ only in the nets that are planned again.
+struct Plan_revision {
+  std::shared_ptr<const gcell::Hints> plan;
+  std::set<std::string, std::less<>> settled;  // drivers of nets that stay as they are: another tree made the realized design worse
+  // false: a net that misses its time is planned again and takes the new tree when that is faster; only the critical ones also search for
+  // the places and strengths that leave the most slack. true: a net off the critical paths gives slack for room.
+  bool narrow = false;
+};
 // legroute: the routability step at the end of placement. What exists today is its
 // minimal core: a tile grid with per-layer track capacity, a clock charge, a negotiated global router with optional
 // FastRoute pattern seeds, and congestion maps. legroute_plan() routes one placement on that grid and reports what
@@ -55,16 +64,23 @@ struct Legroute_options {
     struct Pin_models {
       std::map<std::pair<Name, Name>, double> output_ohm, input_ff;
       std::map<std::pair<Name, Name>, double> output_max_ff;  // the liberty max_capacitance of an output, where it has one
+      std::map<std::pair<Name, Name>, double> output_max_ps;  // its max_transition
     };
     std::shared_ptr<const Pin_models> pins;
     bool alternate_trees = true;
-    bool critical_sinks = true;           // keep the sinks that set a critical net's slack off the fanout stages
+    // Keep the sinks that set a critical net's slack off the fanout stages. false: count and distance decide alone. There is no tree by
+    // slack then, no net gives slack for room, and a revision changes nothing.
+    bool critical_sinks = true;
     // Also try the tree that places and sizes its buffers by each sink's slack (wire RC included), and keep it when the modeled
     // worst slack of the net improves. It is searched for a critical net, however short, and for one that the counted tree
     // would make critical. A buffer must gain timed_buffer_cost_ps to be used. A sink may arrive timed_sink_margin_ps later
     // than in the counted tree, or as late as leaves it more slack than any critical net has.
     bool timed_trees = true;
     double timed_buffer_cost_ps = 2, timed_sink_margin_ps = 5;
+    // The part of its slack that a net off the critical paths gives for room: it takes fewer and smaller repeaters. Only the slack beyond
+    // that of the critical nets counts.
+    double slack_share = .25;
+    std::shared_ptr<const Plan_revision> revision;
     bool enforce_local_capacity = false;  // retry using the fixed placement's remaining pin and site capacity
     double wire_ohm_dbu = 0;
     double wire_cap_ff_dbu = 0, area_budget = std::numeric_limits<double>::infinity();
@@ -86,8 +102,8 @@ struct Legroute_options {
   std::shared_ptr<const gcell::Realization_history> history;
   std::shared_ptr<const gcell::Hints> retained_guides;  // selected grid for the post-verdict local repair
   std::shared_ptr<const std::map<std::string, gcell::Hints::Net>> buffer_guides;
-  // Shared by plans of one placement that differ in their timing only (route_memo()): a net whose pins stay in their tiles keeps the way
-  // it had when buffers were planned the last time.
+  // Shared by plans of one placement (route_memo()): a net whose pins stay in their tiles keeps the way it had when buffers were planned
+  // the last time.
   std::shared_ptr<lr::Route_memo> memo;
   Buffer_drive buffer_drive;  // populated only while planning virtual buffer trees during the gate
   // The gcell: tile_rows placement rows tall, tile_flops times the widest single-row flop wide (and never narrower than
@@ -312,7 +328,7 @@ struct Legroute_plan_report {
   size_t repair_left = 0;
   // Legroute_options::rescue_pops: the search-limited nets searched again, and how many of them it connected
   size_t rescue_attempts = 0, rescue_connected = 0;
-  std::vector<Gcell_over> full_gcells;  // the worst over 1.0, worst first, a few per term
+  std::vector<Gcell_over> full_gcells;  // every one over 1.0, worst first
   struct Buffer_demand {
     size_t worst_root = 0;
     size_t largest_deferred = 0;

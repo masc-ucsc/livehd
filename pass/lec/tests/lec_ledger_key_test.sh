@@ -113,7 +113,7 @@ run() {  # SEQUENCE STEP REF IMPL BUDGET [options]
   local opts=()
   for o in "$@"; do opts+=(--set "$o"); done
   "$LHD" --set lhd.jobs=1 lec --ref "lg:$W/$ref" --impl "lg:$W/$impl" --top top --workdir "$W/wd_$seq" --set formal.effort=proof \
-    --set formal.simfail_run=false --set "formal.work_budget=$budget" "${opts[@]}" > "$W/$seq.$step" 2>&1
+    --set formal.simfail_run=false --set "formal.work_budget=$budget" ${opts[@]+"${opts[@]}"} > "$W/$seq.$step" 2>&1
 }
 OFF=formal.lec.int_blast=off
 (run absorb 1 ar ai 4; run absorb 2 ar ai 12) &

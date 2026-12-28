@@ -100,6 +100,7 @@ constexpr Prefix_rule kRules[] = {
     {                               "synth.gr.", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
     {                           "synth.dr.spef",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
     {                         "synth.dr.abacus",  true,             "global_router",    Option_class::semantic},
+    {                    "synth.dr.sites_first",  true,       "detail_router.route",    Option_class::semantic},
     {                   "synth.dr.gcell_repair",  true,             "global_router",    Option_class::semantic},
     {                     "synth.dr.gcell_bind",  true,             "global_router",    Option_class::semantic},
     {                      "synth.dr.pin_guard",  true,             "global_router",    Option_class::semantic},

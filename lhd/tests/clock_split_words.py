@@ -58,7 +58,7 @@ def run(label, after, *args, limit=8, rtl=source):
     density, iterations = (10, 58) if label == "plan" else (9, 90) if wide else (8, 95)
     args = (*args, "--set", f"synth.place.grid.density={density}", "--set", f"synth.place.iterations={iterations}")
     # The Verilog sources check the reported arms, not a winner.
-    arrivals = ("-min 0.45", "-max 1.6") if wide and rtl is source else ("0.54" if label == "plan" else "0.55",)
+    arrivals = ("-min 0.45", "-max 1.6") if wide and rtl is source else ("0.532" if label == "plan" else "0.55",)
     data = "\n".join(f"set_input_delay {arrival} -clock clk [get_ports {{d0 d1}}]" for arrival in arrivals)
     sdc.write_text(constraints.replace("DATA_DELAY", data))
     if wide:

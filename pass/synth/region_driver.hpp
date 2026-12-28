@@ -211,9 +211,9 @@ private:
   // large module can produce hundreds of regions, so reparsing its JSON in
   // every apply_region_overrides call is needlessly quadratic in metadata size.
   std::map<const hhds::Graph*, Region_opts_map> graph_region_opts_;
-  // (module, input port) a parent drives from a cell: a derived clock inside the module.
+  // (module, input port) driven by logic in at least one instance.
   std::set<std::pair<hhds::Gid, std::string>> derived_ports_;
-  std::set<std::pair<hhds::Gid, std::string>> gated_ports_;  // subset driven from a latch-based gate
+  std::set<std::pair<hhds::Gid, std::string>> gated_ports_;  // driven by a latch-based clock gate in every instance
   // Graphs some other graph instantiates. The rest are the design's roots: their inputs are primary inputs.
   absl::flat_hash_set<hhds::Gid> instantiated_;
   // Every instance of each instantiated graph: a crossing net's share walk leaves a definition through its ports.

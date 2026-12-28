@@ -103,7 +103,7 @@ TEST(PlacedWire, ANetWithItsPlacedReadersGetsTheirDelays) {
   EXPECT_FLOAT_EQ(wire.net_cap_ff[design.bound.netlist->net_of(b)], 5);
   EXPECT_FLOAT_EQ(wire.sink_delay_ps[b], 1 * 9 + 2 * 2);
   EXPECT_FLOAT_EQ(wire.sink_delay_ps[c], 1 * 9 + 3 * 3);
-  EXPECT_FLOAT_EQ(wire.sink_res_kohm[b], 0) << "the delay has the resistance already";
+  EXPECT_FLOAT_EQ(wire.sink_res_kohm[b], fast::Wire_model::from_delay) << "the engine takes it from the delay";
   EXPECT_FLOAT_EQ(wire.sink_delay_ps[d], 9) << "the placement does not have this net";
   EXPECT_FLOAT_EQ(wire.sink_res_kohm[d], 3);
 }

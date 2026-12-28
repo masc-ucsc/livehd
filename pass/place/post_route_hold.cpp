@@ -6,17 +6,21 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "attrs.hpp"
-#include "clock_hold.hpp"
 #include "debug_env.hpp"
+#include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/routing_connectivity.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
+#include "inou/lefdef/routing_rules.hpp"
 #include "node_util.hpp"
 #include "placement_technology.hpp"
 #include "repair_internal.hpp"
@@ -271,7 +275,163 @@ struct Applied {  // one inserted cell in the graph, to undo it
   std::vector<hhds::Node_class> helpers;
   std::vector<detail::Physical_rewire> moved;
 };
+// Every shape of a net's metal. A net the reader refuses has none; the router's check of the written design covers it.
+void each_metal(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Net& net, const std::function<void(const ph::Shape&)>& visit) {
+  try {
+    ph::visit_route_geometry(tech, fp, net, visit);
+  } catch (const std::exception&) {
+  }
+}
+// How far from metal of this layer another net's metal can break a spacing rule, in DBU.
+double spacing_reach(const ph::Technology& tech, const ph::Signal_metal_rules& rules, const std::string& layer, int64_t dbu) {
+  if (const auto l = tech.layers.find(layer); l != tech.layers.end()) {
+    const auto& ly = l->second;
+    return double(rules.clearance(layer).value_or(std::llround(std::max({ly.pitch_x, ly.pitch_y, 2 * ly.width}) * double(dbu))));
+  }
+  if (const auto c = tech.cut_layers.find(layer); c != tech.cut_layers.end()) {
+    try {
+      return double(ph::signal_cut_spacing(c->second, dbu));
+    } catch (const std::invalid_argument&) {
+      return 2 * c->second.width * double(dbu);
+    }
+  }
+  return 0;
+}
+// Rectangles by layer, each grown by its reach and with an owner. They are sorted by their left edge: a shape is tested only against
+// those whose left edge lies within the widest one of its own left edge.
+class Metal_index {
+  struct Item {
+    ph::Rect rect;
+    size_t owner;
+  };
+  struct Layer {
+    std::vector<Item> items;
+    double widest = 0;
+  };
+  std::unordered_map<std::string, Layer> layers_;
+
+public:
+  void add(const std::string& layer, const ph::Rect& rect, double reach, size_t owner) {
+    auto& l = layers_[layer];
+    l.items.push_back({rect.expanded(reach), owner});
+    l.widest = std::max(l.widest, l.items.back().rect.xh - l.items.back().rect.xl);
+  }
+  void sort() {
+    for (auto& [layer, l] : layers_) {
+      std::ranges::stable_sort(l.items, {}, [](const Item& i) { return i.rect.xl; });
+    }
+  }
+  // The owner of every grown rectangle the shape overlaps, until `visit` returns false.
+  template <class Visit>
+  void overlaps(const ph::Shape& s, Visit&& visit) const {
+    const auto l = layers_.find(s.layer);
+    if (l == layers_.end()) {
+      return;
+    }
+    const auto& items = l->second.items;
+    auto it = std::ranges::lower_bound(items, s.rect.xl - l->second.widest - 1, {}, [](const Item& i) { return i.rect.xl; });
+    for (; it != items.end() && it->rect.xl <= s.rect.xh + 1; ++it) {
+      if (it->rect.overlaps(s.rect) && !visit(it->owner)) {
+        return;
+      }
+    }
+  }
+};
 }  // namespace
+
+std::set<std::string> back_out_hold_fixes(const ph::Technology& tech, const ph::Floorplan& before, Hold_trial& trial, const std::set<std::string>& failed) {
+  auto& fp = trial.floorplan;
+  // The chains that go, and the nets that get their old metal back: the failed ones, and the net that each of those chains cut.
+  std::unordered_set<std::string> cells, chain_nets;
+  std::unordered_map<std::string, std::vector<const Hold_delay*>> cut;  // a net with a chain that goes -> the chain's first cell
+  std::set<std::string> restore = failed, over;
+  const auto held = [&](const std::string& n) { return std::ranges::any_of(trial.fixes, [&](const auto& f) { return f.active && f.nets.contains(n); }); };
+  std::set<std::string> loose;  // failed with no fix left that moved it: a cell on its old metal is in the way
+  std::ranges::copy_if(failed, std::inserter(loose, loose.end()), [&](const std::string& n) { return !held(n); });
+  for (auto& fix : trial.fixes) {
+    if (!fix.active) {
+      continue;
+    }
+    fix.active = std::ranges::none_of(failed, [&](const std::string& n) { return fix.nets.contains(n) || (fix.over.contains(n) && loose.contains(n)); });
+    if (fix.active) {
+      over.insert(fix.over.begin(), fix.over.end());
+      continue;
+    }
+    for (const auto& e : fix.edits) {
+      cells.insert(e.cell.name.str());
+      chain_nets.insert(e.new_net);
+    }
+    cut[fix.edits.front().source_net].push_back(&fix.edits.front());
+    restore.insert(fix.edits.front().source_net);
+  }
+  for (auto& port : fp.terminals) {
+    if (chain_nets.contains(port.net)) {
+      port.net = std::ranges::find(before.terminals, port.name, &ph::Terminal::name)->net;
+    }
+  }
+  std::erase_if(fp.components, [&](const ph::Component& c) { return cells.contains(c.name.str()); });
+  std::erase_if(fp.nets, [&](const ph::Net& n) { return chain_nets.contains(n.name.str()); });
+  for (const auto& n : chain_nets) {
+    fp.snapshot_ndr.net_rules.erase(n);
+    trial.moved.erase(n);
+    restore.erase(n);
+  }
+  std::unordered_map<std::string_view, const ph::Net*> original;
+  for (const auto& net : before.nets) {
+    original.emplace(net.name.view(), &net);
+  }
+  const ph::Signal_metal_rules rules(tech, before);
+  std::set<std::string> again;
+  std::vector<ph::Shape> metal;
+  Metal_index near;
+  for (auto& net : fp.nets) {
+    const auto name = net.name.str();
+    if (!restore.contains(name)) {
+      continue;
+    }
+    if (const auto c = cut.find(name); c != cut.end()) {
+      for (const auto* e : c->second) {
+        std::erase(net.connections, ph::Connection{e->cell.name, Name(e->input)});
+        net.connections.insert(net.connections.end(), e->sinks.begin(), e->sinks.end());
+      }
+    }
+    const auto& old = *original.at(net.name.view());
+    // Another chain still cuts it, or stands on its old metal: it needs a new way.
+    if (over.contains(name) || held(name)) {
+      net.wires.clear();
+      trial.moved.insert(name);
+      again.insert(name);
+      continue;
+    }
+    net = old;
+    trial.moved.erase(name);
+    each_metal(tech, fp, net, [&](const ph::Shape& s) {
+      near.add(s.layer, s.rect, spacing_reach(tech, rules, s.layer, before.dbu), metal.size());
+      metal.push_back(s);
+    });
+  }
+  near.sort();
+  // Old metal never meets old metal: only what the trial has routed since can be in the way, and that is routed once more.
+  for (auto& net : fp.nets) {
+    if (net.wires.empty() || !trial.moved.contains(net.name.str())) {
+      continue;
+    }
+    bool hit = false;
+    each_metal(tech, fp, net, [&](const ph::Shape& s) {
+      if (!hit) {
+        near.overlaps(s, [&](size_t m) {
+          hit = !tech.layers.contains(s.layer) || !rules.spacing(s, metal[m]).legal;
+          return !hit;
+        });
+      }
+    });
+    if (hit) {
+      net.wires.clear();
+      again.insert(net.name.str());
+    }
+  }
+  return again;
+}
 
 size_t hold_failing_pins(const Timing_feedback& timing, double target_ps) {
   size_t n = 0;
@@ -607,22 +767,21 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       std::tie(halo_x, halo_y) = placement_cell_halo(options, tech.sites.at(routed.rows.front().site), routed.dbu);
       first_round = false;
     }
-    // --- build and route a candidate; fixes blamed by a new finding are dropped and the batch routed once more
-    std::vector<char> active(fixes.size(), 0);
+    // --- build and route a trial with every fix; those behind a new finding are taken out of it and the rest stays as routed
+    Hold_trial trial;
+    trial.fixes.resize(fixes.size());
     for (size_t f = 0; f < fixes.size(); ++f) {
-      active[f] = !fix_sinks[f].empty();
+      trial.fixes[f].active = !fix_sinks[f].empty();
     }
     const auto block_batch = [&] {  // a rejected batch is not planned again after the last resort
       for (const auto& fix : fixes) {
         blocked.insert(pnets[fix.net].name);
       }
     };
-    std::vector<std::vector<Hold_delay>> edits;
-    std::vector<std::set<std::string>> fix_nets;
-    std::set<std::string> only;
-    ph::Floorplan result;
+    std::set<std::string> only;  // the nets the next call routes
     std::vector<Verify_record> fresh;
     size_t route_calls = 0;
+    std::string call_findings;
     const auto base_count = [&] {
       std::map<std::string, int64_t> m;
       for (const auto& f : baseline) {
@@ -660,68 +819,64 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         if (!kept_metal.contains(net.name.str()) || net.wires.empty()) {
           continue;
         }
-        try {
-          ph::visit_route_geometry(tech, routed, net, [&](const ph::Shape& sh) {
-            if (low.contains(sh.layer)) {
-              clock_keepout.push_back(sh.rect);
-            }
-          });
-        } catch (const std::exception&) {
-        }
+        each_metal(tech, routed, net, [&](const ph::Shape& sh) {
+          if (low.contains(sh.layer)) {
+            clock_keepout.push_back(sh.rect);
+          }
+        });
       }
     }
     const auto unrouted_before = unrouted_nets(routed);
     size_t unrouted_after = unrouted_before;
     bool routed_ok = false;
-    while (!routed_ok && route_calls < io.route_attempts) {
-      auto cand = routed;
-      edits.assign(fixes.size(), {});
-      fix_nets.assign(fixes.size(), {});
-      only.clear();
-      auto rows = unoccupied_rows(tech, cand, padding, halo_x, halo_y);
-      for (const auto& r : clock_keepout) {
-        reserve_gaps(rows, r);
-      }
-      Hold_fp_index cand_index(cand);  // every chain of this candidate goes into cand: its lookups are built once
-      bool rebuild = false;
-      for (size_t f = 0; f < fixes.size() && !rebuild; ++f) {
-        if (!active[f]) {
-          continue;
+    const auto active_fixes = [&] { return static_cast<size_t>(std::ranges::count(trial.fixes, true, &Hold_trial_fix::active)); };
+    // The routed frame with every chain on free sites. A chain cut short (no free site) goes, and the rest is placed again.
+    const auto insert_chains = [&](ph::Floorplan& cand) {
+      for (bool complete = false; !complete && active_fixes() > 0;) {
+        cand = routed;
+        auto rows = unoccupied_rows(tech, cand, padding, halo_x, halo_y);
+        for (const auto& r : clock_keepout) {
+          reserve_gaps(rows, r);
         }
-        const auto idx = frame_net[fixes[f].net];
-        cand.nets[idx].wires.clear();
-        Hold_batch_target target;
-        target.net = idx;
-        for (const auto& c : cand.nets[idx].connections) {
-          if (std::ranges::find(fixes[f].sinks, ph::connection_label(c)) != fixes[f].sinks.end()) {
-            target.sinks.push_back(c);
+        Hold_fp_index cand_index(cand);  // every chain of this candidate goes into cand: its lookups are built once
+        complete = true;
+        for (size_t f = 0; f < fixes.size() && complete; ++f) {
+          auto& fix = trial.fixes[f];
+          fix.nets.clear();
+          if (!fix.active) {
+            continue;
+          }
+          const auto idx = frame_net[fixes[f].net];
+          cand.nets[idx].wires.clear();
+          Hold_batch_target target;
+          target.net = idx;
+          for (const auto& c : cand.nets[idx].connections) {
+            if (std::ranges::find(fixes[f].sinks, ph::connection_label(c)) != fixes[f].sinks.end()) {
+              target.sinks.push_back(c);
+            }
+          }
+          target.chain.assign(fixes[f].chain.size(), &driver);
+          fix.edits = insert_hold_chain(cand, tech, target, rows, padding, &cand_index);
+          if (fix.edits.size() != fixes[f].chain.size()) {
+            fix.active = complete = false;
+            continue;
+          }
+          fix.nets.insert(cand.nets[idx].name.str());
+          for (const auto& e : fix.edits) {
+            fix.nets.insert(e.new_net);
           }
         }
-        target.chain.assign(fixes[f].chain.size(), &driver);
-        edits[f] = insert_hold_chain(cand, tech, target, rows, padding, &cand_index);
-        if (edits[f].size() != fixes[f].chain.size()) {
-          active[f] = 0;  // a chain cut short (no free site): built again without it
-          rebuild = true;
+      }
+    };
+    // Nets with metal over a new cell (its footprint, one pitch around it) on the layers of its pins and obstructions
+    // and the routing layer above them (where its pins are reached) lose it and are routed again with the fixes.
+    const auto clear_metal_over_cells = [&](ph::Floorplan& cand) {
+      Metal_index zone;
+      for (size_t f = 0; f < fixes.size(); ++f) {
+        if (!trial.fixes[f].active) {
           continue;
         }
-        fix_nets[f].insert(cand.nets[idx].name.str());
-        for (const auto& e : edits[f]) {
-          fix_nets[f].insert(e.new_net);
-        }
-      }
-      if (std::ranges::none_of(active, [](char a) { return a != 0; })) {
-        break;
-      }
-      if (rebuild) {
-        continue;  // each rebuild drops one fix, so this ends
-      }
-      // Nets with metal over a new cell (its footprint, one pitch around it) on the layers of its pins and obstructions
-      // and the routing layer above them (where its pins are reached) are routed again with the fixes.
-      std::map<std::string, double> margin;
-      std::vector<std::pair<std::string, ph::Rect>> zone;
-      std::vector<size_t> zone_fix;
-      for (size_t f = 0; f < fixes.size(); ++f) {
-        for (const auto& e : edits[f]) {
+        for (const auto& e : trial.fixes[f].edits) {
           const auto& m = tech.macros.at(e.cell.macro.str());
           std::set<std::string> layers;
           const auto add_layer = [&](const std::string& layer) {
@@ -744,76 +899,47 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
           }
           const ph::Rect box{double(e.cell.place.x), double(e.cell.place.y), e.cell.place.x + m.width * cand.dbu, e.cell.place.y + m.height * cand.dbu};
           for (const auto& layer : layers) {
-            zone.emplace_back(layer, box);
-            zone_fix.push_back(f);
-            if (!margin.contains(layer)) {
-              const auto& ly = tech.layers.at(layer);
-              margin[layer] = std::max({ly.pitch_x, ly.pitch_y, 2 * ly.width}) * cand.dbu;
-            }
+            const auto& ly = tech.layers.at(layer);
+            zone.add(layer, box, std::max({ly.pitch_x, ly.pitch_y, 2 * ly.width}) * cand.dbu, f);
           }
         }
       }
-      // The zone by layer, its rectangles grown by the layer's margin and sorted by their left edge: a shape is tested
-      // only against the rectangles whose left edge lies within the widest one of its own left edge (the same overlap
-      // test on the same rectangles as a scan of the whole zone; the hits are a set).
-      struct Zone_rect {
-        ph::Rect rect;
-        size_t fix;
-      };
-      struct Zone_layer {
-        std::vector<Zone_rect> rects;
-        double widest = 0;
-      };
-      std::unordered_map<std::string, Zone_layer> zone_layers;
-      for (size_t z = 0; z < zone.size(); ++z) {
-        const auto mg = margin.at(zone[z].first);
-        const auto& r = zone[z].second;
-        auto& zl = zone_layers[zone[z].first];
-        zl.rects.push_back({
-            ph::Rect{r.xl - mg, r.yl - mg, r.xh + mg, r.yh + mg},
-            zone_fix[z]
-        });
-        zl.widest = std::max(zl.widest, zl.rects.back().rect.xh - zl.rects.back().rect.xl);
-      }
-      for (auto& [layer, zl] : zone_layers) {
-        std::ranges::stable_sort(zl.rects, {}, [](const Zone_rect& z) { return z.rect.xl; });
-      }
-      for (auto& net : cand.nets) {
+      zone.sort();
+      for (size_t i = 0; i < cand.nets.size(); ++i) {
+        auto& net = cand.nets[i];
         // the clock and the critical nets keep their metal (a new cell over it that cannot reach its pins is a router
         // finding: the fix goes back)
-        if (net.wires.empty() || net.use == "POWER" || net.use == "GROUND" || kept_metal.contains(net.name.str())) {
+        if (net.use == "POWER" || net.use == "GROUND" || kept_metal.contains(net.name.str())) {
+          continue;
+        }
+        const bool wired = !net.wires.empty();
+        if (!wired && (i >= routed.nets.size() || routed.nets[i].wires.empty())) {
           continue;
         }
         std::set<size_t> hit;
-        try {
-          ph::visit_route_geometry(tech, cand, net, [&](const ph::Shape& s) {
-            const auto zl = zone_layers.find(s.layer);
-            if (zl == zone_layers.end()) {
-              return;
-            }
-            const auto& rects = zl->second.rects;
-            // every rectangle with xl in [s.xl - widest - 1, s.xh + 1] (a superset of those that can overlap the shape)
-            auto it = std::ranges::lower_bound(rects, s.rect.xl - zl->second.widest - 1, {}, [](const Zone_rect& z) { return z.rect.xl; });
-            for (; it != rects.end() && it->rect.xl <= s.rect.xh + 1; ++it) {
-              if (it->rect.overlaps(s.rect)) {
-                hit.insert(it->fix);
-              }
-            }
+        each_metal(tech, routed, routed.nets[i], [&](const ph::Shape& s) {
+          zone.overlaps(s, [&](size_t f) {
+            hit.insert(f);
+            return true;
           });
-        } catch (const std::exception&) {
-        }
+        });
         if (!hit.empty()) {
           net.wires.clear();
           for (const auto f : hit) {
-            fix_nets[f].insert(net.name.str());
+            (wired ? trial.fixes[f].nets : trial.fixes[f].over).insert(net.name.str());
           }
         }
       }
-      for (size_t f = 0; f < fixes.size(); ++f) {
-        if (active[f]) {
-          only.insert(fix_nets[f].begin(), fix_nets[f].end());
-        }
+    };
+    insert_chains(trial.floorplan);
+    clear_metal_over_cells(trial.floorplan);
+    for (const auto& fix : trial.fixes) {
+      if (fix.active) {
+        trial.moved.insert(fix.nets.begin(), fix.nets.end());
       }
+    }
+    only = trial.moved;
+    while (!routed_ok && active_fixes() > 0 && route_calls < io.route_attempts) {
       std::filesystem::create_directories(io.dir);
       const auto list = io.dir + std::format("/post_hold_{}.nets", round);
       const auto def = io.dir + std::format("/post_hold_{}.def", round);
@@ -825,9 +951,9 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       }
       Route_check check;
       try {
-        check = io.route(std::move(cand), list, def);
+        check = io.route(std::move(trial.floorplan), list, def);
         ++route_calls;
-        result = check.take_floorplan(def);
+        trial.floorplan = check.take_floorplan(def);
       } catch (const std::exception& e) {
         report += std::format(R"(,"stop":"route: {}"}})", e.what());
         if (out.changed) {
@@ -851,32 +977,43 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
           fresh.push_back(f);
         }
       }
-      unrouted_after = unrouted_nets(result);
+      call_findings += std::format("{}{}", route_calls > 1 ? "," : "", fresh.size());
+      unrouted_after = unrouted_nets(trial.floorplan);
       if (fresh.empty() && unrouted_after <= unrouted_before) {
         routed_ok = true;
         break;
       }
-      // blame: the fixes owning a net a new finding names (an unrouted net is a "no-wires" finding)
-      std::set<size_t> bad;
+      // What failed: the nets a new finding names (an unrouted net is a "no-wires" finding). When the batch moved none of them, the
+      // nets of the cells that stand at the finding.
+      std::set<std::string> failed;
       for (const auto& f : fresh) {
-        for (const auto& n : finding_key(f).second) {
-          for (size_t k = 0; k < fixes.size(); ++k) {
-            if (active[k] && fix_nets[k].contains(n)) {
-              bad.insert(k);
+        const auto names = finding_key(f).second;
+        failed.insert(names.begin(), names.end());
+        if (std::ranges::any_of(names, [&](const std::string& n) { return trial.moved.contains(n); })) {
+          continue;
+        }
+        const ph::Rect box{f.xl - 1., f.yl - 1., f.xh + 1., f.yh + 1.};
+        for (const auto& fix : trial.fixes) {
+          for (const auto& e : fix.edits) {
+            const auto& m = tech.macros.at(e.cell.macro.str());
+            const auto& at = e.cell.place;
+            if (fix.active && ph::Rect{double(at.x), double(at.y), at.x + m.width * routed.dbu, at.y + m.height * routed.dbu}.overlaps(box)) {
+              failed.insert(e.new_net);
             }
           }
         }
       }
-      if (bad.empty() || bad.size() >= static_cast<size_t>(std::ranges::count(active, 1))) {
+      std::erase_if(failed, [&](const std::string& n) { return !trial.moved.contains(n); });
+      if (failed.empty()) {
         break;
       }
-      for (const auto k : bad) {
-        active[k] = 0;
-      }
+      only = back_out_hold_fixes(tech, routed, trial, failed);
     }
-    const auto kept_fixes = static_cast<size_t>(std::ranges::count(active, 1));
-    report += std::format(R"(,"route_calls":{},"kept_fixes":{},"new_findings":{},"unrouted_before":{},"unrouted_after":{})", route_calls, kept_fixes,
-                          fresh.size(), unrouted_before, unrouted_after);
+    const auto kept_fixes = active_fixes();
+    only = trial.moved;  // every net whose metal may differ
+    auto& result = trial.floorplan;
+    report += std::format(R"(,"route_calls":{},"call_findings":[{}],"kept_fixes":{},"new_findings":{},"unrouted_before":{},"unrouted_after":{})", route_calls,
+                          call_findings, kept_fixes, fresh.size(), unrouted_before, unrouted_after);
     if (!routed_ok || kept_fixes == 0) {
       report += R"(,"findings":[)";
       for (size_t i = 0; i < std::min<size_t>(fresh.size(), 8); ++i) {
@@ -899,7 +1036,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     size_t round_cells = 0;
     double round_area = 0;
     for (size_t f = 0; f < fixes.size(); ++f) {
-      if (!active[f]) {
+      if (!trial.fixes[f].active) {
         continue;
       }
       hhds::Pin_class root;
@@ -920,8 +1057,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
           owner = it->second;
         }
       }
-      for (size_t k = 0; k < edits[f].size(); ++k) {
-        const auto& e = edits[f][k];
+      for (size_t k = 0; k < trial.fixes[f].edits.size(); ++k) {
+        const auto& e = trial.fixes[f].edits[k];
         auto cell = gu::create_typed_node(*placed.graph, Ntype_op::Sub);
         cell.set_subnode(detail::buffer_io(*placed.graph, *buffer));
         cell.set_name(e.cell.name.str());
@@ -933,7 +1070,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         auto out_pin = cell.create_driver_pin(buffer->output);
         gu::set_bits(out_pin, 1);
         Applied a{cell, k == 0 ? helpers : std::vector<hhds::Node_class>{}, {}};
-        if (k + 1 == edits[f].size()) {
+        if (k + 1 == trial.fixes[f].edits.size()) {
           for (const auto& s : fix_sinks[f]) {
             a.moved.push_back(detail::connect_bit(*placed.graph, s, out_pin));
           }
@@ -1117,7 +1254,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       if (hold_up && !setup_ok && after.wns && retries_left > 0) {
         size_t culprits = 0;
         for (size_t f = 0; f < fixes.size(); ++f) {
-          if (!active[f]) {
+          if (!trial.fixes[f].active) {
             continue;
           }
           const bool lost = std::ranges::any_of(fixes[f].sinks, [&](const std::string& label) {
@@ -1147,13 +1284,13 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     }
     // --- accepted: the routed frame, the placement frame and the totals follow
     for (size_t f = 0; f < fixes.size(); ++f) {
-      if (!active[f]) {
+      if (!trial.fixes[f].active) {
         continue;
       }
       if (io.capture_after_shared && fixes[f].shared) {
         shared_delay_endpoints.insert(fixes[f].endpoints.begin(), fixes[f].endpoints.end());
       }
-      for (const auto& e : edits[f]) {
+      for (const auto& e : trial.fixes[f].edits) {
         auto edit = e;
         const auto it = std::ranges::find(placed.floorplan.nets, Name(edit.source_net), &ph::Net::name);
         if (it == placed.floorplan.nets.end()) {

@@ -1193,6 +1193,7 @@ Clock_planning_model clock_planning_model(const Options& options, const liberty:
     for (auto& driver : drivers) {
       driver.side_um -= half_width;
     }
+    limits.delay_pitch_um = 8 * half_width;  // room for the stages on the way back and for as much of the logic
     for (const auto& component : fp.components) {
       if (frame_role(tech, component) == Frame_role::obstacle && !tech.macros.at(component.macro).klass.starts_with("CORE")) {
         const bool mask = physical::placement_mask(component, tech) != physical::Placement_mask::none;
@@ -1204,20 +1205,23 @@ Clock_planning_model clock_planning_model(const Options& options, const liberty:
         }
       }
     }
+    constexpr double far = 1e9;
+    double xl = far, yl = far, xh = -far, yh = -far;
+    for (const auto& row : fp.rows) {
+      const auto& site = tech.sites.at(row.site);
+      xl = std::min(xl, row.x / dbu);
+      yl = std::min(yl, row.y / dbu);
+      xh = std::max(xh, (row.x + row.count * row.step) / dbu);
+      yh = std::max(yh, row.y / dbu + site.height);
+    }
+    limits.outside = {
+        {           -far,             -far, xl + half_width,              far},
+        {xh - half_width,             -far,             far,              far},
+        {           -far,             -far,             far, yl + half_height},
+        {           -far, yh - half_height,             far,              far}
+    };
     if (!limits.obstacles.empty()) {
-      constexpr double far = 1e9;
-      double xl = far, yl = far, xh = -far, yh = -far;
-      for (const auto& row : fp.rows) {
-        const auto& site = tech.sites.at(row.site);
-        xl = std::min(xl, row.x / dbu);
-        yl = std::min(yl, row.y / dbu);
-        xh = std::max(xh, (row.x + row.count * row.step) / dbu);
-        yh = std::max(yh, row.y / dbu + site.height);
-      }
-      limits.obstacles.push_back({-far, -far, xl + half_width, far});
-      limits.obstacles.push_back({xh - half_width, -far, far, far});
-      limits.obstacles.push_back({-far, -far, far, yl + half_height});
-      limits.obstacles.push_back({-far, yh - half_height, far, far});
+      limits.obstacles.insert(limits.obstacles.end(), limits.outside.begin(), limits.outside.end());
     }
   }
 

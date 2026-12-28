@@ -5932,8 +5932,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       return true;  // unknown constant: left to the tie logic
     }
   };
-  const bool use_pcrs
-      = !options.reset_after_gr && !options.mutation_policy().no_buffer_edits && !options.mutation_policy().no_resynthesis && pcrs_active(options);
+  const bool use_pcrs = pcrs_in_placement(options);
   pcrs::Stats pcrs_stats;
   bool missing_wire_rc = false;
   if (options.allow_missing_wire_rc && !options.timing_seed && !options.fp_evaluate && !options.gp_rank && !options.gui_rank && !options.native_gp_timing
@@ -7976,7 +7975,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   control.local_density_range = options.local_density_range;
   control.cell_repulsion_weight = options.cell_repulsion_weight;
   control.cell_repulsion_reach = options.cell_repulsion_reach;
-  control.cell_repulsion_start = options.cell_repulsion_start;
+  control.cell_repulsion_overflow = options.cell_repulsion_start;
   if (options.local_density_reach > 0 && options.local_density_weight > 0 && v.design.num_movable > 0) {
     // A reach of about one or two cells, whatever the technology: the local grid pitch is the die over
     // local_density_bins, so a range in pitches is a different number of cells on every die.

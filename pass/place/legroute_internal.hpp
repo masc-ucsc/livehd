@@ -36,7 +36,6 @@ struct Net {
   bool routed = false;  // signal net between two or more places: the router's job
   double slack = std::numeric_limits<double>::infinity();
   double crit = 0;  // window criticality: 1 at WNS, 0 at WNS + crit_window
-  bool timed_sinks = false;
   bool constant = false;  // from a cell without inputs: no edge ever travels on it
 };
 struct Design {
@@ -148,8 +147,8 @@ struct Global_net {
   std::vector<int> pin_tile;
   const gcell::Hints::Net* retained = nullptr;
   const Global_tree* before = nullptr;  // its way in an earlier route with the same endpoints
-  double repeater_delay_budget_ps = 0;  // Maximum extra modeled arrival at any sink when choosing smaller drives.
   bool repeated = false;                // long enough for repeaters: pays the price of Crossing
+  bool source_carries = false;          // its source may drive all of it within the Liberty limits
 };
 // What the way of a long net costs on top of its length where no buffer can stand, per edge (keyed by its left / lower tile): the delay of
 // the bare wire there against that of a wire with repeaters. So a net goes around a macro when that is sooner.
@@ -213,6 +212,7 @@ struct Buffer_fit {
   std::map<int, int> tracks, pins;
   std::vector<double> arrival_ps;
   double area = 0, excess = 0, pressure = 0, electrical_excess = 0;
+  double crowding = 0;  // sites and pins that single tiles lack. The density windows are the limit, a tile alone is not.
   std::map<int, double> window_charge;
   bool capacity_fit = true, alternate = false, regrouped = false, recovered_forks = false;
   unsigned tight_resources = 0;  // edges, sites or pin access with no room for another track or minimum buffer
@@ -224,9 +224,19 @@ struct Buffer_fit {
   bool timed = false;         // the slack-driven tree replaced the counted one
   double timed_gain_ps = 0;   // its modeled worst-slack gain over the tree it replaced
 };
+// The tree that a net has in the plan under revision.
+struct Standing_tree {
+  const gcell::Buffer_assignment* tree = nullptr;
+  enum class Change : uint8_t {
+    none,    // it stays as it is
+    faster,  // a tree with a better worst slack replaces it
+    less     // it may give slack for room
+  } change = Change::none;
+};
 std::optional<Buffer_fit> choose_buffer_tree(const Grid&, const Global_net&, const Global_tree&, const Legroute_options::Buffer_drive&,
                                              const std::vector<double>& sink_ff, double source_ohm, double base_area, size_t remaining, double area_budget,
-                                             double period_ps, Buffer_resources&, std::span<const double> sink_slack_ps = {});
+                                             double period_ps, Buffer_resources&, std::span<const double> sink_slack_ps = {},
+                                             const Standing_tree& standing = {});
 // The worst slack of a net whose source drives it alone.
 double unbuffered_slack(const Grid&, const Global_net&, const Global_tree&, const Legroute_options::Buffer_drive&, const std::vector<double>& sink_ff,
                         std::span<const double> sink_slack_ps, double source_ohm);

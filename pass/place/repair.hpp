@@ -114,6 +114,12 @@ struct Virtual_expansion {
 // cannot be committed, so pass back the reason for restoring the ordinary plan.
 unsigned pack_virtual_forks(Repair_result& result, const Options& options, const Evaluate& evaluate, const std::set<std::string>& branches,
                             const std::set<std::string>& protected_names, unsigned* merged_new = nullptr, std::string* deferred_refusal = nullptr);
+// A planned tree that cannot be built where it stands.
+struct Unrealizable_tree : std::runtime_error {
+  Unrealizable_tree(std::string of, std::string_view why)
+      : std::runtime_error(std::format("cannot realize global buffer plan for {}: {}", of, why)), driver(std::move(of)) {}
+  std::string driver;
+};
 Repair_result expand_virtual_buffers(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats = nullptr);
 // Re-read connectivity and pin geometry from each measured frame. Distances are Manhattan pin-to-pin distances.
 size_t write_def_fanout(const physical::Floorplan&, const Result&, const Options&, const std::string& path, bool routed);

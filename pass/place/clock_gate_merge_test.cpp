@@ -426,6 +426,12 @@ TEST_F(ClockGateMerge, ALeafWithTimeToSpareBehindItWaitsForItsSlowPath) {
   const auto stuck = build(fp, 10, 0, .05, late + "set_output_delay -max -clock io_aclk 11 [get_ports q6]\n");
   EXPECT_STREQ(stuck.report["useful_skew"]["window_decision"].GetString(), "no_delay_needed");
   EXPECT_EQ(stuck.buffers, plain.buffers);
+  // The path of a register back to itself is one that can limit the period, although no delay helps it.
+  auto looped = fp;
+  const auto of = [&](Name name) -> auto& { return *std::ranges::find(looped.nets, name, &physical::Net::name); };
+  std::erase(of("d0").connections, physical::Connection{"r0", "D"});
+  of("q0").connections.push_back({"r0", "D"});
+  EXPECT_EQ(build(looped, 10, 0, .05, late).report["useful_skew"]["window_edges"].GetUint(), search["window_edges"].GetUint() + 1);
   // Without a hold check the report is still JSON.
   const auto unheld = build(fp, 10, 0, .05, late + "set_false_path -hold -from [get_clocks io_aclk] -to [get_clocks io_aclk]\n");
   ASSERT_TRUE(unheld.report.IsObject());

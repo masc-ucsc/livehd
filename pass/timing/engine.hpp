@@ -190,6 +190,9 @@ struct Wire_model {
       sink_slew_ps; // same; added to the driver slew in quadrature
   // [pin] Estimated nets: the resistance on the way to a sink in kOhm. It charges what the net has by then (`sharing`), so
   // the delay follows every load of the net. That comes on top of sink_delay_ps, which stays as its owner set it.
+  // from_delay: the net was solved, and sink_delay_ps holds at the loads that it has now. Engine::set_wire turns that delay
+  // into a resistance, so an edit of a load moves it as it moves an estimated one.
+  static constexpr float from_delay = -1;
   std::vector<float> sink_res_kohm;
   physical::Wire_sharing sharing;
   // Virtual buffer trees (placement, synth.place.virtual_buffers): a net whose
@@ -862,6 +865,7 @@ private:
   std::vector<Clock_edge> clock_early_, clock_late_;
   void compute_loads();
   bool compute_net_load(uint32_t net);
+  void resist_solved_wires();
   // After another load on it: its sinks behind an estimated resistance have another wire delay.
   void push_wire(uint32_t net);
   void store_resistance(std::span<const uint32_t> sinks, std::span<const float> res_kohm);

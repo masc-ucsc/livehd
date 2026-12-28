@@ -175,9 +175,13 @@ std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, cons
   return result;
 }
 
-std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, const std::vector<size_t>& above, const std::vector<Leaf_slack_edge>& edges) {
+std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, const std::vector<size_t>& above, const std::vector<Leaf_slack_edge>& edges,
+                                        const std::vector<Leaf_clock>& clocks, double share) {
   if (budgets.empty() || budgets[0] != 0 || above.size() != budgets.size() || above[0] != 0) {
     throw std::invalid_argument("missing fixed clock vertex");
+  }
+  if (!clocks.empty() && clocks.size() != budgets.size()) {
+    throw std::invalid_argument("missing clock of a leaf");
   }
   struct Leaf {
     std::vector<uint32_t> captures, launches, early;  // setup into and out of the leaf, hold that a later arrival makes worse
@@ -224,13 +228,15 @@ std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, cons
     auto& parent = limit[above[*it]];
     parent = std::min(parent, limit[*it]);
   }
+  const auto slack_of = [&](uint32_t i) { return edges[i].slack_ps - edges[i].margin_ps + leaves[edges[i].to].shift - leaves[edges[i].from].shift; };
   const auto least = [&](const std::vector<uint32_t>& paths) {
     double slack = std::numeric_limits<double>::infinity();
     for (auto i : paths) {
-      slack = std::min(slack, edges[i].slack_ps - edges[i].margin_ps + leaves[edges[i].to].shift - leaves[edges[i].from].shift);
+      slack = std::min(slack, slack_of(i));
     }
     return slack;
   };
+  std::vector<double> aim(edges.size(), 0);  // the slack from which on a setup path asks for nothing
   // What a later arrival of the leaf leaves of the slack of the paths in `which`, over all leaves that move with it. A
   // leaf below a gate gives up its own padding first.
   const auto room = [&](auto&& self, uint32_t i, std::vector<uint32_t> Leaf::* which, double most) -> double {
@@ -253,25 +259,83 @@ std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, cons
     }
   };
   // A step only moves arrivals later, and every term it reads grows with the arrival of the other leaves: the passes converge.
-  constexpr unsigned most_passes = 500;
-  constexpr double settled_ps = .05;
-  for (unsigned pass = 0; pass < most_passes; ++pass) {
-    double moved = 0;
-    for (uint32_t i = 1; i < budgets.size(); ++i) {
-      const double captured = least(leaves[i].captures);
-      if (captured >= 0) {
-        continue;
+  const auto settle = [&] {
+    constexpr unsigned most_passes = 500;
+    constexpr double settled_ps = .05;
+    for (unsigned pass = 0; pass < most_passes; ++pass) {
+      double moved = 0;
+      for (uint32_t i = 1; i < budgets.size(); ++i) {
+        double lacking = 0;
+        for (auto path : leaves[i].captures) {
+          lacking = std::max(lacking, aim[path] - slack_of(path));
+        }
+        if (lacking <= 0) {
+          continue;
+        }
+        const double captured = least(leaves[i].captures);
+        const double add = std::min({lacking, (room(room, i, &Leaf::launches, captured) - captured) / 2, room(room, i, &Leaf::early, worst_hold) - worst_hold,
+                                     limit[i] - leaves[i].shift});
+        if (add > slack_epsilon_ps) {
+          leaves[i].own += add;
+          move(move, i, add);
+          moved = std::max(moved, add);
+        }
       }
-      const double add = std::min({-captured, (room(room, i, &Leaf::launches, captured) - captured) / 2, room(room, i, &Leaf::early, worst_hold) - worst_hold,
-                                   limit[i] - leaves[i].shift});
-      if (add > slack_epsilon_ps) {
-        leaves[i].own += add;
-        move(move, i, add);
-        moved = std::max(moved, add);
+      if (moved < settled_ps) {
+        break;
       }
     }
-    if (moved < settled_ps) {
-      break;
+  };
+  settle();
+  if (share > 0 && !clocks.empty()) {
+    std::map<std::pair<size_t, bool>, double> worst;
+    const auto group = [&](const Leaf_slack_edge& e) { return std::pair{clocks[e.to ? e.to : e.from].id, !e.from || !e.to}; };
+    for (uint32_t i = 0; i < edges.size(); ++i) {
+      if (!edges[i].hold) {
+        auto& w = worst[group(edges[i])];
+        w = std::min(w, slack_of(i));
+      }
+    }
+    bool relaxed = false;
+    for (uint32_t i = 0; i < edges.size(); ++i) {
+      if (const auto& e = edges[i]; !e.hold) {
+        const double period = clocks[e.to ? e.to : e.from].period_ps;
+        aim[i] = std::min(0., period - share * (period - worst.at(group(e))));
+        relaxed |= aim[i] < 0;
+      }
+    }
+    if (relaxed) {
+      // Again from the start, with the earliest arrivals that keep what this reached: a path slower than its aim stays as slow as it is now,
+      // and any other one may come down to the aim. The arrivals so far meet all of that, so no leaf ends up later.
+      std::vector<double> behind(edges.size());  // how much later than `from` the leaf `to` has to be
+      for (uint32_t i = 0; i < edges.size(); ++i) {
+        const auto& e = edges[i];
+        behind[i] = std::min(e.hold ? worst_hold : aim[i], slack_of(i)) - (e.slack_ps - e.margin_ps);
+      }
+      for (auto& leaf : leaves) {
+        leaf.shift = 0;
+      }
+      bool moved = true;
+      for (size_t pass = 0; moved && pass < leaves.size(); ++pass) {
+        moved = false;
+        const auto wait = [&](size_t i, double arrival) {
+          if (i && arrival > leaves[i].shift + slack_epsilon_ps / 100) {
+            leaves[i].shift = arrival;
+            moved = true;
+          }
+        };
+        for (uint32_t i = 0; i < edges.size(); ++i) {
+          if (edges[i].from != edges[i].to) {
+            wait(edges[i].to, leaves[edges[i].from].shift + behind[i]);
+          }
+        }
+        for (const auto i : order) {
+          wait(i, leaves[above[i]].shift);
+        }
+      }
+      for (uint32_t i = 1; i < leaves.size(); ++i) {
+        leaves[i].own = std::max(0., leaves[i].shift - leaves[above[i]].shift);
+      }
     }
   }
   std::vector<double> delay;

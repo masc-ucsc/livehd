@@ -1805,6 +1805,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // Wired before the fanout tree below so a gated clock feeding thousands of registers is buffered like an ICG
   // output.
   absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> derived_inverted;  // derived clock net -> its shared inverter
+  absl::flat_hash_set<hhds::Pin_class> computed_clocks;
   for (const auto& pc : pending_clocks) {
     auto drv = pc.po < static_cast<int32_t>(mapped.outputs.size()) ? get_net_driver(mapped.outputs[static_cast<size_t>(pc.po)]) : hhds::Pin_class{};
     if (drv.is_invalid()) {
@@ -1836,7 +1837,22 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       }
       auto csink = pc.sub.create_sink_pin(pc.pin);
       drv.connect_sink(csink);
-      clock_sinks[drv].push_back(csink);
+      auto& sinks = clock_sinks[drv];
+      sinks.push_back(csink);
+      if (sinks.size() > 1 || !registers.icg_fanout) {
+        continue;
+      }
+      // A mapped clock PO can also be a bus bit or just a change of polarity. Only a real logic
+      // function establishes a new clock here. Leave ambiguous sources to the hierarchical binding.
+      auto signal = mapped.outputs[static_cast<size_t>(pc.po)];
+      while (signal != Cell_netlist::kNone && mapped.signals[signal].kind == Cell_netlist::Kind::cell) {
+        const auto& cell = mapped.cells[mapped.signals[signal].index];
+        if (cell.fanins.size() != 1) {
+          computed_clocks.insert(drv);
+          break;
+        }
+        signal = cell.fanins.front();
+      }
     }
   }
   // Deal the clock sinks out through a tree of buffers, at most clock_cap sinks per buffer,
@@ -1899,29 +1915,20 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // drives at most `icg_fanout` loads. Clock polarity and function are kept.
   if (registers.icg_fanout != 0 && tree_buf.has_value()) {
     for (const auto& driver : sorted_drivers(clock_sinks)) {
-      // A net fed straight from the design's primary clock port is ideal in
-      // every timer (CTS owns it): a tree there only adds latency. A derived
-      // clock is bounded here: a gate's or inverter's output this region drives,
-      // or a region input another region's gate drives, or a module port some
-      // parent drives from a gate (Registers::derived_ports).
+      // The ICG output starts a new tree. A wire, an input of a shared module or the
+      // inverter needed by a falling-edge register can still carry the primary clock.
       bool gated = gated_clocks.contains(driver);
       if (gu::is_graph_input_pin(driver)) {
-        bool primary = true;
         for (size_t idx = 0; idx < rb.inputs.size(); ++idx) {
           if (body_input_pin[idx] == driver) {
-            const auto& src = rb.inputs[idx].src_driver;
             gated = !registers.gated_inputs.empty() && registers.gated_inputs[idx];
-            primary = src.is_invalid()
-                      || (gu::is_graph_input_pin(src)
-                          && (registers.derived_ports == nullptr || !registers.derived_ports->contains({rb.src->get_gid(), std::string{src.get_pin_name()}})));
             break;
           }
         }
-        if (primary && !registers.primary_clock_tree) {
-          continue;
-        }
       }
-      deal_out(driver, clock_sinks[driver], gated);
+      if (gated || computed_clocks.contains(driver) || registers.primary_clock_tree) {
+        deal_out(driver, clock_sinks[driver], gated);
+      }
     }
   }
   for (const auto& [sub, pin, po, async_reset] : icg_en_pending) {

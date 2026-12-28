@@ -21,6 +21,7 @@ struct Measurement {
   std::string_view pulse_failure() const { return pulses ? pulses->failure() : ""; }
   std::vector<uint64_t> leaf_pins{0};
   std::vector<double> leaf_periods{0};
+  std::vector<size_t> leaf_clocks{0};
   bool ranked_paths = false, port_source_pair = false;
   std::vector<Leaf_slack_edge> slack_edges;
   std::map<uint64_t, double> leaf_arrival;  // mean arrival of a leaf's pins
@@ -328,7 +329,9 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
       return {};
     }
     auto group = it->second;
-    group.period_ps = engine.clock_at(pin).period_ps;
+    const auto& clock = engine.clock_at(pin);
+    group.period_ps = clock.period_ps;
+    group.clock = static_cast<size_t>(&clock - engine.constraints().clocks.data());
     return group;
   };
   const auto target = [&](uint32_t pin, bool hold) {
@@ -387,6 +390,7 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
       if (added) {
         result.leaf_pins.push_back(group->anchor);
         result.leaf_periods.push_back(group->period_ps);
+        result.leaf_clocks.push_back(group->clock);
       }
       return it->second;
     };
@@ -404,7 +408,7 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
         if (hold && path.capture && !path.capture->parent.empty()) {
           result.hold_captures.emplace(label(pin), *path.capture);
         }
-        if (launch != capture) {
+        if (launch != capture || (launch && !hold)) {  // within a leaf no delay helps, but such a path can limit the period
           auto key = std::tuple{hold ? capture : launch, hold ? launch : capture, hold};
           auto [it, added] = slacks.try_emplace(key, slack);
           if (!added) {
@@ -903,12 +907,17 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         {0, 0}
     };
     std::vector<uint64_t> anchors{0};
+    std::vector<Leaf_clock> clocks{{}};
     std::map<std::tuple<size_t, size_t, bool>, std::pair<double, double>> paths;  // slack and margin by launch, capture and hold
     const auto collect = [&](const Measurement& m) {
       const auto at = [&](size_t leaf) {
         const auto [it, fresh] = vertex.try_emplace(m.leaf_pins[leaf], anchors.size());
         if (fresh) {
           anchors.push_back(m.leaf_pins[leaf]);
+          clocks.emplace_back();
+        }
+        if (leaf) {  // it may be here already as the driver of a gate, without its clock
+          clocks[it->second] = {m.leaf_clocks[leaf], m.leaf_periods[leaf]};
         }
         return it->second;
       };
@@ -939,6 +948,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       for (size_t i = 1; i < anchors.size(); ++i) {  // a leaf without a path of its own can drive the gate of one that has
         if (const auto up = current.leaf_above.find(anchors[i]); up != current.leaf_above.end() && vertex.try_emplace(up->second, anchors.size()).second) {
           anchors.push_back(up->second);
+          clocks.emplace_back();
         }
       }
       std::vector<double> budgets(anchors.size(), limit);
@@ -949,7 +959,9 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
           above[i] = vertex.at(up->second);
         }
       }
-      const auto wanted = balance_leaf_slacks(budgets, above, edges);
+      // Placement and routing still change the paths: those within a tenth of the period in reach may end up as the worst one.
+      constexpr double limiting_share = .9;
+      const auto wanted = balance_leaf_slacks(budgets, above, edges, clocks, limiting_share);
       auto padded = unpadded;
       size_t moved = 0;
       double most = 0;

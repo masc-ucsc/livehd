@@ -130,6 +130,114 @@ TEST(PcrsClock, PaddingALeafKeepsTheArrivalsOfTheOthers) {
   }
 }
 
+TEST(PcrsClock, DelayStagesOfALeafStandInALine) {
+  std::vector<Clock_sink> pins{
+      {"a:CK", 50, 20, 1.}
+  };
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Y", 1, 50, 1, 0, 0, 0, 15}
+  };
+  Clock_limits limits{8, .01, 1.};
+  limits.delay_pitch_um = 2;
+  Clock_source source;
+  source.y_um = 20;
+  source.driver = {.max_load_ff = 50};
+  for (const bool macro : {false, true}) {
+    if (macro) {  // in the way, 3 um from the leaf
+      limits.obstacles = {
+          {40, 0, 47, 40}
+      };
+    }
+    pins[0].leaf_delay_ps = 0;
+    const auto plain = plan_clock_tree(pins, drivers, limits, source);
+    pins[0].leaf_delay_ps = 15 * 9;
+    const auto tree = plan_clock_tree(pins, drivers, limits, source);
+    ASSERT_EQ(tree.schedule_buffers, 9u);
+    EXPECT_GT(tree.arrival_ps[0], plain.arrival_ps[0] + 15 * 9);
+    std::vector<const Clock_branch*> chain;
+    for (const auto* b = &tree.branches.at(tree.roots.front());; b = &tree.branches.at(b->children.front())) {
+      chain.push_back(b);
+      if (b->leaf) {
+        break;
+      }
+    }
+    chain.erase(chain.begin(), chain.end() - 10);  // the nine and the leaf
+    const auto& leaf = *chain.back();
+    std::set<std::pair<double, double>> sites;
+    for (size_t i = 0; i < chain.size(); ++i) {
+      const auto& b = *chain[i];
+      EXPECT_TRUE(sites.emplace(b.x_um, b.y_um).second) << "two stages at " << b.x_um << ' ' << b.y_um;
+      EXPECT_FALSE(macro && b.x_um > 40 + 1e-3 && b.x_um < 47 - 1e-3) << b.x_um << ' ' << b.y_um;
+      if (i) {
+        const auto& up = *chain[i - 1];
+        EXPECT_LE(std::abs(up.x_um - b.x_um) + std::abs(up.y_um - b.y_um), limits.delay_pitch_um + 1e-6) << i;
+      }
+    }
+    EXPECT_LE(std::abs(chain.front()->x_um - leaf.x_um) + std::abs(chain.front()->y_um - leaf.y_um), 1.5 * limits.delay_pitch_um + 1e-6);
+  }
+}
+
+TEST(PcrsClock, EveryDelayStageOfALeafHasAPlaceOfItsOwn) {
+  // The leaf buffer is a strong one. A weak buffer takes 40 ps to drive it, but only 20 ps to drive another weak buffer.
+  std::vector<Clock_sink> pins;
+  for (int i = 0; i < 8; ++i) {
+    pins.push_back({std::to_string(i), 20 + .1 * i, 20, 4.});
+  }
+  const std::vector<Clock_driver> drivers{
+      {  "weak", "A", "Y", 1,  8, 1, 6000, 0, 0, 14},
+      {"strong", "A", "Y", 4, 60, 4,  200, 0, 0, 14}
+  };
+  Clock_limits limits{8, .01, 1.};
+  limits.delay_pitch_um = 1;
+  Clock_source source;
+  source.x_um = 60;
+  source.y_um = 20;
+  source.driver = {.max_load_ff = 50};
+  const auto stages = [&](const Clock_tree& tree) {  // the delay stages and the leaf, from the source on
+    std::vector<const Clock_branch*> chain;
+    for (const auto* b = &tree.branches.at(tree.roots.front());; b = &tree.branches.at(b->children.front())) {
+      chain.push_back(b);
+      if (b->leaf) {
+        break;
+      }
+    }
+    chain.erase(chain.begin(), chain.end() - ptrdiff_t(tree.schedule_buffers) - 1);
+    return chain;
+  };
+  for (const double wanted : {60., 150., 400.}) {
+    for (auto& pin : pins) {
+      pin.leaf_delay_ps = wanted;
+    }
+    const auto tree = plan_clock_tree(pins, drivers, limits, source);
+    const auto chain = stages(tree);
+    EXPECT_GT(tree.schedule_buffers, size_t(wanted / 40)) << "the second stage has less to drive than the first one";
+    std::set<std::pair<double, double>> places;
+    for (const auto* b : chain) {
+      EXPECT_TRUE(places.emplace(b->x_um, b->y_um).second) << wanted << " ps: two stages at " << b->x_um << ' ' << b->y_um;
+    }
+  }
+  // Beside its source, in a corner of the core, there is no way to the source with room for them. They stay in the core.
+  source.x_um = 1;
+  source.y_um = 1;
+  for (int i = 0; i < 8; ++i) {
+    pins[i].x_um = 2 + .1 * i;
+    pins[i].y_um = 1.3;
+  }
+  constexpr double far = 1e9;
+  limits.outside = {
+      {-far, -far,  .5, far},
+      {  50, -far, far, far},
+      {-far, -far, far,  .5},
+      {-far,   50, far, far}
+  };
+  const auto cornered = plan_clock_tree(pins, drivers, limits, source);
+  std::set<std::pair<double, double>> places;
+  for (const auto* b : stages(cornered)) {
+    EXPECT_GE(std::min(b->x_um, b->y_um), .5 - 1e-6) << "a stage outside the core at " << b->x_um << ' ' << b->y_um;
+    EXPECT_TRUE(places.emplace(b->x_um, b->y_um).second);
+  }
+}
+
 TEST(PcrsClock, BufferSitesStepAsideOfMacros) {
   using Site = std::pair<double, double>;
   const std::vector<Clock_obstacle> block{

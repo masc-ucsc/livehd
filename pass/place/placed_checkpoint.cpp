@@ -21,7 +21,7 @@ namespace dp = DreamPlace::native;
 
 // The archive below lists every field of these structs. Update both the writer and the reader when a type changes.
 // String-bearing records use structured bindings in the writer to check their arity independently of the C++ ABI.
-static_assert(sizeof(dp::GpState) == 1888, "DreamPlace::native::GpState changed: update placed_checkpoint.cpp");
+static_assert(sizeof(dp::GpState) == 1896, "DreamPlace::native::GpState changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::Design) == 1224, "DreamPlace::native::Design changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::GpConvergence) == 48, "DreamPlace::native::GpConvergence changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::PinTiming) == 104, "DreamPlace::native::PinTiming changed: update placed_checkpoint.cpp");
@@ -30,7 +30,7 @@ static_assert(sizeof(dp::CohesionGroup) == 112, "DreamPlace::native::CohesionGro
 static_assert(sizeof(dp::Layout) == 48, "DreamPlace::native::Layout changed: update placed_checkpoint.cpp");
 
 namespace {
-constexpr uint64_t kSessionMagic = 0x4c48'4453'4553'0003ULL;  // "LHDSES" v3
+constexpr uint64_t kSessionMagic = 0x4c48'4453'4553'0004ULL;  // "LHDSES" v4
 constexpr uint64_t kIoFlowMagic = 0x4c48'4449'4f46'0001ULL;   // "LHDIOF" v1
 
 template <class T>
@@ -505,6 +505,7 @@ void state_fields(A& a, S& s) {
   a(s.density_initialized);
   a(s.previous_overflow);
   a(s.previous_hpwl);
+  a(s.cell_repulsion_scale);
   a(s.x);
   a(s.y);
   a(s.prev_x);

@@ -57,6 +57,7 @@
 #include "pass/place/technology_rc.hpp"
 #include "pass/route/route_identity.hpp"
 #include "pass/route/route_tech.hpp"
+#include "pass/route/row_seats.hpp"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 
@@ -1460,7 +1461,7 @@ struct Router {
   // ---------- rows and what cells may not use ----------
   std::map<int, std::vector<std::pair<int, int>>> row_parts;  // row y -> its ROW statements as [lo, hi), sorted
   std::map<int, int> gap_width;                               // pseudo cell -> width
-  std::vector<ph::Rect> halo_rects;                           // opt.macro_halo: each macro body with its halo
+  std::vector<ph::Rect> halo_rects;                           // opt.macro_halo: each macro body with its margin
   // A row can come as several ROW statements with space between them, and a placement blockage or a macro can cover
   // part of it. Each such stretch becomes a fixed pseudo cell of that row, so the row planner, the slides and the
   // pushes treat it like any other cell that does not move.
@@ -1602,11 +1603,10 @@ struct Router {
         if (m == tech.macros.end() || m->second.klass.starts_with("CORE") || c.name.starts_with("__lhd_frame_mask_")) {
           continue;
         }
-        auto r = footprint(m->second, c.place, fp.dbu);
-        const auto margin = opt.macro_halos.find(c.name.view());
-        const livehd::gcell::Macro_halo uniform{opt.macro_halo_x, opt.macro_halo_y, opt.macro_halo_x, opt.macro_halo_y};
-        r = (margin == opt.macro_halos.end() ? uniform : margin->second).expand(r);
-        halo_rects.push_back(r);
+        const auto margin = livehd::gcell::margin_for(opt.macro_halos, c.name.view(), opt.macro_halo_x, opt.macro_halo_y);
+        halo_rects.push_back(margin.expand(footprint(m->second, c.place, fp.dbu)));
+        // Repeaters may stand in the outer part of a margin (repeater_margin), and seat_all leaves them there.
+        const auto r = (opt.legalize_only ? livehd::gcell::repeater_margin(margin, site, row_h) : margin).expand(footprint(m->second, c.place, fp.dbu));
         for (const auto& [y, parts] : row_parts) {
           if (y >= r.yh || y + row_h <= r.yl) {
             continue;
@@ -2094,6 +2094,7 @@ struct Router {
     for (const auto& [y, sp] : row_span) {
       row_ys.push_back(y);
     }
+    find_foreign_rows();
     tiles_init();
     for (size_t i = 0; i < fp.components.size(); ++i) {
       const auto& c = fp.components[i];
@@ -2111,8 +2112,8 @@ struct Router {
       }
     }
     // A cell wished inside a macro halo aims at the nearest place just outside it. The row plan would otherwise keep
-    // it in its row and slide it past the closed stretch.
-    for (size_t i = 0; i < cinfo.size() && !halo_rects.empty(); ++i) {
+    // it in its row and slide it past the closed stretch. seat_all knows the margins itself.
+    for (size_t i = 0; i < cinfo.size() && !halo_rects.empty() && !opt.legalize_only; ++i) {
       if (gap_width.contains(int(i)) || fp.components[i].place.status != ph::Status::PLACED || off_rows(int(i))) {
         continue;
       }
@@ -2202,7 +2203,7 @@ struct Router {
             continue;  // its wish was moved out of a macro halo: it takes a site through the row plan
           }
           const auto& c = fp.components[i];
-          if (c.place.orientation == site_orientation(int(i), y) && ph::orientation_allowed(tech.macros.at(c.macro.str()), c.place.orientation)) {
+          if (c.place.orientation == site_orientation(int(i), y) && row_takes(int(i), y)) {
             cinfo[i].settled = reserve_site(ci);
           }
         }
@@ -3400,7 +3401,6 @@ struct Router {
     auto tile_penalty = site_tile_penalties();
     Site_pick best;
     auto& comp = fp.components[c];
-    const auto& master = tech.macros.at(comp.macro.str());
     const auto keep = comp.place;
     const int w = cinfo[c].w;
     const int base = int(std::lower_bound(row_ys.begin(), row_ys.end(), ay) - row_ys.begin());
@@ -3415,7 +3415,7 @@ struct Router {
           continue;
         }
         any_row = true;
-        if (!ph::orientation_allowed(master, site_orientation(c, ry))) {
+        if (!row_takes(c, ry)) {
           continue;
         }
         const auto& v = row_cells[ry];
@@ -3471,6 +3471,37 @@ struct Router {
   ph::Orientation site_orientation(int c, int y) const {
     const auto o = row_orient.at(y);
     return cinfo[c].flipped ? mirrored(o) : o;
+  }
+  // May the cell stand in the row at y: the row has its site, and the orientation it would get there is allowed.
+  bool row_takes(int c, int y) const {
+    const auto& macro = fp.components[c].macro.str();
+    const auto foreign = foreign_rows.find(macro);
+    return (foreign == foreign_rows.end() || !foreign->second.contains(y)) && ph::orientation_allowed(tech.macros.at(macro), site_orientation(c, y));
+  }
+  // The rows of a frame can have more than one site. A cell that fits none of them may use all: the last check reports it.
+  void find_foreign_rows() {
+    const auto& base = fp.rows.front().site;
+    if (std::ranges::all_of(fp.rows, [&](const auto& row) { return row.site == base; })) {
+      return;
+    }
+    std::set<std::string> seen;
+    for (const auto& cell : fp.components) {
+      const auto& macro = cell.macro.str();
+      if (!seen.insert(macro).second) {
+        continue;
+      }
+      const auto& master = tech.macros.at(macro);
+      const auto width = std::llround(master.width * fp.dbu);
+      std::set<int> refused(row_ys.begin(), row_ys.end());
+      for (const auto& row : fp.rows) {
+        if (ph::row_site_at(tech, row, master, row.x, width, fp.dbu, base)) {
+          refused.erase(int(row.y));
+        }
+      }
+      if (!refused.empty() && refused.size() < row_ys.size()) {
+        foreign_rows.emplace(macro, std::move(refused));
+      }
+    }
   }
   // ---------- animation log (opt.anim): one JSON object per line, for tools/routefirst/anim ----------
   std::shared_ptr<std::ofstream> anim_out;  // shared: the router copies of keep_best keep writing to the same file
@@ -3988,7 +4019,6 @@ struct Router {
     for (int round = 0; round < 60 && !todo.empty(); ++round) {
       std::set<int> dirty;
       for (int c : todo) {  // nearest row with room that has not refused the cell
-        const auto& master = tech.macros.at(fp.components[c].macro.str());
         const int base = int(std::lower_bound(row_ys.begin(), row_ys.end(), cinfo[c].gy) - row_ys.begin());
         int pick = INT32_MIN;
         // pass 0: room in the cell's own bin; pass 1: room in it and its neighbours; pass 2: room in the row
@@ -4000,7 +4030,7 @@ struct Router {
                 continue;
               }
               const int y = row_ys[ri];
-              if (row_free[y] < cinfo[c].w || banned[c].count(y) || !ph::orientation_allowed(master, site_orientation(c, y))
+              if (row_free[y] < cinfo[c].w || banned[c].count(y) || !row_takes(c, y)
                   || (best != INT32_MIN && std::abs(y - cinfo[c].gy) >= std::abs(best - cinfo[c].gy))) {
                 continue;
               }
@@ -4035,6 +4065,12 @@ struct Router {
         dirty.insert(pick);
       }
       todo.clear();
+      std::unordered_map<int, std::vector<int>> planned;
+      for (int c : floating) {
+        if (dirty.contains(row_of[c])) {
+          planned[row_of[c]].push_back(c);
+        }
+      }
       for (int y : dirty) {
         const auto& v = row_cells[y];
         const auto sp = row_span.at(y);
@@ -4047,12 +4083,7 @@ struct Router {
             at = end + cinfo[v[i]].w;
           }
         }
-        std::vector<int> mine;
-        for (int c : floating) {
-          if (row_of[c] == y) {
-            mine.push_back(c);
-          }
-        }
+        auto& mine = planned[y];
         std::sort(mine.begin(), mine.end(), [&](int a, int b) { return cinfo[a].gx + cinfo[a].w / 2 < cinfo[b].gx + cinfo[b].w / 2; });
         size_t k = 0;
         for (int c : mine) {  // segment under the cell centre, never left of the previous cell's segment
@@ -4707,7 +4738,6 @@ struct Router {
     }
     auto& comp = fp.components[c];
     const auto keep = comp.place;
-    const auto& master = tech.macros.at(comp.macro.str());
     const int w = cinfo[c].w, gx = cinfo[c].gx, gy = cinfo[c].gy;
     struct Term {
       int64_t xl, xh, yl, yh;
@@ -4838,7 +4868,7 @@ struct Router {
         if (bound_gcell >= 0 && std::abs(hint_tile(gx, y + row_h / 2) / hints->cols - bound_gcell / hints->cols) > margin) {
           continue;
         }
-        if (!ph::orientation_allowed(master, site_orientation(c, y))) {
+        if (!row_takes(c, y)) {
           continue;
         }
         const auto sp = row_span.at(y);
@@ -4891,15 +4921,11 @@ struct Router {
       cinfo[c].x0 = bx;
       cinfo[c].y0 = by;
       cinfo[c].settled_by = ni;
-      const int64_t d = std::abs(bx - int64_t(def_place[c].x)) + std::abs(by - int64_t(def_place[c].y));
       stat["joint_settles"] += 1;
       stat["joint_widened"] += widen > 1;
       stat["joint_off_row"] += std::abs(by - gy) >= row_h;
       stat["joint_off_aim_nm"] += std::abs(bx - gx) + std::abs(by - gy);
-      stat["settle_cells"] += 1;
-      stat["settle_disp_nm"] += d;
-      stat["settle_disp_max_nm"] = std::max<int64_t>(stat["settle_disp_max_nm"], d);
-      stat["settle_moved"] += d != 0;
+      count_settled(c, bx, by);
       return true;
     }
     return false;
@@ -4917,7 +4943,6 @@ struct Router {
   };
   Opening find_opening(int c, int ni, bool rip_ok, size_t max_moves) {
     auto& comp = fp.components[c];
-    const auto& master = tech.macros.at(comp.macro.str());
     const int w = cinfo[c].w, gx = cinfo[c].gx, gy = cinfo[c].gy;
     Opening best;
     if (!cinfo[c].movable || cinfo[c].settled || row_ys.empty()) {
@@ -4949,7 +4974,7 @@ struct Router {
       const int rows = 4 * std::max(1, opt.joint_rows) * widen, reach = 8 * std::max(1, opt.joint_reach) * widen;
       for (int ri = std::max(0, r0 - rows); ri <= std::min(int(row_ys.size()) - 1, r0 + rows); ++ri) {
         const int y = row_ys[size_t(ri)];
-        if (!ph::orientation_allowed(master, site_orientation(c, y))) {
+        if (!row_takes(c, y)) {
           continue;
         }
         const auto sp = row_span.at(y);
@@ -5054,11 +5079,7 @@ struct Router {
     cinfo[c].y0 = o.y;
     cinfo[c].settled_by = ni;
     ++stat["room_openings"];
-    const int64_t d = std::abs(o.x - int64_t(def_place[c].x)) + std::abs(o.y - int64_t(def_place[c].y));
-    stat["settle_cells"] += 1;
-    stat["settle_disp_nm"] += d;
-    stat["settle_disp_max_nm"] = std::max<int64_t>(stat["settle_disp_max_nm"], d);
-    stat["settle_moved"] += d != 0;
+    count_settled(c, o.x, o.y);
   }
   // The last resort of settle, after the joint search and the row plan found no site: an opening among cells none of
   // whose nets is routed yet (nothing to rip).
@@ -5165,12 +5186,102 @@ struct Router {
     stat["settle_search_nm"] += std::abs(pick - want);
     stat["settle_want_nm"] += std::abs(want - int64_t(def_place[c].x));
     stat["settle_search_cells"] += pick != want;
-    const int64_t d = std::abs(pick - int64_t(def_place[c].x)) + std::abs(y - int64_t(def_place[c].y));
+    count_settled(c, pick, y);
+    return true;
+  }
+  // Every floating cell takes a site before there is a wire (row_seats.hpp). A cell that finds none there takes one as it would for a net.
+  void seat_all() {
+    std::map<int, std::vector<std::pair<int, int>>> margins;  // row y -> where the margins of macros cover it, in order
+    std::vector<livehd::routing::Row_stretch> stretches;
+    for (const int y : row_ys) {
+      const auto [first, last] = row_span.at(y);
+      auto& covered = margins[y];
+      for (const auto& r : halo_rects) {
+        if (r.yl < y + row_h && r.yh > y) {
+          covered.emplace_back(int(r.xl), int(std::ceil(r.xh)));
+        }
+      }
+      std::ranges::sort(covered);
+      const auto add = [&](int lo, int hi, bool margin) {
+        lo = first + (lo - first + site - 1) / site * site;
+        hi = first + (hi - first) / site * site;
+        if (lo < hi) {
+          stretches.push_back({y, lo, hi, margin});
+        }
+      };
+      const auto open = [&](int at, int end) {
+        for (const auto& [lo, hi] : covered) {
+          if (hi <= at || lo >= end) {
+            continue;
+          }
+          add(at, std::max(at, lo), false);
+          at = std::max(at, lo);
+          add(at, std::min(hi, end), true);
+          at = std::min(hi, end);
+        }
+        add(at, end, false);
+      };
+      int at = first;
+      for (const int c : row_cells[y]) {
+        open(at, int(fp.components[c].place.x));
+        at = std::max(at, int(fp.components[c].place.x) + cinfo[c].w);
+      }
+      open(at, last);
+    }
+    const auto in_margin = [&](const Comp_info& cell) {
+      for (auto row = std::ranges::lower_bound(row_ys, cell.gy - row_h + 1); row != row_ys.end() && *row < cell.gy + row_h; ++row) {
+        for (const auto& [lo, hi] : margins.at(*row)) {
+          if (cell.gx < hi && cell.gx + cell.w > lo) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    std::vector<int> floating;
+    std::vector<livehd::routing::Floating_cell> cells;
+    for (size_t c = 0; c < cinfo.size(); ++c) {
+      if (const auto& ci = cinfo[c]; !ci.settled && ci.movable) {
+        floating.push_back(int(c));
+        cells.push_back({ci.gx, ci.gy, (ci.w + site - 1) / site * site, in_margin(ci)});
+      }
+    }
+    const auto seats = livehd::routing::seat_cells(std::move(stretches), cells, site, [&](size_t i, int64_t y) { return row_takes(floating[i], int(y)); });
+    for (size_t i = 0; i < floating.size(); ++i) {
+      if (!seats[i]) {
+        continue;
+      }
+      const int c = floating[i], x = int(seats[i]->first), y = int(seats[i]->second);
+      auto& place = fp.components[c].place;
+      const auto keep = place;
+      place.x = x;
+      place.y = y;
+      place.orientation = site_orientation(c, y);
+      const bool fits = comp_obstacles(c, false);
+      place = keep;
+      if (fits) {
+        apply_site(c, x, y);
+        cinfo[c].x0 = x;
+        cinfo[c].y0 = y;
+        count_settled(c, x, y);
+      }
+    }
+    plan_rows();  // around the cells that have a site now
+    for (size_t c = 0; c < cinfo.size(); ++c) {
+      if (!cinfo[c].settled) {
+        ++stat["seats_searched"];
+        settle(int(c));
+      }
+      stat["legalize_only_unsettled"] += !cinfo[c].settled;
+    }
+    stat["legalize_only_settled"] = stat["settle_cells"];
+  }
+  void count_settled(int c, int x, int y) {
+    const int64_t d = std::abs(x - int64_t(def_place[c].x)) + std::abs(y - int64_t(def_place[c].y));
     stat["settle_cells"] += 1;
     stat["settle_disp_nm"] += d;
     stat["settle_disp_max_nm"] = std::max<int64_t>(stat["settle_disp_max_nm"], d);
     stat["settle_moved"] += d != 0;
-    return true;
   }
   // Joint retry: the net ni failed, and one of its cells took its site for ni alone (no other routed net uses it). The
   // cell leaves that site for the next best one of its planned room, and ni routes again.
@@ -7076,6 +7187,7 @@ struct Router {
   std::set<int> pinned;
   std::vector<Ann_place> def_place;
   std::map<int, ph::Orientation> row_orient;
+  std::map<std::string, std::set<int>, std::less<>> foreign_rows;  // master -> rows of a site it does not have
   std::vector<int> row_ys;
   std::map<int, std::vector<int>> plan;  // row y -> every cell of the row in left-to-right order, placed or not
   std::vector<int> plan_pos, plan_y;
@@ -9478,23 +9590,7 @@ struct Router {
     hints_bind();
     tile_costs_init();
     if (opt.legalize_only && !resume) {
-      // legalize_frame: each floating cell takes its site for the first net in route order that uses it (the joint
-      // choice, as route-first does when a net first needs the cell), the cells of no routed net last; no wire.
-      for (int ni : order) {
-        for (const auto& p : nets[ni].pins) {
-          if (p.comp >= 0 && !cinfo[p.comp].settled) {
-            stat["legalize_only_settled"] += settle(p.comp, ni);
-          }
-        }
-      }
-      for (size_t c = 0; c < cinfo.size(); ++c) {
-        if (!cinfo[c].settled) {
-          stat["legalize_only_settled"] += settle(int(c));
-        }
-      }
-      for (const auto& ci : cinfo) {
-        stat["legalize_only_unsettled"] += !ci.settled;
-      }
+      seat_all();
       return;
     }
     std::deque<int> queue(order.begin(), order.end());
@@ -10668,8 +10764,7 @@ struct Router {
     if (sp == row_span.end() || x < sp->second.first || x + cinfo[c].w > sp->second.second || (x - sp->second.first) % site) {
       return false;
     }
-    const auto& master = tech.macros.at(fp.components[c].macro.str());
-    if (!ph::orientation_allowed(master, site_orientation(c, y))) {
+    if (!row_takes(c, y)) {
       return false;
     }
     int left = -1, right = -1;

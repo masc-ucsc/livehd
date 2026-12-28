@@ -615,16 +615,20 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   | --- | --- | --- |
   | `auto` | Direct, with no wire RC in `synth.map.spef` | Realize under the gated-clock limit and include RC |
   | `true` | Build a tree when needed under `synth.fanout.clock_max` and include RC | As in `auto` |
-  | `false` | Direct, with no wire RC | Defer automatic trees and omit their RC |
+  | `false` | Direct, with no wire RC | As in `auto` |
 
   The fanout audit records the actual loads of an ideal clock with
   `virtual=true`, `limit=0` and the CTS budget `synth.fanout.clock_max`
-  (24 by default, range 2–30). A numeric `synth.clock.icg_fanout` overrides
-  automatic gated-clock realization. A numeric `synth.clock.icg_input_min`
+  (24 by default, range 2–30). A clock bit selection or polarity change
+  preserves the primary clock policy. Independently, `synth.clock.icg_fanout=auto`
+  inherits that limit for gated branches. A value of zero defers those trees
+  and omits their RC. A value of at least two sets their cap.
+  A numeric `synth.clock.icg_input_min`
   opts into mapper primary clock buffering at that register-bit threshold.
   The synthesis estimate and the SPEF use the same RC snapshot. ICG enable
-  pins remain timed data sinks. Imported netlists and runs with placement
-  retain the supplied or physical clock network and RC policy.
+  pins remain timed data sinks. With placement, `auto` resolves to `true`
+  and leaves the physical tree to the selected clock synthesis stage.
+  Imported netlists retain their supplied clocks and RC policy.
 
 - **Reset.** `synth.fanout.reset_max` defaults to 32 loads per driver in
   synthesis and placement, independent of the data limit.

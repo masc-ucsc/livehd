@@ -7,10 +7,12 @@ from pathlib import Path
 # The routed clock trials compare hold margins and winners on one
 # calibrated floorplan. Fanout limits change the buffer trees and clock
 # leaf sizes, so keep those limits fixed along with the core and capacity.
+# The repulsion between cells decides where the registers of a bank stand.
 def clock_placement(data_fanout):
     return (
         "synth.place.utilization=0.30",
         "synth.place.legroute.plan.dense=false",
+        "synth.place.cell_repulsion.weight=1",
         "synth.wire_spread=none",
         f"synth.fanout.max={data_fanout}",
         "synth.fanout.reset_max=18",

@@ -594,7 +594,7 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     },
                   method)
                   .at("icg_fanout"),
-              "0");
+              "24");
     EXPECT_EQ(merged(
                   {
                       {"synth.place.virtual_data_buffers.realize", "false"}
@@ -817,7 +817,15 @@ TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
   opts.command = "synth";
   const auto resolved = [&](std::string_view flag) { return lhd::synth_set(opts, flag, "auto"); };
   const auto data = "place.virtual_buffers.after_gr";
+  const auto clocks = "place.virtual_clock_buffers.realize";
+  EXPECT_EQ(resolved(clocks), "false");
+  opts.sets.emplace_back("synth.place.virtual_clock_buffers.realize", "auto");
+  EXPECT_EQ(resolved(clocks), "false");
   opts.sets.emplace_back("synth.place", "true");
+  EXPECT_EQ(resolved(clocks), "true");
+  opts.sets.emplace_back("synth.place.virtual_clock_buffers.realize", "false");
+  EXPECT_EQ(resolved(clocks), "false");
+  opts.sets.pop_back();
   EXPECT_EQ(resolved(data), "false");
   // Without routing the buffers stay virtual (virtual_data_buffers.realize=auto): the repeater model estimates their
   // realization; asking for the realization after GP turns it off again.
@@ -1139,7 +1147,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                           "synth.dr.hold_max_chain",    "16"},
            {                           "synth.dr.hold_min_share",     "2"},
            {                           "synth.dr.hold_max_cells",     "0"},
-           {                      "synth.dr.hold_route_attempts",     "3"},
+           {                      "synth.dr.hold_route_attempts",     "8"},
            {                            "synth.dr.hold_keep_wns",  "true"},
            {                       "synth.dr.hold_max_area_frac",  "0.05"},
            {                  "synth.dr.hold_setup_tolerance_ps",     "1"},

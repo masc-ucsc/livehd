@@ -245,9 +245,8 @@ struct Settings {
   // the failed net routes and no net is lost; elastic_moves sites at most per failed net. 0: off.
   int elastic = 0;
   int elastic_moves = 4;
-  // legalize_frame: after the setup, the row plan and the gcell
-  // binding, every floating cell takes its site in the router's net order through the router's own legalizer (settle,
-  // the joint site choice) and the run ends there: no wire is routed.
+  // legalize_frame: every floating cell takes a site, all at once and row by row (row_seats.hpp), and the run ends there: no wire is routed.
+  // Here macro_halo keeps cells out of the margins that placement did not put there, and all of them off the quarter next to the macro.
   bool legalize_only = false;
 };
 
@@ -331,9 +330,9 @@ struct Delivered_def {
 // When requested, return the written DEF parsed with the placement reader for downstream timing/repair.
 Outcome route_frame(const Frame& frame, const Settings& settings, physical::Floorplan* routed = nullptr, Delivered_def* delivered = nullptr);
 
-// The placement the router would route: the frame legalized by the router's own legalizer (Settings::legalize_only)
-// with the same settings and gcell hints as the route, in memory, before any wire. A cell the legalizer cannot seat
-// keeps its frame position (counted in the stats as legalize_only_unsettled). Returns the router's stats.
+// The frame with a legal site for every cell (Settings::legalize_only), in memory, before any wire: a route of it without
+// Settings::prelegal starts with these sites. A cell without room keeps its position (counted in the stats as legalize_only_unsettled).
+// Returns the router's stats.
 std::map<std::string, int64_t> legalize_frame(const Frame& frame, const Settings& settings, physical::Floorplan& legal);
 
 // Read back existing wires and physical rules without starting a routing search.

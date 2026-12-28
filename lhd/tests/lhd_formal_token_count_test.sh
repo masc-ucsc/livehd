@@ -88,7 +88,7 @@ for d in 16:4 64:6 128:7; do
   counting "$name" "${d%%:*}"
   goals=()
   [ "${d%%:*}" = 128 ] && goals=(--set "formal.goal=$name.token.*")
-  verify "$name" 0 4 "$name.prp" "$name.verify.prp" "${goals[@]}"
+  verify "$name" 0 4 "$name.prp" "$name.verify.prp" ${goals[@]+"${goals[@]}"}
   for g in token.items.order token.items.capacity count most; do row $g PROVEN-full; done
   [ "${d%%:*}" = 128 ] || row ensures.data PROVEN
 done
@@ -109,8 +109,9 @@ row token.items.capacity PROVEN-full
 # ── a token dropped, repeated or reordered ──────────────────────────────────
 # bad <good> <new name> <sed edit>
 bad() {
-  sed -e "s/\b$1\b/$2/g; $3" "$W/$1.prp" >"$W/$2.prp"
-  cmp -s <(sed "s/\b$1\b/$2/g" "$W/$1.prp") "$W/$2.prp" && fail "$2: the edit changes nothing"
+  perl -pe "s/\b$1\b/$2/g" "$W/$1.prp" >"$W/$2.same" # not sed: the one of macOS has no \b
+  sed -e "$3" "$W/$2.same" >"$W/$2.prp"
+  cmp -s "$W/$2.same" "$W/$2.prp" && fail "$2: the edit changes nothing"
   return 0
 }
 bad fifo16 dropped 's/if pop { wrap rd += 1 }/if pop { wrap rd += if n == 2 { 2 } else { 1 } }/'

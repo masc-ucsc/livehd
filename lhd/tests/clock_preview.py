@@ -27,6 +27,7 @@ options = [
     "synth.covers=false",
     "pass.bsyn.topology=mixed",  # The forecast and routed winners depend on this data path.
     *CLOCK_PLACEMENT,
+    "synth.place.cell_repulsion.start=0.3",  # the forecasts below are those of this layout
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.iterations=84",

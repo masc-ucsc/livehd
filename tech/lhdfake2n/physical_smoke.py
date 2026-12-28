@@ -530,6 +530,8 @@ def capacity():
         options += ["synth.place.utilization=0.30", "synth.place.legroute.plan.dense=false"]
         if fan:
             options += ["synth.fanout.max=4", "synth.place.growth=1"]
+        else:  # one edge is over only while the cells spread as they do with these
+            options += ["synth.place.cell_repulsion.weight=1", "synth.place.cell_repulsion.start=1"]
         result, layout = run(
             label,
             "base" if fan else "tall",

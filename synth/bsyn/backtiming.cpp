@@ -564,7 +564,8 @@ Score Timer::capture(Loads loads) {
     }
   });
   const auto limits = tmap::fanout_limits(b, options.max_fanout);
-  const auto roles = tmap::fanout_roles(b, fanout, cells, gate);
+  std::vector<bool> primary_clock;
+  const auto roles = tmap::fanout_roles(b, fanout, cells, gate, &primary_clock);
   for (uint32_t n = 0; n < nl.nets(); ++n) {
     const auto d = nl.driver_of(n);
     if (d == fast::no_index) {
@@ -577,10 +578,11 @@ Score Timer::capture(Loads loads) {
     if (in.virtual_data_limits && !clock && e.timed_as_tree(n)) {
       continue;
     }
-    if (primary && (clock || (!in.virtual_data_limits && (options.fanout.virtual_inputs || !in.virtual_input_buffer.empty())))) {
+    if (primary && !clock && !in.virtual_data_limits && (options.fanout.virtual_inputs || !in.virtual_input_buffer.empty())) {
       continue;
     }
-    const auto cap = clock ? options.fanout.icg_fanout : reset && options.fanout.reset_max ? options.fanout.reset_max : limits[n];
+    const auto clock_cap = primary_clock[n] ? options.fanout.clock_max : options.fanout.icg_fanout;
+    const auto cap = clock ? clock_cap : reset && options.fanout.reset_max ? options.fanout.reset_max : limits[n];
     auto count = nl.sinks_of(n).size();
     if (auto memory = fanout.memory_clocks.find(d); memory != fanout.memory_clocks.end()) {
       count += memory->second.size();

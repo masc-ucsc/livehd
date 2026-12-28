@@ -378,7 +378,12 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      than 5% of the longest path.
    - *On a placement.* `Unplaced_wire::places` gives the sizer the position of
      each cell. A net is then as long as its pins are apart
-     ([the sizing step of the placement](../place/README.md)).
+     ([the sizing step of the placement](../place/README.md)). Buffer trees that
+     the placement keeps virtual follow the drivers and the loads, so a trial of
+     another strength is timed with the trees that it leads to. A net without a
+     tree gets none when its loads change, as when a buffer goes: the estimate of
+     its wire is too slow to tell whether the placement will plan one. A net that
+     has a tree is planned again, because more loads need more stages.
    - The mapped-region cache keeps the bodies as mapped. The step runs on
      every `lhd synth`, cache hit or not, and is recorded in the recipe as
      `synth.tmap.size.up=N.down=M`.
@@ -732,8 +737,10 @@ override of at least two forces it. A synthesis-only run leaves the primary cloc
 ideal by default. `synth.place.virtual_clock_buffers.realize=true` builds its tree
 at the final handoff. A numeric `synth.clock.icg_input_min` also enables mapper
 buffering at that register-count threshold (zero always).
-With `synth.place.virtual_clock_buffers.realize=false` or a late PCRS tree,
-automatic mode leaves the gated sinks together. PCRS then applies the clock limit to sources
+In synthesis alone, `synth.place.virtual_clock_buffers.realize=auto` resolves
+to `false`. Both keep the primary clock ideal and leave the gated limit unchanged.
+With placement, `auto` resolves to `true`. A late PCRS tree leaves gated sinks
+together until placement. PCRS then applies the clock limit to sources
 and, by inheritance, to leaves and trunks. See [PCRS](../place/pcrs/README.md).
 
 - `W/synth/fanout.json` lists drivers, immediate pin loads, color,

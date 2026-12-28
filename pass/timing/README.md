@@ -280,6 +280,10 @@ An edit session keeps the estimated metal of the nets it does not change. A resi
 nets, and so the delay to every reader of them. Whoever gives a net other loads estimates it again with `Star_estimate`, as
 the next full evaluation will.
 
+A placed net brings solved delays and no resistance (`Wire_model::from_delay`). The timer divides each delay by what the way
+to that reader charges at the loads of that moment, so the delay follows an edit in the same way. For a single reader on one
+kind of wire that is exact.
+
 **Length.** `synth.wire_spread=color` (the default) follows what a placement does: it keeps connected cells together, so a
 reader is a few cells away from its driver, however large the color is. Only the readers of a wide net, those in other
 colors and the ports of the design are further away:

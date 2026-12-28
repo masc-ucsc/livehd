@@ -203,7 +203,6 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
     }
     net.routed = !net.clock && !net.power && net.pins.size() >= 2;
     if (net.routed) {
-      net.timed_sinks = !net.reset;
       for (const auto& p : net.pins) {
         // full or ranking-only feedback alike
         const auto r = timing.pin_rank(p.comp >= 0 ? fp.components[p.comp].name : "PIN", std::string(p.name));
@@ -213,8 +212,6 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
         }
         if (!r.clock && std::isfinite(r.slack)) {
           net.slack = std::min(net.slack, r.slack * unit);
-        } else if (!p.output) {
-          net.timed_sinks = false;
         }
       }
       wns = std::min(wns, net.slack);

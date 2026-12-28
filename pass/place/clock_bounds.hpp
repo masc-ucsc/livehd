@@ -18,7 +18,8 @@ struct Schedule_leaf {
   bool fixed;
   uint64_t member;
   double period_ps = 0;
-  Name parent;  // Immediate buffered clock parent. Empty at a source.
+  Name parent;       // Immediate buffered clock parent. Empty at a source.
+  size_t clock = 0;  // which clock of the constraints its pins get
 };
 // Additional leaf sizes for a capture upsize that missed hold floors on siblings.
 std::map<uint64_t, unsigned> sibling_hold_drives(const Schedule_leaf& target, const std::map<Pin_label, Schedule_leaf>& captures, const Endpoint_hold& before,
@@ -43,7 +44,17 @@ std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, cons
 // leaves. Nothing moves for a path that passes, no leaf moves beyond its budget, and no hold path gets worse than the worst one is now.
 // A leaf below a clock gate moves with the leaf that drives the gate: `above` names that one, 0 when there is none. The delays are the
 // leaves' own, without the ones they inherit.
-std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, const std::vector<size_t>& above, const std::vector<Leaf_slack_edge>& edges);
+// With `clocks` (one entry per vertex) and a `share` above zero only the paths that limit the period wait: those slower than this share
+// of the period that such delays can reach, per clock, and apart for the paths that begin or end at the fixed vertex. The others would
+// spend buffers and hold slack on a period that the design does not get. The period that a path needs is the one of its capture clock less
+// its slack, also between two clocks and over several cycles. A path from a leaf to itself never waits, but it counts for the period in
+// reach.
+struct Leaf_clock {
+  size_t id = 0;
+  double period_ps = 0;
+};
+std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, const std::vector<size_t>& above, const std::vector<Leaf_slack_edge>& edges,
+                                        const std::vector<Leaf_clock>& clocks = {}, double share = 0);
 // Whether a tree with such delays is worth keeping. A built tree misses its plan by a few ps, on the hold side too: the worst setup slack
 // must gain more than the worst hold slack loses. When both stay, the sum over the setup endpoints decides. Only failing slack counts.
 struct Tree_slack {

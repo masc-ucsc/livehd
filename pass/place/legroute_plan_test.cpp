@@ -1,17 +1,21 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "inou/lefdef/tests/policy.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <set>
 #include <span>
 #include <sstream>
+#include <string>
 #include <utility>
 
 #include "gtest/gtest.h"
+#include "inou/lefdef/tests/policy.hpp"
 #include "legroute_test_frame.hpp"
 #include "rapidjson/document.h"
 
@@ -720,6 +724,343 @@ TEST(LegroutePlan, PlansOfOnePlacementShareTheirWays) {
   EXPECT_EQ(plan(), std::pair(alone.first, true));
 }
 
+// Three long nets of two pins. The second one has to go around a macro that takes all tracks.
+struct Long_nets : Legroute_test_frame {
+  Legroute_options opt;
+  std::shared_ptr<Legroute_options::Buffer_drive::Pin_models> models = std::make_shared<Legroute_options::Buffer_drive::Pin_models>();
+  using Hints = std::shared_ptr<const gcell::Hints>;
+  Long_nets() {
+    tech.macros["small"] = tech.macros.at("inv");
+    tech.macros["large"] = tech.macros.at("nand");
+    timing.time_unit_ps = 1;
+    timing.clock_period = 1000;
+    for (int i = 0; i < 3; ++i) {
+      net({
+          {cell("inv",    0, 500 + 1250 * i), "Y"},
+          {cell("inv", 9000, 500 + 1250 * i), "A"}
+      });
+    }
+    auto& ram = tech.macros["ram"];
+    ram.klass = "BLOCK";
+    ram.width = 4;
+    ram.height = 1;
+    for (const auto& layer : tech.routing_layers) {
+      ram.obstructions.push_back({
+          layer, {0, 0, 4, 1}
+      });
+    }
+    fp.components[cell("ram", 2500, 1000)].place.status = ph::Status::FIXED;
+    opt.keep_edge_capacity = true;
+    opt.clock_charge = false;
+    opt.retained_tile_width = 500;
+    opt.buffer_drive = {"small", "A", "Y", 4, 1500};
+    opt.buffer_drive.max_cells = 100;
+    opt.buffer_drive.wire_ohm_dbu = .5;
+    opt.buffer_drive.wire_cap_ff_dbu = .002;
+    opt.buffer_drive.strengths = {
+        {"small", 1., 5., 3000., .0250, 0., 4},
+        {"large", 2., 5.,  800., .0375, 0., 4}
+    };
+    models->output_ohm[{Name("inv"), Name("Y")}] = 3000;
+    models->input_ff[{Name("inv"), Name("A")}] = 1;
+    opt.buffer_drive.pins = models;
+  }
+  // With this much time for each net.
+  Hints plan(std::array<double, 3> time) {
+    for (int i = 0; i < 3; ++i) {
+      timing.pin(std::format("c{}:Y", 2 * i)).slack = timing.pin(std::format("c{}:A", 2 * i + 1)).slack = time[size_t(i)];
+    }
+    auto hints = std::make_shared<gcell::Hints>();
+    const auto verdict = legroute_buffer_verdict(tech, fp, timing, opt, {}, nullptr, 0, hints.get());
+    EXPECT_EQ(verdict.unrouted, 0u);
+    EXPECT_EQ(verdict.overflow_tracks, 0u);
+    return hints;
+  }
+  Hints revise(const Hints& best, std::array<double, 3> time, bool narrow, std::set<std::string, std::less<>> settled = {}) {
+    opt.retained_guides = best;
+    opt.buffer_drive.revision = std::make_shared<const Plan_revision>(best, std::move(settled), narrow);
+    return plan(time);
+  }
+  static const gcell::Buffer_assignment& tree(const Hints& hints, int i) { return hints->buffers.at(std::format("c{}:Y", 2 * i)); }
+  static auto larges(const Hints& hints, int i) { return std::ranges::count(tree(hints, i).masters, "large"); }
+  static double area(const Hints& hints, int i) { return .025 * double(tree(hints, i).masters.size()) + .0125 * double(larges(hints, i)); }
+  static size_t length(const Hints& hints, int i) {  // tile edges
+    size_t edges = hints->nets.at(std::format("n{}", i)).edges.size();
+    if (const auto planned = hints->buffers.find(std::format("c{}:Y", 2 * i)); planned != hints->buffers.end()) {
+      for (const auto& repeater : planned->second.instances) {
+        edges += hints->nets.at(repeater + "_net").edges.size();
+      }
+    }
+    return edges / 2;
+  }
+  // The same repeaters, and the same way through them.
+  static bool same(const Hints& a, const Hints& b, int i) {
+    const auto &old = tree(a, i), &now = tree(b, i);
+    const auto way = [&](const std::string& net) { return a->nets.at(net).edges == b->nets.at(net).edges; };
+    return old.masters == now.masters && old.topology == now.topology && way(std::format("n{}", i))
+           && std::ranges::all_of(old.instances, [&](const auto& repeater) { return way(repeater + "_net"); });
+  }
+};
+
+// A later plan of one placement starts from the best one so far. What it does not plan again keeps its repeaters and its way through them.
+TEST(LegroutePlan, ARevisionChangesOnlyWhatItIsMadeFor) {
+  Long_nets f;
+  // The first plan, with estimated times: the first net is critical, the others have time enough for some small repeaters.
+  const auto best = f.plan({10, 180, 180});
+  ASSERT_EQ(best->buffers.size(), 3u);
+  for (int i : {1, 2}) {
+    EXPECT_GT(f.larges(best, i), 0);
+    EXPECT_LT(f.larges(best, i), std::ssize(f.tree(best, i).masters));
+  }
+  // Measured, the second net has much more time than that, and the third none. The macro is gone, so that another way is shorter.
+  f.fp.components.pop_back();
+  const std::array<double, 3> measured{10, 900, 12};
+  const auto anew = f.plan(measured);
+  EXPECT_LT(f.length(anew, 1), f.length(best, 1));
+  EXPECT_LT(f.larges(anew, 1), f.larges(best, 1));
+
+  const auto faster = f.revise(best, measured, false);
+  EXPECT_TRUE(f.same(best, faster, 0));  // already as fast as it gets
+  EXPECT_TRUE(f.same(best, faster, 1));
+  EXPECT_FALSE(f.same(best, faster, 2));
+  EXPECT_EQ(f.larges(faster, 2), std::ssize(f.tree(faster, 2).masters));
+  EXPECT_TRUE(f.same(best, f.revise(best, measured, false, {"c4:Y"}), 2));  // another tree made it worse before
+
+  const auto less = f.revise(best, measured, true);
+  EXPECT_TRUE(f.same(best, less, 0));
+  EXPECT_LT(f.larges(less, 1), f.larges(best, 1));
+  EXPECT_EQ(f.tree(less, 1).topology, f.tree(best, 1).topology);
+  EXPECT_TRUE(f.same(best, less, 2));  // no time to give
+  EXPECT_TRUE(f.same(best, f.revise(best, measured, true, {"c2:Y"}), 1));
+}
+
+// The nets that are planned again share the room that the others leave, and none of them loses its tree to one before it.
+TEST(LegroutePlan, ARevisionTakesNoRoomFromAStandingTree) {
+  Long_nets f;
+  f.opt.buffer_drive.timed_trees = false;  // its trees need less room
+  const auto best = f.plan({10, 180, 180});
+  ASSERT_EQ(best->buffers.size(), 3u);
+  // Now all of them are late, and the room is that of their trees.
+  double room = 0;
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_GT(f.larges(best, i), 0);
+    room += f.area(best, i);
+  }
+  f.opt.buffer_drive.area_budget = room + 1e-6;
+  const auto next = f.revise(best, {10, 11, 12}, false);
+  ASSERT_EQ(next->buffers.size(), 3u);
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_EQ(f.tree(next, i).masters.size(), f.tree(best, i).masters.size());
+    EXPECT_GE(f.larges(next, i), f.larges(best, i));
+    room -= f.area(next, i);
+  }
+  EXPECT_GE(room, -1e-6);
+}
+
+// The first net is not planned any more. The room of its tree is free then.
+TEST(LegroutePlan, ARevisionFreesTheRoomOfATreeThatIsNotPlannedAgain) {
+  Long_nets f;
+  f.opt.buffer_drive.timed_trees = false;
+  const auto best = f.plan({10, 180, 180});
+  ASSERT_EQ(best->buffers.size(), 3u);
+  double room = 0;
+  for (int i = 0; i < 3; ++i) {
+    room += f.area(best, i);
+    EXPECT_LT(f.larges(best, i), i ? std::ssize(f.tree(best, i).masters) : 100);
+  }
+  f.opt.buffer_drive.area_budget = room + 1e-6;
+  f.opt.buffer_drive.control_drivers = std::make_shared<const std::set<std::string>>(std::set<std::string>{"c0"});
+  const auto next = f.revise(best, {10, 11, 12}, false);
+  EXPECT_FALSE(next->buffers.contains("c0:Y"));
+  for (int i : {1, 2}) {
+    EXPECT_EQ(f.larges(next, i), std::ssize(f.tree(next, i).masters));  // all of them are the fast ones now
+  }
+}
+
+// Two late nets with a small repeater each, and four free sites. A large one takes three of them.
+TEST(LegroutePlan, ARevisionKeepsTheSitesOfAStandingTree) {
+  Legroute_test_frame f(60, 4);
+  f.tech.macros["small"] = f.tech.macros.at("inv");
+  f.tech.macros["large"] = f.tech.macros.at("nand");
+  f.timing.time_unit_ps = 1;
+  f.timing.clock_period = 1000;
+  for (int i = 0; i < 2; ++i) {
+    f.net({
+        {f.cell("inv",    0, 500 * i), "Y"},
+        {f.cell("inv", 2900, 500 * i), "A"}
+    });
+  }
+  for (const int sites : {8, 9, 10}) {
+    auto& fill = f.tech.macros["fill" + std::to_string(sites)] = f.tech.macros.at("inv");
+    fill.width = .05 * sites;
+  }
+  for (int row = 0; row < 4; ++row) {
+    for (int tile = 0; tile < 6; ++tile) {
+      const bool pins = row % 2 == 0 && tile % 5 == 0;
+      f.cell(pins ? "fill8" : tile == 2 ? "fill9" : "fill10", 500 * tile + (pins && !tile ? 100 : 0), 250 * row);
+    }
+  }
+  auto models = std::make_shared<Legroute_options::Buffer_drive::Pin_models>();
+  models->output_ohm[{Name("inv"), Name("Y")}] = 500;
+  models->input_ff[{Name("inv"), Name("A")}] = 1;
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.clock_charge = false;
+  opt.retained_tile_width = 500;
+  opt.buffer_drive = {"small", "A", "Y", 4, 1500};
+  opt.buffer_drive.timed_trees = false;
+  opt.buffer_drive.wire_ohm_dbu = .5;
+  opt.buffer_drive.wire_cap_ff_dbu = .002;
+  opt.buffer_drive.pins = models;
+  opt.buffer_drive.strengths = {
+      {"small", 1., 5., 3000., .0250, 0., 4}
+  };
+  const auto plan = [&](double time) {
+    for (int i = 0; i < 4; ++i) {
+      f.timing.pin(std::format("c{}:{}", i, i % 2 ? "A" : "Y")).slack = time + i / 2;
+    }
+    auto hints = std::make_shared<gcell::Hints>();
+    legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, hints.get());
+    return hints;
+  };
+  const auto best = plan(10);
+  ASSERT_EQ(best->buffers.size(), 2u);
+  opt.buffer_drive.strengths.push_back({"large", 2., 5., 800., .0375, 0., 4});
+  opt.buffer_drive.revision = std::make_shared<const Plan_revision>(best);
+  const auto masters = [&](const gcell::Hints& h, int i) {
+    const auto tree = h.buffers.find(std::format("c{}:Y", 2 * i));
+    return tree == h.buffers.end() ? std::vector<std::string>{} : tree->second.masters;
+  };
+  using Masters = std::vector<std::string>;
+  const auto faster = plan(10);
+  EXPECT_EQ(masters(*faster, 0), Masters{"large"});
+  EXPECT_EQ(masters(*faster, 1), Masters{"large"});
+  opt.buffer_drive.enforce_local_capacity = true;
+  const auto fitted = plan(10);
+  EXPECT_EQ(masters(*fitted, 0), Masters{"small"});
+  EXPECT_EQ(masters(*fitted, 1), Masters{"small"});
+}
+
+// Two of its stages stand in one cell with two buffers. It is no other tree because of that.
+TEST(LegroutePlan, ATreeWithASharedForkStaysInARevision) {
+  Legroute_test_frame f;
+  f.tech.macros["small"] = f.tech.macros.at("inv");
+  f.tech.macros["large"] = f.tech.macros.at("nand");
+  auto& fork = f.tech.macros["fork"] = f.tech.macros.at("nand");
+  fork.pins["Z"] = fork.pins.at("Y");
+  f.timing.time_unit_ps = 1;
+  f.timing.clock_period = 1000;
+  std::vector<std::pair<size_t, std::string>> pins{
+      {f.cell("inv", 0, 1000), "Y"}
+  };
+  for (int i = 0; i < 8; ++i) {
+    pins.emplace_back(f.cell("inv", 6000 + 100 * i, 1000), "A");
+  }
+  f.net(pins, 5);
+  f.net(
+      {
+          {f.cell("inv",    0, 3000), "Y"},
+          {f.cell("inv", 9000, 3000), "A"}
+  },
+      0);  // the critical one
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.clock_charge = false;
+  opt.tile_rows = 8;
+  opt.retained_tile_width = 2000;
+  opt.buffer_drive = {"small", "A", "Y", 4, 100000};
+  opt.buffer_drive.timed_trees = false;
+  opt.buffer_drive.wire_cap_ff_dbu = .002;
+  opt.buffer_drive.strengths = {
+      {"small", 1., 5., 3000., .0250, 0., 4},
+      {"large", 2., 5.,  800., .0375, 0., 4}
+  };
+  opt.buffer_drive.forks.push_back({"fork", "A", "Y", "Z", 1.5});
+  auto best = std::make_shared<gcell::Hints>();
+  legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, best.get());
+  ASSERT_EQ(best->buffers.at("c0:Y").forks.size(), 1u);
+  for (const auto& pin : f.fp.nets.front().connections) {
+    f.timing.pin(pin.instance.str() + ":" + pin.pin.str()).slack = 900;  // enough for the smallest repeaters
+  }
+  opt.retained_guides = best;
+  opt.buffer_drive.revision = std::make_shared<const Plan_revision>(best, std::set<std::string, std::less<>>{"c0:Y"}, false);
+  gcell::Hints next;
+  legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &next);
+  EXPECT_EQ(next.buffers.at("c0:Y").masters, best->buffers.at("c0:Y").masters);
+  EXPECT_EQ(next.buffers.at("c0:Y").topology, best->buffers.at("c0:Y").topology);
+  EXPECT_EQ(next.buffers.at("c0:Y").forks.size(), 1u);
+}
+
+// A revision leaves a net without repeaters alone, and on its way, as long as it is in time.
+TEST(LegroutePlan, ARevisionGivesRepeatersOnlyToABareNetThatIsLate) {
+  Long_nets f;
+  const auto drive = std::exchange(f.opt.buffer_drive, {});
+  const auto best = f.plan({500, 500, 500});
+  ASSERT_TRUE(best->buffers.empty());
+  f.opt.buffer_drive = drive;
+  f.fp.components.pop_back();  // without the macro its way would be shorter
+  EXPECT_LT(f.length(f.plan({500, 500, 500}), 1), f.length(best, 1));
+  const auto in_time = f.revise(best, {500, 500, 500}, false);
+  EXPECT_TRUE(in_time->buffers.empty());
+  EXPECT_EQ(in_time->nets.at("n1").edges, best->nets.at("n1").edges);
+  const auto late = f.revise(best, {500, 10, 500}, false);
+  ASSERT_EQ(late->buffers.size(), 1u);
+  EXPECT_FALSE(f.tree(late, 1).masters.empty());
+  EXPECT_EQ(late->nets.at("n0").edges, best->nets.at("n0").edges);
+  EXPECT_TRUE(f.revise(best, {500, 10, 500}, true)->buffers.empty());
+}
+
+// 18 fF of wire with 4.5 kohm, behind 3 kohm: a transition of 159 ps at the far end.
+TEST(LegroutePlan, ANetWithTimeLosesItsRepeatersWithinTheLimitsOfItsSource) {
+  const auto repeaters = [](double most_ff, double most_ps) {
+    Long_nets f;
+    const std::pair output{Name("inv"), Name("Y")};
+    if (most_ff > 0) {
+      f.models->output_max_ff[output] = most_ff;
+    }
+    if (most_ps > 0) {
+      f.models->output_max_ps[output] = most_ps;
+    }
+    const auto plan = f.plan({10, 5000, 5000});
+    EXPECT_TRUE(plan->buffers.contains("c0:Y"));  // critical
+    return plan->buffers.contains("c4:Y");
+  };
+  EXPECT_TRUE(repeaters(0, 0)) << "nothing tells what the source may drive";
+  EXPECT_FALSE(repeaters(30, 0));
+  EXPECT_TRUE(repeaters(15, 0));
+  EXPECT_FALSE(repeaters(0, 250));
+  EXPECT_FALSE(repeaters(30, 250));
+  EXPECT_TRUE(repeaters(30, 180)) << "no room for the detours of the routed wire";
+}
+
+TEST(LegroutePlan, TheLogTellsWhyALongNetHasNoRepeaters) {
+  const auto told = [](Long_nets& f, std::array<double, 3> time) {
+    testing::internal::CaptureStderr();
+    f.plan(time);
+    return testing::internal::GetCapturedStderr();
+  };
+  const std::string left = "longest net left without repeaters for ";
+  Long_nets f;
+  EXPECT_EQ(told(f, {10, 180, 180}).find(left), std::string::npos);
+  f.models->output_max_ff[{Name("inv"), Name("Y")}] = 30;  // its source may drive it, and it has the time for that
+  const auto spare = told(f, {10, 5000, 5000});
+  EXPECT_NE(spare.find(left + "time to spare: n1 from c2:Y"), std::string::npos) << spare;
+  EXPECT_EQ(spare.find("no admissible"), std::string::npos) << spare;
+  Long_nets poor;
+  poor.opt.buffer_drive.area_budget = .1;
+  const auto budget = told(poor, {10, 10, 10});
+  EXPECT_NE(budget.find(left + "no admissible buffered tree (area or stage budget): "), std::string::npos) << budget;
+  Long_nets closed;  // the margins of a macro leave no tile for a repeater
+  auto& wall = closed.tech.macros["wall"] = closed.tech.macros.at("ram");
+  wall.width = 8;
+  wall.height = 4;
+  wall.obstructions.clear();
+  closed.fp.components[closed.cell("wall", 500, 0)].place.status = ph::Status::FIXED;
+  closed.opt.macro_halo_x_dbu = 500;
+  const auto walls = told(closed, {10, 10, 10});
+  EXPECT_NE(walls.find(left + "no admissible buffered tree (no branch): "), std::string::npos) << walls;
+}
+
 TEST(LegroutePlan, RemeasuresThreeRowBuffersOnTheOriginalGrid) {
   Fixture f;
   auto& buffer = f.tech.macros["buf"] = f.tech.macros.at("inv");
@@ -1259,6 +1600,22 @@ TEST(LegroutePlan, ReportsOverflowPerDirectionAndCapacityPerLayer) {
   EXPECT_STREQ(json["layers"][1]["name"].GetString(), "M4");
   EXPECT_STREQ(json["layers"][1]["direction"].GetString(), "horizontal");
   EXPECT_EQ(json["layers"][1]["capacity_tracks"].GetUint64(), 78u * 13);
+}
+
+TEST(LegroutePlan, TheReportNamesTheFullestGcellsOfEveryLimit) {
+  Legroute_plan_report plan;
+  for (int i = 0; i < 100; ++i) {  // the worst come first
+    plan.full_gcells.push_back({i < 90 ? "route_h" : "density", i, 0, 0, 0, 3 - .01 * i});
+  }
+  rapidjson::Document json;
+  json.Parse(legroute_plan_json(plan).c_str());
+  ASSERT_FALSE(json.HasParseError());
+  const auto& full = json["real_capacity"].HasMember("full_gcells") ? json["real_capacity"]["full_gcells"] : json["full_gcells"];
+  ASSERT_EQ(full.Size(), 26u);
+  EXPECT_EQ(full[0]["col"].GetInt(), 0);
+  EXPECT_EQ(full[15]["col"].GetInt(), 15);
+  EXPECT_STREQ(full[16]["term"].GetString(), "density");
+  EXPECT_EQ(full[16]["col"].GetInt(), 90);
 }
 
 TEST(LegroutePlan, ClockChargeAndPowerMetalComeOffTheCapacity) {

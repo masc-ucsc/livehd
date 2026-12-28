@@ -130,11 +130,16 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   uint64_t spent = 0;
   const auto work = [&] { return spent + session.engine().edit_work(); };
   std::optional<fast::Star_estimate> star;
+  // The buffer trees that a placement keeps virtual follow the loads and the drivers. A resize there is timed with the tree that
+  // the next evaluation from scratch plans for it, or the sweeps sell slack that the design does not have.
+  const auto follow_trees = [&] { session.engine().replan_edited_trees(inputs.placed != nullptr); };
   const auto evaluate = [&] {
     star.reset();
     spent = work();
     session.evaluate();
+    follow_trees();
   };
+  follow_trees();
   const auto exhausted = [&](uint64_t limit) {
     if (limit == 0 || work() < limit) {
       return false;
@@ -503,7 +508,22 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     std::ranges::fill(wires.delay, 0.f);
     std::ranges::fill(wires.slew, 0.f);
   };
-  const auto set_net = [](fast::Engine& engine, uint32_t driver, std::span<const uint32_t> sinks, const Net_wire& wires) {
+  // A net with other loads has the estimate of a star here, which can be several times slower than the wire that the placement gives it. A
+  // tree planned for that delay would make the edit look free: the placement has no reason to build one. A net that has a tree is planned
+  // again, because more loads need more stages.
+  const auto set_net = [&](fast::Engine& engine, uint32_t driver, std::span<const uint32_t> sinks, const Net_wire& wires) {
+    struct Fixed_trees {
+      fast::Engine* engine;
+      explicit Fixed_trees(fast::Engine* placed) : engine(placed) { follow(false); }
+      ~Fixed_trees() { follow(true); }
+      void follow(bool on) const {
+        if (engine) {
+          engine->replan_edited_trees(on);
+        }
+      }
+    };
+    const bool direct = !engine.timed_as_tree(netlist.net_of(driver));
+    const Fixed_trees fixed(inputs.placed && direct ? &engine : nullptr);
     engine.set_net(driver, sinks, wires.cap, wires.delay, wires.slew, wires.resistance);
   };
   // Pins `a` and `b` of every occurrence trade nets. False when an occurrence
@@ -2463,7 +2483,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         engine.rollback(mark);
       }
     }
-    engine.replan_edited_trees(false);
+    follow_trees();
     engine.defer_required(false);
     if (changed) {
       if (!before_realization) {

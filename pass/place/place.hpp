@@ -791,9 +791,8 @@ struct Options {
   // which is in local-grid pitches and so scales with the die, not with the technology's cells.
   double local_density_reach = 1.5;
   // Pairwise short-range cell repulsion in GP (DREAMPlace cell_repulsion_*): weight relative to the ordinary force, reach in
-  // multiples of the summed cell radii, first global step. Weight 0: off.
-  double cell_repulsion_weight = 1, cell_repulsion_reach = 1.5;
-  int cell_repulsion_start = 100;
+  // multiples of the summed cell radii, density overflow at which it starts. Weight 0: off.
+  double cell_repulsion_weight = .1, cell_repulsion_reach = 1.5, cell_repulsion_start = .5;
   double local_density_target = -1;      // -1 inherits the global density target
   double macro_cell_density_weight = 0;  // standard-cell pressure on macros during macro GP only
   double macro_cell_density_reach = 2;   // screening length / largest physical SRAM side
@@ -881,6 +880,10 @@ struct Options {
 };
 // pass.pcrs is in effect: on, with a reset fanout cap.
 inline bool pcrs_active(const Options& o) { return o.pcrs && o.reset_fanout >= 2; }
+// The reset distribution is part of the placement. Otherwise it comes after the global routing, or the netlist keeps its resets.
+inline bool pcrs_in_placement(const Options& o) {
+  return pcrs_active(o) && !o.reset_after_gr && !o.mutation_policy().no_buffer_edits && !o.mutation_policy().no_resynthesis;
+}
 DreamPlace::native::RoutePolicy resolve_route_policy(const Options&, const Stage_route&);
 void initialize_route_tables();
 struct Macro_gp_timing {
@@ -944,7 +947,7 @@ struct Result {
 Result place(hhds::Graph& source, hhds::GraphLibrary& flat_library, const Options& options);
 void realize_reset_distribution(Result&, const Options&);
 // Build the reset trees of `edited`, a copy of the placed netlist, again: few loads per flop where a load is urgent.
-// Each new cell gets a place in the middle of its loads. Returns those places, in DBU.
+// Each new cell gets a place in the middle of its loads. Returns those places, in DBU: none when the placement leaves the resets alone.
 pcrs::Centers regroup_resets(hhds::Graph& edited, const Result& placed, const Options&, const pcrs::Urgent& urgent);
 // Generate global-route gcell hints for the detailed router using the plan rounds' grid and capacity model.
 gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report = nullptr,

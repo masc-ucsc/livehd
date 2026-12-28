@@ -68,6 +68,9 @@ assert '__pcrs_clk_' in delivered, 'routing turned the native clock tree on'
 # The placement handed over wished positions: the placed DEF of the same run is not required to be legal.
 placed_def = (root / 'routed/synth/place/out.def').read_text()
 assert placed_def != delivered
+# Every cell has a legal site before the guides and the first wire, so the router seats none for a net.
+stats = json.loads((root / 'routed/synth/route/stats.json').read_text())
+assert stats.get('settle_cells', 0) == 0, stats
 
 # A physical cache hit must export the same route after the generated DEF has been removed.
 Path(route['routed_def']).unlink()

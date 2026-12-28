@@ -69,10 +69,8 @@ Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physic
   if (ideal.cells) {
     // Follow transparent hierarchy and polarities up to the first ICG. An enable is still a timed data net.
     const auto roles = tmap::fanout_roles(bound, binding, *ideal.cells, tmap::gates_of(types, *ideal.cells), &omit);
-    if (ideal.include_derived) {
-      for (size_t i = 0; i < roles.size(); ++i) {
-        omit[i] = roles[i] & attrs::signal_clock;
-      }
+    for (size_t i = 0; i < roles.size(); ++i) {
+      omit[i] = (roles[i] & attrs::signal_clock) && (omit[i] ? ideal.primary : ideal.derived);
     }
   }
   // Timing elides transparent wrappers. SPEF must follow the hierarchy

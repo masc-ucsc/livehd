@@ -824,7 +824,9 @@ others, and the whole design is timed. A round is kept when neither WNS nor TNS 
 pay for area. Up to three rounds run, and the step ends with one that is refused or gains little. A round starts with the
 reset loads that hold the clock back: they get small branches of their own ([reset](pcrs/README.md#reset)). `qor.place.sizing`
 reports each round. The step runs with a native mapper, an SDC, LiveHD's timer and known layer RC, whenever placement sizing
-is enabled.
+is enabled, also in a routed run. A run that realizes its data buffers after the global route keeps the buffers of synthesis in
+this step (as with `synth.place.policy.no_buffer_edits=true`) and changes only strengths: a net that lost its buffers here would
+wait for a tree of that later plan, and the strengths would no longer fit it.
 
 The final solve may still place every cell again, for example to leave more room for the router. The strengths then fit wires
 that no longer exist, so the step runs once more on the placement that is delivered (`global_router.size`, `"step":"final_size"`
@@ -1135,9 +1137,12 @@ what the placement adds itself is virtual until the global route.
   `LHD_NO_VIRTUAL_TREE_TIMING` restores the direct timing;
   `LHD_VIRTUAL_TREE_DEBUG` writes `virtual_tree_correlation.jsonl` (per root:
   loads, expanded, the estimated and the realized worst root-to-sink delay).
-- **Clock trees.** `synth.place.virtual_clock_buffers.realize` controls
-  [synthesis-only exports](../synth/README.md). Placement still hands whole
-  clock nets to PCRS and retains physical RC through global routing.
+- **Clock trees.** `synth.place.virtual_clock_buffers.realize=auto` resolves to
+  `false` for [synthesis-only exports](../synth/README.md) and `true` with
+  placement. This permits PCRS to build the physical tree when requested.
+  Setting it to `false` disables that build. Routing needs a clock tree
+  unless the floorplan supplies one. The early gated clock limit remains
+  independent under `synth.clock.icg_fanout`.
 - **When data buffers stay virtual** (`synth.place.virtual_data_buffers.realize`, default
   `auto`). Realization is late: on the stable global route
   (`virtual_buffers.after_gr`), or on request. A full placement without that
@@ -1178,6 +1183,36 @@ what the placement adds itself is virtual until the global route.
   their load off the critical ones. A net with time to spare gets the same search
   when its counted tree would make it critical. A sink may arrive later than in
   the counted tree while it keeps more slack than the critical nets have.
+  A faster tree may stand in tiles that are full by themselves, because the
+  legalizer uses the room of the tiles around. The density windows decide
+  whether there is room. It may not take a track that is missing.
+  A net off the critical paths gives a quarter of its slack for room, as far as
+  that slack is more than the critical nets have. It does without repeaters when
+  its source may drive all of it alone. Otherwise each stage takes the smallest
+  strength that still arrives in time. Each net counts its slack alone, so the
+  long nets of one path can give more together than the path has. The rounds
+  below measure the plan and take that back. Each round for room asks for a
+  quarter of what is left, so a net that gives every time ends with less than a
+  third of its slack.
+- **Rounds.** The first plan is made with estimated trees. Then
+  `synth.place.virtual_buffers.replan` (4) rounds realize a plan, time it and
+  plan again (`buffer_rounds.hpp`). Every net keeps its tree and its way through
+  the stages, except the nets that a round is for. Up to 4 rounds are for time:
+  a net that misses its time is planned again and takes the new tree when that is
+  faster. The search by slack stays with the critical nets. Up to 4 more rounds
+  are for room: nets off the critical paths give slack for fewer and smaller
+  repeaters. A plan replaces the best one so far when its realized setup timing
+  is better, or when it is about the same with at least 1% less repeater area.
+  A difference of 0.05% of the period is none, and for the total neither is 0.2%
+  of it or 1% of the period. Losses count from the best slack of all plans so
+  far, so that small ones do not add up, and a clock that was met stays met. Only
+  a faster plan may lose hold slack, up to 50 ps and a tenth of the period,
+  because hold is repaired on the routed wires. More electrical trouble needs a
+  gain of at least 1% of the missing setup time. After a refused plan the nets
+  that it made worse keep the tree they had. A plan that lacks tracks or room in
+  a gcell is not realized. It is made again, and the changed trees in those
+  places keep their old form. With `--stats` the log shows each round (`late
+  buffer plan: revision ...`).
 - **Sizing at global-route realization.** With placement sizing enabled,
   the real split nets supply the load for each new stage and its driver.
   A leaf can be bypassed together with a change in parent drive strength
@@ -1942,10 +1977,10 @@ all cells but the repeaters it plans. These may stand in the outer three
 quarters of a margin when the detailed router gives cells their sites, as it
 does by default. Two margins often fill a channel between memories, and hundreds
 of microns of wire without a repeater cost much more than the lost clearance.
-Other cells never count this room as theirs. With `synth.place.legalize=true`
+Other cells never count this room as theirs, and the legal sites before the
+detailed route follow the same rule. With `synth.place.legalize=true`
 and no detailed route the terminal legalizer keeps every cell out of the
-margins, and so does the legal frame of
-`synth.place.legroute.verdict_frame=legal`. The plan then does the same. Clock
+margins. The plan then does the same. Clock
 siting and saved checkpoints carry the per-instance values. Signal DR can use
 actual free row sites within the halo if cells need to spread. The physical
 bodies stay blocked.
@@ -2713,6 +2748,9 @@ up to eight grid edges for a fork with pin and density capacity. A branch
 that doubles back spends a separate track in each direction. The planner
 recomputes each sink's delay against the unbuffered net and rejects any
 slowdown on this fallback. No stage may exceed the fanout limit.
+A stage that a long wire needs takes every load behind it, also those still
+within their reach. The stages of a net then share its route: a load that went
+on alone would need its own wire beside theirs, up to the next stage.
 A port, or a memory whose delay does not depend on its load, has no known
 drive strength. A net past the reach of one wire then takes it as ideal, which
 favors the unbuffered net in every comparison.
@@ -2737,11 +2775,13 @@ Placements whose cells keep wished positions clear the macros after every solve 
 the design and plan its clock tree for these positions, and a clock tree planned for registers on a memory is lost
 when they leave it.
 
-Several plans of one placement differ in the slack of the nets only: the retries of a verdict, and the replans that
-follow the timing of the realized buffers. They share their routes (`route_memo`): a net whose pins stay in their
-tiles keeps its way as long as that has room, and only the buffers are planned again. The ways that an earlier, separate
-plan left (`retained_guides`) hold in the same manner, but not for a long net that got no repeaters there: its way can be
-the shortest one, over a memory where none can stand.
+All tries of a verdict plan the same nets with the same times. They differ in whether the repeaters have to fit the free
+sites and pins around their tiles, and in which nets come first. They share their routes (`route_memo`): a net whose pins
+stay in their tiles keeps its way as long as that has room, and only the buffers are planned again. The ways that an
+earlier, separate plan left (`retained_guides`) hold in the same manner, but not for a long net that got no repeaters
+there: its way can be the shortest one, over a memory where none can stand. A later plan of the same cells that follows
+the timing of the realized buffers (`Plan_revision`) also keeps the way of each net through its repeaters, because the
+stages of a tree have to stand on it. There a long net without repeaters looks for a new way only when it misses its time.
 
 The planner puts repeaters on every routed signal but the clocks. A reset net is one of them, because its data
 gates can be slow paths. Only the recovery at the reset pin of a register does not count for the order of the nets.

@@ -52,6 +52,7 @@ settings = [
     "synth.covers=false",
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
+    "synth.place.utilization=0.60",
     "synth.place.iterations=80",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",

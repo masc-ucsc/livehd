@@ -1279,6 +1279,8 @@ class Search:
             "synth.clock.gate_min_bits",
             "synth.clock.tree.leaf_pull",
             "synth.covers",
+            "synth.place.cell_repulsion.start",
+            "synth.place.cell_repulsion.weight",
             "synth.place.iterations",
             "synth.place.grid.density",
             "synth.place.utilization",

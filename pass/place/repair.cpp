@@ -2126,6 +2126,9 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
       if (output.max_capacitance_ff && *output.max_capacitance_ff > 0) {
         pins->output_max_ff[{output.name, output.output}] = *output.max_capacitance_ff;
       }
+      if (output.max_transition_ps && *output.max_transition_ps > 0) {
+        pins->output_max_ps[{output.name, output.output}] = *output.max_transition_ps;
+      }
     }
     for (const auto& cell : options.technology().cells.combinational) {
       for (size_t i = 0; i < std::min(cell.inputs.size(), cell.input_capacitance_ff.size()); ++i) {
@@ -3243,7 +3246,7 @@ static void install_realized_trees(Result& placed, const Options& options, const
     rc.nets.at(rc_nets.at(tree.driver)) = install(tree.driver, tree.tree.root, frame.nets[original]);
     for (size_t i = 0; i < tree.buffers.size(); ++i) {
       physical::Net net;
-      std::string name = tree.buffers[i] + "_net";
+      std::string name = gcell::stage_net(tree.buffers[i]);
       while (!names.emplace(name).second) {
         name += "_";
       }
@@ -3704,7 +3707,7 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
     return a.driver < b.driver;
   });
   if (selected.empty()) {
-    if (options.pair_virtual_buffers && options.plan_global_buffers && options.realizing_buffers) {
+    if (options.plan_global_buffers && options.realizing_buffers) {  // the plan does without repeaters: this is its realized state
       result.timing = std::move(score);
     }
     return result;
@@ -3748,7 +3751,7 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
           return {};
         }
         if (options.plan_global_buffers) {
-          throw std::runtime_error("cannot realize global buffer plan for " + edit.driver + ": " + e.what());
+          throw Unrealizable_tree(edit.driver, e.what());
         }
         tree.reset();
       }

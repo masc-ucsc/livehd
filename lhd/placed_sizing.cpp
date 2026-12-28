@@ -45,7 +45,7 @@ bool accepts(const placement::Timing_feedback& before, placement::Timing_feedbac
 Placed_sizing_result size_placed(placement::Result placed, std::optional<placement::Timing_feedback> timing, const placement::Options& options,
                                  const placement::Evaluate& evaluate, Placed_sizing setup) {
   Placed_sizing_result result;
-  const auto finished_qor = setup.finished ? placed.qor : std::string{};
+  const auto earlier_qor = placed.qor;
   auto edit_options = options;
   if (setup.finished && !options.route_handoff) {
     edit_options.wished = false;  // the solve gave the wished positions their sites
@@ -99,8 +99,22 @@ Placed_sizing_result size_placed(placement::Result placed, std::optional<placeme
 
     setup.timing.wire.places = std::move(places);
     const auto sized = tmap::size_design(*library, graph->get_name(), setup.timing, setup.cells, setup.sizing);
+    const double unit = before.time_unit_ps;
+    const double wns = before.wns.value_or(0), tns = before.tns.value_or(0);
+    const auto note = [&](double new_wns, double new_tns, bool keep, std::string_view rejected) {
+      result.report += std::format(
+          R"({}{{"step":"{}","round":{},"reset_loads":{},"reset_cells":{},"registers":{},"upsized":{},"downsized":{},"swapped":{},"hoisted":{},"removed":{},)"
+          R"("wns_before_ps":{},"wns_sized_ps":{},"wns_after_ps":{},"tns_before_ps":{},"tns_sized_ps":{},"tns_after_ps":{},)"
+          R"("area_before":{},"area_after":{},"accepted":{},"rejected":"{}"}})",
+          round ? "," : "[", setup.name, round, apart.size() - earlier.size(), centers.size(), sized.registers, sized.upsized, sized.downsized, sized.swapped,
+          sized.hoisted, sized.removed + sized.dissolved, wns * unit, sized.wns_after_ps, new_wns * unit, tns * unit, sized.tns_after_ps, new_tns * unit,
+          sized.area_before, sized.area_after, keep, json_util::escape(rejected));
+    };
     const auto edits = sized.registers + sized.upsized + sized.downsized + sized.swapped + sized.hoisted + sized.removed + sized.dissolved;
     if (!edits && centers.empty()) {
+      if (sized.reverted) {
+        note(wns, tns, false, std::format("the sizer gave back its edits: {}", sized.lost));
+      }
       undo();
       break;
     }
@@ -108,15 +122,8 @@ Placed_sizing_result size_placed(placement::Result placed, std::optional<placeme
     std::filesystem::create_directories(directory);
     auto trial = placement::place_edited(placed, edit_options, *graph, evaluate, directory, directory + "/frame.def");
     const bool keep = trial.rejected.empty() && accepts(before, trial.timing);
-    const double unit = before.time_unit_ps;
-    const double wns = before.wns.value_or(0), tns = before.tns.value_or(0), new_wns = trial.timing.wns.value_or(0), new_tns = trial.timing.tns.value_or(0);
-    result.report += std::format(
-        R"({}{{"step":"{}","round":{},"reset_loads":{},"reset_cells":{},"registers":{},"upsized":{},"downsized":{},"swapped":{},"hoisted":{},"removed":{},)"
-        R"("wns_before_ps":{},"wns_sized_ps":{},"wns_after_ps":{},"tns_before_ps":{},"tns_sized_ps":{},"tns_after_ps":{},)"
-        R"("area_before":{},"area_after":{},"accepted":{},"rejected":"{}"}})",
-        round ? "," : "[", setup.name, round, apart.size() - earlier.size(), centers.size(), sized.registers, sized.upsized, sized.downsized, sized.swapped,
-        sized.hoisted, sized.removed + sized.dissolved, wns * unit, sized.wns_after_ps, new_wns * unit, tns * unit, sized.tns_after_ps, new_tns * unit,
-        sized.area_before, sized.area_after, keep, json_util::escape(trial.rejected));
+    const double new_wns = trial.timing.wns.value_or(0), new_tns = trial.timing.tns.value_or(0);
+    note(new_wns, new_tns, keep, trial.rejected);
     if (!keep) {
       undo();
       break;
@@ -132,8 +139,8 @@ Placed_sizing_result size_placed(placement::Result placed, std::optional<placeme
   if (!result.report.empty()) {
     result.report += "]";
   }
-  if (setup.finished && !result.owners.empty()) {
-    placement::publish_edited(placed, finished_qor, options);
+  if (!result.owners.empty()) {
+    placement::publish_edited(placed, earlier_qor, options);
   }
   result.placed = std::move(placed);
   result.timing = std::move(timing);

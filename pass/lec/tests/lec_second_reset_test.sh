@@ -109,7 +109,8 @@ run early_top early_top "PROVEN-*" "part of a second reset and deeper cycles are
 
 # A reset to x allows any value in the implementation after every reset; the writes are still compared.
 x_ref='reg [3:0] m; assign y = m; always @(posedge clk) if (rst) m <= 4'"'"'bxxxx; else if (we) m <= wd;'
-pair x "$port" "$x_ref" "${x_ref/4\'bxxxx/4\'d3}"
+x_bits="4'bxxxx" three="4'd3"
+pair x "$port" "$x_ref" "${x_ref/$x_bits/$three}"
 pair x_bad "$port" "$x_ref" "reg [3:0] m; assign y = m; always @(posedge clk) if (rst) m <= 3; else if (we) m <= ~wd;"
 run x x "PROVEN-*" - "${full[@]}"
 run x_bad x_bad "REFUTED-cex" - "${full[@]}"

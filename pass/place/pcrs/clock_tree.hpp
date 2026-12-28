@@ -148,6 +148,8 @@ struct Clock_limits {
   // A stage planned inside one of these stands beside it, and its wires are measured from there. Left where it is, the
   // legalizer would put each stage of a chain at either side, and the clock would cross the macro at every stage.
   std::vector<Clock_obstacle> obstacles{};
+  std::vector<Clock_obstacle> outside{};  // around the core, for the delay stages; `obstacles` has them too when a macro is in the way
+  double delay_pitch_um = 0;              // from one delay stage of a leaf to the next; 0: all at the leaf
 };
 
 // Shortest positive delay of a legal clock buffer driving one copy of its own input at zero wire length.

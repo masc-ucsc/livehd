@@ -885,6 +885,159 @@ TEST(DesignSizer, ThePlacedCellsKeepTheirNames) {
   }
 }
 
+// The placement plans a buffer behind a driver that is too weak for its net, and that buffer is fast. A reader that shrinks takes the
+// net under the driver's limit: the buffer goes and the weak driver has all the loads. A trial has to see that. Otherwise the whole
+// pass is lost when the design is timed from scratch, with the area that other cells gave.
+TEST(DesignSizer, AReaderThatShrinksMustNotCostItsNetTheTree) {
+  auto weak = tmap::test::timed_cell("NOR2x1", 2, 1, {"A", "B"}, {10, 10}, 4, "!(A|B)");
+  const std::string output = "pin(Y) { direction : output;";
+  weak.insert(weak.find(output) + output.size(), " max_capacitance : 8;");
+  Design d(50, true, weak + tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
+  d.inputs.io_load_ff = 1;
+  d.inputs.wire.cap_ff_um = d.inputs.wire.res_ohm_um = 1e-6;
+  d.inputs.wire.fanout_um = {
+      {1, 1.}
+  };
+  auto placed = std::make_shared<physical::Parasitics>();
+  placed->virtual_default = {"BUFx4", 16};
+  d.inputs.placed = placed;
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_input("b", 2);
+  top->add_input("c", 3);
+  constexpr unsigned kReaders = 5;  // 1 fF each, and 4 fF of the inverter: 20 ps to a reader with the buffer, 34 ps without
+  for (unsigned i = 0; i < kReaders + 2; ++i) {
+    top->add_output(std::format("y{}", i), 4 + i);
+  }
+  const auto g = top->create_graph();
+  const auto root = d.cell(*g, "NOR2x1", "root"), reader = d.cell(*g, "INVx4", "reader"), other = d.cell(*g, "INVx4", "other");
+  g->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+  g->get_input_pin("b").connect_sink(root.create_sink_pin("B"));
+  g->get_input_pin("c").connect_sink(other.create_sink_pin("A"));
+  other.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", kReaders)));
+  root.create_driver_pin("Y").connect_sink(reader.create_sink_pin("A"));
+  reader.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", kReaders + 1)));
+  for (unsigned i = 0; i < kReaders; ++i) {
+    const auto leaf = d.cell(*g, "BUFx1", std::format("leaf{}", i));
+    root.create_driver_pin("Y").connect_sink(leaf.create_sink_pin("A"));
+    leaf.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", i)));
+  }
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+  EXPECT_FALSE(stats.reverted) << stats.lost;
+  EXPECT_GE(stats.wns_after_ps, 0);
+  EXPECT_EQ(cell_of(*g, "reader"), "INVx4");
+  EXPECT_EQ(cell_of(*g, "other"), "INVx1");
+}
+
+// The net that a buffer leaves behind has other loads than any net of the placement, so its wire is an estimate, and a slow one. A tree
+// would hide that, but the placement plans none for the wire that it finds there. The buffer may only go when the net does without a tree.
+TEST(DesignSizer, ABufferStaysWhenItsNetWouldNeedATree) {
+  Design d(80, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
+  d.inputs.io_load_ff = 1;
+  d.inputs.wire.cap_ff_um = 1e-6;
+  d.inputs.wire.res_ohm_um = 1000;
+  d.inputs.wire.fanout_um = {
+      {1, 1.}
+  };
+  constexpr unsigned kReaders = 4;
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  for (unsigned i = 0; i < kReaders; ++i) {
+    top->add_output(std::format("y{}", i), 2 + i);
+  }
+  const auto g = top->create_graph();
+  const auto driver = d.cell(*g, "INVx4", "driver"), buffer = d.cell(*g, "BUFx1", "buffer");
+  g->get_input_pin("a").connect_sink(driver.create_sink_pin("A"));
+  driver.create_driver_pin("Y").connect_sink(buffer.create_sink_pin("A"));
+  auto places = std::make_shared<physical::Places>();
+  places->cells = {
+      {"driver",  {0, 0}},
+      {"buffer", {20, 0}}
+  };
+  // The wires of the placement: 1 ohm to every pin.
+  auto placed = std::make_shared<physical::Parasitics>();
+  placed->virtual_default = {"BUFx4", 16};
+  physical::Rc_net to_buffer, from_buffer;
+  to_buffer.driver = "driver:Y";
+  to_buffer.nodes = {
+      {"driver:Y", 0},
+      {"buffer:A", 0}
+  };
+  to_buffer.edges = {
+      {0, 1, 1}
+  };
+  from_buffer.driver = "buffer:Y";
+  from_buffer.nodes = {
+      {"buffer:Y", 0}
+  };
+  for (unsigned i = 0; i < kReaders; ++i) {
+    const auto name = std::format("reader{}", i);
+    const auto reader = d.cell(*g, "INVx1", name);
+    buffer.create_driver_pin("Y").connect_sink(reader.create_sink_pin("A"));
+    reader.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", i)));
+    places->cells.emplace(name, physical::Place{20, 0});
+    from_buffer.nodes.push_back({name + ":A", 0});
+    from_buffer.edges.push_back({0, i + 1, 1});
+  }
+  placed->nets = {to_buffer, from_buffer};
+  d.inputs.placed = placed;
+  d.inputs.wire.places = places;
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+  EXPECT_FALSE(stats.reverted) << stats.lost;
+  EXPECT_EQ(cell_of(*g, "buffer"), "BUFx1");
+  EXPECT_EQ(stats.removed + stats.dissolved, 0u);
+}
+
+// The root is too weak for its net, so the placement plans a tree there. The loads of the buffer would join that tree and slow down the
+// urgent reader. A trial has to see that. Otherwise the whole pass is lost when the design is timed from scratch.
+TEST(DesignSizer, LoadsThatJoinATreeAreNotFree) {
+  auto weak = tmap::test::timed_cell("NOR2x1", 2, 1, {"A", "B"}, {10, 10}, 4, "!(A|B)");
+  const std::string output = "pin(Y) { direction : output;";
+  weak.insert(weak.find(output) + output.size(), " max_capacitance : 8;");
+  Design d(139, true,
+           weak + tmap::test::timed_cell("OR2x1", 2, 1, {"A", "B"}, {100, 100}, 4, "(A|B)") + tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 2, "A"));
+  d.inputs.io_load_ff = 1;
+  d.inputs.wire.cap_ff_um = d.inputs.wire.res_ohm_um = 1e-6;
+  d.inputs.wire.fanout_um = {
+      {1, 1.}
+  };
+  auto placed = std::make_shared<physical::Parasitics>();
+  placed->virtual_default = {"BUFx4", 16};
+  d.inputs.placed = placed;
+  constexpr unsigned kNear = 8, kBehind = 6;
+  auto top = d.library.create_io("top");
+  for (unsigned i = 0; i < 4; ++i) {
+    top->add_input(std::string(1, static_cast<char>('a' + i)), 1 + i);
+  }
+  for (unsigned i = 0; i < kNear + kBehind + 2; ++i) {
+    top->add_output(std::format("y{}", i), 5 + i);
+  }
+  const auto g = top->create_graph();
+  unsigned outputs = 0;
+  const auto to_port = [&](auto& cell) { cell.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", outputs++))); };
+  const auto root = d.cell(*g, "NOR2x1", "root"), urgent = d.cell(*g, "OR2x1", "urgent"), buffer = d.cell(*g, "BUFx1", "buffer"),
+             other = d.cell(*g, "INVx4", "other");
+  g->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+  g->get_input_pin("b").connect_sink(root.create_sink_pin("B"));
+  g->get_input_pin("c").connect_sink(urgent.create_sink_pin("B"));
+  g->get_input_pin("d").connect_sink(other.create_sink_pin("A"));
+  root.create_driver_pin("Y").connect_sink(urgent.create_sink_pin("A"));
+  root.create_driver_pin("Y").connect_sink(buffer.create_sink_pin("A"));
+  to_port(urgent);
+  to_port(other);
+  for (unsigned i = 0; i < kNear + kBehind; ++i) {
+    const auto reader = d.cell(*g, "INVx1", std::format("reader{}", i));
+    (i < kNear ? root : buffer).create_driver_pin("Y").connect_sink(reader.create_sink_pin("A"));
+    to_port(reader);
+  }
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+  EXPECT_GE(stats.wns_before_ps, 0);
+  EXPECT_FALSE(stats.reverted) << stats.lost;
+  EXPECT_GE(stats.wns_after_ps, 0);
+  EXPECT_EQ(cell_of(*g, "buffer"), "BUFx1");
+  EXPECT_EQ(cell_of(*g, "other"), "INVx1");
+}
+
 TEST(DesignSizer, TimingAliasIsNotADirectBufferEdge) {
   Design d(300);
   const auto g = buffered(d, true);

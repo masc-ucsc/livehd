@@ -1,4 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include <algorithm>
+#include <functional>
 #include <numeric>
 #include <queue>
 #include <random>
@@ -40,7 +42,7 @@ void check_tree(const Grid& g, const Global_tree& tree, const std::vector<int>& 
     EXPECT_EQ(root(t), root(endpoints.front()));
   }
 }
-TEST(LegrouteGlobal, TimedSourceRepeaterCanUseLessAreaWithinItsDelayBudget) {
+TEST(LegrouteGlobal, ANetWithTimeGivesSomeOfItForSmallerRepeaters) {
   auto g = grid(2, 1);
   g.tile_w = g.tile_h = 10;
   g.site = g.row_h = g.dbu = 1;
@@ -49,27 +51,36 @@ TEST(LegrouteGlobal, TimedSourceRepeaterCanUseLessAreaWithinItsDelayBudget) {
   net.pin_xy = {{g.cx(0), g.cy(0)}, {g.cx(1), g.cy(0)}};
   Global_tree original{.routed = true, .edges = {{0, 1}}};
   Legroute_options::Buffer_drive drive{"small", "A", "Y", 8, 10000};
+  drive.timed_trees = false;
   drive.strengths = {{"overloaded", .1, 1, 105, .5, 9, 8}, {"slow", .1, 1, 200, 1, 100, 8},
                      {"small", .1, 1, 108, 2, 100, 8}, {"fast", .1, 1, 100, 3, 100, 8}};
-  const auto plan = [&](double budget) {
-    net.repeater_delay_budget_ps = budget;
+  const auto plan = [&](double time, double critical_slack = 0) {
     Buffer_resources room;
     room.edge_use.assign(2 * g.size(), 0);
     room.edge_use[0] = 1;
     room.edge_limit.assign(2 * g.size(), 10);
     room.free_pins.assign(g.size(), 10);
     room.free_sites.assign(g.size(), 100);
-    return choose_buffer_tree(g, net, original, drive, {10}, 1000, .5, 8, 100, 1000, room);
+    room.critical_slack_ps = critical_slack;
+    return choose_buffer_tree(g, net, original, drive, {10}, 1000, .5, 8, 100, 1000, room, std::vector{time});
   };
-  const auto critical = plan(0), relaxed = plan(10), tight = plan(.05);
-  ASSERT_TRUE(critical && relaxed && tight);
-  EXPECT_EQ(critical->masters, std::vector<std::string>{"fast"});
-  EXPECT_EQ(tight->masters, critical->masters);
-  EXPECT_EQ(relaxed->masters, std::vector<std::string>{"small"});
-  EXPECT_LT(relaxed->area, critical->area);
-  EXPECT_EQ(relaxed->tracks, critical->tracks);
-  EXPECT_EQ(relaxed->pins, critical->pins);
-  EXPECT_NEAR(relaxed->arrival_ps.at(0) - critical->arrival_ps.at(0), .08, 1e-9);
+  // The fastest one takes 2.10 ps, the next 2.18 ps and the slow one 3.10 ps. A quarter of the time left pays for the difference.
+  const auto late = plan(2.3), some = plan(3), ample = plan(1000);
+  ASSERT_TRUE(late && some && ample);
+  EXPECT_EQ(late->masters, std::vector<std::string>{"fast"});
+  EXPECT_EQ(some->masters, std::vector<std::string>{"small"});
+  EXPECT_EQ(ample->masters, std::vector<std::string>{"slow"});  // never the one that the load is too much for
+  EXPECT_LT(some->area, late->area);
+  EXPECT_EQ(some->tracks, late->tracks);
+  EXPECT_EQ(some->pins, late->pins);
+  EXPECT_NEAR(some->arrival_ps.at(0) - late->arrival_ps.at(0), .08, 1e-9);
+  // It stays off the critical paths, and a net on them gives nothing.
+  EXPECT_EQ(plan(1000, 997.8)->masters, late->masters);
+  drive.slack_share = 0;
+  EXPECT_EQ(plan(1000)->masters, late->masters);
+  drive.slack_share = .25;
+  net.crit = 1;
+  EXPECT_EQ(plan(1000)->masters, late->masters);
 }
 
 TEST(LegrouteGlobal, EvenUnconstrainedRepeatersAvoidMacroReserves) {
@@ -102,32 +113,276 @@ TEST(LegrouteGlobal, EvenUnconstrainedRepeatersAvoidMacroReserves) {
   EXPECT_FALSE(solve());
 }
 
-TEST(LegrouteGlobal, SeriesRepeatersShareOneSinkDelayBudget) {
-  auto g = grid(4, 1);
-  g.tile_w = g.tile_h = 10;
-  g.site = g.row_h = g.dbu = 1;
+// Two repeaters in a row, 2 ps for each that is a small one.
+struct Two_repeaters {
+  Grid g = grid(4, 1);
   Global_net net;
-  net.endpoints = net.pin_tile = {0, 3};
-  net.pin_xy = {{g.cx(0), g.cy(0)}, {g.cx(3), g.cy(0)}};
-  Global_tree original{.routed = true, .edges = {{0, 1}, {1, 2}, {2, 3}}};
+  Global_tree way{
+      .routed = true, .edges = {{0, 1}, {1, 2}, {2, 3}}
+  };
   Legroute_options::Buffer_drive drive{"small", "A", "Y", 8, 10};
-  drive.strengths = {{"small", 10, 1, 108, 1, 100, 8}, {"fast", 10, 1, 100, 2, 100, 8}};
-  const auto plan = [&](double budget) {
-    net.repeater_delay_budget_ps = budget;
-    Buffer_resources room;
+  Buffer_resources room;
+  using Masters = std::vector<std::string>;
+  Two_repeaters() {
+    g.tile_w = g.tile_h = 10;
+    g.site = g.row_h = g.dbu = 1;
+    net.endpoints = net.pin_tile = {0, 3};
+    net.pin_xy = {
+        {g.cx(0), g.cy(0)},
+        {g.cx(3), g.cy(0)}
+    };
+    drive.timed_trees = false;
+    drive.strengths = {
+        {"small", 10, 1, 300, 1, 100, 8},
+        { "fast", 10, 1, 100, 2, 100, 8}
+    };
+    room.critical_slack_ps = 0;
+  }
+  std::optional<Buffer_fit> plan(double time, const Standing_tree& standing = {}) {
     room.edge_use = {1, 0, 1, 0, 1, 0, 0, 0};
     room.edge_limit.assign(2 * g.size(), 10);
     room.free_pins.assign(g.size(), 10);
     room.free_sites.assign(g.size(), 100);
-    return choose_buffer_tree(g, net, original, drive, {10}, 0, 1, 8, 100, 1000, room);
+    return choose_buffer_tree(g, net, way, drive, {10}, 500, 1, 8, 100, 1000, room, std::vector{time}, standing);
+  }
+};
+
+TEST(LegrouteGlobal, RepeatersInARowPayFromOneSlack) {
+  // 9 ps with two fast ones. Each small one adds 2 ps, and a quarter of the time left has to pay for both.
+  Two_repeaters f;
+  const auto none = f.plan(16), one = f.plan(18), both = f.plan(26);
+  ASSERT_TRUE(none && one && both);
+  EXPECT_NEAR(none->arrival_ps.at(0), 9, 1e-9);
+  EXPECT_EQ(none->masters, (Two_repeaters::Masters{"fast", "fast"}));
+  EXPECT_EQ(std::ranges::count(one->masters, "small"), 1);
+  EXPECT_EQ(both->masters, (Two_repeaters::Masters{"small", "small"}));
+  EXPECT_NEAR(both->arrival_ps.at(0) - none->arrival_ps.at(0), 4, 1e-9);
+  EXPECT_EQ(both->stage_edges, none->stage_edges);
+}
+
+TEST(LegrouteGlobal, ASourceThatMayDriveTheNetGivesUpItsRepeaters) {
+  Two_repeaters f;  // 5 ps without repeaters: 500 ohm and 10 fF
+  f.net.source_carries = true;
+  const auto free_room = [&] { return f.room.edge_use == std::vector<int>{1, 0, 1, 0, 1, 0, 0, 0} && std::ranges::count(f.room.free_sites, 100) == 4; };
+  EXPECT_FALSE(f.plan(100));
+  EXPECT_TRUE(free_room());
+  EXPECT_EQ(f.room.refusal, nullptr);
+  // A slow wire: 95 ps without repeaters and 61 ps with the fast ones. A quarter of the time left pays for small ones only.
+  f.drive.wire_ohm_dbu = 100;
+  f.drive.wire_cap_ff_dbu = 1;
+  const auto slow = f.plan(100);
+  ASSERT_TRUE(slow);
+  EXPECT_GE(std::ranges::count(slow->masters, "small"), 2);
+  EXPECT_FALSE(f.plan(1000));
+  // Its limits do not allow it, or the net is critical.
+  f.net.source_carries = false;
+  EXPECT_TRUE(f.plan(1000));
+  f.net.source_carries = true;
+  f.net.crit = 1;
+  EXPECT_TRUE(f.plan(1000));
+}
+
+TEST(LegrouteGlobal, ANetKeepsItsTreeInARevision) {
+  using Change = Standing_tree::Change;
+  Two_repeaters f;
+  const auto first = f.plan(9);
+  ASSERT_TRUE(first);
+  ASSERT_EQ(first->masters, (Two_repeaters::Masters{"fast", "fast"}));
+  gcell::Buffer_assignment planned;
+  planned.sinks = {"reader"};
+  planned.topology = first->topology;
+  const auto revise = [&](const Two_repeaters::Masters& masters, double time, Change change) {
+    planned.masters = masters;
+    const auto next = f.plan(time, {&planned, change});
+    return next ? next->masters : Two_repeaters::Masters{};
   };
-  // Each swap adds 0.08 ps. A 0.10 ps allowance for the whole net cannot pay for both.
-  const auto tight = plan(.10), relaxed = plan(.20);
-  ASSERT_TRUE(tight && relaxed);
-  EXPECT_EQ(tight->masters, (std::vector<std::string>{"fast", "fast"}));
-  EXPECT_EQ(relaxed->masters, (std::vector<std::string>{"small", "small"}));
-  EXPECT_NEAR(relaxed->arrival_ps.at(0) - tight->arrival_ps.at(0), .16, 1e-9);
-  EXPECT_EQ(relaxed->stage_edges, tight->stage_edges);
+  const Two_repeaters::Masters fast{"fast", "fast"}, mixed{"fast", "small"}, small{"small", "small"};
+  // It stays, whatever the time says, and takes its room.
+  EXPECT_EQ(revise(small, 0, Change::none), small);
+  EXPECT_EQ(std::ranges::fold_left(f.room.free_sites, 0., std::plus{}), 400 - 2);
+  EXPECT_EQ(revise(fast, 1000, Change::none), fast);
+  f.drive.timed_trees = true;
+  f.net.crit = 1;
+  EXPECT_EQ(revise(small, 0, Change::none), small);
+  EXPECT_NE(revise(small, 0, Change::faster), small);
+  f.drive.timed_trees = false;
+  f.net.crit = 0;
+  // A net that misses its time gets the faster tree, but not one that hardly differs.
+  EXPECT_EQ(revise(small, 0, Change::faster), fast);
+  f.drive.strengths.front().resistance_ohm = 140;  // .4 ps
+  EXPECT_EQ(revise(small, 0, Change::faster), small);
+  f.drive.strengths.front().resistance_ohm = 300;
+  // A net with time gives room back, and never takes more.
+  EXPECT_EQ(revise(fast, 1000, Change::less), small);
+  EXPECT_EQ(revise(mixed, 9, Change::less), mixed);
+  // A stage beside the way that the net has now: the net is planned from the start.
+  planned.topology.branches.front().tile = 4;
+  f.g = grid(4, 2);
+  f.g.tile_w = f.g.tile_h = 10;
+  f.g.site = f.g.row_h = f.g.dbu = 1;
+  planned.masters = small;
+  f.room.edge_use.assign(2 * f.g.size(), 1);
+  f.room.edge_limit.assign(2 * f.g.size(), 10);
+  f.room.free_pins.assign(f.g.size(), 10);
+  f.room.free_sites.assign(f.g.size(), 100);
+  const auto again = choose_buffer_tree(f.g, f.net, f.way, f.drive, {10}, 500, 1, 8, 100, 1000, f.room, std::vector{0.}, {&planned, Change::none});
+  ASSERT_TRUE(again);
+  EXPECT_EQ(again->masters, fast);
+}
+
+// One stage has room, two tiles away from its source and its loads. In a revision its wires still start at the stage and lead back.
+TEST(LegrouteGlobal, AStandingStageBesideTheWayKeepsItsWires) {
+  for (const bool last_column : {false, true}) {
+    auto g = grid(3, 1);
+    g.tile_w = g.tile_h = 10;
+    g.site = g.row_h = g.dbu = 1;
+    g.placeable_sites.assign(3, 20);
+    const int source = last_column ? 2 : 0;
+    Global_net net;
+    net.endpoints = {source};
+    net.pin_tile.assign(4, source);
+    net.pin_xy.assign(4, {g.cx(source), g.cy(0)});
+    Legroute_options::Buffer_drive drive{"small", "A", "Y", 2, 1000};
+    drive.wire_ohm_dbu = .1;
+    drive.wire_cap_ff_dbu = .2;
+    drive.strengths = {
+        {"small", 1, 1, 1000, 1, 1000, 2},
+        {"large", 1, 1,  100, 2, 1000, 2}
+    };
+    Buffer_resources room;
+    const auto plan = [&](const Global_tree& way, const Standing_tree& standing) {
+      room = {};
+      room.critical_slack_ps = 0;
+      room.edge_limit.assign(6, 4);
+      room.edge_use.assign(6, 0);
+      for (const auto& [a, b] : way.edges) {
+        ++room.edge_use[size_t(2 * a)];
+      }
+      room.free_sites.assign(3, 20);
+      room.window_sites.assign(3, 20);
+      room.free_pins.assign(3, 0);
+      room.free_pins[size_t(2 - source)] = 2;
+      return choose_buffer_tree(g, net, way, drive, {10, 10, 10}, 3000, 1, 1, 100, 10000, room, std::vector(3, 40.), standing);
+    };
+    const auto first = plan({}, {});
+    ASSERT_TRUE(first);
+    ASSERT_EQ(first->topology.branches.size(), 1u);
+    ASSERT_EQ(first->topology.branches.front().tile, 2 - source);
+    const auto used = room.edge_use;
+    EXPECT_EQ(used, (std::vector{2, 0, 2, 0, 0, 0}));
+    gcell::Buffer_assignment planned;
+    planned.sinks = {"a", "b", "c"};
+    planned.topology = first->topology;
+    planned.masters = first->masters;
+    const Global_tree way{
+        .routed = true, .edges = {{0, 1}, {1, 2}}
+    };
+    for (const auto change : {Standing_tree::Change::none, Standing_tree::Change::less, Standing_tree::Change::faster}) {
+      const auto next = plan(way, {&planned, change});
+      ASSERT_TRUE(next);
+      EXPECT_EQ(next->topology, first->topology);
+      EXPECT_EQ(next->masters, first->masters);
+      EXPECT_EQ(next->arrival_ps, first->arrival_ps);
+      EXPECT_EQ(room.edge_use, used);
+    }
+  }
+}
+
+// The counted tree would be faster, but it groups the sinks so that three more edges lack a track.
+TEST(LegrouteGlobal, ANetInARevisionTakesNoMissingTrackToBeFaster) {
+  auto g = grid(7, 1);
+  g.tile_w = g.tile_h = 10;
+  g.site = g.row_h = g.dbu = 1;
+  Global_net net;
+  net.endpoints = {0, 3, 4, 5, 6};
+  net.pin_tile = {0, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6};
+  for (int t : net.pin_tile) {
+    net.pin_xy.emplace_back(g.cx(t), g.cy(0));
+  }
+  Global_tree way{.routed = true};
+  for (int t = 0; t < 6; ++t) {
+    way.edges.emplace_back(t, t + 1);
+  }
+  Legroute_options::Buffer_drive drive{"small", "A", "Y", 4, 45};
+  drive.timed_trees = false;
+  drive.wire_ohm_dbu = drive.wire_cap_ff_dbu = .1;
+  drive.strengths = {
+      {"small", 1, 5, 3000, 1, 1000, 4},
+      {"large", 1, 5,  300, 2, 1000, 4}
+  };
+  gcell::Buffer_assignment planned;
+  planned.sinks.resize(15);
+  planned.topology.branches = {
+      {6, {11, 12, 13, 14}},
+      {5,    {7, 8, 9, 10}},
+      {4,     {3, 4, 5, 6}},
+      {3,    {0, 1, 2, -3}},
+      {2,     {-1, -2, -4}}
+  };
+  planned.topology.root = {-5};
+  planned.masters.assign(5, "small");
+  const auto missing = [&](int limit, Standing_tree::Change change) {
+    Buffer_resources room;
+    room.critical_slack_ps = 0;
+    room.edge_limit.assign(2 * g.size(), limit);
+    room.edge_use.assign(2 * g.size(), 0);
+    for (int t = 0; t < 6; ++t) {
+      room.edge_use[size_t(2 * t)] = 1;
+    }
+    room.free_pins.assign(g.size(), 100);
+    room.free_sites.assign(g.size(), 100);
+    const auto next = choose_buffer_tree(g, net, way, drive, std::vector(15, 2.), 1000, 1, 100, 1000, 1000, room, std::vector(15, -10.), {&planned, change});
+    EXPECT_TRUE(next);
+    return next ? std::pair{next->excess, next->topology == planned.topology} : std::pair{-1., false};
+  };
+  const auto stays = missing(1, Standing_tree::Change::none);
+  EXPECT_TRUE(stays.second);
+  EXPECT_LE(missing(1, Standing_tree::Change::faster).first, stays.first);
+  EXPECT_FALSE(missing(4, Standing_tree::Change::faster).second);  // with a track for each it takes the faster one
+}
+
+// A driver between two macros: no repeater can stand in its tile, but further on they can.
+TEST(LegrouteGlobal, ALongNetGetsItsRepeatersWhenItsDriverTileIsClosed) {
+  auto g = grid(41, 1);
+  g.tile_w = g.tile_h = g.dbu = 1000;
+  g.site = 50;
+  g.row_h = 250;
+  g.placeable_sites.assign(g.size(), 80);
+  g.blocked_buffer_centers.assign(g.size(), false);
+  Global_net net;
+  net.endpoints = net.pin_tile = {0, 40};
+  net.pin_xy = {
+      { g.cx(0), g.cy(0)},
+      {g.cx(40), g.cy(0)}
+  };
+  Global_tree way{.routed = true};
+  for (int t = 0; t < 40; ++t) {
+    way.edges.emplace_back(t, t + 1);
+  }
+  Legroute_options::Buffer_drive drive{"small", "A", "Y", 48, 7100};
+  drive.wire_ohm_dbu = .08;
+  drive.wire_cap_ff_dbu = .002;
+  drive.strengths = {
+      {"small", 1, 5, 3000,  .025, 100, 48},
+      {"large", 2, 5,  800, .0375, 200, 48}
+  };
+  const auto plan = [&] {
+    Buffer_resources room;
+    room.critical_slack_ps = 0;
+    room.edge_limit.assign(2 * g.size(), 20);
+    room.edge_use.assign(2 * g.size(), 1);
+    room.free_pins.assign(g.size(), 100);
+    room.free_sites.assign(g.size(), 80);
+    return choose_buffer_tree(g, net, way, drive, {1}, 3000, .025, 1000, 1000, 1000, room, std::vector{100000.});
+  };
+  const auto open = plan();
+  ASSERT_TRUE(open);
+  ASSERT_TRUE(open->sites.contains(0));  // one next to its weak driver
+  g.blocked_buffer_centers[0] = true;
+  const auto closed = plan();
+  ASSERT_TRUE(closed);
+  EXPECT_FALSE(closed->sites.contains(0));
+  EXPECT_EQ(closed->masters.size() + 1, open->masters.size());
 }
 
 TEST(LegrouteGlobal, BufferedNetChangesItsSteinerSplitAcrossTheGrid) {
@@ -555,6 +810,13 @@ TEST(LegrouteGlobal, SlackDrivenTreeReplacesTheCountedOneOnlyWhenTheNetSlackImpr
     charged += free_room.free_sites[t] - room.free_sites[t];
   }
   EXPECT_NEAR(charged, timed->area, 1e-9);
+  // Single tiles without a free site do not stop it: the cells around make room. Tracks would.
+  room = free_room;
+  room.free_sites.assign(g.size(), 0);
+  const auto crowded = choose_buffer_tree(g, net, route, drive, sink_ff, 1000, 1, 32, 1000, 1000, room, slack);
+  ASSERT_TRUE(crowded);
+  EXPECT_TRUE(crowded->timed);
+  EXPECT_EQ(crowded->arrival_ps, timed->arrival_ps);
   // Off the critical window the counted tree stays.
   net.crit = 0;
   room = free_room;

@@ -29,12 +29,15 @@ struct Buffer_assignment {
   struct Fork {
     size_t first, second;
     std::string master, input, output0, output1;
+    bool operator==(const Fork&) const = default;
   };
   std::vector<Fork> forks;
 };
 using Buffer_assignments = std::map<std::string, Buffer_assignment>;
 // The names of the planned repeaters start with this, as virtual cells of a plan and later as placed cells.
 inline constexpr std::string_view kRepeater_prefix = "__gr_buffer_";
+// The net behind a planned repeater.
+inline std::string stage_net(const std::string& repeater) { return repeater + "_net"; }
 struct Realization_history {
   std::array<int64_t, 6> grid{};
   std::map<std::string, unsigned> buffers;

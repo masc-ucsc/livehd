@@ -413,8 +413,10 @@ assert text.count(":GCLK O\n") == text.count(":GATE I\n") == 4
 
 # Reuse the workdir so each change also checks invalidation. Clock realization
 # must still build a primary tree when the user leaves data inputs virtual.
-for mode, data_mode in (("true", "false"), ("false", "true"), ("auto", "true")):
+for mode, data_mode, gated_cap in (("true", "false", "auto"), ("false", "true", "auto"), ("auto", "true", "auto"),
+                                   ("false", "false", "3"), ("auto", "false", "0"), ("true", "true", "0")):
     subprocess.run([*export, "--set", f"synth.place.virtual_clock_buffers.realize={mode}",
+                    "--set", f"synth.clock.icg_fanout={gated_cap}",
                     "--set", f"synth.place.virtual_data_buffers.realize={data_mode}"], check=True)
     report = json.loads((work / "synth/fanout.json").read_text())
     nets = [n for n in report["nets"] if n["role"] == "clock"]
@@ -423,12 +425,15 @@ for mode, data_mode in (("true", "false"), ("false", "true"), ("auto", "true")):
     text = spef.read_text()
     assert ("*P clk I\n" in text) == (mode == "true")
     assert text.count(":GATE I\n") == 4
-    assert text.count(":GCLK O\n") == (0 if mode == "false" else 4)
-    assert text.count(":CLK I\n") == {"true": 36, "auto": 32, "false": 0}[mode]
-    if mode == "true":
+    assert text.count(":GCLK O\n") == (0 if gated_cap == "0" else 4)
+    assert text.count(":CLK I\n") == (4 if mode == "true" else 0) + (32 if gated_cap != "0" else 0)
+    if mode != "true":
+        assert source_net == primary, source_net
+    if gated_cap == "0":
+        assert all(n["virtual"] and n["loads"] == 8 for n in nets if n["kind"] == "icg")
+        assert any(n["kind"] == "buffer" for n in nets) == (mode == "true")
+    elif mode == "true":
         assert all(n["loads"] <= n["limit"] == 3 and not n["virtual"] for n in nets), nets
-    elif mode == "false":
-        assert all(n["virtual"] for n in nets) and not any(n["kind"] == "buffer" for n in nets), nets
     else:
         assert nets == clocks
 

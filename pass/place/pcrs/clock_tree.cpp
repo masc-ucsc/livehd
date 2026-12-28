@@ -403,24 +403,11 @@ public:
       // Each stage drives the actual input capacitance of the preceding stage.
       // Stop at the closest realizable arrival without consuming a site for zero gain.
       const auto unpadded = load;
-      while (requested > 1e-6 && tree.schedule_buffers < limits.repeater_sites) {
+      const auto sites = requested > 1e-6 ? delay_sites(unpadded, requested, source) : std::vector<std::pair<double, double>>{};
+      for (size_t k = 0; requested > 1e-6 && tree.schedule_buffers < limits.repeater_sites; ++k) {
         const auto member = std::span(&load, 1);
-        std::optional<Clock_branch> best;
-        double error = requested;
-        for (size_t driver = 0; driver < drivers.size(); ++driver) {
-          if (drivers[driver].input_ff > unpadded.cap + 1e-9) {
-            continue;  // the stage above would become slower for all its leaves
-          }
-          auto stage = fit_at(member, load.x, load.y, false, driver);
-          if (!stage || stage->delay_ps <= 1e-6) {
-            continue;
-          }
-          const auto residual = std::abs(requested - stage->delay_ps);
-          if (residual + 1e-6 < error) {
-            error = residual;
-            best = std::move(stage);
-          }
-        }
+        const auto [x, y] = k < sites.size() ? sites[k] : std::pair{load.x, load.y};
+        auto best = delay_stage(member, x, y, unpadded.cap, requested);
         if (!best) {
           break;
         }
@@ -628,6 +615,80 @@ public:
       tree.target_skew_ps = effective.spread();
     }
     return std::move(tree);
+  }
+
+  // The stage at (x, y) with the delay nearest to the one still wanted, if it is nearer than no stage. Its input is no larger than
+  // `most_ff`: the stage above would become slower for all its leaves.
+  std::optional<Clock_branch> delay_stage(std::span<const Load> member, double x, double y, double most_ff, double wanted_ps) const {
+    std::optional<Clock_branch> best;
+    double error = wanted_ps;
+    for (size_t driver = 0; driver < drivers.size(); ++driver) {
+      if (drivers[driver].input_ff > most_ff + 1e-9) {
+        continue;
+      }
+      auto stage = fit_at(member, x, y, false, driver);
+      if (!stage || stage->delay_ps <= 1e-6) {
+        continue;
+      }
+      const auto residual = std::abs(wanted_ps - stage->delay_ps);
+      if (residual + 1e-6 < error) {
+        error = residual;
+        best = std::move(stage);
+      }
+    }
+    return best;
+  }
+
+  // Places for the delay stages of a leaf, from the leaf up: out on a way to the source, and back between them to where the stage above
+  // expects the leaf. On one spot they would be legalized in any order, with their wires over each other's pins.
+  std::vector<std::pair<double, double>> delay_sites(const Load& leaf, double delay_ps, const std::optional<Clock_source>& source) const {
+    const double half = limits.delay_pitch_um / 2;
+    size_t count = 0;  // the stages that will be chosen, each one pitch away from the one that it drives
+    Load next{leaf.id, leaf.first, leaf.x + limits.delay_pitch_um, leaf.y, leaf.cap, leaf.max_slew};
+    while (half > 0 && delay_ps > 1e-6 && count < limits.repeater_sites) {
+      const auto stage = delay_stage(std::span(&next, 1), leaf.x, leaf.y, leaf.cap, delay_ps);
+      if (!stage) {
+        break;
+      }
+      ++count;
+      delay_ps -= stage->delay_ps;
+      next.cap = drivers[stage->driver].input_ff;
+      next.max_slew = drivers[stage->driver].input_max_slew_ps;
+    }
+    if (!count) {
+      return {};
+    }
+    const auto out = (count + 1) / 2;
+    std::vector<double> distances;
+    for (size_t i = 1; i <= 2 * out; ++i) {
+      distances.push_back(double(i) * half);
+    }
+    // Straight to the source, or else diagonally to where all of them have a place, the direction nearest to the source first.
+    const double reach = distances.back(), dx = source ? source->x_um - leaf.x : 0, dy = source ? source->y_um - leaf.y : 0;
+    std::vector<std::pair<double, double>> ends;
+    if (std::abs(dx) + std::abs(dy) >= reach) {
+      ends.emplace_back(dx, dy);
+    }
+    const bool wide = std::abs(dx) > std::abs(dy);
+    for (const double along : {reach, -reach}) {
+      for (const double across : {reach, -reach}) {
+        ends.emplace_back(std::copysign(1, dx) * (wide ? along : across), std::copysign(1, dy) * (wide ? across : along));
+      }
+    }
+    std::vector<std::pair<double, double>> way;
+    for (const auto& [x, y] : ends) {
+      if (way = way_sites(limits.obstacles.empty() ? limits.outside : limits.obstacles, leaf.x, leaf.y, leaf.x + x, leaf.y + y, distances); !way.empty()) {
+        break;
+      }
+    }
+    if (way.empty()) {
+      return {};
+    }
+    std::vector<std::pair<double, double>> sites;
+    for (size_t k = 0; k < count; ++k) {
+      sites.push_back(way[k < out ? 2 * k + 1 : 4 * out - 2 * k - 2]);
+    }
+    return sites;
   }
 
   double stage_quantum() {

@@ -43,6 +43,9 @@ settings = [
     "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.after_gr=false",
 ]
+if sys.argv[1:] == ["preview"]:
+    # The hold forecasts of the reference and of the bypass must lie on both sides of the reserve. They do in this layout.
+    settings.append("synth.place.cell_repulsion.start=0.3")
 
 
 def launch(work, early, limit, reserve, steps, preview=False, data=False):

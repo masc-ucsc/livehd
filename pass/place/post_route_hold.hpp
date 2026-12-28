@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-// Post-route hold repair on routed RC (synth.dr.hold_repair, off by default).
+// Post-route hold repair on routed RC (synth.dr.hold_repair, on by default).
 //
 // After the route and its extraction, endpoints whose hold slack is below the target get delay cells (chains of the
 // smallest buffer) between them and their driver, as OpenROAD's repair does after its route, port paths included:
@@ -11,15 +11,18 @@
 //    its own pin.
 // A chain's delay is bounded by the setup slack of every pin it delays (less a margin), so a repair never makes a
 // pin critical. New cells take free sites next to the pins they drive; only the nets they cut (and nets whose metal
-// lies on their footprint) are routed again, every other net keeps its metal. A round is re-extracted and re-timed and
+// lies on their footprint) are routed again, every other net keeps its metal. The fixes behind a net that finds no way are
+// taken out again and the others stay as they were routed. A round is re-extracted and re-timed and
 // kept only when no net is left unrouted that was not before, the router reports no new finding, hold improves and
 // setup WNS does not fall below min(before, margin); otherwise netlist, floorplan and RC go back. A few rounds.
 #include <functional>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "clock_hold.hpp"
 #include "place.hpp"
 #include "post_route_size.hpp"
 #include "technology_rc.hpp"
@@ -69,6 +72,24 @@ std::vector<size_t> choose_delay_chain(const std::vector<Delay_cell>& cells, dou
 std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, const std::vector<Hold_end>& ends, const std::vector<Delay_cell>& cells,
                                            const Hold_plan_options& options);
 
+// ---- One batch of chains in the routed floorplan
+struct Hold_trial_fix {
+  std::vector<Hold_delay> edits;  // the chain, source side first
+  std::set<std::string> nets;     // the net it cuts, its own nets, and those that lost their metal to its cells
+  std::set<std::string> over;     // nets cut by other fixes whose old metal lies at its cells
+  bool active = false;
+};
+struct Hold_trial {
+  physical::Floorplan floorplan;
+  std::vector<Hold_trial_fix> fixes;
+  std::set<std::string> moved;  // nets whose metal is not that of the frame the batch went into, the new nets included
+};
+// Takes back what failed in a routed trial and leaves the rest where it was routed. `failed` are moved nets that found no way or
+// broke a rule. Each gets its metal of `before` back, and the fixes that moved it go, with the metal of the nets they cut; metal
+// routed since where these wires run goes too. Returns the nets left without metal, to be routed.
+std::set<std::string> back_out_hold_fixes(const physical::Technology& tech, const physical::Floorplan& before, Hold_trial& trial,
+                                          const std::set<std::string>& failed);
+
 // ---- The repair on the routed design
 struct Post_route_hold_io {
   // Same contract as Post_route_size_io::route.
@@ -86,7 +107,7 @@ struct Post_route_hold_io {
   // never becomes more critical than the worst path and the clock period the design reaches does not change.
   bool keep_wns = true;
   bool capture_after_shared = false;  // follow a kept launch-side delay with endpoint-local repair
-  unsigned route_attempts = 3;        // bounded local routes per timing round while findings eliminate fixes
+  unsigned route_attempts = 8;        // bounded local routes per timing round while findings eliminate fixes
   size_t protect_fanout = 0;          // preserve routed signals with at least this many loads (0: off)
   double setup_tolerance_ps = 1;      // setup WNS a round may lose to the reroute of its neighbours
   double max_area_frac = 0.05;        // delay cells add at most this share of the cell area (0: no cap)

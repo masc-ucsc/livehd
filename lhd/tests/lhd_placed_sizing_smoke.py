@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 root = Path(os.environ["TEST_TMPDIR"]) / "placed_sizing"
@@ -31,18 +32,18 @@ endmodule
 sdc.write_text("create_clock -name clk -period 0.15 [get_ports clk]\n")  # met, with some slack
 
 
-def synth(name, *options, work=None, design=source):
-    """The recipe, the report of the design and what the placement did with the buffers."""
+def synth(name, *options, work=None, design=source, until=None):
+    """The recipe, the report of the design (not of a run that stops early) and what the placement did with the buffers."""
     work, result = work or root / name, root / f"{name}.json"
-    p = subprocess.run([lhd, "synth", design, "--top", "dut", "-q", "--workdir", work, "--result-json", result,
+    p = subprocess.run([lhd, "synth", design, "--top", "dut", "-q", "--workdir", work, "--result-json", result, *(["--until", until] if until else []),
                         *(x for option in (f"synth.liberty={cells}", f"synth.lef={data}/tech.lef,{data}/cells.lef", "synth.rcx_rules=",
                                            f"synth.sdc={sdc}", *options) for x in ("--set", option))],
                        capture_output=True, text=True, timeout=200, cwd=root)
     assert p.returncode == 0, (name, p.returncode, p.stderr[-3000:])
     value = json.loads(result.read_text())
-    place = work / "synth/place"
-    cleanup = [json.loads(line) for line in (place / "buffer_cleanup.jsonl").read_text().splitlines()] if place.exists() else []
-    return value["recipe"], value["qor"], cleanup[-1] if cleanup else {}
+    cleanup = work / "synth/place/buffer_cleanup.jsonl"
+    cleanup = [json.loads(line) for line in cleanup.read_text().splitlines()] if cleanup.exists() else []
+    return value["recipe"], value.get("qor"), cleanup[-1] if cleanup else {}
 
 
 def mapping(recipe):
@@ -68,6 +69,7 @@ rounds = qor["place"]["sizing"]
 assert "final_plan.size" in recipe and rounds and rounds[0]["accepted"], (recipe, rounds)
 assert rounds[0]["area_after"] < rounds[0]["area_before"] and all(r["wns_after_ps"] >= 0 for r in rounds if r["accepted"]), rounds
 assert qor["sta"]["designs"][0]["wns"] >= 0, qor["sta"]
+assert qor["place"]["timing_driven"], qor["place"]  # the report of the steps before it stays
 
 # The final solve moved cells once more, so they are sized once more. What that solve found out about the routing stays.
 assert qor["place"]["legroute"]["moved_cells"] > 0 and "real_capacity" in qor["place"]["legroute"], qor["place"]["legroute"]
@@ -90,9 +92,29 @@ again, _, kept = synth("seed", *placed, "synth.place.gp_seed=2", work=root / "pl
 taken = [step for step in again if step.startswith("synth.backsynth.carried=")]
 assert len(taken) == 1 and taken[0].endswith(".cells=0.fresh=0") and kept == cleanup, (again, kept, cleanup)
 
+# With the buffers left as they are, only strengths change.
+assert any(r["removed"] + r["hoisted"] for r in rounds), rounds
+_, kept_buffers, _ = synth("kept_buffers", *placed, "synth.place.policy.no_buffer_edits=true")
+sizes = kept_buffers["place"]["sizing"]
+assert sizes and not any(r["removed"] + r["hoisted"] for r in sizes) and any(r["downsized"] for r in sizes), sizes
+
 # The buffers can also stay a model, or go.
 _, _, virtual = synth("virtual", *placed, "synth.place.virtual_data_buffers.realize=false")
 assert virtual["kept"] == 0, virtual
 _, _, stripped = synth("stripped", *placed, "synth.place.buffer_cleanup=true")
 assert stripped["kept"] == 0 and stripped["removed"] > 0, stripped
+
+# A run that goes on to the router sizes its placement too, once. The reset trees are not its business when they come after the
+# global routing, or when the netlist has to keep its logic.
+for name, options, trees in (("routed", (), True), ("late_resets", ("synth.place.pcrs.reset_after_gr=true",), False),
+                             ("frozen", ("synth.place.policy.no_resynthesis=true",), False)):
+    steps, *_ = synth(name, *placed, "synth.route=true", *options, until="final_plan.clock_tree")
+    assert "final_plan.size" in steps and "global_router.size" not in steps, (name, steps)
+    for layout in ("out.def", "size_0/out.def"):
+        assert ("__pcrs_rst" in (root / name / "synth/place" / layout).read_text()) == trees, (name, layout)
+
+# The data buffers of a routed run are realized after the global route. Those of synthesis stay until then.
+sized = {name: int(re.search(r"^COMPONENTS (\d+)", (root / name / "synth/place/size_0/out.def").read_text(), re.M)[1])
+         for name in ("placed", "kept_buffers", "late_resets")}
+assert sized["late_resets"] == sized["kept_buffers"] > sized["placed"], sized
 print("ok")

@@ -773,7 +773,8 @@ def check_stored_search():
         cmd = ['lhd/lhd', 'synth', str(design), '--top', 'top', '--workdir', str(work), '--result-json', str(root / (name + '.json'))]
         for opt in [f'liberty={library}', 'rcx_rules=', f'lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}', 'flat_sweep=false',
                     'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo=0.5', 'place.io.spread=true',
-                    'place.iterations=30', 'place.area_restarts=3', 'place.legroute.real_share=0.24',
+                    # the first core is too small for cells that push each other apart
+                    'place.iterations=30', 'place.cell_repulsion.weight=1', 'place.area_restarts=3', 'place.legroute.real_share=0.24',
                     'place.legroute.plan.tile_rounds=1', 'place.legroute.area_restarts=0']:
             cmd += ['--set', 'synth.' + opt]
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)

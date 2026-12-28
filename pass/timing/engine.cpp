@@ -1868,12 +1868,35 @@ void Engine::compute_loads() {
   for (uint32_t net = 0; net < netlist_->nets(); ++net) {
     compute_net_load(net);
   }
+  resist_solved_wires();
   plan_virtual_trees();
   if (!virt_levels_.empty()) {
     for (uint32_t net = 0; net < netlist_->nets(); ++net) {
       if (virtual_net(net)) {
         compute_net_load(net);
       }
+    }
+  }
+}
+
+// The delay of a solved wire as a resistance (Wire_model::from_delay). It stays what it is until a load changes. The way to a
+// single reader gets the resistance it has. On a net with more readers it is the mean over what the way charges.
+void Engine::resist_solved_wires() {
+  for (uint32_t pin = 0; pin < wire_.sink_res_kohm.size(); ++pin) {
+    auto& resistance = wire_.sink_res_kohm[pin];
+    if (resistance != Wire_model::from_delay) {
+      continue;
+    }
+    resistance = 0;
+    const auto net = netlist_->net_of(pin);
+    for (size_t k = 0; net != no_index && k < corners_; ++k) {
+      const auto own = static_cast<float>(1 - wire_.sharing.pins) * sink_cap(pin, k);
+      const float behind = behind_[static_cast<size_t>(net) * corners_ + k] + own;
+      auto& delay = wire_.sink_delay_ps[static_cast<size_t>(pin) * corners_ + k];
+      if (k == 0 && behind > 0) {
+        resistance = delay / behind;
+      }
+      delay -= resistance * behind;
     }
   }
 }
@@ -2947,7 +2970,7 @@ struct Engine::Tree_delays {
   struct Entry {
     uint32_t net;
     size_t corner;
-    float wire, slew;
+    float wire, ohm, slew;
     bool kept;
     float delay, output;
   };
@@ -2959,9 +2982,10 @@ struct Engine::Tree_delays {
     const auto bit = uint64_t{1} << i;
     auto& e = entries[i];
     const bool kept = sink < engine.virt_kept_.size() && engine.virt_kept_[sink] != 0;
-    if (!(valid & bit) || e.net != net || e.corner != k || e.wire != wire || e.slew != slew || e.kept != kept) {
+    const float ohm = engine.way_resistance(net, sink, k);  // two wires of the same delay need not have the same
+    if (!(valid & bit) || e.net != net || e.corner != k || e.wire != wire || e.ohm != ohm || e.slew != slew || e.kept != kept) {
       const auto [delay, output] = engine.virtual_sink(net, sink, k, t, slew);
-      e = {net, k, wire, slew, kept, delay, output};
+      e = {net, k, wire, ohm, slew, kept, delay, output};
       valid |= bit;
     }
     return {e.delay, e.output};

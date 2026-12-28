@@ -144,7 +144,7 @@ clock = next(i for i, step in enumerate(early['recipe']) if step.startswith('fin
 data = next(i for i, step in enumerate(early['recipe']) if step.startswith('global_router.realize_buffers.expanded='))
 assert clock < data and early['qor']['place']['route']['complete'], early['recipe']
 
-# A clock the design misses: the realized buffers are planned again, and a kept plan may only improve the realized timing.
+# A clock the design misses: the realized buffers are planned again. A plan is kept when its timing is better, or about the same with less area.
 tight = root / 'tight.sdc'
 tight.write_text(sdc.read_text().replace('-period 10', '-period 0.2'))
 for rounds in (0, 2):  # one workdir: changing the option must not reuse the plan of the previous run

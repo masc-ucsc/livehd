@@ -105,7 +105,7 @@ static pcrs::Stats distribute(hhds::Graph& graph, const physical::Floorplan& fra
 
 pcrs::Centers regroup_resets(hhds::Graph& edited, const Result& placed, const Options& options, const pcrs::Urgent& urgent) {
   pcrs::Centers centers;
-  if (!pcrs_active(options) || !options.pcrs_depth) {
+  if (!pcrs_in_placement(options) || !options.pcrs_depth) {
     return centers;
   }
   const auto& tech = options.technology().lef;

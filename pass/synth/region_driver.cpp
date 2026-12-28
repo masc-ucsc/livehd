@@ -513,9 +513,8 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
       design_state_bits_ = std::max(design_state_bits_, count(g, 0));
     }
   }
-  // Module input ports some instance drives from a cell (a parent's clock gate),
-  // directly or through the parent's own derived port: inside that module the
-  // port is a derived clock, not the primary one (region_writer clock tree).
+  // Propagate the provenance of module inputs through wiring. Data fanout needs to know if any
+  // instance is driven by logic. An early gated tree needs every instance to be driven by a gate.
   absl::flat_hash_map<std::pair<hhds::Gid, std::string>, std::vector<std::pair<hhds::Gid, std::string>>> feeds;
   std::vector<std::pair<hhds::Gid, std::string>> work, gated;
   std::vector<std::string> sources;  // the graph inputs behind one driver, when it is wiring alone
@@ -589,21 +588,20 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
             for (auto& name : sources) {
               feeds[{g->get_gid(), std::move(name)}].push_back(port);
             }
+          } else if (opts_.icg_fanout && latched_clock_source(drv)) {
+            gated.push_back(port);
           } else {
             work.push_back(port);
-            if (opts_.icg_fanout && latched_clock_source(drv)) {
-              gated.push_back(port);
-            }
           }
         }
       }
     }
   }
-  const auto propagate = [&](auto& pending, auto& ports) {
+  const auto propagate = [&](auto& pending, auto visit) {
     while (!pending.empty()) {
       auto port = std::move(pending.back());
       pending.pop_back();
-      if (!ports.insert(port).second) {
+      if (!visit(port)) {
         continue;
       }
       if (auto it = feeds.find(port); it != feeds.end()) {
@@ -611,8 +609,26 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
       }
     }
   };
-  propagate(work, derived_ports_);
-  propagate(gated, gated_ports_);
+  if (!gated.empty()) {
+    propagate(gated, [&](const auto& port) { return gated_ports_.insert(port).second; });
+    derived_ports_ = gated_ports_;
+    // A shared definition can see the primary clock in one call and an ICG in another. Only build a local
+    // gated tree if every source is gated. The design-wide pass sees each occurrence separately.
+    decltype(work) mixed;
+    const auto check = [&](const auto& port) {
+      if (gated_ports_.contains(port)) {
+        mixed.push_back(port);
+      }
+    };
+    std::ranges::for_each(work, check);
+    for (const auto& [source, destinations] : feeds) {
+      if (!gated_ports_.contains(source)) {
+        std::ranges::for_each(destinations, check);
+      }
+    }
+    propagate(mixed, [&](const auto& port) { return gated_ports_.erase(port) != 0; });
+  }
+  propagate(work, [&](const auto& port) { return derived_ports_.insert(port).second; });
   for (const auto& g : graphs) {
     if (!g || graph_region_opts_.contains(g.get())) {
       continue;
@@ -2189,8 +2205,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
                                      &icg_ladder_,
                                      &latch_ladder_,
                                      opts_.icg_fanout,
-                                     opts_.input_clock_min && design_state_bits_ >= *opts_.input_clock_min,
-                                     &derived_ports_};
+                                     opts_.input_clock_min && design_state_bits_ >= *opts_.input_clock_min};
   registers.gated_inputs = std::move(gated_inputs);
   registers.drop_init = opts_.drop_init;
   registers.startup = &startup_;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """synth.place.legroute.verdict_frame=legal: the stop judges the frame the router gets.
 
-Right before the detailed route the router's own legalizer seats every cell of the handed-over frame (in memory, no
+Right before the detailed route every cell of the handed-over frame gets its site (in memory, no
 wire) and one plan at real capacity on that legal placement decides. A tiny design: with the real share at 80% the
 legal frame passes and the flow routes (route/legal_verdict.json reports both frames); with 5% of the tracks the legal
 frame fails, the gate's verdict is only reported, and the flow stops before pass 0 with error class unroutable."""

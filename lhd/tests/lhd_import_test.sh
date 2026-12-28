@@ -357,7 +357,7 @@ test Parent.check {
 }
 EOF
 "$LHD" sim "$W/defaults/t.prp" --workdir "$W/defaults/good" -q || fail "nested imported default"
-sed -i 's/remote:m.T=m.idle/remote:m.T=(accepted=k,snp=m.idle.snp)/' "$W/defaults/ch.prp"
+sed -i.orig 's/remote:m.T=m.idle/remote:m.T=(accepted=k,snp=m.idle.snp)/' "$W/defaults/ch.prp"
 "$LHD" compile "$W/defaults/t.prp" --top Parent --workdir "$W/defaults/bad" --result-json "$W/defaults/bad.json" -q \
   >/dev/null 2>&1 && fail "accepted runtime input as a default"
 grep -q 'reads the runtime input' "$W/defaults/bad.json" || fail "lost nonconstant default diagnostic after retry"

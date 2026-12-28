@@ -561,6 +561,8 @@ filegroup(
         "//pass/place/buffering:timing_sources",
         "//pass/place/objective:timing_sources",
         "//pass/liberty:timing_model_sources",
+        "buffer_rounds.cpp",
+        "buffer_rounds.hpp",
         "paired_forks.cpp",
         "repair.cpp",
         "repair.hpp",
@@ -1023,6 +1025,7 @@ cc_library(
         "reset_distribution.cpp",
         "placement_hints.cpp",
         "placement_technology.cpp",
+        "buffer_rounds.cpp",
         "paired_forks.cpp",
         "repair.cpp",
         "growth_budget.cpp",
@@ -1078,6 +1081,7 @@ cc_library(
         "placement_hints.hpp",
         "def_binding.hpp",
         "placement_technology.hpp",
+        "buffer_rounds.hpp",
         "repair.hpp",
         "growth_budget.hpp",
         "repair_internal.hpp",
@@ -1712,6 +1716,14 @@ cc_test(
     srcs = ["placement_technology_test.cpp"],
     copts = COPTS,
     data = ["//inou/lefdef:test_data"],
+    deps = [":place", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "buffer_rounds_test",
+    size = "small",
+    srcs = ["buffer_rounds_test.cpp"],
+    copts = COPTS,
     deps = [":place", "@googletest//:gtest_main"],
 )
 

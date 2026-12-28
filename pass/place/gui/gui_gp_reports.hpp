@@ -83,10 +83,10 @@ void field(A& archive_, Result& record_) {
                    filler_count, filler_area, filler_size_x, filler_size_y, filler_count_limited, reserved_area, materialized_reserved_area,
                    effective_filler_area, physical_overflow, macro_alignment_seconds, global_placement_seconds, detailed_placement_seconds, history,
                    detailed_history, iterations, selected_iteration, local_density_seconds, local_density_force, cell_repulsion_coefficient,
-                   cell_repulsion_force, cell_repulsion_seconds, macro_cell_density_seconds, macro_cell_density_force, macro_cell_density_screening_length,
-                   macro_cell_density_coefficient, macro_density_pull_seconds, macro_density_pull_force, macro_density_pull_anchor_ratio,
-                   local_density_grid_seconds, timing_spread_cells, timing_spread_min_mobility, density_weight, initial_hpwl, hpwl, overflow, converged, legal,
-                   rollback_history);
+                   cell_repulsion_force, cell_repulsion_seconds, cell_repulsion_start, macro_cell_density_seconds, macro_cell_density_force,
+                   macro_cell_density_screening_length, macro_cell_density_coefficient, macro_density_pull_seconds, macro_density_pull_force,
+                   macro_density_pull_anchor_ratio, local_density_grid_seconds, timing_spread_cells, timing_spread_min_mobility, density_weight, initial_hpwl,
+                   hpwl, overflow, converged, legal, rollback_history);
 }
 }  // namespace DreamPlace::native
 #undef LIVEHD_GP_REPORT

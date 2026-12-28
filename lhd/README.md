@@ -795,7 +795,8 @@ Per-pass BSYN limits can be set with `synth.backsynth.calls`,
 `synth.backsynth.work` and `synth.backsynth.max_area`.
 Other accepted settings are `synth.clock.tree.gated_leaves` (four here),
 `synth.clock.tree.leaf_pull`, `synth.covers`, `synth.place.iterations`,
-`synth.place.grid.density`, `synth.place.pcrs.reset_pipeline`,
+`synth.place.grid.density`, `synth.place.cell_repulsion.start`,
+`synth.place.cell_repulsion.weight`, `synth.place.pcrs.reset_pipeline`,
 `synth.dr.hold_max_area_frac`, `lhd.jobs`, `lhd.ram_max_gb` and
 `lhd.incremental`. The last three apply to every child command.
 

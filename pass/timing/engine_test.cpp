@@ -2341,6 +2341,116 @@ TEST(FastEngineEdits, TheReadersOfANetShareItsWire) {
   expect_same_state(*engine, *same.engine(), net.bench.netlist->pins(), "after rolling all of it back");
 }
 
+// A solved net brings the delays at the loads that it has. An edit of a load moves them like those of an estimated net.
+TEST(FastEngineEdits, ASolvedWireFollowsItsLoads) {
+  struct Net {
+    Bench bench;
+    std::vector<uint32_t> loads, pins;
+    std::unique_ptr<fast::Engine> engine;
+    Net(std::initializer_list<const char*> types, std::initializer_list<float> delays_ps) {
+      auto& nl = *bench.netlist;
+      nl.add_input_port("clk");
+      const auto root = bench.cell("INV");
+      nl.connect(bench.port_pin(nl.add_input_port("in")), bench.pin(root, "A"));
+      for (const auto* type : types) {
+        loads.push_back(bench.cell(type));
+        pins.push_back(bench.pin(loads.back(), "A"));
+        nl.connect(bench.pin(root, "Y"), pins.back());
+        nl.connect(bench.pin(loads.back(), "Y"), bench.port_pin(nl.add_output_port("out" + std::to_string(loads.size()))));
+      }
+      nl.finalize();
+      fast::Wire_model wire;
+      wire.net_cap_ff.assign(nl.nets() * 2, 0.f);
+      wire.sink_delay_ps.assign(nl.pins() * 2, 0.f);
+      wire.sink_slew_ps.assign(nl.pins() * 2, 0.f);
+      wire.sink_res_kohm.assign(nl.pins(), 0.f);
+      const auto net = nl.net_of(pins[0]);
+      wire.net_cap_ff[net * 2] = 4;
+      wire.net_cap_ff[net * 2 + 1] = 8;
+      for (size_t i = 0; i < delays_ps.size(); ++i) {
+        wire.sink_delay_ps[pins[i / 2] * 2 + i % 2] = delays_ps.begin()[i];
+        wire.sink_res_kohm[pins[i / 2]] = fast::Wire_model::from_delay;
+      }
+      engine = std::make_unique<fast::Engine>(nl, single_clock(400));
+      engine->set_wire(std::move(wire));
+      engine->evaluate();
+    }
+    float delay(unsigned load, size_t corner) const { return engine->wire_delay(pins[load], corner); }
+  };
+  // 3 kOhm with half of the metal at each end: 4 fF in one corner and 8 fF in the other.
+  Net net({"INV"}, {3 * (2 + 2), 3 * (4 + 2)}), same({"INV"}, {3 * (2 + 2), 3 * (4 + 2)}), large({"INV2"}, {3 * (2 + 4), 3 * (4 + 4)});
+  EXPECT_FLOAT_EQ(net.delay(0, 0), 12);
+  EXPECT_FLOAT_EQ(net.delay(0, 1), 18);
+  const auto mark = net.engine->mark();
+  net.engine->resize_cell(net.loads[0], net.bench.types.find("INV2"));
+  (void)net.engine->wns();
+  EXPECT_FLOAT_EQ(net.delay(0, 0), 18);
+  EXPECT_FLOAT_EQ(net.delay(0, 1), 24);
+  expect_same_state(*net.engine, *large.engine, net.bench.netlist->pins(), "after the resize");
+  net.engine->rollback(mark);
+  expect_same_state(*net.engine, *same.engine, net.bench.netlist->pins(), "after rollback");
+
+  // The readers share their way, so the others wait for the larger load too.
+  Net shared({"INV", "INV", "INV"}, {10, 14, 20, 28, 0, 0});
+  EXPECT_FLOAT_EQ(shared.delay(0, 0), 10);
+  EXPECT_FLOAT_EQ(shared.delay(0, 1), 14);
+  EXPECT_FLOAT_EQ(shared.delay(1, 0), 20);
+  EXPECT_FLOAT_EQ(shared.delay(1, 1), 28);
+  shared.engine->resize_cell(shared.loads[1], shared.bench.types.find("INV2"));
+  (void)shared.engine->wns();
+  EXPECT_GT(shared.delay(0, 0), 10.5F);
+  EXPECT_GT(shared.delay(1, 0) / 20, shared.delay(0, 0) / 10);
+  EXPECT_FLOAT_EQ(shared.delay(2, 0), 0) << "it has no resistance";
+}
+
+// Two wires of the same delay need not have the same resistance: a large pin has less of it in front. Behind a buffer the resistance
+// decides how much of the tree's load the wire carries, so the readers of one net must not share what was looked up for one of them.
+TEST(FastEngineEdits, ReadersBehindATreeKeepTheResistanceOfTheirWires) {
+  struct Net {
+    Bench bench;
+    uint32_t root = 0, net = 0;
+    std::vector<uint32_t> pins;
+    std::unique_ptr<fast::Engine> engine;
+    explicit Net(const char* first) {
+      auto& nl = *bench.netlist;
+      nl.add_input_port("clk");
+      root = bench.cell(first);
+      const auto driver = bench.cell("BUF");
+      nl.connect(bench.port_pin(nl.add_input_port("in")), bench.pin(root, "A"));
+      bench.link(root, "Y", driver, "A");
+      for (unsigned i = 0; i < 6; ++i) {
+        const auto load = bench.cell(i % 2 ? "INV2" : "INV");
+        pins.push_back(bench.pin(load, "A"));
+        nl.connect(bench.pin(driver, "Y"), pins.back());
+        nl.connect(bench.pin(load, "Y"), bench.port_pin(nl.add_output_port("out" + std::to_string(i))));
+      }
+      nl.finalize();
+      net = nl.net_of(pins[0]);
+      fast::Wire_model wire;
+      wire.net_cap_ff.assign(nl.nets() * 2, 0.f);
+      wire.sink_delay_ps.assign(nl.pins() * 2, 0.f);
+      wire.sink_slew_ps.assign(nl.pins() * 2, 0.f);
+      wire.sink_res_kohm.assign(nl.pins(), 0.f);
+      wire.net_cap_ff[net * 2] = wire.net_cap_ff[net * 2 + 1] = 12;
+      for (const auto pin : pins) {
+        wire.sink_delay_ps[pin * 2] = wire.sink_delay_ps[pin * 2 + 1] = 24;
+        wire.sink_res_kohm[pin] = fast::Wire_model::from_delay;
+      }
+      wire.net_virtual.assign(nl.nets(), {});
+      wire.net_virtual[net] = {bench.types.find("BUF"), 2, true};
+      engine = std::make_unique<fast::Engine>(nl, single_clock(400));
+      engine->set_wire(std::move(wire));
+      engine->evaluate();
+    }
+  };
+  Net edited("INV"), scratch("INV2");
+  ASSERT_TRUE(edited.engine->timed_as_tree(edited.net));
+  (void)edited.engine->mark();
+  edited.engine->resize_cell(edited.root, edited.bench.types.find("INV2"));
+  (void)edited.engine->wns();
+  expect_same_state(*edited.engine, *scratch.engine, edited.bench.netlist->pins(), "after the resize in front of the tree");
+}
+
 namespace {
 // The netlist of an edited one, rebuilt compactly (finalize gives it a valid
 // order): the same pin numbers.

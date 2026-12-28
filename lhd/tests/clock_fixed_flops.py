@@ -42,8 +42,8 @@ options = [
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
-    # The placement case measures the two private copies on a fixed data path.
-    *(["pass.bsyn.topology=mixed"] if placing else []),
+    # The placement case measures the two private copies on a fixed data path and layout.
+    *(["pass.bsyn.topology=mixed", "synth.place.cell_repulsion.weight=1"] if placing else []),
     # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
     "synth.backsynth.delay_exponent=inf",
     # With few loads a gate, the enable of the ungated bank needs one more level

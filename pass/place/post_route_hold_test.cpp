@@ -3,8 +3,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <format>
 #include <limits>
+#include <stdexcept>
 
 #include "node_util.hpp"
 #include "repair_internal.hpp"
@@ -52,6 +54,151 @@ TEST(PostRouteHold, BusBitRepairsComposeAndUndoOnTheSameSink) {
   for (auto node : graph->body().nodes()) {
     EXPECT_NE(graph_util::type_op_of(node), Ntype_op::Set_mask);
   }
+}
+
+// Two delay cells in a routed frame, h0 on net n0 (d0 -> s0) and h1 on net n1 (d1 -> s1). The metal of m0 lay where h0 stands
+// and that of `both` where the two of them stand, so these nets moved too. One layer, wires 20 wide and at least 20 apart.
+struct Hold_trial_frame {
+  physical::Technology tech;
+  physical::Floorplan before;
+  Hold_trial trial;
+
+  static physical::Wire wire(int64_t y, int64_t xl, int64_t xh) {
+    return {"ROUTED", {{"M1", {}, {}, {physical::Route_point{xl, y, {}}, physical::Route_point{xh, y, {}}}}}};
+  }
+  static physical::Net& net(physical::Floorplan& fp, const std::string& name) {
+    const auto it = std::ranges::find(fp.nets, Name(name), &physical::Net::name);
+    if (it == fp.nets.end()) {
+      throw std::logic_error("no net " + name);
+    }
+    return *it;
+  }
+  physical::Net& routed(const std::string& name) { return net(trial.floorplan, name); }
+  std::set<std::string> back_out(const std::set<std::string>& failed) { return back_out_hold_fixes(tech, before, trial, failed); }
+  Hold_trial_frame() {
+    tech.routing_layers = {"M1"};
+    auto& m1 = tech.layers["M1"];
+    m1.width = .02;
+    m1.pitch_x = m1.pitch_y = .04;
+    m1.direction = "HORIZONTAL";
+    m1.rules.spacing.push_back({.02});
+    auto& cell = tech.macros["cell"];
+    cell.width = cell.height = .2;
+    before.dbu = 1000;
+    before.die = {0, 0, 10000, 10000};
+    const auto place = [](int64_t x, int64_t y) {
+      Ann_place at(x, y, 200, 200);
+      at.status = physical::Status::PLACED;
+      return at;
+    };
+    for (const int i : {0, 1}) {
+      const auto n = std::to_string(i);
+      before.components.push_back({"d" + n, "cell", place(0, 1000 * i)});
+      before.components.push_back({"s" + n, "cell", place(5000, 1000 * i)});
+      before.nets.push_back({
+          "n" + n, {{"d" + n, "Y"}, {"s" + n, "A"}},
+             {wire(1000 * i, 0, 5000)}
+      });
+    }
+    before.nets.push_back({
+        "m0", {{"d0", "X"}, {"s1", "B"}},
+         {wire(3000, 0, 5000)}
+    });
+    before.nets.push_back({
+        "both", {{"d1", "X"}, {"s0", "B"}},
+         {wire(4000, 0, 5000)}
+    });
+    auto& fp = trial.floorplan = before;
+    trial.fixes.resize(2);
+    for (const int i : {0, 1}) {
+      const auto n = std::to_string(i);
+      const Hold_delay e{
+          {"h" + n, "cell", place(2000, 1000 * i)},
+          "A", "Y", "n" + n, "h" + n + "_net", size_t(i), {{"s" + n, "A"}},
+          .04
+      };
+      insert_hold_delay(fp, e);
+      routed("n" + n).wires = {wire(1000 * i, 0, 2000)};
+      routed("h" + n + "_net").wires = {wire(1000 * i, 2000, 5000)};
+      trial.fixes[size_t(i)] = {
+          {e},
+          {"n" + n, "h" + n + "_net", "both"},
+          {},
+          true
+      };
+    }
+    trial.fixes[0].nets.insert("m0");
+    routed("m0").wires = {wire(3500, 0, 5000)};
+    routed("both").wires = {wire(4500, 0, 5000)};
+    trial.moved = {"n0", "h0_net", "n1", "h1_net", "m0", "both"};
+  }
+};
+
+TEST(PostRouteHold, OnlyWhatFailedGoesBack) {
+  Hold_trial_frame f;
+  const auto routed = f.trial.floorplan;
+  f.routed("m0").wires.clear();  // the router found no way for it
+  EXPECT_TRUE(f.back_out({"m0"}).empty());
+  EXPECT_FALSE(f.trial.fixes[0].active);
+  EXPECT_TRUE(f.trial.fixes[1].active);
+  auto& fp = f.trial.floorplan;
+  EXPECT_EQ(fp.components.size(), f.before.components.size() + 1);
+  EXPECT_EQ(fp.components.back().name, "h1");
+  EXPECT_EQ(fp.nets.size(), f.before.nets.size() + 1);
+  for (const auto* name : {"n0", "m0"}) {
+    EXPECT_EQ(f.routed(name), f.net(f.before, name)) << name;
+  }
+  // `both` moved for the fix that went as well, but it has a way: it stays there.
+  auto kept = routed;
+  for (const auto* name : {"n1", "h1_net", "both"}) {
+    EXPECT_EQ(f.routed(name), f.net(kept, name)) << name;
+  }
+  EXPECT_EQ(f.trial.moved, (std::set<std::string>{"n1", "h1_net", "both"}));
+}
+
+TEST(PostRouteHold, AFailedNetTakesEveryFixThatMovedIt) {
+  Hold_trial_frame f;
+  EXPECT_EQ(f.back_out({"both"}), std::set<std::string>{});
+  EXPECT_FALSE(f.trial.fixes[0].active || f.trial.fixes[1].active);
+  EXPECT_EQ(f.trial.floorplan.components, f.before.components);
+  EXPECT_EQ(f.trial.moved, (std::set<std::string>{"m0"}));  // it has a way of its own, off the restored wires
+  EXPECT_EQ(f.routed("m0").wires.size(), 1u);
+}
+
+TEST(PostRouteHold, NewMetalInTheWayOfARestoredWireIsRoutedAgain) {
+  Hold_trial_frame f;
+  f.routed("h1_net").wires = {f.wire(3030, 2000, 5000)};  // 10 from the old metal of m0
+  EXPECT_EQ(f.back_out({"m0"}), (std::set<std::string>{"h1_net"}));
+  EXPECT_TRUE(f.trial.fixes[1].active);
+  EXPECT_TRUE(f.routed("h1_net").wires.empty());
+  EXPECT_EQ(f.routed("h1_net").connections.size(), 2u);
+  EXPECT_FALSE(f.routed("n1").wires.empty());
+  EXPECT_TRUE(f.trial.moved.contains("h1_net"));
+}
+
+TEST(PostRouteHold, ACutNetUnderAnotherFixNeedsANewWay) {
+  Hold_trial_frame f;
+  f.trial.fixes[1].over.insert("n0");  // the old wire of n0 runs through h1
+  EXPECT_EQ(f.back_out({"h0_net"}), (std::set<std::string>{"n0"}));
+  EXPECT_TRUE(f.trial.fixes[1].active);
+  EXPECT_TRUE(f.routed("n0").wires.empty());
+  EXPECT_EQ(f.routed("n0").connections, f.net(f.before, "n0").connections);
+  EXPECT_TRUE(f.trial.moved.contains("n0"));
+  // It finds none: h1 goes as well.
+  EXPECT_TRUE(f.back_out({"n0"}).empty());
+  EXPECT_FALSE(f.trial.fixes[1].active);
+  EXPECT_EQ(f.routed("n0"), f.net(f.before, "n0"));
+  EXPECT_EQ(f.routed("n1"), f.net(f.before, "n1"));
+}
+
+TEST(PostRouteHold, AnOutputPortGoesBackToItsNet) {
+  Hold_trial_frame f;
+  for (auto* fp : {&f.before, &f.trial.floorplan}) {
+    fp->terminals.push_back({"out", "n0", "OUTPUT"});
+  }
+  f.trial.floorplan.terminals.back().net = "h0_net";
+  f.back_out({"h0_net"});
+  EXPECT_EQ(f.trial.floorplan.terminals, f.before.terminals);
 }
 
 TEST(PostRouteHold, ChainCoversTheNeedAtTheLeastArea) {

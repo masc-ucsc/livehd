@@ -20,10 +20,12 @@ namespace livehd::gcell {
 struct Buffer_branch {
   int tile;
   std::vector<int> loads;
+  bool operator==(const Buffer_branch&) const = default;
 };
 struct Buffer_topology {
   std::vector<Buffer_branch> branches;
   std::vector<int> root;
+  bool operator==(const Buffer_topology&) const = default;
 };
 
 // `direct` (per sink, empty: none) marks the sinks that keep the shortest electrical path to the driver: they join no
@@ -204,8 +206,14 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
     // The next stage could only stand beyond the reach. One here serves all the loads behind it; for a single load it pays
     // when the load is not next to it.
     const bool last_site = here.ahead > std::max(reach, step);
+    const auto due = [&](const Load& load) {
+      return last_site ? loads.size() > 1 || load.distance > .25 * reach : load.distance > 0 && load.distance + here.ahead > reach;
+    };
+    // One stage takes every load behind it. A load that went on alone would need a wire of its own beside the one the stage drives, all
+    // the way back to where the two part, and a stage of its own further up.
+    const bool staged_here = std::ranges::any_of(loads, [&](const Load& load) { return !load.direct && due(load); });
     for (auto load : loads) {
-      if (last_site ? loads.size() > 1 || load.distance > .25 * reach : load.distance > 0 && load.distance + here.ahead > reach) {
+      if (due(load) || (staged_here && !load.direct && load.distance > 0)) {
         (load.direct ? direct_at_limit : at_limit).push_back(load);
       } else {
         load.distance += step;

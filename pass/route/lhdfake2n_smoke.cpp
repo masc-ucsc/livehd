@@ -1,5 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <variant>
@@ -55,6 +58,92 @@ TEST(LhdFake2n, AnchorBothSiteFamilies) {
     pl::release_multirow_anchors(fp, report);
     EXPECT_EQ(fp.components[3].place.status, ph::Status::PLACED);
   }
+}
+
+// Legal sites for a whole frame: fixed cells stay, logic keeps out of the margin of a macro, and a repeater that the global router stood
+// in the margin stays there, except next to the macro.
+TEST(LhdFake2n, SeatsAFrameAroundAMacro) {
+  auto def = [] {
+    std::ifstream in(root("base") + "lane.def");
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  }();
+  const auto first = def.find("COMPONENTS 5"), last = def.find("END DESIGN");
+  ASSERT_NE(first, std::string::npos);
+  def.replace(first, last - first,
+              "COMPONENTS 7 ;\n"
+              "- macro BLOCK1 + FIXED ( 1920 336 ) N ;\n"
+              "- flop FD + FIXED ( 0 336 ) N ;\n"
+              "- repeater B17 + PLACED ( 1500 510 ) N ;\n"
+              "- close B17 + PLACED ( 1800 660 ) N ;\n"
+              "- left I32 + PLACED ( 1340 340 ) N ;\n"
+              "- right I32 + PLACED ( 1342 340 ) N ;\n"
+              "- under I32 + PLACED ( 100 330 ) N ;\n"
+              "END COMPONENTS\nNETS 0 ;\nEND NETS\n");
+  rt::Frame frame;
+  frame.lefs = lefs("base");
+  frame.lefs.push_back(testing::TempDir() + "/block.lef");
+  std::ofstream(frame.lefs.back()) << "VERSION 5.8 ;\nMACRO BLOCK1\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 0.480 BY 0.672 ;\nEND BLOCK1\nEND LIBRARY\n";
+  frame.input_def = testing::TempDir() + "/seats.def";
+  std::ofstream(frame.input_def) << def;
+  auto settings = rt::parse_settings({"--prelegal", "--macro-halo", "480,336"});
+  ph::Floorplan legal;
+  const auto stats = rt::legalize_frame(frame, settings, legal);
+  EXPECT_EQ(stats.at("legalize_only_settled"), 5);
+  EXPECT_EQ(stats.at("legalize_only_unsettled"), 0);
+  std::map<std::string, std::pair<int64_t, int64_t>> at;
+  for (const auto& c : legal.components) {
+    at[c.name.str()] = {c.place.x, c.place.y};
+  }
+  EXPECT_EQ(at.size(), 7u);
+  using Seat = std::pair<int64_t, int64_t>;
+  EXPECT_EQ(at["flop"], Seat(0, 336));
+  EXPECT_EQ(at["repeater"], Seat(1488, 504));
+  EXPECT_EQ(at["close"], Seat(1632, 672));  // the quarter of the margin next to the macro starts at 1776
+  EXPECT_EQ(at["left"], Seat(1248, 336));   // the margin starts at 1440
+  EXPECT_EQ(at["right"], Seat(1344, 336));
+  EXPECT_EQ(at["under"], Seat(96, 168)) << "the flop stands in its row";
+  // Without a margin around macros the row decides alone.
+  settings.macro_halo_x = settings.macro_halo_y = 0;
+  rt::legalize_frame(frame, settings, legal);
+  for (const auto& c : legal.components) {
+    if (c.name.str() == "right") {
+      EXPECT_EQ(c.place.x, 1392);
+    }
+  }
+}
+
+// Rows of two sites, one height: a cell wished in a row of the other site takes the nearest one of its own.
+TEST(LhdFake2n, CellsStayInRowsOfTheirSite) {
+  auto def = [] {
+    std::ifstream in(root("mixed") + "lane.def");
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  }();
+  const auto move = [&](const std::string& from, const std::string& to) {
+    ASSERT_NE(def.find(from), std::string::npos);
+    def.replace(def.find(from), from.size(), to);
+  };
+  move("I32 + PLACED ( 192 168 ) FS", "I32 + PLACED ( 192 672 ) N");
+  move("B17 + PLACED ( 1440 1176 ) FS", "B17 + PLACED ( 1440 840 ) FS");
+  rt::Frame frame;
+  frame.lefs = lefs("mixed");
+  frame.input_def = testing::TempDir() + "/foreign.def";
+  std::ofstream(frame.input_def) << def;
+  const auto check = [](const ph::Floorplan& fp) {
+    for (const auto& c : fp.components) {
+      const auto row = std::ranges::find(fp.rows, c.place.y, &ph::Row::y);
+      ASSERT_NE(row, fp.rows.end());
+      EXPECT_EQ(row->site == "fern", c.macro.str() == "FD2") << c.name.str() << " at " << c.place.y;
+    }
+  };
+  // All sites before the routing, and each when a net first needs it.
+  ph::Floorplan legal, routed;
+  const auto stats = rt::legalize_frame(frame, rt::parse_settings({"--prelegal"}), legal);
+  EXPECT_EQ(stats.at("legalize_only_unsettled"), 0);
+  check(legal);
+  frame.output_def = testing::TempDir() + "/foreign_routed.def";
+  const auto result = rt::route_frame(frame, rt::parse_settings({"--prelegal", "--verify"}), &routed);
+  EXPECT_TRUE(result.findings.empty()) << result.stats;
+  check(routed);
 }
 
 TEST(LhdFake2n, CutSelectionAndDetailedRoute) {
