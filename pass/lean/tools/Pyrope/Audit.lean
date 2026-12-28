@@ -13,6 +13,7 @@ import Pyrope.Arch
 import Pyrope.ArchLIFT
 import Pyrope.Progress
 import Pyrope.Bits
+import Pyrope.Refines
 
 -- Model.lean
 #audit_axioms Pyrope.Model.after_unique
@@ -119,6 +120,11 @@ import Pyrope.Bits
 #audit_axioms Pyrope.Progress.helpfulCount_all
 #audit_axioms Pyrope.Progress.within
 #audit_axioms Pyrope.Progress.eventually
+#audit_axioms Pyrope.Progress.helpfulCount_eq
+#audit_axioms Pyrope.Progress.countFrom_le_succ
+#audit_axioms Pyrope.Progress.countFrom_mono
+#audit_axioms Pyrope.Progress.within_ready
+#audit_axioms Pyrope.Progress.eventually_ready
 
 -- Bits.lean
 #audit_axioms Pyrope.Bits.bv1_cases
@@ -130,3 +136,16 @@ import Pyrope.Bits
 #audit_axioms Pyrope.Bits.and_zero
 #audit_axioms Pyrope.Bits.one_and
 #audit_axioms Pyrope.Bits.and_one
+
+-- Refines.lean
+#audit_axioms Pyrope.Refines.cycle_ok
+#audit_axioms Pyrope.Refines.refines_run
+#audit_axioms Pyrope.Refines.refines_prefix
+#audit_axioms Pyrope.Refines.lagNext_ne_nil
+#audit_axioms Pyrope.Refines.lagNext_head
+#audit_axioms Pyrope.Refines.within_run
+#audit_axioms Pyrope.Refines.within_eventually
+#audit_axioms Pyrope.Refines.within_zero
+#audit_axioms Pyrope.Refines.tag_cycle
+#audit_axioms Pyrope.Refines.tag_run
+#audit_axioms Pyrope.Refines.tag_prefix

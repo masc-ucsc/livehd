@@ -1,0 +1,27 @@
+// Written for the refinement example: a stage with no back-pressure (`lag1`), and the same with one
+// more stage (`lag2`). `lag2` delivers each token one cycle after `lag1`.
+pub mod lag1(iv:Bool, id:U8) -> (ov:Bool@[], od:U8@[])
+  token t::[max=2](i=(valid=iv, data=id), o=(valid=ov, data=od), pair=order)
+{
+  reg v:Bool = false
+  reg d:U8 = 0
+  ov = v
+  od = d
+  v = iv
+  if iv { d = id }
+}
+
+pub mod lag2(iv:Bool, id:U8) -> (ov:Bool@[], od:U8@[])
+  token t::[max=2](i=(valid=iv, data=id), o=(valid=ov, data=od), pair=order)
+{
+  reg v1:Bool = false
+  reg d1:U8 = 0
+  reg v2:Bool = false
+  reg d2:U8 = 0
+  ov = v2
+  od = d2
+  v2 = v1
+  if v1 { d2 = d1 }
+  v1 = iv
+  if iv { d1 = id }
+}

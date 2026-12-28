@@ -194,4 +194,126 @@ theorem eventually {J : Type} (waiting : S → Bool) (fires : I → S → Bool) 
     (waitExec_refines hk) trivial hS hJ n hn hw
   exact ⟨m, hm, (done_mem hev).2⟩
 
+/-! ## Within a number of ready cycles -/
+
+/-- The cycles among `n .. n+L-1` where `p` holds. -/
+def countFrom (p : Nat → Bool) (n : Nat) : Nat → Nat
+  | 0 => 0
+  | L + 1 => countFrom p n L + (if p (n + L) then 1 else 0)
+
+theorem helpfulCount_eq {J : Type} (G : HDLProof.Theory.Progress WCh J) (c : WCh) (n : Nat) :
+    ∀ L, G.helpfulCount c n L = countFrom (fun m => G.helpful m c) n L
+  | 0 => rfl
+  | L + 1 => by simp [HDLProof.Theory.Progress.helpfulCount, countFrom, helpfulCount_eq G c n L]
+
+theorem countFrom_le_succ (p : Nat → Bool) (n L : Nat) : countFrom p n L ≤ countFrom p n (L + 1) := by
+  simp only [countFrom]; omega
+
+theorem countFrom_mono (p : Nat → Bool) (n : Nat) :
+    ∀ a b, a ≤ b → countFrom p n a ≤ countFrom p n b := by
+  intro a b hab
+  induction b with
+  | zero => rw [Nat.le_zero.mp hab]; exact Nat.le_refl _
+  | succ b ihb =>
+    rcases Nat.lt_or_ge a (b + 1) with h | h
+    · exact Nat.le_trans (ihb (by omega)) (countFrom_le_succ p n b)
+    · rw [show a = b + 1 by omega]; exact Nat.le_refl _
+
+/-- **A waiting token fires within `μ` cycles in which `ready` holds.** On every cycle from `R` on
+where a token waits and does not fire, it keeps waiting, the measure `μ` never rises, and it falls
+when `ready` holds (the receiver takes). Then while a token waiting at cycle `n` has not fired, the
+ready cycles since `n` plus the measure left are at most the measure at `n`: it fires before the
+receiver is ready `μ` (state at `n`) + 1 times. From HDLProof's `helpful_bound`, a cycle helpful
+when `ready` holds. -/
+theorem within_ready (waiting : S → Bool) (fires ready : I → S → Bool) (μ : S → Nat) {i : Nat → I}
+    {s : S} {R : Nat} (hk : Keeps M waiting fires i s R)
+    (hdec : ∀ n, R ≤ n → waiting (M.after i s n) = true → fires (i n) (M.after i s n) = false →
+      μ (M.after i s (n + 1)) ≤ μ (M.after i s n) ∧
+      (ready (i n) (M.after i s n) = true → μ (M.after i s (n + 1)) < μ (M.after i s n))) :
+    ∀ n, R ≤ n → waiting (M.after i s n) = true → ∀ L,
+      (∀ j, j < L → fires (i (n + j)) (M.after i s (n + j)) = false) →
+      countFrom (fun m => ready (i m) (M.after i s m)) n L + μ (M.after i s (n + L)) ≤
+        μ (M.after i s n) := by
+  intro n hn hw L hnf
+  let X := waitExec M waiting fires i s R
+  let G : HDLProof.Theory.Progress WCh Unit :=
+    { rank := fun m _ => μ (M.after i s m), sel := fun _ _ => some (),
+      reqEn := fun _ _ => true, fires := fun m _ => ready (i m) (M.after i s m) }
+  have hS : G.SoundAt waitSpec X .done := by
+    intro m hm hen hfree
+    have hwm : waiting (M.after i s m) = true := hen
+    have hfm : fires (i m) (M.after i s m) = false := by
+      cases hf : fires (i m) (M.after i s m)
+      · rfl
+      · exact absurd (List.mem_append_left _ (by simp [hwm, hf])) (fun h =>
+          hfree (.done, ()) h rfl)
+    obtain ⟨h1, h2⟩ := hdec m hm hwm hfm
+    exact ⟨h1, fun hh => h2 hh, fun _ => ⟨rfl, fun _ _ => rfl⟩⟩
+  have hwait : ∀ j, j ≤ L → waiting (M.after i s (n + j)) = true := by
+    intro j hj
+    induction j with
+    | zero => simpa using hw
+    | succ j ih =>
+      rw [show n + (j + 1) = n + j + 1 by omega]
+      exact hk (n + j) (by omega) (ih (by omega)) (hnf j (by omega))
+  have hb := helpful_bound hS n hn L (fun j hj =>
+    ⟨hwait j (by omega), free_done (hnf j hj)⟩)
+  rw [helpfulCount_eq G .done n L] at hb
+  exact hb
+
+/-- **Under justice of `ready`, a waiting token fires within `μ` ready cycles.** With
+`within_ready`'s hypotheses, and `ready` holding on infinitely many cycles, a token waiting at cycle
+`n` fires at a cycle `m ≥ n` such that `ready` held on at most `μ` (state at `n`) of the cycles
+`n .. m-1`, and it fired on none of them. -/
+theorem eventually_ready (waiting : S → Bool) (fires ready : I → S → Bool) (μ : S → Nat)
+    {i : Nat → I} {s : S} {R : Nat} (hk : Keeps M waiting fires i s R)
+    (hdec : ∀ n, R ≤ n → waiting (M.after i s n) = true → fires (i n) (M.after i s n) = false →
+      μ (M.after i s (n + 1)) ≤ μ (M.after i s n) ∧
+      (ready (i n) (M.after i s n) = true → μ (M.after i s (n + 1)) < μ (M.after i s n)))
+    (hjust : ∀ n, ∃ m, n ≤ m ∧ ready (i m) (M.after i s m) = true) :
+    ∀ n, R ≤ n → waiting (M.after i s n) = true →
+      ∃ L, fires (i (n + L)) (M.after i s (n + L)) = true ∧
+        (∀ j, j < L → fires (i (n + j)) (M.after i s (n + j)) = false) ∧
+        countFrom (fun m => ready (i m) (M.after i s m)) n L ≤ μ (M.after i s n) := by
+  intro n hn hw
+  let p := fun m => ready (i m) (M.after i s m)
+  -- the ready cycles from `n` on are unbounded
+  have hgrow : ∀ k, ∃ L, k ≤ countFrom p n L := by
+    intro k
+    induction k with
+    | zero => exact ⟨0, Nat.zero_le _⟩
+    | succ k ih =>
+      obtain ⟨L, hL⟩ := ih
+      obtain ⟨m, hm, hr⟩ := hjust (n + L)
+      refine ⟨m - n + 1, ?_⟩
+      have h1 := countFrom_mono p n L (m - n) (by omega)
+      have hr' : p m = true := hr
+      simp only [countFrom, show n + (m - n) = m by omega, hr', if_true]
+      omega
+  -- the first cycle it fires
+  have hfirst : ∃ L, fires (i (n + L)) (M.after i s (n + L)) = true ∧
+      ∀ j, j < L → fires (i (n + j)) (M.after i s (n + j)) = false := by
+    apply Classical.byContradiction
+    intro hno
+    have hnone : ∀ L, ∀ j, j < L → fires (i (n + j)) (M.after i s (n + j)) = false := by
+      intro L
+      induction L with
+      | zero => intro j hj; omega
+      | succ L ih =>
+        intro j hj
+        rcases Nat.lt_or_ge j L with h | h
+        · exact ih j h
+        · rw [show j = L by omega]
+          cases hf : fires (i (n + L)) (M.after i s (n + L))
+          · rfl
+          · exact absurd ⟨L, hf, ih⟩ hno
+    obtain ⟨L, hL⟩ := hgrow (μ (M.after i s n) + 1)
+    have := within_ready waiting fires ready μ hk hdec n hn hw L (hnone L)
+    simp only [p] at hL
+    omega
+  obtain ⟨L, hf, hnf⟩ := hfirst
+  refine ⟨L, hf, hnf, ?_⟩
+  have := within_ready waiting fires ready μ hk hdec n hn hw L hnf
+  omega
+
 end Pyrope.Progress

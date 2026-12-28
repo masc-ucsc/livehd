@@ -21,7 +21,8 @@ runs refining a spec up to stuttering, ranks).
 | `Atomic.lean` | from token-atomic claims to "the pipeline is one token at a time": the reference `oneAtATime step`, the claim `AtomicOK`, `atomic_refines`, `atomic_run`, `pipe_run` |
 | `Arch.lean` | an architecture refined by a pipeline's retired tokens: `Isa` (a step and an end test), `isaSpec`, `ArchOK`, `arch_refines`, `arch_run` |
 | `ArchLIFT.lean` | LIFT's references (`LIFT.IsaRef`) as the architecture: `ofRef`, `runN_ofRef` (LIFT's loop and record are `Isa.state` and `Isa.trace`), `arch_run_ref` |
-| `Progress.lean` | progress from a decreasing measure: `within` (the measure falls on every waiting cycle) and `eventually` (it falls on helpful cycles, under justice); from HDLProof's `helpful_bound` and `channel_progress_p` |
+| `Progress.lean` | progress from a decreasing measure: `within` (the measure falls on every waiting cycle), `within_ready` (it falls on every cycle the receiver is ready: a bound in ready cycles), `eventually` and `eventually_ready` (under justice); from HDLProof's `helpful_bound` and `channel_progress_p` |
+| `Refines.lean` | what the goals of `formal.refines` mean: the lag queue's update (`lagNext`) and goals (`SameOK`, `LagOK`, `WithinOK`; by tag `tagNext`, `TagSameOK`); `cycle_ok` (a cycle of the product is a cycle of `order`), `refines_run`, `refines_prefix` (the new unit's tokens are the old one's up to stuttering), `within_run`, `within_eventually`, `within_zero` (`.within`), `tag_run`, `tag_prefix` (by tag) |
 | `Bits.lean` | facts about the exported model's operators for one-cycle proofs (`bv1_cases`, `bv2_cases`, `bv_zext_self`, one-bit `|||`/`&&&` with a constant) |
 | `Audit.lean` | the axiom gate: `#audit_axioms` for every theorem |
 | `tests/` | `pyrope_examples_test.sh` and `examples/`: units from LiveHD's own contract tests, exported, and proof files that close their goals by citing the library |
@@ -78,6 +79,7 @@ with a wrong invariant must be refused, and one with `sorry` must not count the 
 | `stg` (`lhd_formal_contracts_test.sh`) | `stage` twice, with a kill | the six goals | `Hops.two_run`, `Atomic.atomic_run`: the outputs are the inputs, one token at a time |
 | `ff` (again) | | | `Progress.eventually`: an item at the head leaves when the consumer takes infinitely often |
 | `two` (`lhd_formal_refines_test.sh`) | `order`, no `max` (counted) | `token.t.order`, `token.t.capacity` | `Model`: an invariant over the 32-bit counters; no claim, so `Tracker.queue_law` adds only the count |
+| `lags` (written for this table: `lag2` refines `lag1`, both without back-pressure; checked with `formal.refines=lag1`, `formal.refines_within=1`) | `formal.refines` | `refines.t`, `refines.t.lag`, `refines.t.within` of the product unit | `Refines.refines_prefix`: `lag2`'s tokens are `lag1`'s, in order, never earlier, at most two behind; `Refines.within_eventually`: each token `lag2` owes comes after at most one ready cycle |
 | `core` (written for this table: no unit of the contract tests fetches its own instructions) | `stage` | `token.i.stage.ex`, `token.i.overwritten.ex` | `Arch.arch_run`: the instructions retired, in order, are the steps of its architecture |
 
 ## What is proved, and what is not
@@ -98,6 +100,10 @@ Proved (kernel-checked, only `propext`, `Classical.choice`, `Quot.sound`; every 
 | `Atomic.atomic_refines`, `atomic_run`, `pipe_run` | token-atomic claims: the unit refines the one-token-at-a-time machine up to stuttering, retires its results on a sublist (a prefix without drops) of what it accepted |
 | `Arch.arch_refines`, `arch_run`, `ArchLIFT.arch_run_ref` | a pipeline whose retiring tokens are steps refines the architecture; what they show is the architecture's trace (LIFT's `IsaRef.trace` for a LIFT reference) |
 | `Progress.within`, `Progress.eventually` | a waiting token fires within the measure (falling every cycle), or eventually under justice (falling on helpful cycles) |
+| `Progress.within_ready`, `eventually_ready` | a waiting token fires before the receiver is ready more times than the measure (falling on every ready cycle); under justice of readiness, it fires, after at most that many ready cycles |
+| `Refines.cycle_ok`, `refines_run`, `refines_prefix` | a cycle that passes `refines.<t>` and `.lag` is a cycle of `order` whose tokens are the old version's events and leave as the new version's; over any run the old version's events are the new version's followed by the lag queue, at most `max` of them: the new version's events are a prefix of the old one's (equal up to stuttering) |
+| `Refines.within_run`, `within_eventually`, `within_zero` | `.within`: the token at the head of the lag queue is delivered by the new version before the receiver is ready `N - age` more times, and, under justice, it is delivered; with `N = 0` the queue stays empty and the two versions' events are equal cycle by cycle |
+| `Refines.tag_run`, `tag_prefix` | by tag: on the followed tag, the version that is ahead has shown the other's events followed by the queue; one stream is a prefix of the other |
 
 Not covered:
 - The link between the ghost model `lhd` exports and the rule specs is per unit: a proof file reads the
@@ -116,6 +122,13 @@ Not covered:
 - Two hops are composed by their conservation laws; a chain of more hops is the same lemma applied
   again, not a theorem of its own. HDLProof's wired product (`Spec.wire`) is not used.
 - `Progress.within`/`eventually` take the waiting predicate and the measure from the proof file; no
-  Pyrope syntax (`progress[op](within=N)` is reserved) generates them.
+  Pyrope syntax (`progress[op](within=N)` is reserved) generates them. `formal.refines_within=N` is
+  the one goal that bounds progress; `Refines.within_run` takes the age of the head (the ready cycles
+  it waited) from the proof file, which reads it from the product's counter and stamps.
+- The example of `formal.refines` is a pair of units without back-pressure, so its product keeps no
+  token on the input side. A pair whose versions take tokens at different cycles (`two` and `one`
+  of `lhd_formal_refines_test.sh`) also needs an invariant over the product's input queue; the
+  theorems of `Refines.lean` do not depend on it. The context form (`formal.refines_context`)
+  writes the same goals over the caller's tokens, so the same theorems apply; no example has it.
 - The one-cycle facts of the examples are closed by case splits and `simp`; a unit with wide control
   state needs an invariant over fewer cases or another tactic.

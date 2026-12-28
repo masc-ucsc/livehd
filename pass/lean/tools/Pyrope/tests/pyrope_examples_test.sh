@@ -35,16 +35,22 @@ export LEAN_PATH="$L/.olean-dev"
 mkdir -p "$OUT"
 rm -rf "${OUT:?}"/*
 
-# verify <unit> <proofs> <log>: the export and the proof check; the exit code of lhd
+# An example whose unit is not the file's only top: its top and the run's extra settings
+# (`formal.refines` checks a product of two versions of a unit).
+declare -A TOP=([lags]=lag2)
+declare -A ARGS=([lags]="--set formal.refines=lag1 --set formal.refines_within=1")
+
+# verify <example> <proofs> <log>: the export and the proof check; the exit code of lhd
 verify() {
   local u=$1 proofs=$2 log=$3
   mkdir -p "$OUT/$u"
   cp "$EX/$u.prp" "$OUT/$u/"
-  (cd "$OUT/$u" && "$LHD" formal verify "$u.prp" --top "$u" --set formal.bound=4 --workdir "w_$(basename "$log" .log)" \
-    --emit-dir "lean:lean_$(basename "$log" .log)" --set "formal.proofs=$proofs") > "$log" 2>&1
+  # shellcheck disable=SC2086 # ARGS holds several words
+  (cd "$OUT/$u" && "$LHD" formal verify "$u.prp" --top "${TOP[$u]:-$u}" ${ARGS[$u]:-} --set formal.bound=4 \
+    --workdir "w_$(basename "$log" .log)" --emit-dir "lean:lean_$(basename "$log" .log)" --set "formal.proofs=$proofs") > "$log" 2>&1
 }
 
-# check <unit> <goal>...: every goal proven in Lean, without compiled code
+# check <example> <goal>...: every goal proven in Lean, without compiled code
 check() {
   local u=$1; shift
   local log="$OUT/$u/$u.log"
@@ -80,6 +86,8 @@ gate unit UnitProof.per_tag
 check core '«core».«token».«i».«stage».«ex»' '«core».«token».«i».«overwritten».«ex»'
 gate core CoreProof.retired_steps CoreProof.start
 check two '«two».«token».«t».«order»' '«two».«token».«t».«capacity»'
+check lags '«refines_lag2».«refines».«t»' '«refines_lag2».«refines».«t».«lag»' '«refines_lag2».«refines».«t».«within»'
+gate lags LagProof.refines LagProof.within
 
 # The controls. A wrong invariant (the ghost entry of `slot` not tied to the slot): Lean refuses the
 # file, lhd fails and counts no goal.
