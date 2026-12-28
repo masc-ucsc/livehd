@@ -1359,6 +1359,9 @@ std::string serialize_verify(const Verify_result& v) {
     put_str(b, p.cone_key);
     b.push_back(static_cast<char>(p.cone_reused ? 1 : 0));
     put_str(b, p.reuse_by);
+    put_u32(b, static_cast<uint32_t>(p.fp_assumes));
+    b.push_back(static_cast<char>(p.fp_hold ? 1 : 0));
+    put_str(b, p.twin_of);
     b.push_back(static_cast<char>(p.abc_unbounded ? 1 : 0));
     put_str(b, p.witness);
     put_trace(b, p.trace);
@@ -1519,7 +1522,14 @@ bool deserialize_verify(std::string_view b, Verify_result& v) {
     }
     p.cone_reused = b.front() != 0;
     b.remove_prefix(1);
-    if (!get_str(b, p.reuse_by) || b.empty()) {
+    uint32_t fpa = 0;
+    if (!get_str(b, p.reuse_by) || !get_u32(b, fpa) || b.empty()) {
+      return false;
+    }
+    p.fp_assumes = static_cast<int>(fpa);  // 0xffffffff -> -1 round-trips
+    p.fp_hold = b.front() != 0;
+    b.remove_prefix(1);
+    if (!get_str(b, p.twin_of) || b.empty()) {
       return false;
     }
     p.abc_unbounded = b.front() != 0;
@@ -15944,6 +15954,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   }
   cone_key_cyc = std::min(cone_key_cyc, std::max(0, total_cyc - 1));
   std::string vac_base;  // assume cones + setup + depth, for the vacuity memo
+  // The footprint of each obligation's cone (by prop index; none = unknown, so
+  // every assume in force meets it), and for a goal that is the same obligation
+  // as an earlier one of this run, that one's index (-1 = none).
+  absl::flat_hash_map<size_t, Encoded::Footprint> footprint_of;
+  std::vector<int> twin_of;
+  auto is_twin = [&twin_of](size_t ix) { return ix < twin_of.size() && twin_of[ix] >= 0; };
   // ABC bmc3 pre-pass: opt-in (formal.abc, or a reuse/pdr/abc_mem option).
   // LHD_VERIFY_ABC=0 forces it off.
   const char* abc_env = livehd::debug::env<"LHD_VERIFY_ABC">();
@@ -16105,7 +16121,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           }
           const bool now = pr.kind == "assert_always" ? true : checking;
           if (!now || pr.refuted_at >= 0 || pr.undecided_at >= 0 || (budget_spent() && pr.proven_to >= 0) || !act_of(pr.scope).isNull() || pr.cone_reused
-              || pr.abc_proven || cyc < pr.abc_first_fail) {
+              || is_twin(ix) || pr.abc_proven || cyc < pr.abc_first_fail) {
             continue;
           }
           const int w = ob.cond.width > 0 ? ob.cond.width : 1;
@@ -16204,6 +16220,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             if (auto dit = eo.prop_cone_digest.find(ob.k.occ); dit != eo.prop_cone_digest.end()) {
               pr.cone_digest = dit->second;
             }
+            if (auto fit = eo.prop_footprint.find(ob.k.occ); fit != eo.prop_footprint.end()) {
+              footprint_of[ix] = fit->second;
+            }
           } else if (auto cit = eo.prop_cone_inputs.find(ob.k.occ); cit != eo.prop_cone_inputs.end()) {
             // A sidecar block is its own monitor graph, so its own cone stops
             // at the bind boundary. Continue in the DESIGN: each monitor input
@@ -16211,6 +16230,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             // it and walk once, which counts shared logic only once.
             std::vector<hhds::Occurrence_pin> seeds;
             int prim_inputs = 0;
+            std::vector<std::string> bound_inputs;
+            bool seeded = true;  // every bind it reads has its design cone
             for (const auto& ident : cit->second) {
               for (const auto& b : mon->binds) {
                 if (b.ident != ident) {
@@ -16218,11 +16239,23 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
                 }
                 if (b.src == Monitor::Bind::Src::input) {
                   ++prim_inputs;  // a primary input is its own cone
+                  bound_inputs.push_back(b.key);
                 } else if (auto sit = e.cone_seed.find(b.key); sit != e.cone_seed.end()) {
                   seeds.push_back(sit->second);
+                } else {
+                  seeded = false;
                 }
                 break;
               }
+            }
+            if (seeded) {
+              auto fp = cone_footprint_over(seeds);
+              for (const auto& nm : bound_inputs) {
+                fp.nodes.push_back(footprint_id("in:" + nm));
+                fp.inputs.push_back(nm);
+              }
+              std::sort(fp.nodes.begin(), fp.nodes.end());
+              footprint_of[ix] = std::move(fp);
             }
             const auto cs = cone_over(seeds);
             pr.cone_nodes = cs.nodes + prim_inputs;
@@ -16324,6 +16357,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         }
         if (batch_done.contains(ix)) {
           continue;  // settled by the batch check above
+        }
+        if (is_twin(ix)) {
+          continue;  // the same obligation as an earlier one: it takes that one's result
         }
         if (pr.cone_reused || pr.abc_proven || cyc < pr.abc_first_fail) {
           if (pr.kind == "assert_always" || checking) {
@@ -16585,13 +16621,151 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       if (std::find(adig.begin(), adig.end(), "?") == adig.end()) {
         vac_base = "pvac1:" + std::to_string(std::hash<std::string>{}(setup)) + ":cyc" + std::to_string(total_cyc) + ":";
       }
-      for (auto& pr : res.props) {
-        if (pr.kind == "assume" || pr.cone_digest.empty()) {
+      // The key of a goal is its footprint (Encoded::Footprint), not the run:
+      // its cone, the assumes in force in its scope whose cones meet it --
+      // directly or through other such assumes -- and the reset length only
+      // when the cone holds state whose value when reset ends depends on it.
+      // An assume that meets neither the cone nor those assumes constrains
+      // values the goal does not read, so its edits leave the goal true. A
+      // contradictory assume set is not reused away: the vacuity check below
+      // still runs on every changed set, and only a proof that survived it is
+      // stored. The instance path is not in the key either, so two instances
+      // of one unit that pose the same obligation share one proof. Checked
+      // assumes (prove-then-use) are keyed and stored like asserts.
+      std::string base_setup = std::format("run={};rst={};ia={};", phase_run ? 1 : 0, phase_reset ? 1 : 0, opts.ignore_assumes ? 1 : 0);
+      for (const auto& r : rnames) {
+        base_setup += r + ",";
+      }
+      // The ids that join footprints: the cone's own, plus a reset input that
+      // is not the run's (an input the solver leaves free).
+      auto ids_of = [&](const Encoded::Footprint& fp) {
+        std::vector<uint64_t> ids = fp.nodes;
+        for (const auto& r : fp.reset_inputs) {
+          if (reset_negset.find(r) == reset_negset.end()) {
+            ids.push_back(footprint_id("in:" + r));
+          }
+        }
+        return ids;
+      };
+      auto needs_hold = [&](const Encoded::Footprint& fp) {
+        if (fp.unreset_state) {
+          return true;
+        }
+        return std::any_of(fp.reset_inputs.begin(), fp.reset_inputs.end(), [&](const std::string& r) { return reset_negset.find(r) == reset_negset.end(); });
+      };
+      // Per scope: the assumes in force there (its own and the design tier's),
+      // joined into groups by a shared footprint id.
+      struct Scope_index {
+        std::vector<size_t> elig;
+        std::vector<int> parent;
+        absl::flat_hash_map<uint64_t, int> owner;
+        std::vector<int> unknown;  // assumes with no footprint: they meet every cone
+      };
+      absl::flat_hash_map<std::string, Scope_index> scope_index;
+      auto find_root = [](std::vector<int>& parent, int x) {
+        while (parent[static_cast<size_t>(x)] != x) {
+          parent[static_cast<size_t>(x)] = parent[static_cast<size_t>(parent[static_cast<size_t>(x)])];
+          x = parent[static_cast<size_t>(x)];
+        }
+        return x;
+      };
+      auto index_of = [&](const std::string& scope) -> Scope_index& {
+        auto [it, fresh] = scope_index.try_emplace(scope);
+        if (!fresh) {
+          return it->second;
+        }
+        auto& si = it->second;
+        for (size_t i = 0; i < res.props.size(); ++i) {
+          const auto& a = res.props[i];
+          if (a.kind == "assume" && !opts.ignore_assumes && (a.scope == scope || a.scope.empty())) {
+            si.elig.push_back(i);
+          }
+        }
+        si.parent.resize(si.elig.size());
+        for (size_t li = 0; li < si.elig.size(); ++li) {
+          si.parent[li] = static_cast<int>(li);
+          const auto fit = footprint_of.find(si.elig[li]);
+          if (fit == footprint_of.end()) {
+            si.unknown.push_back(static_cast<int>(li));
+            continue;
+          }
+          for (const auto id : ids_of(fit->second)) {
+            auto [oit, ofresh] = si.owner.try_emplace(id, static_cast<int>(li));
+            if (!ofresh) {
+              const int ra = find_root(si.parent, static_cast<int>(li));
+              const int rb = find_root(si.parent, oit->second);
+              si.parent[static_cast<size_t>(ra)] = rb;
+            }
+          }
+        }
+        return si;
+      };
+      for (size_t ix = 0; ix < res.props.size(); ++ix) {
+        auto& pr = res.props[ix];
+        if (pr.cone_digest.empty() || (pr.kind == "assume" && (opts.ignore_assumes || is_unchecked_assume_class(pr.aclass)))) {
           continue;
         }
-        const std::string base = "pcone3:" + pr.kind + ":" + pr.scope + ":" + pr.cone_digest + ":" + std::to_string(std::hash<std::string>{}(setup));
-        pr.cone_key = base + ":cyc" + std::to_string(total_cyc);
+        auto& si = index_of(pr.scope);
+        const auto gfit = footprint_of.find(ix);
+        std::vector<size_t> clo;
+        if (gfit == footprint_of.end()) {
+          clo = si.elig;  // an unknown cone meets every assume in force
+        } else {
+          absl::flat_hash_set<int> roots;
+          for (const auto id : ids_of(gfit->second)) {
+            if (const auto oit = si.owner.find(id); oit != si.owner.end()) {
+              roots.insert(find_root(si.parent, oit->second));
+            }
+          }
+          for (size_t li = 0; li < si.elig.size(); ++li) {
+            if (roots.contains(find_root(si.parent, static_cast<int>(li)))) {
+              clo.push_back(si.elig[li]);
+            }
+          }
+          for (const int li : si.unknown) {
+            clo.push_back(si.elig[static_cast<size_t>(li)]);
+          }
+        }
+        std::erase(clo, ix);
+        bool hold = !phase_run || pr.kind == "assert_always" || gfit == footprint_of.end() || needs_hold(gfit->second);
+        std::vector<std::string> cd;
+        std::set<std::string> ranges;
+        auto note_ranges = [&](const Encoded::Footprint& fp) {
+          for (const auto& nm : fp.inputs) {
+            if (const auto rit = ranged_ports.find(nm); rit != ranged_ports.end()) {
+              ranges.insert(std::format("{}={}..{}", nm, rit->second.first, rit->second.second));
+            }
+          }
+        };
+        if (gfit != footprint_of.end()) {
+          note_ranges(gfit->second);
+        }
+        for (const auto a : clo) {
+          cd.push_back(res.props[a].cone_digest.empty() ? std::string{"?"} : res.props[a].cone_digest);
+          const auto afit = footprint_of.find(a);
+          hold = hold || afit == footprint_of.end() || needs_hold(afit->second);
+          if (afit != footprint_of.end()) {
+            note_ranges(afit->second);
+          }
+        }
+        std::sort(cd.begin(), cd.end());
+        std::string fsetup = base_setup + (hold ? std::format("hold={};", reset_hold) : std::string{});
+        for (const auto& r : ranges) {
+          fsetup += "r:" + r + ",";
+        }
+        for (const auto& d : cd) {
+          fsetup += "a:" + d + ",";
+        }
+        // A closed unit's own goals and its callers' are told apart by their
+        // assumes and cones, not by the instance path.
+        const std::string scope_class = pr.scope.starts_with(k_unit_scope) ? std::string{"unit"} : pr.scope;
+        const std::string base = "pcone4:" + pr.kind + ":" + scope_class + ":" + pr.cone_digest + ":" + std::to_string(std::hash<std::string>{}(fsetup));
+        // A proof to a depth: the cycles of the whole run when the reset length
+        // matters, else the checked steps after it.
+        pr.cone_key = base + (hold ? ":cyc" + std::to_string(total_cyc) : ":steps" + std::to_string(total_cyc - reset_hold));
         pr.cone_key_any = base + ":any";
+        pr.fp_assumes = static_cast<int>(clo.size());
+        pr.fp_hold = hold;
         // An all-cycles proof covers any depth; a bounded one only its own.
         if (opts.verify_cache_lookup(pr.cone_key_any)) {
           pr.cone_reused = true;
@@ -16601,6 +16775,28 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         }
         if (pr.cone_reused) {
           pr.reuse_by = "hash";
+        }
+      }
+      // Two obligations of this run with one key are one obligation on other
+      // values: solve the first, and give the others its result. Only when both
+      // footprints are known and differ: one key over the very same values is
+      // either the same goal written twice or two goals the digest does not
+      // tell apart, and the second is not worth the risk.
+      twin_of.assign(res.props.size(), -1);
+      absl::flat_hash_map<std::string, size_t> first_of;
+      for (size_t ix = 0; ix < res.props.size(); ++ix) {
+        const auto& pr = res.props[ix];
+        if (pr.cone_key.empty() || pr.cone_reused) {
+          continue;
+        }
+        const auto [it, fresh] = first_of.try_emplace(pr.cone_key, ix);
+        if (fresh) {
+          continue;
+        }
+        const auto a = footprint_of.find(it->second);
+        const auto b = footprint_of.find(ix);
+        if (a != footprint_of.end() && b != footprint_of.end() && a->second.nodes != b->second.nodes) {
+          twin_of[ix] = static_cast<int>(it->second);
         }
       }
     }
@@ -16737,7 +16933,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             }
             continue;  // a checked assume is left out: fewer constraints, still sound
           }
-          if (pr.cone_reused || pr.refuted_at >= 0) {
+          if (pr.cone_reused || pr.refuted_at >= 0 || is_twin(it->second)) {
             continue;
           }
           Seq_prop sp{holds, {}, pr.kind == "assert_always"};
@@ -16932,13 +17128,6 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     state = std::move(nstate);
     mem = std::move(e.next_mem);
     reads = std::move(e.next_read);
-  }
-  if (opts.verify_cache_store) {
-    for (const auto& pr : res.props) {
-      if (!pr.cone_key.empty() && !pr.cone_reused && pr.refuted_at < 0 && pr.undecided_at < 0 && pr.proven_to == total_cyc - 1) {
-        opts.verify_cache_store(std::string{pr.cone_key});  // proven to the full bound
-      }
-    }
   }
 
   // ── P3 mining: harvest candidates → base-prove them; the V3 rung below then
@@ -17517,6 +17706,24 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             }
           }
         }
+        // A goal taken as proven at every cycle (from the cone cache, or from
+        // ABC) is an invariant of the reachable states: both step frames may
+        // assume it, as a cold run's Houdini set assumes it at frame 0. Without
+        // this an incremental run proved less than a cold one.
+        for (const auto& [occ_key, ix] : prop_ix) {
+          const auto& p = res.props[ix];
+          if (!(p.cone_reused_any || p.abc_unbounded) || p.refuted_at >= 0 || p.undecided_at >= 0
+              || (p.kind == "assume" && (opts.ignore_assumes || is_unchecked_assume_class(p.aclass)))) {
+            continue;
+          }
+          const cvc5::Term act = act_of(p.scope);
+          for (int f = 0; f < 2; ++f) {
+            if (auto it = cond_f[f].find(occ_key); it != cond_f[f].end()) {
+              cvc5::Term t = truth(it->second);
+              rs.assertFormula(solver_term(act.isNull() ? t : tm.mkTerm(cvc5::Kind::IMPLIES, {act, t})));
+            }
+          }
+        }
         // Step-vacuity guard: a contradictory free frame would "prove" anything.
         if (acc != nullptr) {  // --stats: raw checkSat, not through budget_check/mine_check
           ++acc->checks;
@@ -17689,6 +17896,27 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       pr.verdict = Verdict::Proven;  // BOUNDED: every checked cycle <= proven_to is UNSAT
     }
   }
+  // A goal that is the same obligation as an earlier one of this run was not
+  // solved: it takes that one's proof. A refuted or open leader leaves it open,
+  // since a counterexample would name the leader's values, not its own.
+  for (size_t ix = 0; ix < twin_of.size() && ix < res.props.size(); ++ix) {
+    if (twin_of[ix] < 0) {
+      continue;
+    }
+    const auto& lead = res.props[static_cast<size_t>(twin_of[ix])];
+    auto& pr = res.props[ix];
+    pr.twin_of = lead.msg + (lead.instance.empty() ? std::string{} : " [" + lead.instance + "]");
+    if (lead.verdict == Verdict::Proven) {
+      pr.verdict = Verdict::Proven;
+      pr.proven_to = lead.proven_to;
+      pr.unbounded = lead.unbounded;
+      pr.reuse_by = "twin";
+    } else {
+      pr.verdict = Verdict::Undecided;
+      pr.undecided_at = std::max(0, lead.refuted_at >= 0 ? lead.refuted_at : lead.undecided_at);
+      pr.undecided_why = std::format("not solved: the same obligation as {}, which is {}", pr.twin_of, lead.verdict == Verdict::Refuted ? "refuted" : "not proven");
+    }
+  }
 
   // Vacuity: contradictory FREE assumes (assume_nocheck) make every proof
   // vacuous. One plain checkSat over the frame + assumes (+ entailed frontier
@@ -17786,6 +18014,18 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           pr.unbounded = false;
           pr.undecided_why = why;
         }
+      }
+    }
+  }
+  // Store the proofs to the full bound only now: a key holds just the assumes
+  // that meet a goal, so a proof that a contradictory assume elsewhere in its
+  // scope made vacuous must never be stored (the edit that fixes that assume
+  // would not change the goal's key).
+  if (opts.verify_cache_store) {
+    for (const auto& pr : res.props) {
+      if (pr.verdict == Verdict::Proven && !pr.cone_key.empty() && !pr.cone_reused && pr.refuted_at < 0 && pr.undecided_at < 0
+          && pr.proven_to == total_cyc - 1) {
+        opts.verify_cache_store(std::string{pr.cone_key});  // proven to the full bound
       }
     }
   }

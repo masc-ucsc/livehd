@@ -4,6 +4,7 @@
 #include <cvc5/cvc5.h>
 
 #include <chrono>
+#include <cstdint>
 #include <deque>
 #include <map>
 #include <optional>
@@ -149,9 +150,30 @@ struct Encoded {
   // Structural digest of each property's cone (see cone_digest_of). Internal
   // names and source lines are left out, so renames and comment edits keep it.
   absl::flat_hash_map<int, std::string> prop_cone_digest;
-  // What a digest knows of a module with no body here (box_node_key -> text):
-  // the assumes that read its outputs, its contract as this instance states it.
+  // What a digest knows of a module with no body here, or of a state element
+  // (box_node_key -> text): the assumes that read it. For a module with no body
+  // that is its contract as this instance states it; for a register, which
+  // assumes bound it, so a goal over two alike registers says which one an
+  // assume constrains.
   absl::flat_hash_map<std::string, std::string> box_context;
+  // The footprint of each property's cone, for the cone cache's key
+  // (prove_properties): what the property's truth can depend on.
+  //   nodes          every occurrence node of the cone and every graph input
+  //                  it reaches (footprint_id), sorted: two cones meet when they
+  //                  share one. The clock and reset inputs of a register are not
+  //                  in it (the run drives them); `reset_inputs` names the
+  //                  latter.
+  //   unreset_state  the cone holds state whose value when reset ends depends
+  //                  on how long reset lasts: a latch, a memory, or a flop that
+  //                  no input resets to a constant.
+  //   inputs         the graph inputs it reaches, by name (for their ranges).
+  struct Footprint {
+    std::vector<uint64_t>    nodes;
+    bool                     unreset_state = false;
+    std::vector<std::string> reset_inputs;
+    std::vector<std::string> inputs;
+  };
+  absl::flat_hash_map<int, Footprint> prop_footprint;
   // Signal name (port or flop state key) -> the pin that drives it, so a
   // caller can seed a COI walk from a name.
   absl::flat_hash_map<std::string, hhds::Occurrence_pin> cone_seed;
@@ -422,8 +444,12 @@ std::string flop_state_key(const hhds::Graph& g, const hhds::Node_class& node);
 Encoded::Cone_stats cone_over(const std::vector<hhds::Occurrence_pin>& seeds);
 // Structural digest of the cone behind `starts` (names ignored, see encode.cpp).
 // `box_context` (Encoded::box_context) tells apart modules with no body that
-// the same contract does not bind.
+// the same contract does not bind, and registers that different assumes bind.
 std::string cone_digest_over(const std::vector<hhds::Occurrence_pin>& starts, const absl::flat_hash_map<std::string, std::string>* box_context = nullptr);
+// The footprint of the cone behind `starts` (Encoded::Footprint).
+Encoded::Footprint cone_footprint_over(const std::vector<hhds::Occurrence_pin>& starts);
+// The id a footprint gives a node key or an input ("in:<name>").
+uint64_t footprint_id(std::string_view text);
 
 // Canonicalize a flop's hierarchical name so a HIERARCHICAL stage register on
 // one side pairs with a FLATTENED reimplementation on the other. CIRCT/firtool
@@ -745,6 +771,8 @@ private:
   absl::flat_hash_map<std::string, std::string> digest_memo_;
   // Encoded::box_context per graph: the same in every cycle's encode.
   absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, std::string>> box_context_memo_;
+  // Encoded::prop_footprint per (graph, property occ), like digest_memo_.
+  absl::flat_hash_map<std::string, Encoded::Footprint> footprint_memo_;
   // Same key: a property's cone stats and reached inputs (the cone is per graph, not per cycle).
   absl::flat_hash_map<std::string, std::pair<Encoded::Cone_stats, std::vector<std::string>>> cone_memo_;
 

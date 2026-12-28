@@ -895,6 +895,16 @@ sh_test(
     tags = ["no-sandbox"],
 )
 
+# The cone cache keys a goal by its footprint: the assumes that meet its cone,
+# the reset length only for state it decides, no instance path. Each edit's
+# incremental run agrees with its cold run, goal by goal.
+sh_test(
+    name = "lhd_formal_cone_cache_footprint_test",
+    srcs = ["lhd_formal_cone_cache_footprint_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],
+)
+
 # Cross-version reuse in the ABC pre-pass: equivalence, counterexample replay,
 # PDR invariant (Houdini-filtered).
 # Same-cycle env assumes constrain asserts that come earlier in occurrence order.

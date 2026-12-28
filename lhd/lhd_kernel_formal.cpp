@@ -8767,12 +8767,14 @@ static void emit_formal_report(const std::string& path, const std::string& desig
         "\"block\": \"{}\", \"instance\": \"{}\", \"aclass\": \"{}\", \"verdict\": \"{}\", {}\"unbounded\": {}, \"proven_to\": {}, "
         "\"refuted_at\": {}, \"undecided_at\": {}, \"undecided_why\": {}, \"solve_work\": {}, "
         "\"in_budget_core\": {}, \"guarded\": {}, \"vacuous_guard\": {}, "
-        "\"cone_nodes\": {}, \"cone_state\": {}, \"cone_digest\": \"{}\", \"cone_reused\": {}, \"reuse_by\": \"{}\", \"witness\": "
+        "\"cone_nodes\": {}, \"cone_state\": {}, \"cone_digest\": \"{}\", \"cone_reused\": {}, \"reuse_by\": \"{}\", "
+        "\"footprint_assumes\": {}, \"footprint_hold\": {}, \"twin_of\": {}, \"witness\": "
         "{}{}}}{}\n",
         json_esc(prop_id(p)), json_esc(p.kind), json_esc(file), line.empty() ? "0" : line, json_esc(p.msg), json_esc(p.block), json_esc(p.instance),
         json_esc(p.aclass), verdict, depth, p.unbounded ? "true" : "false", p.proven_to, p.refuted_at, p.undecided_at,
         why.empty() ? std::string{"null"} : "\"" + json_esc(why) + "\"", p.solve_work, in_core.contains(i) ? "true" : "false", p.guarded ? "true" : "false",
         p.vacuous_guard ? "true" : "false", p.cone_nodes, p.cone_state, p.cone_digest, p.cone_reused ? "true" : "false", json_esc(p.reuse_by),
+        p.fp_assumes, p.fp_hold ? "true" : "false", p.twin_of.empty() ? std::string{"null"} : "\"" + json_esc(p.twin_of) + "\"",
         p.witness.empty() ? std::string{"null"} : "\"" + json_esc(p.witness) + "\"",
         replays.contains(&p) ? ", \"replay\": " + goal_replay_json(replays.at(&p)) : std::string{}, i + 1 < r.props.size() ? "," : "");
   }
@@ -10124,7 +10126,10 @@ void formal_verify_command(Options& opts, Result& res) {
     // COI of this property, when the encoder measured it.
     std::string coi = p.cone_nodes < 0
                           ? std::string{}
-                          : std::format("  [COI {} node(s), {} state{}]", p.cone_nodes, p.cone_state, p.cone_reused ? ", reused from cone cache" : "");
+                          : std::format("  [COI {} node(s), {} state{}]", p.cone_nodes, p.cone_state,
+                                        p.cone_reused                               ? std::string{", reused from cone cache"}
+                                        : p.reuse_by == "twin" && !p.twin_of.empty() ? ", the same obligation as " + p.twin_of
+                                                                                     : std::string{});
     if (!p.block.empty()) {
       msg += " [" + p.block + "]";  // block (+@instance) attribution
     } else if (!p.instance.empty()) {

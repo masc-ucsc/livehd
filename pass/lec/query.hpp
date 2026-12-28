@@ -1102,7 +1102,15 @@ struct Prop_result {
   bool cone_reused_any = false;  // reused from an all-cycles proof
   bool abc_proven = false;       // ABC bmc3 pre-pass: cannot fail within the bound
   bool abc_unbounded = false;    // ABC pre-pass: holds in every cycle (PDR or reused)
-  std::string reuse_by;          // "" | hash | equiv | cex | inv | pdr+inv: what settled it
+  std::string reuse_by;          // "" | hash | twin | equiv | cex | inv | pdr+inv: what settled it
+  // The cone cache's footprint key: how many assumes meet the cone (directly or
+  // through other assumes) and so enter its key (-1 = no key), whether the reset
+  // length enters it (the cone holds state whose value when reset ends depends
+  // on it), and, for a goal not solved because another one of this run is the
+  // same obligation (same cone, assumes and setup, on other values), that one.
+  int fp_assumes = -1;
+  bool fp_hold = true;
+  std::string twin_of;
   int abc_first_fail = -1;       // ABC bmc3 pre-pass: cannot fail before this cycle
   int refuted_at = -1;           // first cycle with a reachable violation (SAT)
   int undecided_at = -1;         // first cycle where the solver gave up (a limit / no answer);

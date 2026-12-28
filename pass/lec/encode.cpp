@@ -1527,8 +1527,10 @@ static Encoded::Cone_stats cone_of(const hhds::Occurrence_pin& start, std::vecto
   return cs;
 }
 
-// The modules with no body here (Sub occurrences a walk does not enter) in the
-// cone behind `start`, by box_node_key.
+static bool is_state_op(Ntype_op op) { return op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Memory; }
+
+// The modules with no body here (Sub occurrences a walk does not enter) and the
+// state elements in the cone behind `start`, by box_node_key.
 static std::vector<std::string> cone_boxes(const hhds::Occurrence_pin& start) {
   std::vector<std::string> out;
   absl::flat_hash_set<std::string> seen;
@@ -1543,7 +1545,7 @@ static std::vector<std::string> cone_boxes(const hhds::Occurrence_pin& start) {
     if (node.is_invalid() || !seen.insert(box_node_key(node)).second) {
       continue;
     }
-    if (gu::type_op_of(node) == Ntype_op::Sub) {
+    if (gu::type_op_of(node) == Ntype_op::Sub || is_state_op(gu::type_op_of(node))) {
       out.push_back(box_node_key(node));
     }
     for (const auto& sink : node.inp_sorted_pins()) {
@@ -1553,6 +1555,116 @@ static std::vector<std::string> cone_boxes(const hhds::Occurrence_pin& start) {
     }
   }
   return out;
+}
+
+// A native loop's domain index is a call binding: the body's index input has
+// no driver, and its value is the iteration's (Encoder::encode, driver_val).
+static std::optional<int64_t> loop_index_of(const hhds::Occurrence_pin& dpin) {
+  const auto steps = dpin.path().steps();
+  if (steps.empty() || !steps.back().ordinal) {
+    return std::nullopt;
+  }
+  auto io = dpin.get_graph()->get_io();
+  auto* lib = io ? io->get_library() : nullptr;
+  auto parent = lib ? lib->get_graph(steps.back().subnode.gid) : std::shared_ptr<hhds::Graph>{};
+  if (!parent) {
+    return std::nullopt;
+  }
+  auto site = parent->get_node(hhds::Class_index{steps.back().subnode.value});
+  if (auto loop = site.subnode_loop(); loop && loop->index_input && dpin.get_port_id() == *loop->index_input) {
+    return loop->index_at(*steps.back().ordinal);
+  }
+  return std::nullopt;
+}
+
+uint64_t footprint_id(std::string_view text) {
+  uint64_t h = 0xcbf29ce484222325ULL;  // 64-bit FNV-1a: a collision only joins two footprints
+  for (const unsigned char c : text) {
+    h ^= c;
+    h *= 0x100000001b3ULL;
+  }
+  return h;
+}
+
+// The footprint of the cone behind `starts`: one backward walk through logic
+// and state, as cone_of. The clock and reset of a register are the run's to
+// drive when they are graph inputs, so they do not join two cones; a reset that
+// logic computes is followed like any data.
+Encoded::Footprint cone_footprint_over(const std::vector<hhds::Occurrence_pin>& starts) {
+  Encoded::Footprint fp;
+  absl::flat_hash_set<std::string> seen;
+  absl::flat_hash_set<uint64_t> ids;
+  std::set<std::string> resets;
+  std::set<std::string> inputs;
+  std::vector<hhds::Occurrence_pin> work(starts.begin(), starts.end());
+  while (!work.empty()) {
+    auto pin = work.back();
+    work.pop_back();
+    if (pin.is_invalid()) {
+      continue;
+    }
+    if (pin.is_const()) {
+      if (gu::const_of(pin).has_unknowns()) {
+        ids.insert(footprint_id("x"));  // an unknown constant: one shared free value, conservatively
+      }
+      continue;
+    }
+    if (gu::is_graph_input_pin(pin)) {
+      if (loop_index_of(pin)) {
+        continue;  // a loop iteration's index: a constant of that iteration
+      }
+      std::string nm(pin.get_pin_name());
+      ids.insert(footprint_id("in:" + nm));
+      inputs.insert(std::move(nm));
+      continue;
+    }
+    auto node = pin.get_master_node();
+    if (node.is_invalid()) {
+      continue;
+    }
+    auto key = box_node_key(node);
+    if (!seen.insert(key).second) {
+      continue;
+    }
+    ids.insert(footprint_id(key));
+    const auto op = gu::type_op_of(node);
+    const int clock_pid = is_state_op(op) ? static_cast<int>(Ntype::get_sink_pid(op, "clock_pin")) : -1;
+    const int reset_pid = op == Ntype_op::Flop ? static_cast<int>(Ntype::get_sink_pid(op, "reset_pin")) : -1;
+    const int init_pid = op == Ntype_op::Flop ? static_cast<int>(Ntype::get_sink_pid(op, "initial")) : -1;
+    hhds::Occurrence_pin rst;
+    hhds::Occurrence_pin init;
+    for (const auto& sink : node.inp_sorted_pins()) {
+      const auto pid = static_cast<int>(sink.get_port_id());
+      for (const auto& drv : sink.get_driver_pins()) {
+        if (op == Ntype_op::Flop && pid == reset_pid && rst.is_invalid()) {
+          rst = drv;
+        }
+        if (op == Ntype_op::Flop && pid == init_pid && init.is_invalid()) {
+          init = drv;
+        }
+        if ((pid == clock_pid || pid == reset_pid) && !drv.is_invalid() && !drv.is_const() && gu::is_graph_input_pin(drv)) {
+          continue;  // driven by the run, not data
+        }
+        work.push_back(drv);
+      }
+    }
+    if (op == Ntype_op::Latch || op == Ntype_op::Memory) {
+      fp.unreset_state = true;
+    } else if (op == Ntype_op::Flop) {
+      const bool by_input = !rst.is_invalid() && !rst.is_const() && gu::is_graph_input_pin(rst);
+      const bool known = init.is_invalid() || (init.is_const() && !gu::const_of(init).has_unknowns());
+      if (by_input && known) {
+        resets.emplace(rst.get_pin_name());
+      } else {
+        fp.unreset_state = true;
+      }
+    }
+  }
+  fp.nodes.assign(ids.begin(), ids.end());
+  std::sort(fp.nodes.begin(), fp.nodes.end());
+  fp.reset_inputs.assign(resets.begin(), resets.end());
+  fp.inputs.assign(inputs.begin(), inputs.end());
+  return fp;
 }
 
 // 128-bit FNV-1a, two lanes; stable across runs and builds.
@@ -1577,6 +1689,12 @@ std::string cone_digest_over(const std::vector<hhds::Occurrence_pin>& starts, co
   std::vector<hhds::Occurrence_pin> work(starts.begin(), starts.end());
   auto pin_token = [](const hhds::Occurrence_pin& pin) -> std::string {
     if (gu::is_graph_input_pin(pin)) {
+      // A loop body's index input is that iteration's value: two iterations of
+      // one body are two cones (they shared one digest, so a stored proof of
+      // one iteration was taken for another).
+      if (const auto li = loop_index_of(pin)) {
+        return std::format("k:{}:{}", *li, gu::bits_of(pin));
+      }
       return std::format("in:{}:{}", pin.get_pin_name(), gu::bits_of(pin));
     }
     if (pin.is_const()) {
@@ -1629,16 +1747,19 @@ std::string cone_digest_over(const std::vector<hhds::Occurrence_pin>& starts, co
     // known by its name and by the assumes that read it: the free outputs of
     // two units with the same ports, or of two instances of one unit with
     // other inputs, are values that different contracts bound, and nothing
-    // else in the cone tells them apart.
+    // else in the cone tells them apart. A state element is known by the
+    // assumes that read it too: two alike registers with no reset value are
+    // two free values, and which one an assume bounds decides a goal over both.
     std::string module;
-    if (gu::type_op_of(nodes[i]) == Ntype_op::Sub) {
+    const auto node_op = gu::type_op_of(nodes[i]);
+    if (node_op == Ntype_op::Sub) {
       if (const auto sio = nodes[i].get_subnode_io(); sio != nullptr) {
         module = std::format(":{}", sio->get_name());
       }
-      if (box_context != nullptr) {
-        if (const auto it = box_context->find(box_node_key(nodes[i])); it != box_context->end()) {
-          module += "|" + it->second;
-        }
+    }
+    if (box_context != nullptr && (node_op == Ntype_op::Sub || is_state_op(node_op))) {
+      if (const auto it = box_context->find(box_node_key(nodes[i])); it != box_context->end()) {
+        module += "|" + it->second;
       }
     }
     lab[i] = digest128(std::format("op:{}{}", static_cast<int>(gu::type_op_of(nodes[i])), module));
@@ -4562,7 +4683,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       return cond_drv;
     };
     // The contract of each module with no body: the assumes that read its
-    // outputs, each by its digest with the module known by name alone.
+    // outputs, each by its digest with the module known by name alone. And the
+    // assumes that read each state element, the same way.
     auto [bcit, bfresh] = box_context_memo_.try_emplace(std::to_string(reinterpret_cast<uintptr_t>(g)));
     if (bfresh) {
       absl::flat_hash_map<std::string, std::vector<std::string>> read_by;
@@ -4633,6 +4755,11 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           dit->second = cone_digest_over({cond_drv}, &bcit->second);
         }
         out.prop_cone_digest[occ] = dit->second;
+        auto [fit, ffresh] = footprint_memo_.try_emplace(mk);
+        if (ffresh) {
+          fit->second = cone_footprint_over({cond_drv});
+        }
+        out.prop_footprint[occ] = fit->second;
       }
       // Which assumes are ACTIVE hypotheses (see Encoded::prop_active_assume).
       // Record the decision by occ so the design-assumption asserter never has to
