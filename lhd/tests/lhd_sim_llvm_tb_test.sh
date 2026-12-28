@@ -44,6 +44,12 @@ test good(n:U20 = 60) {
     d.reset = clock < 2
     step
     wrap sum += d.value
+    // Index with a DUT output, including writes across the word boundary.
+    const bit = 32 + d.value#[0..+5]
+    mut mask:U80 = 0
+    mask#[bit..+2] = 3
+    mask#[bit] = 0
+    assert(mask == (2 << bit))
     if clock == 59 { assert(d.value == 44, "final count") }
   }
   puts("sum={sum} value={d.value}")
