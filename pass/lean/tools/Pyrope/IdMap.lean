@@ -158,8 +158,80 @@ theorem joined_owes_none {s : Nat → Step κ} (hj : ∀ k, JoinOK s k) (n k : N
   · simp only [hk, ite_false] at h
     split at h <;> cases h
 
+/-! ## Order by age
+
+An `order` hop after a `tag` hop keeps a map by tag: each tag holds one token at a time
+(`token.<t>.tag_reuse.<p>`), with its age, the order in which it was accepted. The token at the point
+is the oldest the map holds, and `token.<t>.program_order.<p>` checks that no older token is still on
+its way. Here `dlv n` is the identity (age) a point delivers at cycle `n`, and `gone n i` says that
+identity `i` was delivered or cancelled before cycle `n`. -/
+
+/-- The goals of one point, as properties of a run. -/
+structure AgeOK (dlv : Nat → Option Nat) (gone : Nat → Nat → Prop) : Prop where
+  /-- once delivered or cancelled, always so -/
+  mono : ∀ m n i, m ≤ n → gone m i → gone n i
+  /-- a token delivered at `n` was not gone, and is gone from then on (its status is final) -/
+  fresh : ∀ n i, dlv n = some i → ¬ gone n i
+  after : ∀ n i, dlv n = some i → gone (n + 1) i
+  /-- `program_order`: every older token is gone when a token is delivered -/
+  older : ∀ n a, dlv n = some a → ∀ b, b < a → gone n b
+
+/-- **Order by age.** The identities a point delivers increase, cycle after cycle. -/
+theorem age_order {dlv : Nat → Option Nat} {gone : Nat → Nat → Prop} (h : AgeOK dlv gone) :
+    ∀ m n a b, m < n → dlv m = some a → dlv n = some b → a < b := by
+  intro m n a b hmn ha hb
+  rcases Nat.lt_trichotomy a b with hlt | heq | hgt
+  · exact hlt
+  · subst heq
+    exact absurd (h.mono (m + 1) n a hmn (h.after m a ha)) (h.fresh n a hb)
+  · exact absurd (h.mono m n b (Nat.le_of_lt hmn) (h.older m a ha b hgt)) (h.fresh n b hb)
+
+/-- The goals of a point with lanes, which delivers several identities a cycle, oldest first. -/
+structure AgeLanesOK (dlv : Nat → List Nat) (gone : Nat → Nat → Prop) : Prop where
+  mono : ∀ m n i, m ≤ n → gone m i → gone n i
+  fresh : ∀ n i, i ∈ dlv n → ¬ gone n i
+  after : ∀ n i, i ∈ dlv n → gone (n + 1) i
+  /-- every older token is gone, or delivered in the same cycle -/
+  older : ∀ n a, a ∈ dlv n → ∀ b, b < a → gone n b ∨ b ∈ dlv n
+
+/-- **Order by age, with lanes.** Every identity a later cycle delivers is younger. -/
+theorem age_order_lanes {dlv : Nat → List Nat} {gone : Nat → Nat → Prop} (h : AgeLanesOK dlv gone) :
+    ∀ m n a b, m < n → a ∈ dlv m → b ∈ dlv n → a < b := by
+  intro m n a b hmn ha hb
+  rcases Nat.lt_trichotomy a b with hlt | heq | hgt
+  · exact hlt
+  · subst heq
+    exact absurd (h.mono (m + 1) n a hmn (h.after m a ha)) (h.fresh n a hb)
+  · rcases h.older m a ha b hgt with hg | hd
+    · exact absurd (h.mono m n b (Nat.le_of_lt hmn) hg) (h.fresh n b hb)
+    · exact absurd (h.mono (m + 1) n b hmn (h.after m b hd)) (h.fresh n b hb)
+
+/-- **Within one tag.** If `tagOf` gives each identity its tag, the tokens of any one tag are
+delivered in the order they were accepted: the k-th token of a tag before the (k+1)-th. -/
+theorem tag_order {dlv : Nat → Option Nat} {gone : Nat → Nat → Prop} (h : AgeOK dlv gone) {τ : Type}
+    (tagOf : Nat → τ) (g : τ) : ∀ m n a b, m < n → dlv m = some a → dlv n = some b → tagOf a = g → tagOf b = g → a < b :=
+  fun m n a b hmn ha hb _ _ => age_order h m n a b hmn ha hb
+
+/-! ## A join at any later point
+
+The parent numbered `k` may reach its join point several hops after the fork. `joinAt n k` says it
+reaches the join point at cycle `n`; `doneBy n c k` that the child of kind `c` with number `k`
+finished before cycle `n`. -/
+
+/-- **The join law by identity.** If the join goal holds for every parent number, a parent that
+reached its join point has every child finished, at that cycle and after. -/
+theorem join_any {κ : Type} {joinAt : Nat → Nat → Prop} {doneBy : Nat → κ → Nat → Prop}
+    (mono : ∀ m n c k, m ≤ n → doneBy m c k → doneBy n c k)
+    (hj : ∀ n k, joinAt n k → ∀ c, doneBy (n + 1) c k) :
+    ∀ n k, joinAt n k → ∀ m, n < m → ∀ c, doneBy m c k :=
+  fun n k hn m hm c => mono (n + 1) m c k hm (hj n k hn c)
+
 #audit_axioms queue_law_lanes
 #audit_axioms join_law
 #audit_axioms joined_owes_none
+#audit_axioms age_order
+#audit_axioms age_order_lanes
+#audit_axioms tag_order
+#audit_axioms join_any
 
 end Pyrope.IdMap
