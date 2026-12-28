@@ -310,6 +310,7 @@ void Inou_yosys_api::do_tolg(Eprp_var& var) {
   const auto frontend{var.get("frontend")};
   const auto setundef{var.get("setundef")};
   const auto memory_mode{var.get("memory_mode")};
+  const auto split_registers{var.get("split_registers")};
 
   mustache::data vars;
   vars.set("path", path);
@@ -426,6 +427,13 @@ void Inou_yosys_api::do_tolg(Eprp_var& var) {
     }
   }
 
+  if (split_registers == "false") {
+    vars.set("whole_registers", mustache::data::type::bool_true);
+  } else if (!split_registers.empty() && split_registers != "true") {
+    livehd::diag::err("inou.yosys", "bad-option", "io").msg("unrecognized split_registers {} option. Supported values: true, false", split_registers).fatal();
+    return;
+  }
+
   if (!memory_mode.empty()) {
     if (memory_mode == "collect" || memory_mode == "preserve") {
       vars.set("memory_collect", mustache::data::type::bool_true);
@@ -488,6 +496,10 @@ void Inou_yosys_api::setup() {
   m1.add_label_optional("slang_flags", "comma- (or \\x1f-) separated flags for read_slang command", "");
   m1.add_label_optional("setundef", "replace undef/don't-care values before graph import: zero|true", "");
   m1.add_label_optional("memory_mode", "memory lowering mode before graph import: default|nomap|collect|preserve", "");
+  m1.add_label_optional("split_registers",
+                        "true|false: one flop per bit for a register that separate processes write in slices (default true). false keeps one "
+                        "flop per slice, named reg[msb:lsb]: fewer flops for the Lean export and its simulators",
+                        "");
   m1.add_label_optional("macrolib", "comma-separated Liberty files read as hard-macro declarations before elaboration", "");
   m1.add_label_optional("blackbox", "comma-separated Verilog files read as blackbox declarations before elaboration", "");
 

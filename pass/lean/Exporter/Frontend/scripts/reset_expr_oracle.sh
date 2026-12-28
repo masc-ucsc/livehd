@@ -43,7 +43,7 @@ for v in sync swap; do
   cmp -s "$OUT/arst.sv" "$OUT/arst_$v.sv" && { echo "FAIL: the $v control did not apply"; exit 1; }
 done
 
-"$LHD" compile "$OUT/arst.sv" --reader yosys-slang --top arst --set yosys.setundef=zero --emit-dir "lg:$OUT/lg" \
+"$LHD" compile "$OUT/arst.sv" --reader yosys-slang --top arst --set yosys.setundef=zero --set yosys.split_registers=false --emit-dir "lg:$OUT/lg" \
   --workdir "$OUT/cw" > "$OUT/compile.log" 2>&1 || { tail -5 "$OUT/compile.log"; echo "FAIL: compile"; exit 1; }
 "$LHD" compile "lg:$OUT/lg" --top arst --workdir "$OUT/lw" --emit-dir "lean:$OUT/lean" \
   --set formal.lean.mode=verified_compiler > "$OUT/lean.log" 2>&1 \

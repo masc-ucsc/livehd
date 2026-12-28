@@ -49,7 +49,7 @@ $CR "$ROW" s1_compile_lg "$B/s1_compile" "${FP_MEMMAX:-48G}" "${FP_TIMEOUT:-0}" 
   "$LOPT" compile verilog "$WRAP" --reader yosys-slang --top "$TOP" \
   --workdir "$B/s1_compile/work" --result-json "$B/s1_compile/result.json" \
   --emit-dir lg:"$B/s1_compile/lg" --set yosys.filelist_file="$FL" \
-  --set yosys.setundef=zero -- --ignore-assertions
+  --set yosys.setundef=zero --set yosys.split_registers=false -- --ignore-assertions
 s1=$(cat "$B/s1_compile/exit" 2>/dev/null || echo 99)
 # GATE ON THE PRODUCER'S EXIT, not on the directory existing: a failed compile
 # still creates the lg: directory, so `-d` admitted a broken phase.  The result

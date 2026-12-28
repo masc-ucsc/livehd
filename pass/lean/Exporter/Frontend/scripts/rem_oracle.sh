@@ -48,7 +48,7 @@ EOF
 sed "s/\bsigned\b//g; s/8'sd/8'd/g" "$OUT/rmd.sv" > "$OUT/rmd_uns.sv"
 cmp -s "$OUT/rmd.sv" "$OUT/rmd_uns.sv" && { echo "FAIL: the unsigned control did not apply"; exit 1; }
 
-"$LHD" compile "$OUT/rmd.sv" --reader yosys-slang --top rmd --set yosys.setundef=zero --emit-dir "lg:$OUT/lg" \
+"$LHD" compile "$OUT/rmd.sv" --reader yosys-slang --top rmd --set yosys.setundef=zero --set yosys.split_registers=false --emit-dir "lg:$OUT/lg" \
   --workdir "$OUT/cw" > "$OUT/compile.log" 2>&1 || { tail -5 "$OUT/compile.log"; echo "FAIL: compile"; exit 1; }
 "$LHD" compile "lg:$OUT/lg" --top rmd --workdir "$OUT/lw" --emit-dir "lean:$OUT/lean" \
   --set formal.lean.mode=verified_compiler > "$OUT/lean.log" 2>&1 \
@@ -129,7 +129,7 @@ module rmv(input [7:0] a, input [3:0] b, output [7:0] r);
   assign r = a % b;
 endmodule
 EOF
-"$LHD" compile "$OUT/rmv.sv" --reader yosys-slang --top rmv --set yosys.setundef=zero --emit-dir "lg:$OUT/lgv" \
+"$LHD" compile "$OUT/rmv.sv" --reader yosys-slang --top rmv --set yosys.setundef=zero --set yosys.split_registers=false --emit-dir "lg:$OUT/lgv" \
   --workdir "$OUT/cwv" > "$OUT/compile_v.log" 2>&1 || { tail -5 "$OUT/compile_v.log"; echo "FAIL: compile rmv"; exit 1; }
 if "$LHD" compile "lg:$OUT/lgv" --top rmv --workdir "$OUT/lwv" --emit-dir "lean:$OUT/leanv" \
      --set formal.lean.mode=verified_compiler > "$OUT/lean_v.log" 2>&1; then

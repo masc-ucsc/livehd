@@ -45,7 +45,7 @@ export_toy() {
   local top=$1 name=$2
   shift 2
   if [[ ! -d "$OUT/lg_$top" ]]; then
-    "$LHD" compile "$FIX/$top.sv" --reader yosys-slang --top "$top" --set yosys.setundef=zero \
+    "$LHD" compile "$FIX/$top.sv" --reader yosys-slang --top "$top" --set yosys.setundef=zero --set yosys.split_registers=false \
       --emit-dir "lg:$OUT/lg_$top" --workdir "$OUT/cw_$top" > "$OUT/compile_$top.log" 2>&1 \
       || { tail -5 "$OUT/compile_$top.log"; fail "lhd compile of $top.sv (log $OUT/compile_$top.log)"; }
   fi

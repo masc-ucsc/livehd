@@ -64,7 +64,7 @@ expect "$L" "r['verdict'].startswith('REFINEMENT PROVED') and r['unranked'] == [
 # the negative control: the same point with one shared pop channel is not Moore
 echo '{"family": "buffers", "name": "lifo_shared", "params": {"streams": [{"name": "f", "fields": [["data", 4]]}]}, "point": {"order_f": "bag", "data_f": "unchanged", "cap_f": 2}}' > "$OUT/lifo_shared.json"
 "$PY" -I "$S/abs_dsl.py" gen "$OUT/lifo_shared.json" "$OUT/lifo_shared" > /dev/null
-"$LHD" compile "$OUT/lifo_shared/lifo_shared.sv" --reader yosys-slang --top lifo_shared --set yosys.setundef=zero \
+"$LHD" compile "$OUT/lifo_shared/lifo_shared.sv" --reader yosys-slang --top lifo_shared --set yosys.setundef=zero --set yosys.split_registers=false \
   --emit-dir "lg:$OUT/lifo_shared/w/lg" --workdir "$OUT/lifo_shared/w/wc" > /dev/null 2>&1
 "$LHD" compile "lg:$OUT/lifo_shared/w/lg" --top lifo_shared --workdir "$OUT/lifo_shared/w/we" --emit-dir "lean:$OUT/lifo_shared/lean" \
   --set formal.lean.mode=verified_compiler --set formal.lean.max_width=0 > /dev/null 2>&1
@@ -83,7 +83,7 @@ L="$OUT/fifo2_test_cap3/leaf.json"
 expect "$L" "r['point']['cap_f'] == 3 and r['rank_search'][-1]['chosen'] == {'push_f': 1, 'pop_f': 0}" "fifo2_test at capacity 3: the push's rank zero fails, blocked (waits on the pop) chosen"
 expect "$L" "r['verdict'].startswith('REFINEMENT PROVED') and r['unranked'] == []" "fifo2_test at capacity 3: REFINEMENT PROVED with progress"
 # the protocol-respecting master on burst_slave_test
-"$LHD" compile "$FX/burst_slave_test.sv" --reader yosys-slang --top burst_slave_test --set yosys.setundef=zero --emit-dir "lg:$OUT/burst_slave_test/w/lg" \
+"$LHD" compile "$FX/burst_slave_test.sv" --reader yosys-slang --top burst_slave_test --set yosys.setundef=zero --set yosys.split_registers=false --emit-dir "lg:$OUT/burst_slave_test/w/lg" \
   --workdir "$OUT/burst_slave_test/w/wc" > /dev/null 2>&1
 "$LHD" compile "lg:$OUT/burst_slave_test/w/lg" --top burst_slave_test --workdir "$OUT/burst_slave_test/w/we" --emit-dir "lean:$OUT/burst_slave_test/lean" \
   --set formal.lean.mode=verified_compiler --set formal.lean.max_width=0 > /dev/null 2>&1

@@ -53,7 +53,7 @@ EOF
 sed 's/\$signed//g; s/\bsigned\b//g; s/-8.sd3/-8'"'"'d3/; s/8.sd0/8'"'"'d0/' "$OUT/sdv.sv" > "$OUT/sdv_uns.sv"
 cmp -s "$OUT/sdv.sv" "$OUT/sdv_uns.sv" && { echo "FAIL: the unsigned control did not apply"; exit 1; }
 
-"$LHD" compile "$OUT/sdv.sv" --reader yosys-slang --top sdv --set yosys.setundef=zero --emit-dir "lg:$OUT/lg" \
+"$LHD" compile "$OUT/sdv.sv" --reader yosys-slang --top sdv --set yosys.setundef=zero --set yosys.split_registers=false --emit-dir "lg:$OUT/lg" \
   --workdir "$OUT/cw" > "$OUT/compile.log" 2>&1 || { tail -5 "$OUT/compile.log"; echo "FAIL: compile"; exit 1; }
 "$LHD" compile "lg:$OUT/lg" --top sdv --workdir "$OUT/lw" --emit-dir "lean:$OUT/lean" \
   --set formal.lean.mode=verified_compiler > "$OUT/lean.log" 2>&1 \

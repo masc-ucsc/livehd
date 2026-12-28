@@ -3350,6 +3350,10 @@ struct Yosys2lg_Pass : public Yosys::Pass {
     log("    -path [default=lgdb]\n");
     log("        Specify from which path to read\n");
     log("\n");
+    log("    -whole_registers\n");
+    log("        Keep one flop per slice of a register that separate processes write.\n");
+    log("        By default each of its bits becomes a flop.\n");
+    log("\n");
     log("\n");
   }
 
@@ -3358,8 +3362,13 @@ struct Yosys2lg_Pass : public Yosys::Pass {
 
     size_t argidx;
     std::string path("lgdb");
+    bool whole_registers = false;
 
     for (argidx = 1; argidx < args.size(); argidx++) {
+      if (args[argidx] == "-whole_registers") {
+        whole_registers = true;
+        continue;
+      }
       if (args[argidx] == "-path") {
         path = std::string(args[++argidx]);
         continue;
@@ -3515,7 +3524,11 @@ struct Yosys2lg_Pass : public Yosys::Pass {
         // Separate processes can drive disjoint slices of one register.
         // Once all readers and signs are known, give their lanes the same
         // identities as single-bit chunks. Unsupported splits retain the
-        // unique range name and the original transition.
+        // unique range name and the original transition, and so does every
+        // slice with -whole_registers.
+        if (whole_registers) {
+          slices.clear();
+        }
         for (const auto& slice : slices) {
           const auto lanes = livehd::graph_util::split_register_bits(*g, slice.node);
           for (size_t i = 0; i < lanes.size(); ++i) {

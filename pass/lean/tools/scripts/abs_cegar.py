@@ -210,7 +210,7 @@ def system(task, vec, d):
     w = os.path.join(d, "w")
     shutil.rmtree(w, ignore_errors=True)
     c1 = subprocess.run([LHD, "compile", os.path.join(d, "prod.sv"), "--reader", "yosys-slang", "--top", "abs_sys",
-                         "--set", "yosys.setundef=zero", "--emit-dir", f"lg:{w}/lg", "--workdir", f"{w}/wc"],
+                         "--set", "yosys.setundef=zero", "--set", "yosys.split_registers=false", "--emit-dir", f"lg:{w}/lg", "--workdir", f"{w}/wc"],
                         capture_output=True, text=True)
     c2 = subprocess.run([LHD, "compile", f"lg:{w}/lg", "--top", "abs_sys", "--workdir", f"{w}/we", "--emit-dir",
                          f"lean:{d}/lean", "--set", "formal.lean.mode=verified_compiler", "--set", "formal.lean.max_width=0"],
@@ -432,7 +432,7 @@ def sys_system(task, vec, d):
     w = os.path.join(d, "w")
     shutil.rmtree(w, ignore_errors=True)
     c1 = subprocess.run([LHD, "compile", os.path.join(d, "prod.sv"), "--reader", "yosys-slang", "--top", "abs_sys",
-                         "--set", "yosys.setundef=zero", "--emit-dir", f"lg:{w}/lg", "--workdir", f"{w}/wc"],
+                         "--set", "yosys.setundef=zero", "--set", "yosys.split_registers=false", "--emit-dir", f"lg:{w}/lg", "--workdir", f"{w}/wc"],
                         capture_output=True, text=True)
     c2 = subprocess.run([LHD, "compile", f"lg:{w}/lg", "--top", "abs_sys", "--workdir", f"{w}/we", "--emit-dir",
                          f"lean:{d}/lean", "--set", "formal.lean.mode=verified_compiler", "--set", "formal.lean.max_width=0"],

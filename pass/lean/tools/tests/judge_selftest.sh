@@ -181,7 +181,7 @@ done
 
 cert() { # <design> <top> <src> : compile [-> single_edge] -> certificate in <design>_lean/
   local d=$1 top=$2 src=$3
-  "$LHD" compile "$src" --reader yosys-slang --top "$top" --set compile.yosys.setundef=zero \
+  "$LHD" compile "$src" --reader yosys-slang --top "$top" --set compile.yosys.setundef=zero --set compile.yosys.split_registers=false \
     --emit-dir "lg:$OUT/${d}_lg" --workdir "$OUT/${d}_cw" > "$OUT/$d.compile.log" 2>&1 \
     || { tail -5 "$OUT/$d.compile.log"; echo "FAIL: compile $d"; exit 1; }
   "$LHD" pass single_edge --top "$top" "lg:$OUT/${d}_lg" --emit-dir "lg:$OUT/${d}_se" \

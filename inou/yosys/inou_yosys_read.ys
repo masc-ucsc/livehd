@@ -110,4 +110,4 @@ setundef -zero
 
 write_rtlil pp-mem.il
 write_verilog pp.v
-yosys2lg -path {{path}}
+yosys2lg {{#whole_registers}}-whole_registers {{/whole_registers}}-path {{path}}

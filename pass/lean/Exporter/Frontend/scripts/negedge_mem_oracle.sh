@@ -137,7 +137,7 @@ for d in "${DESIGNS[@]}"; do
   for reader in yosys-slang slang; do
     R="$OUT/$top/$reader"
     mkdir -p "$R"
-    "$LHD" compile "$OUT/$src" --top "$top" --reader "$reader" --set yosys.setundef=zero \
+    "$LHD" compile "$OUT/$src" --top "$top" --reader "$reader" --set yosys.setundef=zero --set yosys.split_registers=false \
       --workdir "$R/cw" --emit-dir "lg:$R/s1" > "$R/compile.log" 2>&1 \
       || { grep -o '"message":"[^"]*' "$R/compile.log" | head -3; echo "FAIL: $top ($reader) compile"; exit 1; }
     # The pass's summary (`single-edge-applied`) is a stat: lhd prints it only under a matching -d.

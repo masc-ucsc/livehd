@@ -222,7 +222,7 @@ for d in "${DESIGNS[@]}"; do
   for reader in yosys-slang slang; do
     R="$OUT/$top/$reader"
     mkdir -p "$R"
-    "$LHD" compile "$OUT/$src" --top "$top" --reader "$reader" --set yosys.setundef=zero \
+    "$LHD" compile "$OUT/$src" --top "$top" --reader "$reader" --set yosys.setundef=zero --set yosys.split_registers=false \
       --workdir "$R/cw" --emit-dir "lg:$R/s1" --emit-dir "verilog:$R/v1" > "$R/compile.log" 2>&1 \
       || { grep -o '"message":"[^"]*' "$R/compile.log" | head -3; echo "FAIL: $top ($reader) compile"; exit 1; }
     "$LHD" tool grep "lg:$R/s1" kind=memory > "$R/mem.json" 2>/dev/null || true

@@ -57,7 +57,7 @@ module lnk(input clk, input [1:0] sel, input [3:0] x,
   end
 endmodule
 EOF
-"$LHD" compile "$OUT/lnk.sv" --reader yosys-slang --top lnk --set yosys.setundef=zero \
+"$LHD" compile "$OUT/lnk.sv" --reader yosys-slang --top lnk --set yosys.setundef=zero --set yosys.split_registers=false \
   --emit-dir "lg:$OUT/lnk_lg" --workdir "$OUT/lnk_cw" > "$OUT/lnk.compile.log" 2>&1 \
   || { tail -5 "$OUT/lnk.compile.log"; echo "FAIL: compile lnk"; exit 1; }
 "$LHD" compile "lg:$OUT/lnk_lg" --top lnk --workdir "$OUT/lnk_lw" --emit-dir "lean:$OUT/lnk_lean" \

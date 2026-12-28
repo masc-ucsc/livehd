@@ -135,7 +135,7 @@ fi
   --workdir "$WORK_DIR" --result-json "$LOG_DIR/lhd_compile_result.json" \
   --emit-dir lg:"$LG_RAW" \
   --set yosys.filelist_file="$FILELIST" \
-  --set yosys.setundef=zero \
+  --set yosys.setundef=zero --set yosys.split_registers=false \
   ${YOSYS_MEMORY_MODE:+--set yosys.memory_mode="$YOSYS_MEMORY_MODE"} \
   -- --ignore-assertions --relax-enum-conversions --allow-use-before-declare \
   ${MODULE_PARAMS[@]+"${MODULE_PARAMS[@]}"} \

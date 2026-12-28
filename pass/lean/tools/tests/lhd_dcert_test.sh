@@ -84,7 +84,7 @@ endmodule
 EOF
 printf '01 23 45 67 89 ab\n' > "$OUT/tc.hex"
 for d in pw ram12 tc; do
-  reader=(--reader slang); [[ $d == ram12 ]] && reader=(--reader yosys-slang --set yosys.setundef=zero)
+  reader=(--reader slang); [[ $d == ram12 ]] && reader=(--reader yosys-slang --set yosys.setundef=zero --set yosys.split_registers=false)
   (cd "$OUT" && "$LHD" compile "$d.v" "${reader[@]}" --top "$d" --emit-dir "lg:${d}_lg" --workdir "${d}_cw" \
      > "$d.compile.log" 2>&1) || { tail -5 "$OUT/$d.compile.log"; fail "lhd compile $d"; }
   (cd "$OUT" && "$LHD" compile "lg:${d}_lg" --top "$d" --workdir "${d}_lw" --emit-dir "lean:${d}_lean" \

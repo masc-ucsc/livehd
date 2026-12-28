@@ -194,7 +194,7 @@ rows are compiled from a wrapper file plus CVA6's own file list:
 
 ```sh
 lhd compile verilog <top>.sv --reader yosys-slang --top <top> \
-    --set yosys.filelist_file=<cva6-filelist>.f --set yosys.setundef=zero \
+    --set yosys.filelist_file=<cva6-filelist>.f --set yosys.setundef=zero --set yosys.split_registers=false \
     --emit-dir lg:out/s1 -- --ignore-assertions                        # RTL -> LGraph
 lhd pass single_edge --top <top> lg:out/s1 --emit-dir lg:out/s2        # one clock edge
 lhd compile lg:out/s2 --top <top> --emit-dir lean:out/lean \

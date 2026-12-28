@@ -125,7 +125,7 @@ sets stored in imported oleans, which can miss an axiom (the module header says 
 **1. Export the design** (`$W` is a work folder):
 
 ```bash
-lhd compile verilog top.sv --reader yosys-slang --top top --set yosys.setundef=zero \
+lhd compile verilog top.sv --reader yosys-slang --top top --set yosys.setundef=zero --set yosys.split_registers=false \
     --emit-dir lg:$W/s1 --workdir $W/w1          # a file list: --set yosys.filelist_file=<f>
 lhd pass single_edge --top top lg:$W/s1 --emit-dir lg:$W/s2 --workdir $W/w2
 lhd compile lg:$W/s2 --top top --emit-dir lean:$W/lean --workdir $W/w3 \

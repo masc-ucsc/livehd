@@ -67,7 +67,7 @@ $CR "$ROW" s1_compile_lg "$B/s1_compile" "${FP_MEMMAX:-48G}" "${FP_TIMEOUT:-0}" 
   "$LOPT" compile verilog "$ANCHOR" --reader yosys-slang --top "$UNIT" \
   --workdir "$B/s1_compile/work" --result-json "$B/s1_compile/result.json" \
   --emit-dir lg:"$B/s1_compile/lg" --set yosys.filelist_file="$FL" \
-  --set yosys.setundef=zero -- --ignore-assertions --relax-enum-conversions $INC
+  --set yosys.setundef=zero --set yosys.split_registers=false -- --ignore-assertions --relax-enum-conversions $INC
 s1=$(cat "$B/s1_compile/exit" 2>/dev/null || echo 99)
 { [ "$s1" = 0 ] && [ "$(json_status "$B/s1_compile/result.json")" = pass ] \
   && [ -s "$B/s1_compile/lg/library.txt" ] && has_top "$B/s1_compile/lg" "$UNIT"; } \

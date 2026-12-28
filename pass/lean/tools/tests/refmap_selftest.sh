@@ -255,7 +255,7 @@ module hs(input clk, input v, input rdy, input [7:0] x, output [7:0] acc_o, outp
 endmodule
 EOF2
 for d in accS acc1 acc2 two ncon nmoore par alt sqS sqm sqb acc2n acce npers hs; do
-  "$LHD" compile "$OUT/$d.sv" --reader yosys-slang --top "$d" --set yosys.setundef=zero \
+  "$LHD" compile "$OUT/$d.sv" --reader yosys-slang --top "$d" --set yosys.setundef=zero --set yosys.split_registers=false \
     --emit-dir "lg:$OUT/${d}_lg" --workdir "$OUT/${d}_cw" > "$OUT/$d.compile.log" 2>&1 \
     || { tail -5 "$OUT/$d.compile.log"; echo "FAIL: compile $d"; exit 1; }
   "$LHD" compile "lg:$OUT/${d}_lg" --top "$d" --workdir "$OUT/${d}_lw" --emit-dir "lean:$OUT/${d}_lean" \

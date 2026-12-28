@@ -50,7 +50,7 @@ def lhd_cert(top, srcs, out):
     LHD = os.environ["LHD"]
     w = os.path.join(out, "w")
     shutil.rmtree(w, ignore_errors=True)
-    r1 = subprocess.run([LHD, "compile"] + srcs + ["--reader", "yosys-slang", "--top", top, "--set", "yosys.setundef=zero",
+    r1 = subprocess.run([LHD, "compile"] + srcs + ["--reader", "yosys-slang", "--top", top, "--set", "yosys.setundef=zero", "--set", "yosys.split_registers=false",
                          "--emit-dir", f"lg:{w}/lg", "--workdir", f"{w}/wc"], capture_output=True, text=True)
     r2 = subprocess.run([LHD, "compile", f"lg:{w}/lg", "--top", top, "--workdir", f"{w}/we", "--emit-dir", f"lean:{out}/lean",
                          "--set", "compile.flatten=true", "--set", "formal.lean.mode=verified_compiler",

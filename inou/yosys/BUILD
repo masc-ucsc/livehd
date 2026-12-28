@@ -265,6 +265,15 @@ sh_test(
     deps = [":scripts"],
 )
 
+# A register that separate processes write in slices: one flop per bit, or one per
+# slice with yosys.split_registers=false (the Lean exports use it).
+sh_test(
+    name = "yosys_split_registers_test",
+    srcs = ["tests/yosys_split_registers_test.sh"],
+    data = ["//lhd"],
+    deps = [":scripts"],
+)
+
 # A flop with an initializer AND a reset keeps one value (the reset value): the
 # reader warns when the initializer differs and is dropped, and stays quiet when
 # nothing is lost (same value, x bits, or a sync reset that stays a data mux).

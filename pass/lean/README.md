@@ -619,7 +619,7 @@ endmodule
 EOF
 bazel-bin/lhd/lhd compile verilog ram1.sv --reader yosys-slang --top ram1 \
   --workdir <out>/work --emit-dir lean:<out>/lean \
-  --set yosys.setundef=zero --set formal.lean.strict=true --set formal.lean.emit_cert=true
+  --set yosys.setundef=zero --set yosys.split_registers=false --set formal.lean.strict=true --set formal.lean.emit_cert=true
 # -> <out>/lean/ram1_Lgraph.lean :
 #      structure ram1_state where st_rdata : (LMem 4 8)  deriving Inhabited
 #      ram1_comb ... mem_read (LMem.read s.st_rdata) ...
@@ -683,7 +683,7 @@ SYM_NAT=<root>/nat LHD=<lhd> bash pass/lean/tools/tests/refmap_selftest.sh   # r
 ### Export a design
 
 ```bash
-lhd compile top.sv --reader yosys-slang --top top --set yosys.setundef=zero \
+lhd compile top.sv --reader yosys-slang --top top --set yosys.setundef=zero --set yosys.split_registers=false \
     --emit-dir lg:$W/lg --workdir $W/w1
 lhd pass single_edge --top top lg:$W/lg --emit-dir lg:$W/se --workdir $W/w2
 lhd compile lg:$W/se --top top --emit-dir lean:$W/lean --workdir $W/w3 \
@@ -693,6 +693,12 @@ lhd compile lg:$W/se --top top --emit-dir lean:$W/lean --workdir $W/w3 \
 This writes `$W/lean/top.dcert` and `$W/lean/top_io.json`. The sidecar names every input,
 every output, and every flop in runtime order, e.g. `cpu_state[3]` or `mem[1][7]`. Properties,
 specs and counterexamples refer to those names.
+
+`yosys.split_registers=false` keeps a register that separate processes write in slices as one flop per
+slice, e.g. `mem_q[7:4]`. By default the Yosys readers make one flop per bit, which
+suits clock gating and LEC. For Lean it only adds state: Vortex's `VX_core` has 5,341 flops
+instead of 1,017, and 32 cycles on `route:fp` take about 105 s instead of 7 s. The option has no effect
+on the native Slang reader.
 
 A relation or observer is ordinary RTL: add it to the design as extra outputs, one per
 property or conjunct, then export as above.

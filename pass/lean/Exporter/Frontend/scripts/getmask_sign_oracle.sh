@@ -45,7 +45,7 @@ module gm1(input sel, input [7:0] a, output b17, output [3:0] hi, output [7:0] m
 endmodule
 EOF
 
-"$LHD" compile "$OUT/gm1.v" --reader yosys-slang --top gm1 --set yosys.setundef=zero --emit-dir "lg:$OUT/lg" \
+"$LHD" compile "$OUT/gm1.v" --reader yosys-slang --top gm1 --set yosys.setundef=zero --set yosys.split_registers=false --emit-dir "lg:$OUT/lg" \
   --workdir "$OUT/cw" > "$OUT/compile.log" 2>&1 || { tail -5 "$OUT/compile.log"; echo "FAIL: compile"; exit 1; }
 "$LHD" compile "lg:$OUT/lg" --top gm1 --workdir "$OUT/lw" --emit-dir "lean:$OUT/lean" \
   --set formal.lean.mode=verified_compiler > "$OUT/lean.log" 2>&1 \
