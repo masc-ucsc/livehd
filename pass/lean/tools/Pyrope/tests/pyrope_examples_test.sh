@@ -93,6 +93,13 @@ check stg3 '«stg3».«token».«t».«stage».«s1»' '«stg3».«token».«t»
 gate stg3 Stg3Proof.chain
 check fifo16 '«fifo16».«token».«items».«order»' '«fifo16».«token».«items».«capacity»' '«fifo16».«ensures».«data»'
 gate fifo16 Fifo16Proof.queue
+check fq '«fq».«token».«items».«order»' '«fq».«token».«items».«capacity»' '«fq».«ensures».«order»'
+gate fq FqProof.flushed
+check flt '«flt».«token».«t».«order».«k»' '«flt».«token».«t».«capacity».«k»' '«flt».«token».«t».«order».«o»' \
+  '«flt».«token».«t».«capacity».«o»'
+gate flt FltProof.filtered
+check bur '«bur».«token».«t».«order»' '«bur».«token».«t».«one»' '«bur».«ensures».«payload»'
+gate bur BurProof.burst
 check lags '«refines_lag2».«refines».«t»' '«refines_lag2».«refines».«t».«lag»' '«refines_lag2».«refines».«t».«within»'
 gate lags LagProof.refines LagProof.within
 

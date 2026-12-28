@@ -16,6 +16,7 @@ import Pyrope.Bits
 import Pyrope.Refines
 import Pyrope.HopsN
 import Pyrope.Ring
+import Pyrope.Points
 
 -- Model.lean
 #audit_axioms Pyrope.Model.after_unique
@@ -181,3 +182,15 @@ import Pyrope.Ring
 #audit_axioms Pyrope.Ring.count_diff
 #audit_axioms Pyrope.Ring.add_ofNat_inj
 #audit_axioms Pyrope.Ring.add_ofNat_add
+
+-- Points.lean
+#audit_axioms Pyrope.Points.kill_cycle
+#audit_axioms Pyrope.Points.kill_run
+#audit_axioms Pyrope.Points.kill_left_sublist
+#audit_axioms Pyrope.Points.when_sublist
+#audit_axioms Pyrope.Points.when_run
+#audit_axioms Pyrope.Points.stable_run
+#audit_axioms Pyrope.Points.beat_start
+#audit_axioms Pyrope.Points.beat_step
+#audit_axioms Pyrope.Points.beats_run
+#audit_axioms Pyrope.Points.beats_consecutive

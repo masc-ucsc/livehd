@@ -1,0 +1,25 @@
+// Written for the `beats` example: a one-token stage that hands its token over in a burst of two beats.
+pub mod bur(go:Bool, a:U8, take:Bool) -> (rdy:Bool@[], ov:Bool@[], od:U8@[])
+  token t(i=(valid=go, retry=!rdy, data=a), o=(valid=ov, retry=!take, data=od, beats=two), pair=one)
+  ensures[t](od == a, "payload")
+{
+  const two:U2 = 2
+  reg v:Bool:[ordering="old"] = false
+  reg d:U8:[ordering="old"] = 0
+  reg b:Bool:[ordering="old"] = false
+  rdy = !v
+  ov = v
+  od = d
+  if v and take {
+    if b {
+      v = false
+      b = false
+    } else {
+      b = true
+    }
+  }
+  if !v and go {
+    v = true
+    d = a
+  }
+}

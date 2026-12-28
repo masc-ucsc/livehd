@@ -1,0 +1,15 @@
+// Written for the `when` example, after `flt1` of lhd/tests/lhd_formal_refines_more_test.sh: a token with data zero leaves `k` and does not enter `o`.
+pub mod flt(iv:Bool, id:U8, ordy:Bool) -> (irdy:Bool@[], ov:Bool@[], od:U8@[])
+  token t::[max=2](i=(valid=iv, retry=!irdy, data=id), k=(valid=v, retry=v and d != 0 and !ordy), o=(valid=ov, retry=!ordy, data=od, when=d != 0), pair=order)
+{
+  reg v:Bool:[ordering="old"] = false
+  reg d:U8:[ordering="old"] = 0
+  const take = !v or d == 0 or ordy
+  irdy = take
+  ov = v and d != 0
+  od = d
+  if take {
+    v = iv
+    if iv { d = id }
+  }
+}

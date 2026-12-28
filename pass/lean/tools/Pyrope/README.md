@@ -24,6 +24,7 @@ runs refining a spec up to stuttering, ranks).
 | `ArchLIFT.lean` | LIFT's references (`LIFT.IsaRef`) as the architecture: `ofRef`, `runN_ofRef` (LIFT's loop and record are `Isa.state` and `Isa.trace`), `arch_run_ref` |
 | `Progress.lean` | progress from a decreasing measure: `within` (the measure falls on every waiting cycle), `within_ready` (it falls on every cycle the receiver is ready: a bound in ready cycles), `eventually` and `eventually_ready` (under justice); from HDLProof's `helpful_bound` and `channel_progress_p` |
 | `Refines.lean` | what the goals of `formal.refines` mean: the lag queue's update (`lagNext`) and goals (`SameOK`, `LagOK`, `WithinOK`; by tag `tagNext`, `TagSameOK`); `cycle_ok` (a cycle of the product is a cycle of `order`), `refines_run`, `refines_prefix` (the new unit's tokens are the old one's up to stuttering), `within_run`, `within_eventually`, `within_zero` (`.within`), `tag_run`, `tag_prefix` (by tag) |
+| `Points.lean` | what a point's fields mean: `kill` (`killNext`, `kill_cycle`, `kill_run`), `when` (`when_sublist`, `when_run`), `stable` (`StableOK`, `stable_run`), `beats` (`beatNext`, `beats_run`, `beats_consecutive`) |
 | `Ring.lean` | ring buffers in an exported model: the model's wrap of a sum (`get_mask_low`), pointers that wrap (`ring_add`, `ring_slot_ne`), offsets in a ring (`add_ofNat_inj`, `add_ofNat_add`), 32-bit counters (`count_diff`) |
 | `Bits.lean` | facts about the exported model's operators for one-cycle proofs (`bv1_cases`, `bv2_cases`, `bv_zext_self`, one-bit `|||`/`&&&` with a constant) |
 | `Audit.lean` | the axiom gate: `#audit_axioms` for every theorem |
@@ -83,6 +84,9 @@ with a wrong invariant must be refused, and one with `sorry` must not count the 
 | `two` (`lhd_formal_refines_test.sh`) | `order`, no `max` (counted) | `token.t.order`, `token.t.capacity` | `Model`: an invariant over the 32-bit counters; no claim, so `Tracker.queue_law` adds only the count |
 | `stg3` (written for this table: three `stage` hops, a stall) | `stage` three times | the six token goals and `ensures.payload` | `HopsN.chain_run`: the run refines the wired product of the three hops and one queue of three; what entered at `s0` is what left `s3` followed by the pipeline's tokens |
 | `fifo16` (`lhd_formal_token_count_test.sh`, a FIFO of 16 entries in a memory; exported with `formal.lean.emit_cert=false`) | `order`, no `max` (counted), a claim per token | `token.items.order`, `token.items.capacity`, `ensures.data` | `Ring`; `Tracker.queue_eq`: the values that entered are the values that left followed by the ones still owed, from the claim judged for the followed token, for every value of the followed index |
+| `fq` (written for this table: `ff` with a flush) | `order`, `max=2`, `kill=flush` | `token.items.order`, `token.items.capacity`, `ensures.order` | `Points.kill_left_sublist`: the items that left are a sublist of those that entered, the flushed ones gone |
+| `flt` (written for this table, after `flt1` of `lhd_formal_refines_more_test.sh`) | `order`, `when=d != 0` | `token.t.order.k`, `.capacity.k`, `.order.o`, `.capacity.o` | `Points.when_run`: the tokens that left `o` are a sublist of those that left `k` (no claim: compared by number) |
+| `bur` (written for this table) | `one`, `beats=two` | `token.t.order`, `token.t.one`, `ensures.payload` | `Points.beats_run`, `beats_consecutive`: a token is over at its second taken beat, and no other token moves on in between |
 | `lags` (written for this table: `lag2` refines `lag1`, both without back-pressure; checked with `formal.refines=lag1`, `formal.refines_within=1`) | `formal.refines` | `refines.t`, `refines.t.lag`, `refines.t.within` of the product unit | `Refines.refines_prefix`: `lag2`'s tokens are `lag1`'s, in order, never earlier, at most two behind; `Refines.within_eventually`: each token `lag2` owes comes after at most one ready cycle |
 | `core` (written for this table: no unit of the contract tests fetches its own instructions) | `stage` | `token.i.stage.ex`, `token.i.overwritten.ex` | `Arch.arch_run`: the instructions retired, in order, are the steps of its architecture |
 
@@ -107,6 +111,10 @@ Proved (kernel-checked, only `propext`, `Classical.choice`, `Quot.sound`; every 
 | `Arch.arch_refines`, `arch_run`, `ArchLIFT.arch_run_ref` | a pipeline whose retiring tokens are steps refines the architecture; what they show is the architecture's trace (LIFT's `IsaRef.trace` for a LIFT reference) |
 | `Progress.within`, `Progress.eventually` | a waiting token fires within the measure (falling every cycle), or eventually under justice (falling on helpful cycles) |
 | `Progress.within_ready`, `eventually_ready` | a waiting token fires before the receiver is ready more times than the measure (falling on every ready cycle); under justice of readiness, it fires, after at most that many ready cycles |
+| `Points.kill_cycle`, `kill_run`, `kill_left_sublist` | in an `order` hop whose tokens may be killed anywhere, what moved on followed by the queue is a sublist of what entered |
+| `Points.when_sublist`, `when_run` | the tokens that enter a `when` hop, and those that move on from it, are a sublist of those that left the previous point |
+| `Points.stable_run` | with `token.<t>.stable.<p>` on every cycle, a token presented and not taken keeps its values until it is taken |
+| `Points.beats_run`, `beats_consecutive` | from the cycle a burst of `N` beats starts, the beats left plus the beats taken are `N` (the token is over at its `N`-th taken beat); no token moves on while a burst is under way |
 | `Ring.get_mask_low`, `ring_add`, `ring_slot_ne`, `add_ofNat_inj`, `add_ofNat_add`, `count_diff` | a mask of value `2^k - 1` keeps the low `k` bits; a pointer plus `j` wraps around `2^b`; two slots at different offsets below `2^b` differ; offsets add; the 32-bit difference of two wrapping counters is the count below 2^32 |
 | `Refines.cycle_ok`, `refines_run`, `refines_prefix` | a cycle that passes `refines.<t>` and `.lag` is a cycle of `order` whose tokens are the old version's events and leave as the new version's; over any run the old version's events are the new version's followed by the lag queue, at most `max` of them: the new version's events are a prefix of the old one's (equal up to stuttering) |
 | `Refines.within_run`, `within_eventually`, `within_zero` | `.within`: the token at the head of the lag queue is delivered by the new version before the receiver is ready `N - age` more times, and, under justice, it is delivered; with `N = 0` the queue stays empty and the two versions' events are equal cycle by cycle |
@@ -125,8 +133,11 @@ Not covered:
   OpBridge, which needs Mathlib.
 - `tag`'s ghost keeps the values of one arbitrary tag; `tag_run` speaks of a model with every tag's
   values (a design's own registers in the example), not of that ghost.
-- `kill` between points, `beats` (bursts), `stable`, `when`, `program_order` and fluid ports as
-  points: no theorem here.
+- `stable`: `Points.stable_run` is proved, but no worked example has it (a fluid unit, whose ports are
+  points with `stable`, would be the natural one). Program order (`program_order`, an `order` hop
+  after a `tag` hop) is `Tracker.in_order`, with no worked example. A fluid port as a point is a point
+  like any other once the unit is desugared (the rules' theorems apply); no worked example has one.
+- `kill` together with `beats` at one point is open in the goals mode, so nothing here covers it.
 - `HopsN.chain_run` composes hops with no drop before the last point; a chain with a drop (or a kill)
   between hops is composed by the conservation laws of `Hops.lean`, hop by hop (`chain_sublist`).
 - `Progress.within`/`eventually` take the waiting predicate and the measure from the proof file; no
