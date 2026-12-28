@@ -8655,6 +8655,128 @@ static std::string prop_undecided_why(const livehd::lec::Prop_result& p, const l
   return why;
 }
 
+// ---- footprints of closed units ----------------------------------------------
+// A closed unit's footprint, read from its graph (the body that runs inside its
+// wall, `__ct_unit`): the inputs it reads, the registers it writes and the
+// condition that writes each one, the registers it never writes, and its
+// outputs. Its frame comes with the graph: its registers live in its own graph,
+// so nothing else writes them, and it writes nothing outside it but through its
+// outputs; a register outside its write set keeps its value, by the register's
+// own enable. The report lists them so a caller, or a claim about state a token
+// owns, can name what a unit may change.
+struct Unit_footprint {
+  std::string unit;
+  int walls = 0;  // wall definitions that run it (one per specialization)
+  std::vector<std::string> reads;
+  std::vector<std::string> unread;
+  std::vector<std::pair<std::string, std::string>> writes;  // register, when it is written
+  std::vector<std::string> holds;                           // registers it never writes
+  std::vector<std::string> outputs;
+};
+
+static std::string footprint_when(const hhds::Pin_class& en) {
+  if (en.is_invalid()) {
+    return "every cycle";
+  }
+  if (en.is_const()) {
+    return livehd::graph_util::const_of(en).is_known_false() ? "never" : "every cycle";
+  }
+  if (livehd::graph_util::is_graph_input_pin(en)) {
+    return std::format("input {}", en.get_pin_name());
+  }
+  return "its logic";
+}
+
+static std::vector<Unit_footprint> closed_unit_footprints(const std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
+  namespace gu = livehd::graph_util;
+  std::map<std::string, Unit_footprint> by;
+  for (const auto& wg : graphs) {
+    if (!wg || std::string_view(wg->get_name()).find("__ct_wall") == std::string_view::npos) {
+      continue;
+    }
+    for (const auto node : wg->body().nodes()) {
+      if (gu::type_op_of(node) != Ntype_op::Sub) {
+        continue;
+      }
+      const std::string nm(gu::node_name_of(node));
+      if (nm.substr(nm.rfind('.') == std::string::npos ? 0 : nm.rfind('.') + 1) != "__ct_unit") {
+        continue;
+      }
+      const auto ug = node.get_subnode_graph();
+      if (!ug) {
+        continue;
+      }
+      auto [it, fresh] = by.try_emplace(std::string(ug->get_name()));
+      auto& f = it->second;
+      ++f.walls;
+      if (!fresh) {
+        continue;
+      }
+      f.unit = ug->get_name();
+      const auto io = ug->get_io();
+      for (const auto& d : io->get_input_pin_decls()) {
+        const auto pin = ug->get_input_pin(d.name);
+        bool used = false;
+        for (const auto& e : pin.out_edges()) {
+          (void)e;
+          used = true;
+          break;
+        }
+        (used ? f.reads : f.unread).emplace_back(d.name);
+      }
+      for (const auto& d : io->get_output_pin_decls()) {
+        f.outputs.emplace_back(d.name);
+      }
+      for (const auto n : ug->body().nodes()) {
+        const auto op = gu::type_op_of(n);
+        if (op != Ntype_op::Flop && op != Ntype_op::Latch && op != Ntype_op::Memory) {
+          continue;
+        }
+        const auto reg = gu::debug_name(n);
+        const auto en = gu::get_driver_of_sink_name(n, "enable");
+        std::string when = footprint_when(en);
+        if (op != Ntype_op::Memory) {
+          const auto din = gu::get_driver_of_sink_name(n, "din");
+          if (!din.is_invalid() && !din.is_const() && din.get_master_node() == n) {
+            when = "never";  // it feeds itself
+          }
+        }
+        if (when == "never") {
+          f.holds.push_back(reg);
+        } else {
+          f.writes.emplace_back(reg, when);
+        }
+      }
+    }
+  }
+  std::vector<Unit_footprint> out;
+  for (auto& [k, f] : by) {
+    out.push_back(std::move(f));
+  }
+  return out;
+}
+
+static std::string footprints_json(const std::vector<Unit_footprint>& fps) {
+  auto list = [](const std::vector<std::string>& v) {
+    std::string o;
+    for (const auto& x : v) {
+      o += std::format("{}\"{}\"", o.empty() ? "" : ", ", json_escape_min(x));
+    }
+    return "[" + o + "]";
+  };
+  std::string j = "[";
+  for (size_t i = 0; i < fps.size(); ++i) {
+    const auto& f = fps[i];
+    std::string w;
+    for (const auto& [reg, when] : f.writes) {
+      w += std::format("{}{{\"register\": \"{}\", \"when\": \"{}\"}}", w.empty() ? "" : ", ", json_escape_min(reg), json_escape_min(when));
+    }
+    j += std::format("{}\n    {{\"unit\": \"{}\", \"wall_defs\": {}, \"reads\": {}, \"unread\": {}, \"writes\": [{}], \"holds\": {}, \"outputs\": {}}}",
+                     i ? "," : "", json_escape_min(f.unit), f.walls, list(f.reads), list(f.unread), w, list(f.holds), list(f.outputs));
+  }
+  return j + (fps.empty() ? "]" : "\n  ]");
+}
+
 // The machine-readable run report an agent parses each loop iteration: written
 // on EVERY run (whatever the outcome -- a TIMEOUT or a REFUTED-<why> is exactly
 // the case the agent must act on), covering every obligation with its verdict,
@@ -8665,7 +8787,7 @@ static std::string prop_undecided_why(const livehd::lec::Prop_result& p, const l
 static void emit_formal_report(const std::string& path, const std::string& design_path, std::string_view top, const livehd::lec::Verify_result& r,
                                const livehd::lec::Lec_options& o, const absl::flat_hash_map<std::string, std::string>& artifacts,
                                const Top_outcome& run_outcome, bool engine_forced, int slots,
-                               const std::map<const livehd::lec::Prop_result*, Goal_replay>& replays) {
+                               const std::map<const livehd::lec::Prop_result*, Goal_replay>& replays, const std::string& footprints) {
   auto prop_id = [](const livehd::lec::Prop_result& p) {
     std::string id = p.kind + "@" + (p.loc.empty() ? std::string{"?"} : p.loc);
     if (!p.block.empty()) {
@@ -8778,7 +8900,7 @@ static void emit_formal_report(const std::string& path, const std::string& desig
         p.witness.empty() ? std::string{"null"} : "\"" + json_esc(p.witness) + "\"",
         replays.contains(&p) ? ", \"replay\": " + goal_replay_json(replays.at(&p)) : std::string{}, i + 1 < r.props.size() ? "," : "");
   }
-  j += "  ],\n  \"budget_core\": [";
+  j += "  ],\n  \"footprints\": " + footprints + ",\n  \"budget_core\": [";
   {
     bool first = true;
     for (int ix : r.budget_core) {
@@ -9103,6 +9225,7 @@ void formal_verify_command(Options& opts, Result& res) {
   // Top pick: --impl-top / --top, else the sole module; entity fallback like
   // lec (pick_top_graph warns when the fallback substitutes the full name).
   auto g = pick_top_graph(var, opts.impl_top, opts.top, "", "formal verify", "pass.formal");
+  const auto unit_footprints = closed_unit_footprints(var.graphs);
 
   // The options PINNED an engine (anything but engine=auto): an engine that
   // cannot handle an obligation is then REFUTED-unchecked, not -unsupported.
@@ -10309,6 +10432,15 @@ void formal_verify_command(Options& opts, Result& res) {
     if (coi_skipped > 0) {
       std::print("  note: COI not measured for {} sidecar formal-block assert(s)\n", coi_skipped);
     }
+    // What each closed unit may change (formal_report.json "footprints").
+    for (const auto& f : unit_footprints) {
+      int conditional = 0;
+      for (const auto& [reg, when] : f.writes) {
+        conditional += when != "every cycle" ? 1 : 0;
+      }
+      std::print("  footprint     {}: reads {} of {} input(s), writes {} register(s) ({} under a condition), holds {}, {} output(s)\n", f.unit,
+                 f.reads.size(), f.reads.size() + f.unread.size(), f.writes.size(), conditional, f.holds.size(), f.outputs.size());
+    }
   }
 
   // lhd.stats: the cvc5 solve-insight report for the whole verify run (one
@@ -10478,7 +10610,7 @@ void formal_verify_command(Options& opts, Result& res) {
           std::print("formal verify: wrote mined invariants {}\n", mpath);
         }
       }
-      emit_formal_report(rpath, path, g->get_name(), r, o, artifacts, run_outcome, engine_forced, single_edge_slots, replays);
+      emit_formal_report(rpath, path, g->get_name(), r, o, artifacts, run_outcome, engine_forced, single_edge_slots, replays, footprints_json(unit_footprints));
       if (fs::exists(rpath)) {
         res.outputs.push_back(rpath);
         std::print("formal verify: wrote report {}\n", rpath);

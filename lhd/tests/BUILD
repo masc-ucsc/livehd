@@ -905,6 +905,15 @@ sh_test(
     tags = ["no-sandbox"],
 )
 
+# The footprint of each closed unit in formal_report.json: what it reads, the
+# registers it writes and what writes each one, what it never writes.
+sh_test(
+    name = "lhd_formal_unit_footprint_test",
+    srcs = ["lhd_formal_unit_footprint_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],
+)
+
 # Cross-version reuse in the ABC pre-pass: equivalence, counterexample replay,
 # PDR invariant (Houdini-filtered).
 # Same-cycle env assumes constrain asserts that come earlier in occurrence order.
