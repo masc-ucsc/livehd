@@ -16653,8 +16653,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         }
         return std::any_of(fp.reset_inputs.begin(), fp.reset_inputs.end(), [&](const std::string& r) { return reset_negset.find(r) == reset_negset.end(); });
       };
-      // Per scope: the assumes in force there (its own and the design tier's),
-      // joined into groups by a shared footprint id.
+      // Per scope: the assumes in force there by fiat (its own and the design
+      // tier's), joined into groups by a shared footprint id.
       struct Scope_index {
         std::vector<size_t> elig;
         std::vector<int> parent;
@@ -16675,9 +16675,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           return it->second;
         }
         auto& si = it->second;
+        // Only the assumes in force by fiat constrain a goal's runs. A checked
+        // assume is a goal itself (prove-then-use): once proven it is implied by
+        // the rest, so a goal's truth never depends on it.
         for (size_t i = 0; i < res.props.size(); ++i) {
           const auto& a = res.props[i];
-          if (a.kind == "assume" && !opts.ignore_assumes && (a.scope == scope || a.scope.empty())) {
+          if (a.kind == "assume" && !opts.ignore_assumes && is_unchecked_assume_class(a.aclass) && (a.scope == scope || a.scope.empty())) {
             si.elig.push_back(i);
           }
         }

@@ -5,14 +5,16 @@
 # its cone, the assumes in force whose cones meet it, and the reset length only
 # when its cone holds state that the length decides. Every case runs a base
 # design, then an edit on the base's workdir, then the same edit on an empty
-# workdir: the two runs of the edit must give every goal the same verdict.
+# workdir: the two runs of the edit must give every goal the same verdict
+# (proven, refuted or open).
 #   * an assume a goal reads, edited: the goal is checked again (and refuted
 #     when the edit breaks it); an assume it does not read: the goal is reused;
 #   * two instances of one unit with different contracts: a goal moved from one
 #     to the other is checked again; two instances that pose the same
 #     obligation solve it once;
 #   * the clash and rewire probes (two units with the same output name);
-#   * a checked assume (a formal block's helper fact) is stored and reused;
+#   * a checked assume (a formal block's helper fact) is stored and reused, and
+#     an edit of it does not reopen the goals (a proven helper is implied);
 #   * a longer reset: goals with no state, or with state the reset sets, are
 #     reused; a goal over a register with no reset value is checked again;
 #   * an assume moved between two alike registers with no reset value: the goal
@@ -41,9 +43,11 @@ run() {
   (cd "$W/$d" && "$LHD" formal verify "$d.prp" "${side[@]}" --top "$d" --set formal.bound=4 --set lhd.jobs=1 --workdir "$W/$wd" "$@") >"$OUT" 2>&1
   RC=$?
 }
-# words <out>: "<goal> <verdict word>" per assert/checked assume row, sorted
+# words <out>: "<goal> <verdict>" per assert/checked assume row, sorted. The
+# verdict is proven, refuted or open: a reused proof of every cycle may be
+# stronger than the cold run's bounded one, never of another kind.
 words() {
-  grep -E "^  (assert|assume) .*: (PROVEN|REFUTED|TIMEOUT|UNDECIDED|OPEN)" "$1" | sed -E "s/^  (assert|assume)[^\"]*\"([^\"]*)\"( \[[^]]*\])?: ([A-Z-]+[^ ]*).*/\2\3 \4/" | sort
+  grep -E "^  (assert|assume) .*: (PROVEN|REFUTED|TIMEOUT|UNDECIDED|OPEN)" "$1" | sed -E "s/^  (assert|assume)[^\"]*\"([^\"]*)\"( \[[^]]*\])?: ([A-Z]+).*/\2\3 \4/" | sort
 }
 row() {  # <goal> <verdict> [reused|fresh|twin]
   local line
@@ -207,6 +211,7 @@ sed -e 's/c.n < 10, "bound"/c.n < 11, "bound"/' "$W/cnt/cnt.verify.prp" >"$W/cnt
 (cd "$W/cnt_e" && "$LHD" formal verify cnt.prp cnt.verify.prp --top cnt --set formal.bound=4 --set lhd.jobs=1 --workdir "$W/wd_cnt") >"$W/cnt_incr.out" 2>&1
 OUT="$W/cnt_incr.out"
 row bound PROVEN fresh
+row never12 PROVEN reused  # a proven helper is implied by the design: it never decides a goal's truth
 (cd "$W/cnt_e" && "$LHD" formal verify cnt.prp cnt.verify.prp --top cnt --set formal.bound=4 --set lhd.jobs=1 --workdir "$W/wd_cnt_cold") >"$W/cnt_cold.out" 2>&1
 diff <(words "$W/cnt_cold.out") <(words "$W/cnt_incr.out") || fail "cnt: incremental and cold disagree"
 
