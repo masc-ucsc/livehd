@@ -352,6 +352,36 @@ i_on=(--set formal.engine=bmc --set formal.lec.second_reset=true)
 expect "I extra reset, equal otherwise" "$(frun i_eq.v i_ref.v g_top "${i_on[@]}")" "PROVEN-bounded(6)"
 expect "I extra reset, lost reset" "$(frun i_lost.v i_ref.v g_top "${i_on[@]}")" "REFUTED-cex"
 
+# J: a latch gated by data on one side only. While it is open its readers see the data: it is a register with a bypass
+# and not a register with an enable, which is one cycle late.
+j_side() {  # $1=file $2=value and state $3=child module, or nothing
+  { echo "module j_top(input clk, input en, input [3:0] d, input g, input [3:0] w, output reg [3:0] q, output [3:0] z);"
+    echo "  reg e; reg [3:0] d1, l; always @(posedge clk) begin e <= en; d1 <= d; q <= l; end"
+    echo "  $2"
+    if [ -n "$3" ]; then echo "  j_sub u(.clk(clk), .g(g), .w(w), .z(z));"; else echo "  assign z = w;"; fi
+    echo "endmodule"; echo "$3"; } > "$WORK/$1"
+}
+j_latch="always_latch if (e) l = d1;"
+j_flop="reg [3:0] h; always_comb l = e ? d1 : h; always @(posedge clk) h <= l;"
+j_late="always_ff @(posedge clk) if (e) l <= d1;"
+# Two latches on the two phases of the clock in a child: edge normalization declines and the phase schedule runs.
+j_sub="module j_sub(input clk, input g, input [3:0] w, output reg [3:0] z);
+  reg [3:0] a, b; always_latch if (!clk & g) a = w; always_latch if (clk) b = a; always @(posedge clk) z <= a ^ b;
+endmodule"
+for sub in "" "$j_sub"; do
+  j_side j_latch.v "$j_latch" "$sub"
+  j_side j_flop.v "$j_flop" "$sub"
+  j_side j_late.v "$j_late" "$sub"
+  how=${sub:+", phase schedule"}
+  expect "J latch against its registers$how" "$(frun j_latch.v j_flop.v j_top | sed 's/-.*//')" "PROVEN"
+  if [ -n "$sub" ]; then
+    grep -q "data-gated latch(es) show their open value" "$WORK/f.log" || { echo "FAIL: J does not run the phase schedule"; fail=1; }
+  fi
+  expect "J registers against their latch$how" "$(frun j_flop.v j_latch.v j_top | sed 's/-.*//')" "PROVEN"
+  expect "J latch against a late register$how" "$(frun j_latch.v j_late.v j_top)" "REFUTED-cex"
+  expect "J late register against a latch$how" "$(frun j_late.v j_latch.v j_top)" "REFUTED-cex"
+done
+
 if [ $fail -ne 0 ]; then echo "lec_phase_test: FAILED"; exit 1; fi
 echo "lec_phase_test: PASSED"
 exit 0

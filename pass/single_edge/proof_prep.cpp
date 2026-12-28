@@ -1510,8 +1510,11 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   // lives in a child clocked by an inverted parent net).
   // What each side's plan says it will do, kept across the forced re-probe
   // below so the route check after it reads the plan that was actually applied.
-  int plan_ref_latches = pr.latches_retyped;
-  int plan_impl_latches = pi.latches_retyped;
+  // A DATA-gated latch is not part of the route: its readers get the open value,
+  // which is exact whatever the other side holds.
+  const auto route_latches = [](const Result& r) { return r.latches_retyped - r.data_latches; };
+  int plan_ref_latches = route_latches(pr);
+  int plan_impl_latches = route_latches(pi);
   if (ao.force_slots > 1) {
     Options fo = ao;
     fo.dry_run = true;
@@ -1546,8 +1549,8 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
       tb.error_hint = "the verdict would need a phase divider threaded through a module boundary; nothing was compared";
       return tb;
     }
-    plan_ref_latches = fr.latches_retyped;
-    plan_impl_latches = fi.latches_retyped;
+    plan_ref_latches = route_latches(fr);
+    plan_impl_latches = route_latches(fi);
   }
   // ROUTE AGREEMENT, the last thing checked before the sides are rewritten.
   // `slots` and `ref_clock` below say the two sides COUNT time the same way.

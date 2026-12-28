@@ -799,7 +799,7 @@ sequence of **microsteps** per source period —
 
 ```
 close_low   active-LOW clock-role latches close (immediately before rise)
-rise        posedge flops, posedge memory ports, data-gated latches
+rise        posedge flops, posedge memory ports
 close_high  active-HIGH clock-role latches close (immediately before fall)
 fall        negedge flops, negedge memory ports
 ```
@@ -809,11 +809,20 @@ rewrite, no synthesized phase counter, no timing state threaded through ports, s
 it composes across hierarchy. A close microstep only runs when something happens
 in it, so a plain posedge/negedge design costs two encodes per period, not four.
 
+A latch gated by **data** (its enable is logic, not a clock phase) has no closing
+edge: it can close at any change of its enable. The value it holds follows the open
+one in every microstep, and everything that reads the latch, except its own
+enable and data logic, gets `enable ? data : held`. `lhd lec` makes that change on
+both sides, in every definition, before it queries a design that edge
+normalization declined (`data_gated_latches`, `single_edge::open_data_latch`);
+edge normalization does the same for the designs that it takes, so a latch of
+this kind on one side only is no reason to decline.
+
 ### Mapped cells: one netlist, one schedule
 
 The schedule classifies a latch from its enable's **structure** (`clk & en_l` is a
 clock-role latch closing at the fall; an enable it cannot see through makes a
-data latch committing at the rise, with the clock read as data). The `lg:` form
+data latch, with the clock read as data). The `lg:` form
 of a mapped netlist and its Verilog re-read should therefore reach it in the
 same shape. Two causes of a divergence are repaired before the first query:
 

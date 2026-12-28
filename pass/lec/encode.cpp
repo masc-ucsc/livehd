@@ -4947,7 +4947,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         pe = &pit->second;
       }
       const int my_ms = pe != nullptr ? static_cast<int>(pe->phase) : static_cast<int>(Phase::Rise);
-      commit_now = single_step() || my_ms == microstep_;
+      commit_now = single_step() || my_ms == microstep_ || (pe != nullptr && pe->data_latch);
     }
     // A CLOCK-ROLE latch's gate is TIMING, not data: the schedule already placed
     // it in the microstep where its window closes, so the gate must be ABSORBED

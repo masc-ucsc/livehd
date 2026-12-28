@@ -23,7 +23,7 @@
 // instantiated state endpoint commits in.
 //
 //   0 Close_low   active-LOW clock-role latches close (immediately before rise)
-//   1 Rise        posedge flops, posedge memory ports, data-gated latches
+//   1 Rise        posedge flops, posedge memory ports
 //   2 Close_high  active-HIGH clock-role latches close (immediately before fall)
 //   3 Fall        negedge flops, negedge memory ports
 //
@@ -84,6 +84,10 @@ struct Phase_endpoint {
   // a full-period delay because sample and consume happen together.
   // Never set when the window closes in `guard_sample`'s own microstep.
   bool live_guard = false;
+  // A latch gated by DATA. It can close at any change of state or input, so the
+  // held value takes the open one in every microstep. Its readers do not read
+  // that cut: they get the open value (see data_gated_latches).
+  bool data_latch = false;
   // An ALWAYS-TRANSPARENT latch: no enable pin at all (tolg wires none when the
   // reg is written on every path) or a constant-true one. Its window never
   // closes, so it stores nothing -- it is a COMBINATIONAL BUFFER, and cgen
@@ -135,7 +139,7 @@ struct Phase_plan {
   int n_latch_high = 0;           // clock-role, closes before the fall
   int n_latch_off_read = 0;       // conditional live reads at fall while an ICG is off
   int n_latch_window_guards = 0;  // live data qualifiers alongside sampled clock guards
-  int n_latch_data = 0;           // data-gated: ordinary tick semantics, rise batch
+  int n_latch_data = 0;           // data-gated: the held value follows in every microstep
   int n_latch_transparent = 0;    // always-open: a combinational buffer, not state
   int n_mem_rise = 0;
   int n_mem_fall = 0;
@@ -284,5 +288,9 @@ private:
 // flops that sample it) exactly as it crosses native gates.
 [[nodiscard]] Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bool>* collapse_defs = nullptr,
                                      const Clock_forest* forest = nullptr, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib = nullptr);
+
+// The latches below `top` that are gated by data, not by a clock, in every instance of their definition. Whoever encodes
+// them has to give their readers the open value first (single_edge::open_data_latch): the encoder reads Q, the held one.
+[[nodiscard]] std::vector<hhds::Node_class> data_gated_latches(hhds::Graph* top, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib = nullptr);
 
 }  // namespace livehd::lec

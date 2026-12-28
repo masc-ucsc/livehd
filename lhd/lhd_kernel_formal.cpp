@@ -7203,6 +7203,26 @@ void lec_command(Options& opts, Result& res) {
       if (n_lifted > 0) {
         res.recipe_steps.emplace_back(std::format("pass.lec phase_sched: lifted the level reset of {} latch(es) onto reset_pin", n_lifted));
       }
+      // The schedule encodes the value that a latch holds. A latch gated by data is open whenever its enable holds, on
+      // any side and in any definition, so its readers have to see the data: without it such a latch is a flop.
+      int n_opened = 0;
+      for (auto* side : sides) {
+        if (prep_budget_spent("in proof preparation (data-gated latches)")) {
+          return;
+        }
+        absl::flat_hash_map<hhds::Graph*, int64_t> copy_budget;
+        for (const auto& latch : livehd::lec::data_gated_latches(side, &sub_lib)) {
+          auto* def = latch.get_graph();
+          if (sub_lib.find(def->get_gid()) != sub_lib.end() || is_boxed(def)) {
+            continue;
+          }
+          const auto it = copy_budget.try_emplace(def, livehd::single_edge::latch_copy_budget(*def)).first;
+          n_opened += livehd::single_edge::open_data_latch(*def, latch, it->second) > 0 ? 1 : 0;
+        }
+      }
+      if (n_opened > 0) {
+        res.recipe_steps.emplace_back(std::format("pass.lec phase_sched: {} data-gated latch(es) show their open value to their readers", n_opened));
+      }
     }
     if (tb.applied) {
       // BMC `bound` counts STEPS, and a step is now a sub-step: at P=2 the same

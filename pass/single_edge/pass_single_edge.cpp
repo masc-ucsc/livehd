@@ -2105,6 +2105,37 @@ int make_data_latch_transparent(hhds::Graph& g, const hhds::Node_class& l, int64
   return static_cast<int>(readers.size());
 }
 
+// The enable of an active-low latch, inverted. The caller drops `posclk`.
+void invert_latch_enable(hhds::Graph& g, const hhds::Node_class& latch) {
+  const auto en = sink_driver(latch, "enable");
+  auto inv = gu::create_typed_node(g, Ntype_op::Not);
+  en.connect_sink(gu::setup_sink_pid(inv, 0));
+  auto iq = inv.create_driver_pin(0);
+  gu::set_bits(iq, 1);
+  gu::set_unsign(iq);
+  drop_sink(latch, "enable");
+  iq.connect_sink(gu::setup_sink_by_name(latch, "enable"));
+}
+
+int64_t latch_copy_budget(const hhds::Graph& g) {
+  int64_t budget = 4096;
+  for ([[maybe_unused]] const auto node : g.body().nodes()) {
+    budget += 4;
+  }
+  return budget;
+}
+
+int open_data_latch(hhds::Graph& g, const hhds::Node_class& latch, int64_t& copy_budget) {
+  if (latch_is_active_low(latch)) {
+    if (has_hold_mux(latch) || sink_driver(latch, "enable").is_invalid()) {
+      return 0;
+    }
+    invert_latch_enable(g, latch);
+    drop_sink(latch, "posclk");
+  }
+  return make_data_latch_transparent(g, latch, copy_budget);
+}
+
 Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Options& opts) {
   Result r;
   const bool quiet = opts.quiet || opts.dry_run;
@@ -2645,6 +2676,8 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
     // into a flop enable on one side and its enable latch retyped on the other
     // are two different normal forms (see prepare_time_base's route check).
     r.latches_retyped = need.n_latches;
+    r.data_latches = static_cast<int>(
+        std::count_if(plan.elems.begin(), plan.elems.end(), [](const Element& e) { return e.is_latch && e.cc.role != lc::Net_role::Clock; }));
     r.slots = plan.slots;
     r.ref_clock = plan.ref_clock_name;
     r.reason = std::format("plan: P={} slots ({})", plan.slots, need.why.empty() ? "forced" : need.why);
@@ -2878,10 +2911,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
   }
 
   std::vector<hhds::Pin_class> orphaned_clocks;  // old clock_pin drivers the rebind below disconnects
-  int64_t copy_budget = 4096;                    // nodes that split_latch_cone can copy
-  for ([[maybe_unused]] const auto node : g->body().nodes()) {
-    copy_budget += 4;
-  }
+  int64_t copy_budget = latch_copy_budget(*g);
   for (const auto& e : plan.elems) {
     if (e.is_latch) {
       // The value a CLOCK-gated latch passes through, read BEFORE anything below
@@ -2896,14 +2926,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
       // enable cone (where every Pyrope/slang latch already carries it), then
       // drop the pin.
       if (latch_is_active_low(e.node)) {
-        auto en = sink_driver(e.node, "enable");
-        auto inv = gu::create_typed_node(*g, Ntype_op::Not);
-        en.connect_sink(livehd::graph_util::setup_sink_pid(inv, 0));
-        auto iq = inv.create_driver_pin(0);
-        gu::set_bits(iq, 1);
-        gu::set_unsign(iq);
-        drop_sink(e.node, "enable");
-        iq.connect_sink(gu::setup_sink_by_name(e.node, "enable"));
+        invert_latch_enable(*g, e.node);
       }
       // ---- a CLOCK-gated latch: the gate is ABSORBED by the slot ----------
       // Not AND-ed with it. A latch whose gate IS a clock commits exactly once

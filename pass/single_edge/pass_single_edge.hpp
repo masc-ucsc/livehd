@@ -51,6 +51,7 @@ struct Result {
   bool error = false;    // a hard, diagnosed refusal (the caller must not proceed)
   int slots = 1;         // P: sub-steps per source clock period after the rewrite
   int latches_retyped = 0;
+  int data_latches = 0;  // of those, the DATA-gated ones (a dry run counts them too)
   int flops_slotted = 0;
   // write ports gated to their memory's slot (a whole-vector select, not a
   // 1-bit AND: a write enable is `wensize` bits, one per lane)
@@ -165,6 +166,13 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs = {}, con
 // compared in different time bases, a guaranteed false REFUTED and exactly the
 // shape of the prp-v2prp2v-latch_* corpus.
 [[nodiscard]] bool needed(hhds::Graph* g, const std::vector<hhds::Graph*>& defs = {});
+
+// Gives every reader of a DATA-gated latch, except the latch's own logic, the value it has while it is open
+// (`reset ? RV : (E ? D : Q)`), and keeps the cell. For a design that normalize() declines: the caller knows which
+// latches are data-gated. Returns the number of reader inputs moved. `copy_budget`: see latch_copy_budget.
+int open_data_latch(hhds::Graph& g, const hhds::Node_class& latch, int64_t& copy_budget);
+// How many nodes the latches of `g` can copy to keep their own logic on Q.
+int64_t latch_copy_budget(const hhds::Graph& g);
 
 }  // namespace livehd::single_edge
 

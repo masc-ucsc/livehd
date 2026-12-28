@@ -591,7 +591,7 @@ std::string root_key(const hhds::Occurrence_pin& root, const hhds::Occurrence_no
 }  // namespace
 
 std::string Phase_plan::signature() const {
-  return "phase3:" + root_clock + ":" + std::to_string(n_flop_rise) + "/" + std::to_string(n_flop_fall) + "/" + std::to_string(n_latch_low) + "/"
+  return "phase4:" + root_clock + ":" + std::to_string(n_flop_rise) + "/" + std::to_string(n_flop_fall) + "/" + std::to_string(n_latch_low) + "/"
          + std::to_string(n_latch_high) + "/" + std::to_string(n_latch_data) + "/" + std::to_string(n_mem_rise) + "/" + std::to_string(n_mem_fall) + "/"
          + std::to_string(n_guards) + "/" + std::to_string(n_latch_off_read) + "/" + std::to_string(n_latch_window_guards);
 }
@@ -783,8 +783,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
     if (is_latch) {
       // Clock-role vs data-role is the whole classification. Only a latch whose
       // window is controlled by the root CLOCK gets close-before-edge
-      // scheduling; a data-gated latch keeps Pyrope's ordinary tick semantics
-      // and joins the rise batch (this is the live latch_mixed_flop behavior).
+      // scheduling; a data-gated latch can close in any microstep.
       clock_role = !implicit && (clocks.is_clock(ch.root) || ch.gated);
     }
 
@@ -837,6 +836,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
       (rising ? plan.n_latch_low : plan.n_latch_high) += 1;
     } else if (is_latch) {
       e.phase = Phase::Rise;
+      e.data_latch = true;
       ++plan.n_latch_data;
     } else {
       e.phase = rising ? Phase::Rise : Phase::Fall;
@@ -1166,6 +1166,33 @@ std::string Clock_context::key(hhds::Graph* g, const Clock_forest& forest) {
   }
   const auto low = hash_util::fnv1a64(text);
   return keys.emplace(g->get_gid(), std::format("{:016x}{:016x}", low, hash_util::mix64(hash_util::fnv1a64(text, ~low)))).first->second;
+}
+
+std::vector<hhds::Node_class> data_gated_latches(hhds::Graph* top, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
+  std::vector<hhds::Node_class> out;
+  const auto plan = plan_phases(top, nullptr, nullptr, sub_lib);
+  if (plan.n_latch_data == 0) {
+    return out;
+  }
+  absl::flat_hash_map<std::pair<hhds::Graph*, hhds::Class_index>, bool> data_everywhere;
+  std::vector<hhds::Node_class> order;
+  for (auto node : top->occurrences().nodes(hhds::Node_order::forward)) {
+    if (gu::type_op_of(node) != Ntype_op::Latch) {
+      continue;
+    }
+    const auto it = plan.ep.find(box_node_key(node));
+    const bool data = it != plan.ep.end() && it->second.data_latch;
+    const auto base = node.base_node();
+    const auto [known, first] = data_everywhere.try_emplace({base.get_graph(), base.get_class_index()}, data);
+    if (first) {
+      order.push_back(base);
+    } else {
+      known->second = known->second && data;
+    }
+  }
+  std::copy_if(order.begin(), order.end(), std::back_inserter(out),
+               [&](const hhds::Node_class& n) { return data_everywhere.at({n.get_graph(), n.get_class_index()}); });
+  return out;
 }
 
 }  // namespace livehd::lec
