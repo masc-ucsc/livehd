@@ -1661,6 +1661,12 @@ private:
 
   void function_call(Lnast_nid stmt, std::string_view destination, Lnast_nid callee, Lnast_nid first) {
     const auto function = callee.is_valid() ? ln_.get_name(callee) : std::string_view{};
+    // A captured namespace import may remain in a test after upass
+    // folds its constants and binds the DUTs. It has no runtime value.
+    // Any residual use must still pass the normal lookup checks.
+    if (function == "import") {
+      return;
+    }
     if (function == "std.testplusarg" || function == "std.valueplusarg") {
       assign(destination, plusarg(stmt, destination, first, function == "std.testplusarg"));
       return;
@@ -2085,8 +2091,39 @@ private:
         const auto lo = third.is_invalid() ? third : ln_.get_sibling_next(third);
         const auto hi = lo.is_invalid() ? lo : ln_.get_sibling_next(lo);
         const auto window = upass::selection_window(ln_, lo, hi);
-        if (!window || window->hi > livehd::kMaxIntTypeWidth) {
-          fail(stmt, "test bit assignment needs a bounded constant window");
+        if (!window) {
+          const auto width = upass::indexed_test_width(ln_, stmt, lo, hi);
+          if (!width) {
+            fail(stmt, "test bit assignment needs a bounded constant width");
+          }
+          // A variable index changes the position, not the declared
+          // width. Use the same saturating shift as indexed reads to
+          // avoid LLVM poison at or beyond the end of the destination.
+          const auto base = read(second);
+          const auto index = read(lo);
+          // Constant propagation can narrow the old value to one
+          // bit even when the updated variable is a wide register.
+          // A masked write normally lowers to a temporary followed
+          // by a store. Take the width from that exact scalar store.
+          auto target = locals_.find(name);
+          const auto next = ln_.get_sibling_next(stmt);
+          if (Lnast::is_tmp(name) && next.is_valid() && N::is_store(ln_.get_type(next))) {
+            const auto dst = ln_.get_first_child(next);
+            const auto src = dst.is_invalid() ? dst : ln_.get_sibling_next(dst);
+            if (src.is_valid() && N::is_ref(ln_.get_type(src)) && ln_.get_name(src) == name && ln_.get_sibling_next(src).is_invalid()) {
+              target = locals_.find(ln_.get_name(dst));
+            }
+          }
+          const auto type = target == locals_.end() ? base.type : target->second.type;
+          const auto bits = type.bits;
+          const auto ones = llvm::APInt::getLowBitsSet(bits, std::min(bits, *width));
+          const auto mask = shift({llvm::ConstantInt::get(module_.ctx(), ones), {bits, false}}, index, bits, true);
+          const auto part = shift(read(third), index, bits, true);
+          assign(name, {b_.CreateOr(b_.CreateAnd(resize(base, bits), b_.CreateNot(mask)), b_.CreateAnd(part, mask)), type});
+          return;
+        }
+        if (window->hi > livehd::kMaxIntTypeWidth) {
+          fail(stmt, "test bit assignment exceeds the maximum width");
         }
         const auto base = read(second);
         const auto incoming = read(third);

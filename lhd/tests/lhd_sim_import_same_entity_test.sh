@@ -23,6 +23,7 @@ fail() {
 }
 
 cat >"$W/imp_p1.prp" <<'EOF'
+pub const stimulus:U4 = 4
 pub comb top(x:U4) -> (o:U4) {
   o = x
 }
@@ -37,6 +38,7 @@ EOF
 cat >"$W/imp_tb.prp" <<'EOF'
 import 'imp_p1.top' as imported_r
 const r = imported_r
+const constants = import("imp_p1")
 const imported_t = import("imp_p2.top")
 const middle = imported_t
 const t = middle
@@ -50,12 +52,12 @@ test imp.differ {
   mut ut = t
   mut uo = top
   tick 2 {
-    ur.x = 4
+    ur.x = constants.stimulus
     ut.x = 4
     uo.x = 4
     step
     assert(ur.o == 4, "imp_p1.top is the identity")
-    assert(ut.o == 5, "imp_p2.top flips bit 0")
+    assert(ut.o == constants.stimulus + 1, "imp_p2.top flips bit 0")
     assert(uo.o == 6, "the testbench's own top flips bit 1")
   }
 }
