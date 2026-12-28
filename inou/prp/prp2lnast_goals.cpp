@@ -3539,46 +3539,50 @@ void Contract_goals::lower_status(Tok& t) {
   statused_.insert(&t);
 }
 
-// State written early, rolled back (`early=s[i]` at the point where a token
-// writes the cell `i` of the array `s` before it commits, `commit=m` at the point
-// where it commits, `m` the committed map: the committed view is `s[m[a]]`). One
-// token, by its age, one cell of `s` and one index of `m` are followed, all three
-// arbitrary:
-//   status    a token is unborn, live, delivered (it committed) or cancelled
-//             (killed or dropped), and only moves forward
-//   owner     every change of `s` is a write of the token at `early`; no token
-//             writes a cell the committed map names, nor a cell a live token
-//             wrote last
-//   commit    the map changes only when a token commits, to a cell it wrote last
-//   rollback  the map never names a cell a cancelled token wrote last
+// State written early, rolled back. `early=s[i]` at a point: the token there
+// writes the cell `i` of the array `s` before it commits; a tuple names several
+// cells, and several points may write. `commit=m` at the point where a token
+// commits: `m` is the committed map, so the committed view is `s[m[a]]`; a
+// tuple names several maps, the k-th of the k-th array written early (or all of
+// the one array). One token, by its identity, and for each array one cell and
+// for each map one index are followed, all arbitrary:
+//   status    a token is unborn, live, delivered (it left the last point) or
+//             cancelled (killed or dropped), and only moves forward
+//   owner     every change of `s` is a write of a token at an `early` point;
+//             no token writes a cell a committed map names, nor a cell a live
+//             token wrote last
+//   commit    a map changes only when a token commits, to a cell it wrote last
+//   rollback  a map never names a cell a cancelled token wrote last
 void Contract_goals::lower_early(Tok& t) {
   const auto& pts = t.t.points;
-  std::optional<size_t> e;
+  std::vector<std::pair<size_t, const Ast*>> writes;  // point, `s[i]`
   std::optional<size_t> c;
   for (size_t i = 0; i < pts.size(); ++i) {
-    for (auto [key, slot] : {std::pair{"early", &e}, std::pair{"commit", &c}}) {
-      if (pts[i].fields.contains(key)) {
-        *slot = slot->has_value() ? pts.size() : i;  // two of them: not supported
+    if (const auto it = pts[i].fields.find("early"); it != pts[i].fields.end()) {
+      if (it->second->kind == Kind::tuple) {
+        for (const Ast* k : it->second->kids) {
+          writes.emplace_back(i, k);
+        }
+      } else {
+        writes.emplace_back(i, it->second);
       }
     }
+    if (pts[i].fields.contains("commit")) {
+      c = c.has_value() ? pts.size() : i;  // two of them: not supported
+    }
   }
-  if (!e && !c) {
+  if (writes.empty() && !c) {
     return;
   }
   const Ast* at = t.t.decl;
   const auto label = [&](std::string_view rule) { return std::format("token.{}.{}", t.label.empty() ? t.t.name : t.label, rule); };
   const auto size_edits = edits_.size();
   try {
-    if (!e || !c || *e >= pts.size() || *c >= pts.size() || *c < *e) {
-      throw Open{"a token writes early at one point with `early`, and commits at one point with `commit`, not before"};
-    }
-    for (size_t i = 1; i < pts.size(); ++i) {
-      if (pts[i].pair != "stage") {
-        throw Open{std::format("state written early needs `stage` hops, and `{}` is reached by `{}`", pts[i].name, pts[i].pair)};
-      }
+    if (writes.empty() || !c || *c >= pts.size() || std::any_of(writes.begin(), writes.end(), [&](const auto& w) { return w.first > *c; })) {
+      throw Open{"a token writes early at points with `early`, and commits at one point with `commit`, not before"};
     }
     if (!statused_.contains(&t)) {
-      throw Open{"state written early needs a `kill` that takes a token with every younger one"};
+      throw Open{"state written early needs each token's age at every point, and a `kill` that takes a token with every younger one"};
     }
     const auto array = [&](std::string_view key, const Ast* f) {
       const auto path = dotted(f);
@@ -3591,39 +3595,85 @@ void Contract_goals::lower_early(Tok& t) {
       }
       return std::pair{*path, std::max(1, static_cast<int>(std::bit_width(static_cast<unsigned>(std::stoi(n) - 1))))};
     };
-    // `early=s[i]`: the token at that point writes the cell `i` of `s`.
-    const Ast* write = pts[*e].fields.at("early");
-    const Ast* index = write->kind == Kind::member_selection && write->kids.size() == 2 ? kid(write->kids[1], Field::f_index) : nullptr;
-    if (index == nullptr) {
-      throw Open{"`early` names the cell the token writes: `early=s[i]`"};
+    // The arrays written early, and per array the writes: point and cell.
+    std::vector<std::string> arrays;
+    std::map<std::string, int> bits;
+    std::map<std::string, std::vector<std::pair<size_t, std::string>>> cells;
+    for (const auto& [e, w] : writes) {
+      const Ast* index = w->kind == Kind::member_selection && w->kids.size() == 2 ? kid(w->kids[1], Field::f_index) : nullptr;
+      if (index == nullptr) {
+        throw Open{"`early` names the cells the token writes: `early=s[i]` or `early=(s[i], s[j])`"};
+      }
+      const auto [s, sbits] = array("early", w->kids[0]);
+      if (!bits.contains(s)) {
+        arrays.push_back(s);
+        bits[s] = sbits;
+      }
+      Read ri{.tok = &t, .point = e, .scope = t.scope};
+      cells[s].emplace_back(e, render(index, ri));
     }
-    const auto [s, sbits] = array("early", write->kids[0]);
-    const auto [m, mbits] = array("commit", pts[*c].fields.at("commit"));
-    Read ri{.tok = &t, .point = *e, .scope = t.scope};
-    const auto cell = render(index, ri);
+    std::vector<const Ast*> maps;
+    if (const Ast* m = pts[*c].fields.at("commit"); m->kind == Kind::tuple) {
+      maps.assign(m->kids.begin(), m->kids.end());
+    } else {
+      maps.push_back(m);
+    }
+    if (arrays.size() > 1 && maps.size() != arrays.size()) {
+      throw Open{"with several arrays written early, `commit` names one map per array, in the same order"};
+    }
     const auto x = pre(t) + "_e";
     const auto f = pre(t) + "_s";  // the followed identity (`lower_status`)
     const auto say = [&](const std::string& text) { add(t.scope, text, at); };
-    ghost_reg(t, x + "_c", std::format("Unsigned(bits={})", sbits), "nil", at, false);  // never written: the followed cell
-    ghost_reg(t, x + "_b", std::format("Unsigned(bits={})", mbits), "nil", at, false);  // never written: the followed index
-    ghost_reg(t, x + "_own", "Bool", "false", at, false);  // the followed token wrote the followed cell last
     say(std::format("const {0}_deliver = {1}_takes and {2}_at{3}", x, pre(t, *c), f, *c));
-    say(std::format("const {0}_old = {1}[{0}_c]", x, current(s, t.scope)));
-    say(std::format("const {0}_new = {1}[{0}_c]", x, s));
-    say(std::format("const {0}_w = {0}_new != {0}_old", x));
-    say(std::format("const {0}_wc = {1}_valid and ({2}) == {0}_c", x, pre(t, *e), cell));  // the token at `early` writes the cell
-    say(std::format("const {0}_mine = {0}_wc and {1}_at{2}", x, f, *e));
-    say(std::format("const {0}_own2 = if {0}_wc {{ {0}_mine }} else {{ {0}_own }}", x));
-    say(std::format("const {0}_mold = {1}[{0}_b]", x, current(m, t.scope)));
-    say(std::format("const {0}_mnew = {1}[{0}_b]", x, m));
-    check(t.scope, "assert", std::format("!({0}_w and !{0}_wc) and !({0}_wc and ({0}_mold == {0}_c or ({0}_own and {1}_st == 1 and !{0}_mine)))", x, f),
-          label("owner"), at);
-    check(t.scope, "assert",
-          std::format("!({0}_mnew != {0}_mold and !{1}_takes) and !({0}_mnew != {0}_mold and {0}_deliver and {0}_mnew == {0}_c and !{0}_own2)", x,
-                      pre(t, *c)),
-          label("commit"), at);
-    check(t.scope, "assert", std::format("!({1}_st == 3 and {0}_own and {0}_mold == {0}_c)", x, f), label("rollback"), at);
-    early_next_[&t].push_back(std::format("{0}_own = if {1}_alloc {{ false }} else {{ {0}_own2 }}", x, f));
+    std::vector<std::string> owner;
+    std::vector<std::string> commit;
+    std::vector<std::string> rollback;
+    std::map<std::string, std::vector<std::string>> named;  // array -> its maps' old entries
+    std::vector<std::pair<std::string, std::string>> mapped;  // map name, array
+    for (size_t k = 0; k < maps.size(); ++k) {
+      const auto [m, mbits] = array("commit", maps[k]);
+      mapped.emplace_back(m, arrays.size() == 1 ? arrays.front() : arrays[k]);
+      (void)mbits;
+    }
+    for (size_t ai = 0; ai < arrays.size(); ++ai) {
+      const auto& s = arrays[ai];
+      const auto a = std::format("{}{}", x, ai);
+      ghost_reg(t, a + "_c", std::format("Unsigned(bits={})", bits[s]), "nil", at, false);  // never written: the followed cell
+      ghost_reg(t, a + "_own", "Bool", "false", at, false);  // the followed token wrote the followed cell last
+      say(std::format("const {0}_old = {1}[{0}_c]", a, current(s, t.scope)));
+      say(std::format("const {0}_new = {1}[{0}_c]", a, s));
+      say(std::format("const {0}_w = {0}_new != {0}_old", a));
+      std::vector<std::string> wc;
+      std::vector<std::string> mine;
+      for (const auto& [e, cell] : cells[s]) {
+        wc.push_back(std::format("({}_valid and ({}) == {}_c)", pre(t, e), cell, a));
+        mine.push_back(std::format("({}_valid and ({}) == {}_c and {}_at{})", pre(t, e), cell, a, f, e));
+      }
+      say(std::format("const {}_wc = {}", a, join_with(wc, " or ")));  // a token at an `early` point writes the cell
+      say(std::format("const {}_mine = {}", a, join_with(mine, " or ")));
+      say(std::format("const {0}_own2 = if {0}_wc {{ {0}_mine }} else {{ {0}_own }}", a));
+      early_next_[&t].push_back(std::format("{0}_own = if {1}_alloc {{ false }} else {{ {0}_own2 }}", a, f));
+      for (size_t k = 0; k < mapped.size(); ++k) {
+        if (mapped[k].second != s) {
+          continue;
+        }
+        const auto& m = mapped[k].first;
+        const auto mb = std::format("{}{}m{}", x, ai, k);
+        const auto mbits = array("commit", maps[k]).second;
+        ghost_reg(t, mb + "_b", std::format("Unsigned(bits={})", mbits), "nil", at, false);  // never written: the followed index
+        say(std::format("const {0}_mold = {1}[{0}_b]", mb, current(m, t.scope)));
+        say(std::format("const {0}_mnew = {1}[{0}_b]", mb, m));
+        named[s].push_back(std::format("{0}_mold == {1}_c", mb, a));
+        commit.push_back(std::format("!({0}_mnew != {0}_mold and !{1}_takes) and !({0}_mnew != {0}_mold and {2}_deliver and {0}_mnew == {3}_c and !{3}_own2)",
+                                     mb, pre(t, *c), x, a));
+        rollback.push_back(std::format("!({0}_st == 3 and {1}_own and {2}_mold == {1}_c)", f, a, mb));
+      }
+      const auto any_named = named[s].empty() ? std::string{"false"} : "(" + join_with(named[s], " or ") + ")";
+      owner.push_back(std::format("!({0}_w and !{0}_wc) and !({0}_wc and ({1} or ({0}_own and {2}_st == 1 and !{0}_mine)))", a, any_named, f));
+    }
+    check(t.scope, "assert", join_with(owner, " and "), label("owner"), at);
+    check(t.scope, "assert", commit.empty() ? std::string{"true"} : join_with(commit, " and "), label("commit"), at);
+    check(t.scope, "assert", rollback.empty() ? std::string{"true"} : join_with(rollback, " and "), label("rollback"), at);
   } catch (const Open& o) {
     edits_.resize(size_edits);
     open(at, label("early"), o.why);
