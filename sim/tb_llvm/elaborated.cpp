@@ -47,6 +47,8 @@ struct Type {
   unsigned bits;
   bool sign;
   bool string = false;
+  const Lnast_io_entry* packed = nullptr;
+  size_t depth = 0;
 };
 
 struct Scalar {
@@ -178,8 +180,8 @@ std::optional<Type> scalar_type(const Lnast& ln, Lnast_nid node) {
 
 class Test {
 public:
-  Test(Module_gen& module, const Lnast& ln, std::span<const Dut> duts, std::set<std::string>& used_duts, bool trace)
-      : module_(module), b_(module.b()), ln_(ln), duts_(duts), used_duts_(used_duts), trace_(trace) {}
+  Test(Module_gen& module, const Lnast& ln, const Elaborated_request& request, std::set<std::string>& used_duts, bool trace)
+      : module_(module), b_(module.b()), ln_(ln), duts_(request.duts), design_(request.design), used_duts_(used_duts), trace_(trace) {}
 
   void emit(const std::string& symbol, Writer& out) {
     const auto root = ln_.get_root();
@@ -526,7 +528,9 @@ private:
       if (!type.string) {
         if (const auto planned = ranges_.storage.find(name); planned != ranges_.storage.end()) {
           const auto joined = upass::join_integer_ranges(planned->second, upass::integer_envelope(type.bits, type.sign));
-          type = {joined.bits, joined.is_signed};
+          if (!type.packed) {
+            type = {joined.bits, joined.is_signed};
+          }
         }
       }
       declare(name, type);
@@ -953,6 +957,57 @@ private:
     return std::nullopt;
   }
 
+  // A fixed scalar array may be packed into one integer output port.
+  // Its lane boundaries live in the original IO declaration. Keep them
+  // across the two tuple_get operations in a read such as d.data[i].
+  const Lnast_io_entry* packed_shape(const Dut& dut, const Dut_field& field) const {
+    for (const auto& unit : design_) {
+      if (unit && !unit->is_test() && unit->get_top_module_name() == dut.module) {
+        const auto* entry = unit->io_meta().find(field.name);
+        if (entry && entry->array_size > 0 && entry->elem_bits > 0 && field.bits == entry->array_size * entry->elem_bits) {
+          return entry;
+        }
+      }
+    }
+    return nullptr;
+  }
+
+  bool packed_lane(std::string_view name, Lnast_nid base, Lnast_nid index) {
+    const auto local = locals_.find(ln_.get_name(base));
+    if (local == locals_.end() || !local->second.type.packed || !index.is_valid()) {
+      return false;
+    }
+    auto bits = read(base);
+    const auto& entry = *bits.type.packed;
+    auto depth = bits.type.depth;
+    for (; index.is_valid(); index = ln_.get_sibling_next(index)) {
+      if (depth > entry.inner_dims.size()) {
+        return false;
+      }
+      const auto lanes = depth == 0 ? entry.array_size : entry.inner_dims[depth - 1];
+      if (lanes <= 0 || bits.type.bits % lanes != 0) {
+        return false;
+      }
+      const auto lane_bits = static_cast<unsigned>(bits.type.bits / lanes);
+      const auto lane = read(index);
+      const auto width = std::max<unsigned>(64, lane.type.bits);
+      auto* valid = b_.CreateICmpULT(resize(lane, width), llvm::ConstantInt::get(module_.ity(width), lanes));
+      auto* amount = b_.CreateMul(resize(lane, bits.type.bits), llvm::ConstantInt::get(module_.ity(bits.type.bits), lane_bits));
+      auto* shifted = bits.type.bits > kMaxBarrelShift && !llvm::isa<llvm::ConstantInt>(amount)
+                          ? shift_words(bits.ir, false, false, amount, b_.CreateNot(valid), bits.type.bits)
+                          : b_.CreateLShr(bits.ir, amount);
+      auto* item = b_.CreateTruncOrBitCast(shifted, module_.ity(lane_bits));
+      ++depth;
+      const bool scalar = depth > entry.inner_dims.size();
+      bits = {
+          b_.CreateSelect(valid, item, llvm::ConstantInt::get(module_.ity(lane_bits), 0)),
+          {lane_bits, scalar && entry.elem_signed, false, scalar ? nullptr : &entry, depth}
+      };
+    }
+    assign(name, bits);
+    return true;
+  }
+
   // A record array lowers to one memory per field. The test LNAST
   // splits d.q[i].data across tuple_get nodes. Accumulate the member
   // path until a memory leaf can be read with the kernel's lane layout.
@@ -1023,7 +1078,7 @@ private:
   Scalar read_field(const Instance& instance, const Dut_field& field) {
     const auto value = b_.CreateAlignedLoad(module_.ity(field.bits), word(state_, instance.base + field.word), llvm::Align(8));
     return {
-        value, {field.bits, field.sign}
+        value, {field.bits, field.sign, false, packed_shape(instance.dut, field)}
     };
   }
 
@@ -1774,7 +1829,29 @@ private:
             const auto entries = tuple->second;
             tuples_.insert_or_assign(std::string(name), entries);
           } else {
-            assign(name, read(second));
+            const auto value = read(second);
+            const auto* shape = value.type.packed;
+            if (shape && value.type.depth == shape->inner_dims.size() && !Lnast::is_tmp(name)) {
+              // A named copy is a snapshot. Use the normal local array
+              // storage so later indexed stores and reads share the same slots.
+              const auto lanes = static_cast<size_t>(value.type.depth ? shape->inner_dims.back() : shape->array_size);
+              const auto width = static_cast<unsigned>(value.type.bits / lanes);
+              const auto& target = declare_array(name, {width, shape->elem_signed}, lanes);
+              if (target.size != lanes) {
+                fail(stmt, "test array assignment changes its length");
+              }
+              for (size_t i = 0; i < lanes; ++i) {
+                auto* lane = b_.CreateTruncOrBitCast(b_.CreateLShr(value.ir, i * width), module_.ity(width));
+                b_.CreateStore(resize(
+                                   {
+                                       lane, {width, shape->elem_signed}
+                },
+                                   target.element.bits),
+                               array_lane(target, i64(i)));
+              }
+            } else {
+              assign(name, value);
+            }
           }
           return;
         }
@@ -1854,6 +1931,9 @@ private:
             }
             const auto& f = port(stmt, d, path);
             assign(name, read_field(d, f));
+            return;
+          }
+          if (packed_lane(name, second, third)) {
             return;
           }
           if (const auto prefix = memory_paths_.find(ln_.get_name(second)); prefix != memory_paths_.end()
@@ -2235,6 +2315,7 @@ private:
   llvm::IRBuilder<>& b_;
   const Lnast& ln_;
   std::span<const Dut> duts_;
+  std::span<const std::shared_ptr<Lnast>> design_;
   std::set<std::string>& used_duts_;
   const bool trace_;
   bool in_tick_ = false;
@@ -2382,7 +2463,7 @@ std::expected<void, Elaboration_error> emit_elaborated(const Elaborated_request&
         if (!ln) {
           throw Elaboration_error{{}, "missing test root"};
         }
-        Test test(module, *ln, request.duts, used_duts, trace);
+        Test test(module, *ln, request, used_duts, trace);
         test.emit(std::format("tb_{}", index++), out);
       }
       out.EndArray();

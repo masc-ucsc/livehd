@@ -625,6 +625,7 @@ void sim_command(Options& opts, Result& res) {
       }
     }
     std::vector<std::shared_ptr<Lnast>> elaborated_tests;
+    std::vector<std::shared_ptr<Lnast>> port_design;
     std::vector<livehd::sim::Dut> duts;
     try {
       auto ir = gather_ir_inputs(opts, "sim");
@@ -641,6 +642,7 @@ void sim_command(Options& opts, Result& res) {
       if (res.status == "pass") {
         if (fuzz_roots.empty()) {
           elaborated_tests = select_elaborated_tests(design, sources, test_sel, file);
+          port_design = design.lnasts;
         }
         opts.sim_testbench_file = file;
         if (cached_duts) {
@@ -695,7 +697,8 @@ void sim_command(Options& opts, Result& res) {
                                                .emit_trace = opts.sim_observe,
                                                .eval_counts = eval_counts,
                                                .use_profile = profile_use,
-                                               .source_file = file});
+                                               .source_file = file,
+                                               .design = port_design});
       if (!result) {
         const auto& error = result.error();
         livehd::diag::err("sim.tbgen", error.code, error.category).at(error.span).msg("{}", error.message).emit();

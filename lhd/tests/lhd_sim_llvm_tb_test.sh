@@ -274,4 +274,87 @@ for selected in pick.first pick.second pick.first; do
   "$LHD" sim --run-only --workdir selections "$selected" >select.log 2>&1 || fail "$(cat select.log)"
 done
 
+# A wide scalar port retains its dimensions and signedness through indexing and local copies.
+cat > packed.prp <<'PRP'
+pub mod packed(sel:U2) -> (data:[3]U64@[], grid:[2][2]U6@[], small:[3]S5@[]) {
+  data[0]    = 100
+  data[1]    = 0xfedcba9876543210
+  data[2]    = sel
+  small[0]   = -4
+  small[1]   = 7
+  small[2]   = -1
+  grid[0][0] = 4
+  grid[0][1] = 5
+  grid[1][0] = 6
+  grid[1][1] = 7
+}
+test packed.read {
+  mut d = packed
+  tick 3 {
+    d.sel = clock
+    step
+    assert(d.data[1] == 0xfedcba9876543210)
+    assert(d.data[2] == clock)
+    assert(d.data[clock + 3] == 0)
+    assert(d.small[2] < 0)
+    assert(d.grid[1][0] == 6)
+    const snapshot = d.data
+    assert(snapshot[clock] == d.data[clock])
+    mut foo:[3]U64 = d.data
+    assert(foo[clock] == d.data[clock])
+    assert(d.grid[clock%2][1] == 5 + (clock%2)*2)
+    assert(d.small[0] == -4)
+    assert(foo[0] == 100)
+    foo[clock] = 123
+    assert(foo[clock] == 123)
+    assert(d.data[1] == 0xfedcba9876543210)
+  }
+}
+PRP
+"$LHD" sim packed.prp --workdir packed >packed.log 2>&1 || fail "$(cat packed.log)"
+
+# A conditional whole-row write through an inferred local must preserve nested output leaves.
+cat > mux.prp <<'PRP'
+pub type T = (valid:U1, accepted:U1, key:U58, bits:U512, snp:(valid:U1, key:U58))
+const idle:T = (accepted=0, bits=0, key=0, snp=(key=0, valid=0), valid=0)
+mod Bank<B>(sel:U3) -> (downstream:[3]T@[]) {
+  for i in 0..<3 {
+    downstream[i] = (accepted=1, bits=99, key=i + 5, snp=(key=2, valid=1), valid=U1(sel == B*3 + i))
+  }
+}
+pub mod mux(sel:U3) -> (ports:[3]T@[]) {
+  for i in 0..<3 {
+    ports[i] = idle
+  }
+  for b in 0..<2 {
+    const part = Bank<B=b>(sel)
+    for i in 0..<3 {
+      const t = part.downstream[i]
+      if t.valid != 0 {
+        ports[i] = t
+      }
+      ports[i].accepted |= t.accepted
+    }
+  }
+  for i in 0..<3 {
+    ports[i].snp = (key=0, valid=0)
+  }
+}
+test mux.read {
+  mut d = mux
+  d.sel = 0
+  step
+  assert(d.ports[0].valid == 1)
+  assert(d.ports[0].key == 5)
+  assert(d.ports[0].snp.valid == 0)
+  d.sel = 5
+  step
+  assert(d.ports[0].valid == 0)
+  assert(d.ports[2].valid == 1)
+  assert(d.ports[2].key == 7)
+  assert(d.ports[2].bits == 99)
+}
+PRP
+"$LHD" sim mux.prp --workdir mux >mux.log 2>&1 || fail "$(cat mux.log)"
+
 echo "PASS lhd_sim_llvm_tb_test"
