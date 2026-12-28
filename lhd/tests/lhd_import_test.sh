@@ -322,4 +322,44 @@ sed 's/table=state.pmp/table=x/' "$W/late/consumer.prp" > "$W/late/badtuple.prp"
   --result-json "$W/late/tuple.json" >/dev/null 2>&1 && fail "accepted a scalar as a record after retry"
 grep -q 'has no known fields' "$W/late/tuple.json" || fail "lost record diagnostic after retry"
 
+# A specialized child can see its port type one import round before
+# the exporting package has published the nested default value.
+mkdir -p "$W/defaults"
+cat > "$W/defaults/a.prp" <<'EOF'
+pub type Q = (valid:U1, key:U8)
+pub const idle:Q = (key=5, valid=1)
+EOF
+cat > "$W/defaults/m.prp" <<'EOF'
+const a = import("a")
+pub type T = (accepted:U1, snp:a.Q)
+pub const idle:T = (accepted=0, snp=a.idle)
+EOF
+cat > "$W/defaults/ch.prp" <<'EOF'
+const m = import("m")
+pub mod Child<N=2>(k:U1, remote:m.T=m.idle) -> (v:U1@[], x:U8@[]) {
+  v = remote.accepted & k
+  x = remote.snp.key
+}
+EOF
+cat > "$W/defaults/t.prp" <<'EOF'
+const Child = import("ch.Child")
+pub mod Parent(k:U1) -> (v:U1@[], x:U8@[]) {
+  const child = Child<N=2>(k)
+  v = child.v
+  x = child.x
+}
+test Parent.check {
+  mut d = Parent
+  d.k = 1
+  step
+  assert(d.v == 0)
+  assert(d.x == 5)
+}
+EOF
+"$LHD" sim "$W/defaults/t.prp" --workdir "$W/defaults/good" -q || fail "nested imported default"
+sed -i 's/remote:m.T=m.idle/remote:m.T=(accepted=k,snp=m.idle.snp)/' "$W/defaults/ch.prp"
+"$LHD" compile "$W/defaults/t.prp" --top Parent --workdir "$W/defaults/bad" --result-json "$W/defaults/bad.json" -q \
+  >/dev/null 2>&1 && fail "accepted runtime input as a default"
+grep -q 'reads the runtime input' "$W/defaults/bad.json" || fail "lost nonconstant default diagnostic after retry"
+
 echo "PASS: pub/import flows (two-invocation, worst-order convergence, chain, cycle/missing/non-foldable errors, dead-branch liveness, 2j closure-capture of imported tuple, ln: io metadata)"
