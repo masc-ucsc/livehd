@@ -948,7 +948,7 @@ std::string Slang_context::lower_unary(const slang::ast::UnaryExpression& expr) 
 // `(a+1) | b` reports max of its operands' equally-optimistic widths), so ask
 // slang only about expressions whose effective width IS a bound: literals,
 // whole-variable reads, selects/concatenations, and conversions of those.
-std::optional<int> Slang_context::value_width(const slang::ast::Expression& e) const {
+std::optional<int> Slang_context::value_width(const slang::ast::Expression& e) {
   using slang::ast::ExpressionKind;
   switch (e.kind) {
     case ExpressionKind::IntegerLiteral   :
@@ -959,14 +959,29 @@ std::optional<int> Slang_context::value_width(const slang::ast::Expression& e) c
     case ExpressionKind::MemberAccess     :
     case ExpressionKind::Concatenation    :
     case ExpressionKind::Replication      : break;
-    case ExpressionKind::Conversion:
-      // slang bounds a conversion by its destination type, but the operand
-      // underneath is folded in with the same heuristic — recurse so an
+    case ExpressionKind::Conversion       : {
+      // slang reports the width of the operand for an implicit conversion, with
+      // the heuristic above, so take the bound of the operand from here: an
       // arithmetic source is still rejected.
-      if (!value_width(e.as<slang::ast::ConversionExpression>().operand())) {
+      const auto& conv = e.as<slang::ast::ConversionExpression>();
+      const auto& operand = conv.operand();
+      auto bound = value_width(operand);
+      if (!bound) {
         return std::nullopt;
       }
-      break;
+      const auto width = static_cast<int>(e.type->getBitWidth());
+      // A negative value read as unsigned has its top bits set: `cnt + M` with
+      // `localparam int M = -1` adds 2^32-1, not the one bit that holds a -1. A
+      // constant that is not negative keeps its width.
+      if (operand.type->isSigned() && !e.type->isSigned()) {
+        const auto constant = try_eval(operand);
+        if (!constant || !constant->isInteger() || constant->integer().isNegative()) {
+          const bool zero_extends = conv.conversionKind == slang::ast::ConversionKind::Propagated;
+          bound = zero_extends ? static_cast<int>(operand.type->getBitWidth()) : width;
+        }
+      }
+      return conv.isImplicit() ? std::min(*bound, width) : width;
+    }
     default: return std::nullopt;
   }
   if (auto w = e.getEffectiveWidth()) {

@@ -6,6 +6,7 @@
 // combinational logic depend on it.
 
 #include <algorithm>
+#include <numeric>
 #include <utility>
 
 #include "slang/ast/ASTVisitor.h"
@@ -106,9 +107,9 @@ Slang_module_state::Bit_ranges Slang_module_state::Drive_bits::written() const {
   return all;
 }
 
-bool Slang_module_state::Drive_bits::placed() const { return moving.empty() && !vague && edges.size() < kMaxEdges && least != 0; }
+bool Slang_module_state::Drive_bits::placed() const { return !vague && !adrift && edges.size() < kMaxEdges && (least != 0 || !moving.empty()); }
 
-bool Slang_module_state::Drive_bits::uneven() const { return least < fixed.count(); }
+bool Slang_module_state::Drive_bits::uneven() const { return !moving.empty() || least < fixed.count(); }
 
 std::optional<Slang_context::Bit_reach> Slang_context::reach_of(const slang::ast::Expression& e) {
   // Elements lo..hi (counted from the low end) of what `r` selects.
@@ -116,6 +117,7 @@ std::optional<Slang_context::Bit_reach> Slang_context::reach_of(const slang::ast
     r.first += lo * stride;
     r.last += hi * stride;
     r.width = width;
+    r.step = lo == hi ? r.step : std::gcd(r.step, stride);
     r.lo = std::max(r.lo, r.first);
     r.hi = std::max(r.lo, std::min(r.hi, r.last + width));
     r.exact = r.exact && lo == hi;
@@ -354,6 +356,20 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
       }
     }
   }
+  // Every place where a write at a runtime position can start or end.
+  static void add_edges(Drive_bits& all, const Bit_reach& reach) {
+    if (!reach.placed || reach.step <= 0) {
+      all.adrift = true;
+      return;
+    }
+    for (const auto from : {reach.first, reach.first + reach.width}) {
+      auto at = from < reach.lo ? from + (reach.lo - from + reach.step - 1) / reach.step * reach.step : from;
+      for (; at <= std::min(reach.hi, reach.last + from - reach.first) && all.edges.size() < Drive_bits::kMaxEdges; at += reach.step) {
+        all.edges.insert(at);
+      }
+    }
+    all.edges.insert({reach.lo, reach.hi});
+  }
   // What an arm writes for certain.
   void sure(const Frame& arm) {
     for (const auto& [key, bits] : arm) {
@@ -393,6 +409,9 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
     all.vague = all.vague || vague > 0;
     if (exact && certain && maybe == 0 && left == Flow::next) {
       frames.back()[{&sym, nonblocking}].add(bits);
+    } else if (exact) {
+      // After a path that may have left (`break`), these can be the only bits that the others write.
+      all.least = all.least == 0 ? bits.count() : std::min(all.least, bits.count());
     }
   }
   void write_whole(const slang::ast::ValueSymbol& sym, bool exact = true, bool nonblocking = false) {
@@ -457,6 +476,9 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
         Bit_ranges bits;
         bits.add(reach->lo, reach->hi);
         write(*reach->sym, bits, reach->exact, nonblocking);
+        if (!reach->exact && !bits.empty()) {
+          add_edges(out[reach->sym], *reach);
+        }
       }
       return;
     }
@@ -465,7 +487,12 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
       return;
     }
     // Some other form (a streaming concatenation): it can write any of the variables in it.
-    auto any = slang::ast::makeVisitor([&](auto&, const slang::ast::ValueExpressionBase& value) { write_whole(value.symbol, /*exact=*/false, nonblocking); });
+    auto any = slang::ast::makeVisitor([&](auto&, const slang::ast::ValueExpressionBase& value) {
+      write_whole(value.symbol, /*exact=*/false, nonblocking);
+      if (const auto it = out.find(&value.symbol); it != out.end()) {
+        it->second.adrift = true;
+      }
+    });
     e.visit(any);
   }
 
@@ -481,9 +508,16 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
     }
     e.right().visit(*this);
     auto value = e.isNonBlocking() ? std::nullopt : stored(e.left(), e, e.isCompound() ? nullptr : &e.right());
+    step(e.left(), e);
     target(e.left(), e.isNonBlocking());
     if (value) {
       settle(e.left().as<slang::ast::NamedValueExpression>().symbol, std::move(*value));
+    }
+  }
+  // The body of a loop writes the loop's counter.
+  void step(const slang::ast::Expression& lhs, const slang::ast::Expression& e) {
+    if (lhs.kind == ExpressionKind::NamedValue && loop_value(lhs.as<slang::ast::NamedValueExpression>().symbol)) {
+      ctx.try_eval(e);
     }
   }
   // The constant that `e` (`v = value`, `v += 1` or `v++`) stores in the whole of a variable.
@@ -506,6 +540,7 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
     e.operand().visit(*this);
     if (slang::ast::OpInfo::isLValue(e.op)) {
       auto value = stored(e.operand(), e, nullptr);
+      step(e.operand(), e);
       target(e.operand(), false);
       if (value) {
         settle(e.operand().as<slang::ast::NamedValueExpression>().symbol, std::move(*value));
@@ -551,6 +586,11 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
         write(*sym, bits.fixed, true, false, /*certain=*/false);
         write(*sym, bits.moving, false, false);
         vague -= bits.vague ? 1 : 0;
+        if (!bits.moving.empty()) {
+          auto& all = out[sym];
+          all.edges.insert(bits.edges.begin(), bits.edges.end());
+          all.adrift = all.adrift || bits.adrift;
+        }
         if (bits.least != 0) {
           auto& all = out[sym];
           all.edges.insert(bits.edges.begin(), bits.edges.end());

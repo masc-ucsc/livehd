@@ -523,6 +523,21 @@ sh_test(
     ],
 )
 
+# Counters, iteration locals and stored state of a loop, unrolled and rolled,
+# equal a design without the loop.
+sh_test(
+    name = "slang_loop_state",
+    srcs = ["tests/loop_state_test.sh"],
+    data = [
+        "//lhd",
+        "//tech:cgen_memory_rtl",
+    ],
+    tags = [
+        "cpu:8",
+        "no-sandbox",  # invokes the in-process cvc5 engines
+    ],
+)
+
 # Contents given to a whole array (declaration initializers, `initial m = '{…}`)
 # equal the same contents written entry by entry; a wrong entry is refuted.
 sh_test(

@@ -46,7 +46,7 @@
 
 (simplify getmask_sra 30
   (Get_mask (SRA x (k s)) (k lo) (k hi))
-  :when (>= s 0) (>= lo 0) (> hi lo)
+  :when (>= s 0) (>= lo 0) (> hi lo) (<= (+ hi s) 268435456)
   => (Get_mask x (k (+ lo s)) (k (+ hi s)))
   :example (Get_mask (SRA $x 3) 1 5)
   :doc "Bit i of SRA(x, s) is bit i + s of x (sign bits included), so a window moves up by s.")

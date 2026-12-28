@@ -650,7 +650,7 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
       if (rhs == wname && !current_assign_nonblocking_) {
         return;
       }
-      if (rhs == name && wname == name) {
+      if (rhs == name && wname == name && !bit_regs_.contains(&sym)) {
         // `q <= q;` holds the register, which one that this process has not written yet does anyway.
         if (proc_kind_ == Proc_kind::seq && proc_assign_style_.contains(&sym)) {
           note_write(sym, true, lhs.sourceRange.start());
@@ -689,6 +689,9 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
           builder_.create_assign_stmts(it->second.load, ti.is_signed ? to_int_value(rhs) : trunc_to(to_int_value(rhs), ti.bits));
         }
         builder_.create_assign_stmts(it->second.open, ti.is_signed ? "-1" : int_max_str(ti.bits, false));
+        if (current_assign_nonblocking_ && !it->second.load.empty()) {
+          return;
+        }
       }
       if (packed_by_entry(sym)) {
         // A packed vector kept as an indexed memory still assigns BITS as a
@@ -1093,7 +1096,21 @@ bool Slang_context::assign_struct_whole(const slang::ast::ValueSymbol& sym, cons
     // read into a newly-written sibling read would change the language
     // semantics.  Cyclic remnants retain source order and are handled by the
     // existing wire/cycle machinery rather than being silently broken here.
-    if (proc_kind_ == Proc_kind::none) {
+    const bool net_equations = proc_kind_ == Proc_kind::none && !in_function_call_;
+    // Then every element is evaluated before a field is written (a function can read the struct by its name).
+    bool reads_itself = false;
+    if (!net_equations) {
+      auto finder = slang::ast::makeVisitor(
+          [&](auto&, const slang::ast::ValueExpressionBase& value) { reads_itself = reads_itself || &interface_signal(value.symbol) == &sym; },
+          [&](auto& self, const slang::ast::CallExpression& call) {
+            reads_itself = reads_itself || !call.isSystemCall();
+            self.visitDefault(call);
+          });
+      for (const auto* elem : elems) {
+        elem->visit(finder);
+      }
+    }
+    if (net_equations) {
       std::vector<std::vector<size_t>> users(fields.size());
       std::vector<size_t> indegree(fields.size(), 0);
       for (size_t i = 0; i < fields.size(); ++i) {
@@ -1141,12 +1158,22 @@ bool Slang_context::assign_struct_whole(const slang::ast::ValueSymbol& sym, cons
       }
     }
 
+    std::vector<std::pair<size_t, std::string>> values;
     for (size_t i : emit_order) {
       const auto& f = fields[i];
       // fit_wrap (not to_pattern): land each value in the leaf's declared
       // width/sign — a signed field must stay in its signed range.
       auto v = fit_wrap(to_int_value(lower_rvalue(*elems[i])), f.bits, f.is_signed);
-      put(f.name, v);
+      if (!reads_itself) {
+        put(f.name, v);
+        continue;
+      }
+      // It can be the name of a field: keep what that holds now.
+      v = builder_.create_get_mask_stmts(v, "0", std::to_string(f.bits));
+      values.emplace_back(i, f.is_signed ? builder_.create_sext_stmts(v, std::to_string(f.bits - 1)) : v);
+    }
+    for (const auto& [i, v] : values) {
+      put(fields[i].name, v);
     }
     return true;
   }
@@ -2468,6 +2495,9 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
     emit_packed_rmw(lv, int_max_str(static_cast<int>(lv.width), false), sr);
     blocking_values_[lv.base] = seen;
     latch_writes_.emplace(lv.base, writes);
+    if (current_assign_nonblocking_ && !writes.load.empty()) {
+      return;
+    }
   }
   if (auto it = packed_wire_bits_.find(lv.base); it != packed_wire_bits_.end()) {
     if (!lv.dyn_off.empty() || lv.const_off < 0 || lv.const_off + lv.width > static_cast<int64_t>(it->second.size())) {

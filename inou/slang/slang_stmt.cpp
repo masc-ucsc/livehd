@@ -27,6 +27,64 @@ namespace {
 bool subtree_has_break(const slang::ast::Statement& stmt);
 bool subtree_has_return(const slang::ast::Statement& stmt);
 
+// Where does a loop body write one of `syms`? A statement such as `i = i + 1;` is no more than that write; `nested` is
+// any other.
+struct Counter_writes : public slang::ast::ASTVisitor<Counter_writes, slang::ast::VisitFlags::AllGood> {
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> syms;
+  absl::flat_hash_set<const slang::ast::SubroutineSymbol*> called;
+  const slang::ast::Expression* alone = nullptr;
+  const slang::ast::Expression* nested = nullptr;
+
+  void note(const slang::ast::Expression& target, const slang::ast::Expression& write) {
+    if (target.kind == slang::ast::ExpressionKind::Concatenation) {
+      for (const auto* op : target.as<slang::ast::ConcatenationExpression>().operands()) {
+        note(*op, write);
+      }
+    } else if (syms.contains(lhs_base_symbol(target))) {
+      nested = &write;
+    }
+  }
+  void handle(const slang::ast::ExpressionStatement& stmt) {
+    const slang::ast::Expression* target = nullptr;
+    if (const auto* assign = stmt.expr.as_if<slang::ast::AssignmentExpression>(); assign != nullptr && !assign->isNonBlocking()) {
+      target = &assign->left();
+    } else if (const auto* unary = stmt.expr.as_if<slang::ast::UnaryExpression>(); unary != nullptr && slang::ast::OpInfo::isLValue(unary->op)) {
+      target = &unary->operand();
+    }
+    if (target != nullptr && target->kind == slang::ast::ExpressionKind::NamedValue && syms.contains(lhs_base_symbol(*target))) {
+      alone = &stmt.expr;
+      if (const auto* assign = stmt.expr.as_if<slang::ast::AssignmentExpression>()) {
+        assign->right().visit(*this);
+      }
+      return;
+    }
+    visitDefault(stmt);
+  }
+  void handle(const slang::ast::AssignmentExpression& e) {
+    note(e.left(), e);
+    visitDefault(e);
+  }
+  void handle(const slang::ast::UnaryExpression& e) {
+    if (slang::ast::OpInfo::isLValue(e.op)) {
+      note(e.operand(), e);
+    }
+    visitDefault(e);
+  }
+  void handle(const slang::ast::CallExpression& e) {
+    if (!e.isSystemCall()) {
+      const auto* sub = std::get<const slang::ast::SubroutineSymbol*>(e.subroutine);
+      if (called.insert(sub).second) {
+        const auto before = alone;
+        sub->getBody().visit(*this);
+        if (alone != before) {
+          nested = &e;
+        }
+      }
+    }
+    visitDefault(e);
+  }
+};
+
 // Synthesis assertion macros commonly call an empty, zero-argument task.
 // Only structural no-ops qualify: declarations, expressions, timing controls,
 // and calls must still go through normal lowering and diagnostics.
@@ -118,6 +176,14 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
     case StatementKind::ExpressionStatement: {
       const Latch_stores stores(*this);
       const auto& expr = stmt.as<slang::ast::ExpressionStatement>().expr;
+      if (!loop_counters_.empty()) {
+        const auto* assign = expr.as_if<slang::ast::AssignmentExpression>();
+        const auto* unary = expr.as_if<slang::ast::UnaryExpression>();
+        const auto* target = assign != nullptr ? &assign->left() : unary != nullptr && slang::ast::OpInfo::isLValue(unary->op) ? &unary->operand() : nullptr;
+        if (target != nullptr && step_loop_counter(*target, expr)) {
+          return;
+        }
+      }
       if (expr.kind == slang::ast::ExpressionKind::Assignment) {
         set_pending_loc(stmt.sourceRange);
         lower_assign(expr.as<slang::ast::AssignmentExpression>());
@@ -168,7 +234,7 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
     case StatementKind::VariableDeclaration: {
       const Latch_stores stores(*this);
       const auto& vds = stmt.as<slang::ast::VariableDeclStatement>();
-      declare_value_symbol(vds.symbol, /*force_reg=*/false);
+      declare_local(vds.symbol);
       if (const auto* init = vds.symbol.getInitializer()) {
         set_pending_loc(stmt.sourceRange);
         // A scalar packed-struct local (`automatic wb_t _GEN = '{...}`, e.g.
@@ -1212,6 +1278,59 @@ void Slang_context::lower_iteration(const slang::ast::Statement& body) {
   }
 }
 
+void Slang_context::store_loop_counter(const Loop_counter& counter) {
+  const auto* value = counter.kept != nullptr ? eval_ctx_->findLocal(counter.sym) : nullptr;
+  if (value == nullptr || !value->isInteger()) {
+    return;
+  }
+  const bool saved_nb = current_assign_nonblocking_;
+  current_assign_nonblocking_ = false;  // a loop counter is a BLOCKING write
+  assign_to(*counter.kept, const_text(value->integer()));
+  store_due_latches();
+  current_assign_nonblocking_ = saved_nb;
+}
+
+bool Slang_context::step_loop_counter(const slang::ast::Expression& target, const slang::ast::Expression& write) {
+  if (target.kind != slang::ast::ExpressionKind::NamedValue) {
+    return false;
+  }
+  const auto* sym = &target.as<slang::ast::NamedValueExpression>().symbol;
+  const auto counter = std::ranges::find(loop_counters_, sym, &Loop_counter::sym);
+  if (counter == loop_counters_.end()) {
+    return false;
+  }
+  if (counter->depth != builder_.depth() || !try_eval(write)) {
+    emit_unsupported(
+        write.sourceRange, "loop-counter-write",
+        absl::StrCat("the body of an unrolled loop writes its counter '", sym->name, "' under a condition, or with a value, that is only known at run time"),
+        "leave the loop with `break`, or skip an iteration with `continue`");
+    return true;
+  }
+  store_loop_counter(*counter);
+  return true;
+}
+
+void Slang_context::declare_local(const slang::ast::VariableSymbol& sym) {
+  const auto open = [&](const Lnast_nid& scope) {
+    for (auto at = builder_.idx_stmts; !at.is_invalid(); at = builder_.lnast->get_parent(at)) {
+      if (at == scope) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (const auto home = local_scopes_.find(&sym); home != local_scopes_.end() && !open(home->second)) {
+    declared_.erase(&sym);
+    if (is_tracked(sym)) {
+      declared_.erase(&drive_symbol(sym));
+    }
+  }
+  if (!declared_.contains(&sym)) {
+    local_scopes_.insert_or_assign(&sym, builder_.idx_stmts);
+  }
+  declare_value_symbol(sym, /*force_reg=*/false);
+}
+
 bool Slang_context::lower_deferred_for(const slang::ast::ForLoopStatement& stmt) {
   using slang::ast::BinaryOperator;
   using slang::ast::ExpressionKind;
@@ -1252,6 +1371,15 @@ bool Slang_context::lower_deferred_for(const slang::ast::ForLoopStatement& stmt)
   }
   const auto* inc_arg = peel_loop_expr(inc.operand());
   if (inc_arg->kind != ExpressionKind::NamedValue || &inc_arg->as<slang::ast::NamedValueExpression>().symbol != ivar) {
+    return false;
+  }
+
+  // The range is fixed before the first iteration.
+  Counter_writes writes;
+  auto names = slang::ast::makeVisitor([&](auto&, const slang::ast::ValueExpressionBase& value) { writes.syms.insert(&value.symbol); });
+  stmt.stopExpr->visit(names);
+  stmt.body.visit(writes);
+  if (writes.alone != nullptr || writes.nested != nullptr) {
     return false;
   }
 
@@ -1414,20 +1542,25 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
   // `<counter> = <its comptime value right now>`, emitted into whatever stmts
   // block is on top. Must run while the EvalContext local is still alive.
   const auto emit_counter_writeback = [&] {
-    const bool saved_nb = current_assign_nonblocking_;
-    current_assign_nonblocking_ = false;  // a loop counter is a BLOCKING write
     for (const auto& [sym, lhs] : outlives) {
-      const auto* cv = eval_ctx_->findLocal(sym);
-      if (cv == nullptr || !cv->isInteger()) {
-        continue;
-      }
       set_pending_loc(stmt.sourceRange);
-      assign_to(*lhs, const_text(cv->integer()));
-      store_due_latches();
+      store_loop_counter({sym, lhs, 0});
       clear_pending_loc();
     }
-    current_assign_nonblocking_ = saved_nb;
   };
+  Counter_writes writes;
+  writes.syms.insert(locals.begin(), locals.end());
+  stmt.body.visit(writes);
+  if (writes.nested != nullptr) {
+    emit_unsupported(writes.nested->sourceRange, "loop-counter-write", "the body of an unrolled loop can only write the counter in a statement of its own");
+  }
+  const auto outer_counters = loop_counters_.size();
+  if (writes.alone != nullptr) {
+    for (const auto* sym : locals) {
+      const auto kept = std::ranges::find(outlives, sym, [](const auto& entry) { return entry.first; });
+      loop_counters_.push_back({sym, kept == outlives.end() ? nullptr : kept->second, 0});
+    }
+  }
 
   const bool returns = returns_early(stmt.body);
   const auto open_exit_guards = [&] {
@@ -1478,6 +1611,9 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
       // last one anyway, so no per-iteration store is emitted in that case.)
       emit_counter_writeback();
     }
+    for (auto i = outer_counters; i < loop_counters_.size(); ++i) {
+      loop_counters_[i].depth = builder_.depth();
+    }
     lower_statement(stmt.body);
     close_guards(arms);
 
@@ -1511,6 +1647,7 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
 
   loop_rolled_.pop_back();
   break_flags_.pop_back();
+  loop_counters_.resize(outer_counters);
 
   for (const auto* lv : locals) {
     eval_ctx_->deleteLocal(lv);

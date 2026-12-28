@@ -452,6 +452,11 @@ void uPass_bitwidth::set_range(std::string_view name, const Lnast_range& r, bool
   publish_range(name, r, wide);
 }
 
+void uPass_bitwidth::notify_loop_result(std::string_view name, const std::optional<std::pair<int64_t, int64_t>>& range) {
+  note_pre_if_range(name);
+  record_arm_write(name, range ? Lnast_range::constant(range->first).join(Lnast_range::constant(range->second)) : Lnast_range::make_unbounded());
+}
+
 void uPass_bitwidth::notify_if_merge_begin() {
   auto& f = if_merge_stack_.emplace_back();
   f.serial = ++frame_serial_;

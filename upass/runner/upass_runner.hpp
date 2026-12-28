@@ -2019,6 +2019,7 @@ protected:
   struct Loop_scope_facts {
     absl::flat_hash_set<std::string> wires;      // declared `wire`
     absl::flat_hash_set<std::string> regs;       // declared `reg`
+    absl::flat_hash_set<std::string> latches;    // declared `latch`
     absl::flat_hash_set<std::string> arrays;     // declared with an array type (also via a `type` alias)
     absl::flat_hash_set<std::string> comptimes;  // declared `comptime` (never a carry of a rolled body)
     // Declared `ordering="none"`: each read is checked against the writes, and a

@@ -191,9 +191,10 @@ struct Slang_module_state {
   // for-header counters with no observable use outside their owning loops.
   absl::flat_hash_set<const slang::ast::Symbol*>              elaboration_counters_;
   absl::flat_hash_map<const slang::ast::Symbol*, std::string> blocking_values_;
-  // Latches that their own process reads after writing: the reads see the
-  // variable in blocking_values_, and each statement that writes it stores it in
-  // the latch too (which decides when the latch is open). Those still to store:
+  // Latches whose process needs what it wrote so far, for a read or to write a
+  // part of it: that is the variable in blocking_values_, and each statement
+  // that writes it stores it in the latch too (which decides when the latch is
+  // open). Those still to store:
   absl::flat_hash_set<const slang::ast::Symbol*> read_back_latches_;
   absl::flat_hash_set<const slang::ast::Symbol*> latches_due_;
   absl::flat_hash_set<const slang::ast::Symbol*> unread_latches_;       // see drop_unread_latches
@@ -256,6 +257,7 @@ struct Slang_module_state {
   // wensize attr is emitted with the first chunked write).
   absl::flat_hash_map<const slang::ast::Symbol*, int64_t>     mem_chunk_bits_;
   absl::flat_hash_set<const slang::ast::Symbol*>              declared_;  // declare stmt already emitted
+  absl::flat_hash_map<const slang::ast::Symbol*, Lnast_nid> local_scopes_;  // the stmts that hold the declare of a process local
   std::string                                                 genblk_prefix_;
   bool                                                        module_failed_ = false;
 
@@ -278,9 +280,9 @@ struct Slang_module_state {
   absl::flat_hash_map<const slang::ast::Symbol*, std::vector<std::string>>       bit_regs_;
   absl::flat_hash_map<const slang::ast::Symbol*, std::map<int64_t, std::string>> clock_bits_;
   absl::flat_hash_set<std::string>                                               proc_bit_reg_writes_;
-  // Registers of the current process whose reset arm became attributes. Such an arm can hold the only write of
-  // a register, which has the clock of the process all the same.
-  absl::flat_hash_set<const slang::ast::ValueSymbol*> proc_reset_regs_;
+  // Registers of the current process whose reset arm became attributes, and is that reset synchronous? Such an arm
+  // can hold the only write of a register, which has the clock of the process all the same.
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, bool> proc_reset_regs_;
   absl::flat_hash_map<std::string, std::pair<std::string, bool>>                 bit_reg_clocks_;
 
   // One constant reset value assembled from DISJOINT slices of one register.
@@ -297,7 +299,8 @@ struct Slang_module_state {
       slang::SVInt value;
     };
     std::vector<Slice> slices;
-    uint64_t           bits = 0;  // the register's declared width
+    uint64_t bits = 0;     // the register's declared width
+    bool in_loop = false;  // some slice is written by a `for` loop of the reset arm
 
     // false when the slice overlaps one already collected: last-wins ordering
     // is not modelled here.
@@ -350,13 +353,14 @@ struct Slang_module_state {
     Bit_ranges reads;         // read before the driver itself has written them, at a constant position
     Bit_ranges scans;         // what such a read at a runtime position can reach
     bool vague = false;       // written in a statement whose paths are not known, such as a `while` loop
+    bool adrift = false;      // written at a runtime position that is not known to be one of `edges`
     bool delayed = false;     // written with `<=`
     bool looks_back = false;  // read where the driver may have written it before, with `=`
-    std::set<int64_t> edges;  // where the writes at constant positions start and end
+    std::set<int64_t> edges;  // where the writes can start and end
     int64_t least = 0;        // the fewest bits that some arm (or the whole driver) is sure to write, of those that write any
 
     Bit_ranges written() const;
-    // Is every write at a constant position, on paths that are known? The bits between two edges go together.
+    // Is it known where every write can be, and on which paths? The bits between two edges go together.
     bool placed() const;
     // Do some paths write other bits than others?
     bool uneven() const;
@@ -405,7 +409,7 @@ struct Slang_module_state {
   // these are its parts, after the one in state_part_of_.
   absl::flat_hash_map<std::pair<const slang::ast::Symbol*, const slang::ast::ProceduralBlockSymbol*>, std::vector<int>> latch_lanes_;
   // While such a process is lowered: the values that take every write to the variable next to the one that its reads
-  // see. `load` starts from nothing, and `open` has the bits written so far.
+  // see. `load` starts from nothing, and `open` has the bits written so far. What `<=` writes no read sees.
   struct Latch_writes {
     std::string load;
     std::string open;
@@ -916,6 +920,14 @@ private:
   // terminate the wrong loop, so the sentinel makes own_brk_flag() answer "no
   // flag of mine" and the break is refused instead.
   std::vector<std::string>         break_flags_;
+  // The counters of the loops being unrolled. A body can change the one of its loop, but only for certain: it has a
+  // compile-time value.
+  struct Loop_counter {
+    const slang::ast::ValueSymbol* sym;
+    const slang::ast::Expression* kept;  // the variable that takes its value too, when it outlives the loop
+    size_t depth;                        // of the scope of the iteration
+  };
+  std::vector<Loop_counter> loop_counters_;
   // One entry per enclosing loop currently being lowered: true when that loop
   // became an LNAST `for` (rolled), false when it is being unrolled here. Only
   // the NEAREST enclosing loop matters — a `break` binds to it — so this must be
@@ -1027,6 +1039,8 @@ private:
   void emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std::string_view initial, std::string_view reset_ref, bool edge_pos,
                             bool initial_is_ref = false, bool async = true, int64_t bit = -1);
   void finalize_pending_async_resets();
+  void clock_unwritten_bits();
+  void emit_reg_clock(const std::string& name, const std::string& clock, bool negedge);
   struct Interface_leaf {
     const slang::ast::ValueSymbol* signal;
     std::string                    field;
@@ -1387,6 +1401,10 @@ private:
   // `package-const-not-folded` error (it would silently read as `?`).
   void bind_const_variables(const slang::ast::InstanceBodySymbol& body);
   void        lower_for_loop(const slang::ast::ForLoopStatement& stmt);
+  // Give a counter that outlives its loop the value it has now.
+  void store_loop_counter(const Loop_counter& counter);
+  // `write` is a statement that changes `target`: if that is the counter of the loop, step it.
+  bool step_loop_counter(const slang::ast::Expression& target, const slang::ast::Expression& write);
   // When slang cannot yet prove the upper bound of a canonical increasing
   // C-style loop, preserve it as an LNAST range loop. uPass then sees the
   // function/config bindings and either unrolls the now-constant range or
@@ -1396,6 +1414,9 @@ private:
   [[nodiscard]] bool returns_early(const slang::ast::Statement& body) const;
   // Put what follows under `if (flag == 0)`: one stmts block to pop.
   int open_flag_guard(const std::string& flag);
+  // The declaration of a variable inside a process or function. A statement that is lowered several times (the body of an unrolled
+  // loop, each time under its exit guard) declares it again where the scope of the last declaration is closed.
+  void declare_local(const slang::ast::VariableSymbol& sym);
   // One iteration of a loop: nothing of it runs after a `return` in an earlier one.
   void lower_iteration(const slang::ast::Statement& body);
   // A bare loop-control marker (`break` / `continue`) inside a rolled loop.
@@ -1570,6 +1591,7 @@ private:
     int64_t first = 0;
     int64_t last = 0;
     int64_t width = 0;
+    int64_t step = 0;  // from one of those positions to the next, when there are several
   };
   std::optional<Bit_reach> reach_of(const slang::ast::Expression& chain);
   std::optional<bool> known_condition(const slang::ast::Expression& cond);
@@ -1808,7 +1830,7 @@ private:
   // to represent its value (sign-aware, transparent through implicit context
   // conversions). nullopt when slang can't bound it (treat as "may overflow").
   // Used to skip fit_wrap when an arithmetic result provably fits its type.
-  std::optional<int> value_width(const slang::ast::Expression& e) const;
+  std::optional<int> value_width(const slang::ast::Expression& e);
   std::string        mask_text(int bits) const;  // (1<<bits)-1 as a pyrope literal
   // Keep the low `bits` of a value as an UNSIGNED 0..2^bits-1 result. Never
   // uses a single-bit get_mask: Dlop's `x#[i]` contract makes those signed

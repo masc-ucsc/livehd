@@ -179,6 +179,10 @@ private:
   // `$signed(net)` on an unsigned net reinterprets its msb as a sign. Prepend
   // a zero bit for an unsigned net so its non-negative value survives both.
   std::string    signed_operand(const hhds::Pin_class& dpin, std::string_view expr) const;
+  // The text of an inlined operand evaluated at its graph width. A size cast
+  // keeps the sign of the text, so a value that the graph holds as unsigned
+  // needs `$unsigned` too (`8'(a + b)` of two signed nets reads 200 as -56).
+  static std::string sized_value(const hhds::Pin_class& dpin, std::string_view expr);
   // Does `node` mix a signed-reading operand with a declared-unsigned net? Only
   // then does signed_operand() have to be applied; an all-unsigned expression is
   // already exact and the extra concat would just obscure the emitted text.
@@ -193,7 +197,9 @@ private:
   void               process_latch(std::shared_ptr<File_output> fout, const hhds::Node_class& node);
   // Generate a cgen_memory_[multiclock_]<R>rd_<W>wr module body for a (R,W,clock)
   // shape that tech/rtl does not ship, mirroring the static wrapper templates.
-  static std::string gen_mem_wrapper(const std::string& mod_name, int n_rd, int n_wr, bool single_clock, bool no_collision_bypass);
+  // `wr_clock_of` has, for each write port of a multiclock one, the first write
+  // port with the same clock.
+  static std::string gen_mem_wrapper(const std::string& mod_name, int n_rd, const std::vector<int>& wr_clock_of, bool single_clock, bool no_collision_bypass);
   void               process_memory(std::shared_ptr<File_output> fout, const hhds::Node_class& node);
   void               process_mux(std::shared_ptr<File_output> fout, const hhds::Node_class& node);
   void               process_hotmux(std::shared_ptr<File_output> fout, const hhds::Node_class& node);

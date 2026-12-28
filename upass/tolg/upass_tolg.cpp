@@ -27,6 +27,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/container/node_hash_map.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
@@ -12763,13 +12764,15 @@ private:
       //   (a) the declaration's `= <const|tuple>` (mi.reset_init, already on the
       //       `initial` pin); its reset signal is the declaration's reset_pin=
       //       or the module's implicit reset (mem_reset_source);
-      //   (b) the importer's `initial=<packed bus> reset_pin=<sig>` attr pair on
-      //       a whole-array (`update`) cell — the slang reader's form.
+      //   (b) the importer's `initial=<packed bus> reset_pin=<sig>` attr pair —
+      //       the slang reader's form. It does not depend on how the program
+      //       writes the array: a whole store that turns out to be a hold
+      //       (`m <= m`) leaves entry writes only, and the reset stays.
       // `initial=` (04b-attributes.md: the PACKED contents, entry 0 in the low
       // bits) next to a declared reset value must AGREE with it: both ride the
       // one `initial` pin (power-on contents == reset value), so two different
-      // values is a contradiction, not an override. Next to `= nil` it is
-      // power-on-only contents and NO reset is wired.
+      // values is a contradiction, not an override. Next to `= nil`, and with no
+      // `reset_pin=` signal, it is power-on-only contents: NO reset is wired.
       if (!mi.is_array) {
         const absl::flat_hash_map<std::string, std::string>* attrs = nullptr;
         if (auto pit = pending_attrs_.find(std::string(name)); pit != pending_attrs_.end()) {
@@ -12816,8 +12819,7 @@ private:
           setup_sink_by_name(mi.node, "initial").connect_driver(create_const(*g_, *attr_init));
         }
         const auto rpn = attr_of("reset_pin");
-        const bool wants_reset
-            = mi.reset_init ? !mem_reset_source(name).empty() : (mi.has_update && !rpn.empty() && rpn != "false" && static_cast<bool>(attr_init));
+        const bool wants_reset = mi.reset_init ? !mem_reset_source(name).empty() : (!rpn.empty() && rpn != "false" && static_cast<bool>(attr_init));
         // A DECLARED RESET VALUE WITH NOTHING TO APPLY IT IS AN ERROR, not a
         // silent drop. `wants_reset` above goes false when mem_reset_source() is
         // empty, which happens two ways: the module has no reset input at all,
@@ -16222,6 +16224,12 @@ private:
   [[nodiscard]] Pin resolve_reset_signal(std::string_view rst_name) {
     if (rst_name.empty()) {
       return Pin{};
+    }
+    // A net that folded to a constant left its value here, not a name.
+    if (absl::ascii_isdigit(static_cast<unsigned char>(rst_name.front())) && !g_->get_io()->has_input(rst_name)) {
+      if (const auto value = Dlop::from_pyrope(rst_name); value && !value->is_invalid()) {
+        return create_const(*g_, *value);
+      }
     }
     // A Reset port named by a backticked type word (`reset_pin=`U4``): the
     // GraphIO spells it bare (checked first: a quoted wire keeps its path below).

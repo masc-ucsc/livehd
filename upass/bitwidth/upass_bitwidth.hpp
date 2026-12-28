@@ -115,6 +115,7 @@ public:
   // hooks range-union what each arm assigns and write the union back after the
   // if, so the range CONTAINS every reachable value.
   void notify_if_merge_begin() override;
+  void notify_loop_result(std::string_view name, const std::optional<std::pair<int64_t, int64_t>>& range) override;
   void notify_if_merge_end(bool all_paths_covered) override;
   void notify_uncertain_arm_begin() override;
   void notify_uncertain_arm_end() override;

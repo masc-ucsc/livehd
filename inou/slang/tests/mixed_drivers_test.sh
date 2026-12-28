@@ -12,7 +12,8 @@
 #      reference keeps in three, and every design settles in a few cycles)
 #   2. a reference with the old reading (entry 0 a register too) is refuted
 #   3. what cannot be built is refused: a reset of only some of the bits that a
-#      process holds, a latch per loop iteration, an array past the size limit
+#      process holds, a latch that loads what it holds, an array past the size
+#      limit, a reset that waits for another one
 #
 # The pairs at the end cover the neighbors of these shapes: `=` in clocked
 # processes, latches that read themselves, arrays of structs, concatenated
@@ -183,6 +184,7 @@ pair() {  # NAME PORTS BODY REFERENCE_BODY
 }
 IO='input clk, input ck2, input rst, input en, input c, input [7:0] d, input [7:0] e, input [1:0] a, output logic [31:0] v'
 S4='logic [7:0] s [4];'
+HALVES='typedef struct packed {logic [3:0] x; logic [3:0] y;} rec;'
 R4='logic [7:0] s0, s1, s2, s3; assign v = {s3, s2, s1, s0};'
 O4='assign v = {s[3], s[2], s[1], s[0]};'
 # Only the lowering knows the positions a loop variable gives.
@@ -348,6 +350,46 @@ pair full_case "$IO" "logic [7:0] s [2][2]; assign v = {s[1][1], s[1][0], s[0][1
 pair moving_read "$IO" "logic s [4]; assign s[0] = d[0]; assign s[1] = d[1] ^ s[0]; assign s[2] = d[2]; assign s[3] = d[3] & s[en]; assign v = {s[3], s[2], s[1], s[0]};" \
   "wire x = d[1] ^ d[0]; assign v = {28'd0, d[3] & (en ? x : d[0]), d[2], x, d[0]};"
 
+# A write into a latch changes the bits it names and leaves the pending value of the others: a position known at run time, slices
+# of a signed latch, `<=` next to a bit that something else drives, a field that a whole write covers.
+L4='logic s0, s1, s2, s3; assign v = {28'"'d0, s3, s2, s1, s0};"
+pair latch_index "$IO" "logic [3:0] s; assign v = {28'd0, s}; always_latch if (rst) s = d[3:0]; else if (en) s[a] = e[0];" \
+  "$L4 always_latch if (rst) s0 = d[0]; else if (en && a == 0) s0 = e[0]; always_latch if (rst) s1 = d[1]; else if (en && a == 1) s1 = e[0];
+   always_latch if (rst) s2 = d[2]; else if (en && a == 2) s2 = e[0]; always_latch if (rst) s3 = d[3]; else if (en && a == 3) s3 = e[0];"
+pair latch_slices "$IO" "logic signed [3:0] s; assign v = {28'd0, s}; always @* if (rst) begin s[1:0] = 1; s[3:2] = 2; end else if (en) s = d[3:0];" \
+  "logic [3:0] s; assign v = {28'd0, s}; always_latch if (rst) s = 9; else if (en) s = d[3:0];"
+pair latch_late "$IO" "logic [3:0] s; assign v = {28'd0, s}; assign s[0] = d[0]; always_latch if (rst) s[3:1] <= 5; else if (en) s[3] <= s[0];" \
+  "$L4 assign s0 = d[0]; always_latch if (rst) begin s1 = 1; s2 = 0; end always_latch if (rst) s3 = 1; else if (en) s3 = d[0];"
+pair latch_record "$IO" "$HALVES rec s; assign v = {24'd0, s}; always_latch if (en) begin if (c) s = d; else s.x[a] = e[0]; end" \
+  "logic [3:0] x, y; assign v = {24'd0, x, y}; always_latch if (en & c) y = d[3:0]; always_latch if (en & (c | a == 0)) x[0] = c ? d[4] : e[0];
+   always_latch if (en & (c | a == 1)) x[1] = c ? d[5] : e[0]; always_latch if (en & (c | a == 2)) x[2] = c ? d[6] : e[0]; always_latch if (en & (c | a == 3)) x[3] = c ? d[7] : e[0];"
+# Each field is evaluated before the first one is stored.
+pair swapped_fields "$IO" "$HALVES rec s; assign v = {24'd0, s}; always_comb begin s = d; if (en) s = '{x: s.y, y: s.x}; end" "assign v = {24'd0, en ? {d[3:0], d[7:4]} : d};"
+# A clock that is a bit of a vector: `s <= s` takes the last write back, a bit that nobody writes needs no clock (and does not
+# take the net called `clock`), and a record that only the asynchronous reset loads is one register.
+CKS='wire [1:0] cks = {ck2, clk};'
+pair hold_all "$IO" "$CKS logic [3:0] s; assign v = {28'd0, s}; always_ff @(posedge cks[1]) begin s <= e[3:0]; if (en) s <= s; end" \
+  "logic [3:0] s; assign v = {28'd0, s}; always_ff @(posedge ck2) if (!en) s <= e[3:0];"
+pair unwritten_bit "$IO" "$CKS wire clock = clk; logic [1:0] s; logic q; assign v = {30'd0, s[1], q}; always_ff @(posedge cks[1]) s[1] <= d[0]; always_ff @(posedge clock) q <= d[1];" \
+  "logic s, q; assign v = {30'd0, s, q}; always_ff @(posedge ck2) s <= d[0]; $CK q <= d[1];"
+pair reset_record "$IO" "$CKS $HALVES rec s; logic q; assign v = {23'd0, s, q}; always_ff @(posedge cks[1] or posedge rst) if (rst) s <= 8'h5a; else q <= d[0];" \
+  "logic [7:0] s; logic q; assign v = {23'd0, s, q}; always_ff @(posedge ck2 or posedge rst) if (rst) s <= 8'h5a; else s <= s; always_ff @(posedge ck2) if (!rst) q <= d[0];"
+# The reset arm names the entries inside a concatenation.
+pair reset_together "$IO" "logic [3:0][2:0] s; assign v = {20'd0, s}; $AR {s[3], s[2], s[1], s[0]} <= 12'h123; else if (en) s[a] <= d[2:0];" \
+  "logic [2:0] s0, s1, s2, s3; assign v = {20'd0, s3, s2, s1, s0}; $AR s0 <= 3; else if (en && a == 0) s0 <= d[2:0]; $AR s1 <= 4; else if (en && a == 1) s1 <= d[2:0];
+   $AR s2 <= 4; else if (en && a == 2) s2 <= d[2:0]; $AR s3 <= 0; else if (en && a == 3) s3 <= d[2:0];"
+# A whole write that only holds does not take the reset with it.
+pair reset_and_hold "$IO" "logic [1:0][3:0] s; assign v = {24'd0, s}; $AR begin s[1] <= 1; s[0] <= 9; end else begin s <= s; s[0][1] <= d[3]; s[1] <= e[3:0]; end" \
+  "logic [3:0] s0, s1; assign v = {24'd0, s1, s0}; $AR s0 <= 9; else s0[1] <= d[3]; $AR s1 <= 1; else s1 <= e[3:0];"
+# A gate that is constant is no reset of the latch.
+pair constant_gate "$IO" "localparam P = 1; wire lock = 0; logic [3:0] s, t; assign v = {24'd0, t, s}; always_latch if (P) s = 9; else if (en) s = d[3:0]; always_latch if (lock) t = 9; else if (en) t = e[3:0];" \
+  "logic [3:0] t; assign v = {24'd0, t, 4'd9}; always_latch if (en) t = e[3:0];"
+# A shift by nearly 2^31 leaves the sign, or nothing.
+pair far_shift "$IO" "wire signed [7:0] x = d; wire signed [15:0] y = x >>> 2147483640; assign v = {8'd0, y[11:4], y[7:0], e >> 2147483640};" "assign v = {8'd0, {16{d[7]}}, 8'd0};"
+# A negative constant in an unsigned sum or product has all the bits of its type.
+pair negative_constant "$IO" "localparam int M = -1; localparam int P = -3; assign v = {28'd0, (d[3:0] + M) == e[3:0], (d[3:0] * P) == 32'hFFFFFFFA, (d[3:0] * P) > e, (8'sb11111111 + d[3:0]) >= e};" \
+  "wire [31:0] m = {28'd0, d[3:0]} + 32'hffffffff; wire [31:0] p = {28'd0, d[3:0]} * 32'hfffffffd; wire [7:0] n = {4'd0, d[3:0]} + 8'hff; assign v = {28'd0, m == {28'd0, e[3:0]}, p == 32'hfffffffa, p > {24'd0, e}, n >= e};"
+
 refused() {  # NAME CODE STATEMENTS [DECL [OTHER_MODULES]]
   cat >"$W/$1.sv" <<SV
 module $1($PORTS, output [7:0] q);
@@ -363,26 +405,28 @@ SV
   echo $? >"$W/$1.verdict"
 }
 check() {
-  local side
+  local side phase=()
+  case "$1" in reset_and_hold | reset_together) phase=(--set formal.phase=full) ;; esac  # the reset is what they are about
   for side in "$1" "${1}_ref"; do
     "$LHD" compile "$W/$side.sv" --reader slang --top "$1" --emit-dir "lg:$W/$side.lg" --emit "diagnostics:$W/$side.jsonl" --workdir "$W/$side.w" -q >"$W/$side.log" 2>&1 ||
       echo "$side does not compile"
-    grep -o '"code":"[^"]*"' "$W/$side.jsonl" | grep -v negative-shift  # said of each int that selects a bit
+    grep -o '"code":"[^"]*"' "$W/$side.jsonl" | grep -vE 'negative-shift|ShiftCountOverflow'  # said of each int that selects a bit, and of a far shift
   done >"$W/$1.said"
   "$LHD" --set lhd.jobs=1 lec --ref "lg:$W/${1}_ref.lg" --impl "lg:$W/$1.lg" --top "$1" --set formal.effort=proof --set formal.simfail_run=false \
-    --workdir "$W/$1.lec" >"$W/$1.lec.log" 2>&1
+    "${phase[@]}" --workdir "$W/$1.lec" >"$W/$1.lec.log" 2>&1
   grep -oE "^lec: '[^']*' [A-Z]+(-[a-z]+)?" "$W/$1.lec.log" | tail -1 | sed 's/.* //' >"$W/$1.verdict"
 }
 export -f check
 export LHD W
 printf '%s\n' "${NAMES[@]}" | xargs -P 8 -I{} bash -c 'check {}'
 refused part_reset unsupported-partial-async-reset "assign s[0] = d; $AR s[1] <= 3; $RUN" &
-refused latch_feeds_itself latch-contract 'always_latch if (en) s[a] = d;' &
+refused latch_feeds_itself latch-contract 'always_latch if (en) s[0] = s[0] + d;' &
 refused two_writers multiple-clock-drivers "always @(posedge clk) s[a] = d; always @(posedge ck2) s[a] = e;" &
 refused lost_z unsupported-release-storage "wire [7:0] n; assign s[0] = en ? d : 'z; $CK s[1] <= e; assign n = s[0]; assign n = en ? 'z : e; wire [7:0] m = n;" &
 refused shared_register unsupported-shared-net "part_if i (); $CK i.s[1] <= d; part_a u(.p(i), .x(e)); always_comb s[0] = i.s[a[0]];" '' "$PART" &
 refused real_loop comb-loop "assign s[0] = s[a] ^ d; assign s[1] = d; assign s[2] = e; assign s[3] = d;" &
 refused too_big mixed-drivers "assign s[0] = d; $CK s[1] <= s[0];" 'logic [7:0] s [200000];' &
+refused reset_after_reset async-reset-priority "always_ff @(posedge clk or posedge rst or posedge rst2) if (rst) ; else if (rst2) s <= 1; else s <= d[3:0];" 'logic [3:0] s;' &
 wait
 for n in "${NAMES[@]}"; do
   v=$(cat "$W/$n.verdict")
@@ -392,7 +436,7 @@ for n in "${NAMES[@]}"; do
     [[ "$v" == PROVEN-* ]] && [ ! -s "$W/$n.said" ]; say $? "$n is equivalent to one variable per entry ($v $(tr '\n' ' ' <"$W/$n.said"))"
   fi
 done
-for n in part_reset latch_feeds_itself two_writers lost_z shared_register real_loop too_big; do
+for n in part_reset latch_feeds_itself two_writers lost_z shared_register real_loop too_big reset_after_reset; do
   [ "$(cat "$W/$n.verdict")" = 0 ]; say $? "$n is refused"
 done
 exit $fail

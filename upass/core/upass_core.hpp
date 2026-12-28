@@ -223,6 +223,10 @@ public:
   // trailing `else` and no comptime-decided/dead arm) — only then can a var
   // written in ALL arms drop its pre-if value from the union. Default: no-op.
   virtual void notify_if_merge_begin() {}
+  // Called by the runner before it binds `name` to what a rolled loop left in
+  // it, which no statement of this walk shows. The range is empty when nothing
+  // is known of it. Bitwidth merges it like any other write in an if-arm.
+  virtual void notify_loop_result(std::string_view /*name*/, const std::optional<std::pair<int64_t, int64_t>>& /*range*/) {}
   virtual void notify_if_merge_end(bool /*all_paths_covered*/) {}
   // Called just before notify_uncertain_arm_begin with what holds on that
   // arm's path: the arm's own condition (`negated == false`, for that arm

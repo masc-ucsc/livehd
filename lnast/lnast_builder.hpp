@@ -46,6 +46,8 @@ public:
   // True while the cursor is the top-level (file-scope) stmts — nothing has
   // been pushed. Used to validate `pub` placement.
   bool at_top_stmts() const { return stmts_stack_.empty(); }
+  // How many scopes the cursor is in.
+  size_t depth() const { return stmts_stack_.size(); }
 
   // ── naming ───────────────────────────────────────────────────────────────
   std::string create_lnast_tmp();

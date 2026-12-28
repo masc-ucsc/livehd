@@ -67,6 +67,18 @@ bool unsigned_mask_identity(const hhds::Node_class& node) {
   return m->first == 0 && m->second >= bits_of(a) && bits_of(node.get_driver_pin(0)) == bits_of(a);
 }
 
+// The bits that a Get_mask/Set_mask selects. Verilog has no spelling for a node
+// whose positions are not constants inside the largest supported width.
+std::pair<int, int> constant_range(const hhds::Node_class& node) {
+  const auto range = livehd::graph_util::bit_range(node);
+  if (!range) {
+    livehd::diag::err("inou.cgen", "bit-range-malformed", "internal")
+        .msg("a {} node has no constant bit range", Ntype::get_name(livehd::graph_util::type_op_of(node)))
+        .fatal();
+  }
+  return *range;
+}
+
 // Does get_expression fold this (undeclared, non-constant) driver's text into
 // its reader? Anything else is read by its wire name.
 bool expression_inlines(const hhds::Pin_class& pin) {
@@ -785,6 +797,11 @@ bool Cgen_verilog::declared_unsigned_net(const hhds::Pin_class& dpin) const {
   return pin2var.contains(dpin.get_class_index()) && pin2var_unsigned_.contains(dpin.get_class_index());
 }
 
+std::string Cgen_verilog::sized_value(const hhds::Pin_class& dpin, std::string_view expr) {
+  auto sized = absl::StrCat(bits_of(dpin), "'(", expr, ")");
+  return operand_reads_signed(dpin) ? sized : absl::StrCat("$unsigned(", sized, ")");
+}
+
 std::string Cgen_verilog::signed_operand(const hhds::Pin_class& dpin, std::string_view expr) const {
   if (!declared_unsigned_net(dpin)) {
     if (!dpin.is_const() && !operand_reads_signed(dpin) && bits_of(dpin) > 0) {
@@ -1008,7 +1025,9 @@ void Cgen_verilog::process_latch(std::shared_ptr<File_output> fout, const hhds::
 // collision reads x instead — Pyrope `ordering="none"`), and LATENCY_0 (==1
 // flops the output once, ==0 async). Uses $clog2 instead of the `log2 macro to
 // avoid depending on a macro that may not be in scope when emitted inline.
-std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd, int n_wr, bool single_clock, bool no_collision_bypass) {
+std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd, const std::vector<int>& wr_clock_of, bool single_clock,
+                                          bool no_collision_bypass) {
+  const int n_wr = static_cast<int>(wr_clock_of.size());
   std::string s;
   const auto guard = absl::StrCat("LIVEHD_", absl::AsciiStrToUpper(mod_name), "_DEFINED");
   s += absl::StrCat("`ifndef ", guard, "\n`define ", guard, "\nmodule ", mod_name, "\n");
@@ -1071,9 +1090,17 @@ std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd,
     }
     s += "end\n";
   } else {
+    // The ports of one clock share a block: the last write of a process wins.
     for (int j = 0; j < n_wr; ++j) {
+      if (wr_clock_of[j] != j) {
+        continue;
+      }
       s += absl::StrCat("always @(posedge wr_clock_", j, ") begin\n");
-      wr_body(j);
+      for (int k = j; k < n_wr; ++k) {
+        if (wr_clock_of[k] == j) {
+          wr_body(k);
+        }
+      }
       s += "end\n";
     }
   }
@@ -1837,6 +1864,33 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     if (inline_body && no_collision_bypass) {
       name += "_nofwd";
     }
+    std::vector<int> wr_clock_of;
+    bool shared_clock = false;
+    {
+      std::vector<std::string> clocks;
+      for (const auto& p : port_vector) {
+        if (p.rdport || (p.addr.is_invalid() && p.din.is_invalid() && p.enable.is_invalid())) {
+          continue;
+        }
+        const int j = static_cast<int>(clocks.size());
+        clocks.push_back(single_clock || p.clock.is_invalid() ? std::string{} : clock_expr(p.clock));
+        const auto first = std::find(clocks.begin(), clocks.end(), clocks.back());
+        wr_clock_of.push_back(static_cast<int>(first - clocks.begin()));
+        shared_clock = shared_clock || wr_clock_of.back() != j;
+      }
+    }
+    if (!single_clock && shared_clock) {
+      // Which ports share a clock is part of the shape, written as runs: `_ck0x2_2` for ports 0 and 1 together, 2 alone.
+      name += "_ck";
+      for (size_t j = 0; j < wr_clock_of.size();) {
+        auto end = j + 1;
+        while (end < wr_clock_of.size() && wr_clock_of[end] == wr_clock_of[j]) {
+          ++end;
+        }
+        absl::StrAppend(&name, j == 0 ? "" : "_", wr_clock_of[j], end - j > 1 ? absl::StrCat("x", end - j) : std::string{});
+        j = end;
+      }
+    }
 
     // tech/rtl ships a fixed wrapper family; for any other (R,W,clock) shape
     // (e.g. a register file reading out all entries, or a multi-clock RF)
@@ -1844,7 +1898,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     // Dedup per file so two same-shape memories do not re-define the module.
     if (mem_wrappers_emitted_.insert(name).second) {
       if (image) {
-        auto wrapper = gen_mem_wrapper(name, eff_rd, eff_wr, single_clock, no_collision_bypass);
+        auto wrapper = gen_mem_wrapper(name, eff_rd, wr_clock_of, single_clock, no_collision_bypass);
         // A macro boundary remains opaque to synthesis even without an RTL writer.
         // Simulators ignore the attribute and execute the full behavioral model.
         auto module_pos = wrapper.find("module ");
@@ -1864,7 +1918,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       } else if (have_wrapper) {
         fout->prepend(absl::StrCat("`include \"", name, ".v\" \n"));
       } else {
-        fout->prepend(gen_mem_wrapper(name, eff_rd, eff_wr, single_clock, no_collision_bypass));
+        fout->prepend(gen_mem_wrapper(name, eff_rd, wr_clock_of, single_clock, no_collision_bypass));
       }
     }
     fout->append(absl::StrCat(name));
@@ -2393,11 +2447,8 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
     auto a_dpin = get_driver(find_sink_pin(node, "a"));
     auto a = get_expression(a_dpin);
 
-    const auto range = livehd::graph_util::bit_range(node);
-    I(range);
-
     {
-      auto [range_begin, range_end] = *range;
+      auto [range_begin, range_end] = constant_range(node);
       if (range_end > static_cast<int>(bits_of(dpin))) {
         range_end = bits_of(dpin);
       }
@@ -2453,8 +2504,7 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
       }
     }
   } else if (op == Ntype_op::Get_mask) {
-    const auto range = livehd::graph_util::bit_range(node);
-    I(range);
+    const auto range = constant_range(node);
 
     auto a_dpin = get_driver(find_sink_pin(node, "a"));
     auto a_bits = bits_of(a_dpin);
@@ -2475,9 +2525,9 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
       // InvalidSelectExpression / "lhd lec ERROR" category). The select is fully
       // determined at generation time, so apply the mask to the constant directly
       // and emit the resulting literal (the value cprop would have folded to).
-      final_expr = const_to_verilog(livehd::eval_get_mask(const_of(a_dpin), range->first, range->second));
+      final_expr = const_to_verilog(livehd::eval_get_mask(const_of(a_dpin), range.first, range.second));
     } else {
-      auto [range_begin, range_end] = *range;
+      auto [range_begin, range_end] = range;
       int32_t a_bits_to_use = static_cast<int32_t>(range_end - range_begin);
       if (a_bits_to_use > bits_of(dpin)) {
         range_end = bits_of(dpin) + range_begin;
@@ -2604,7 +2654,7 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
       // Preserve the graph's full value before Verilog self-determines it from
       // its leaves (u20*u20 needs 40 bits even when compared with u20+u20).
       if (!cmp_dpin.is_const() && !pin2var.contains(cmp_dpin.get_class_index()) && bits_of(cmp_dpin) > 0) {
-        expr = absl::StrCat(bits_of(cmp_dpin), "'(", expr, ")");
+        expr = sized_value(cmp_dpin, expr);
       }
       return signed_compare ? signed_operand(cmp_dpin, expr) : expr;
     };
@@ -2724,6 +2774,11 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
     auto val_expr = get_expression(a_dpin);
     auto amt_dpin = get_driver(find_sink_pin(node, "b"));
     auto amt_expr = get_expression(amt_dpin);  // declared: see create_locals
+    // Every bit is shifted out: spell the operand's width. Tools that keep a shift
+    // amount in 32 bits (yosys) read `b >>> 33'hfffffffe` as a shift by -2.
+    if (amt_dpin.is_const() && const_of(amt_dpin).is_just_i64() && bits_of(a_dpin) > 0 && const_of(amt_dpin).to_just_i64() > bits_of(a_dpin)) {
+      amt_expr = std::to_string(bits_of(a_dpin));
+    }
     // ABC represents a demanded bit of a wide native boundary as a one-bit
     // SRA with a constant amount. Emitting `wide >>> bit` makes Verilog/Yosys
     // evaluate a W-bit shifter before truncating to one bit; thousands of such
@@ -2906,7 +2961,7 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
       const auto driver = sink.get_driver_pin();
       auto operand = get_expression(driver);
       if (!driver.is_const() && !pin2var.contains(driver.get_class_index()) && bits_of(driver) > 0) {
-        operand = absl::StrCat(bits_of(driver), "'(", operand, ")");
+        operand = sized_value(driver, operand);
       }
       if (mixed_signs) {
         operand = signed_operand(driver, operand);

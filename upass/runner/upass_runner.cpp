@@ -13315,7 +13315,7 @@ Lnast_nid enclosing_definition(const Lnast& ln, const Lnast_nid& nid) {
 // array type (`reg r:[4]u8`, also through a `type M = [4]u8` alias, itself a
 // `type` declare). Shape: declare( ref(name), <type>, const(<class>) [, init] ).
 void gather_loop_decls(const Lnast& ln, const Lnast_nid& definition, absl::flat_hash_set<std::string>& wires, absl::flat_hash_set<std::string>& regs,
-                       absl::flat_hash_set<std::string>& arrays, absl::flat_hash_set<std::string>& comptimes) {
+                       absl::flat_hash_set<std::string>& latches, absl::flat_hash_set<std::string>& arrays, absl::flat_hash_set<std::string>& comptimes) {
   absl::flat_hash_map<std::string, std::vector<std::string>> typed_as;  // type alias -> names declared with it
   std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
     for (auto c : ln.children(nid)) {
@@ -13332,6 +13332,8 @@ void gather_loop_decls(const Lnast& ln, const Lnast_nid& definition, absl::flat_
               const auto cls = ln.get_name(k);
               if (cls == "reg") {
                 regs.emplace(name);
+              } else if (cls == "latch") {
+                latches.emplace(name);
               } else if (cls == "wire" || cls.starts_with("wire ")) {
                 wires.emplace(name);
               }
@@ -14632,7 +14634,7 @@ uPass_runner::Loop_scope_facts& uPass_runner::loop_scope_facts(const Lnast_nid& 
   }
   auto [it, fresh] = per_tree.definitions.try_emplace(definition);
   if (fresh) {
-    gather_loop_decls(*tree, definition, it->second.wires, it->second.regs, it->second.arrays, it->second.comptimes);
+    gather_loop_decls(*tree, definition, it->second.wires, it->second.regs, it->second.latches, it->second.arrays, it->second.comptimes);
     gather_maybe_invalid(*tree, definition, it->second.wires, it->second.arrays, it->second.maybe_invalid);
     gather_no_collision_memories(*tree, definition, it->second.no_collision);
   }
@@ -15004,7 +15006,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
         continue;
       }
       Loop_scope_facts local;
-      gather_loop_decls(*tree, tree->get_root(), local.wires, local.regs, local.arrays, local.comptimes);
+      gather_loop_decls(*tree, tree->get_root(), local.wires, local.regs, local.latches, local.arrays, local.comptimes);
       if (std::ranges::any_of(local.regs, [&](const auto& name) { return local.arrays.contains(name); })) {
         if (elaborate_test_ticks_) {
           return refuse("module instance has private memory");
@@ -15030,6 +15032,16 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     }
   }
   for (const auto& n : produced) {
+    if (facts.latches.contains(n)) {
+      // Which iterations open it is not one of the values that leave the body.
+      if (must_roll) {
+        loop_fail(ln.span_of_nearest(loop_nid), "unsupported", "loop-runtime-break-latch",
+                  std::format("a loop with a runtime `break`/`continue` may not write latch `{}`", n),
+                  "such a loop stays rolled; compute the value in the loop and write the latch after it, or make the "
+                  "exit condition comptime so the loop unrolls");
+      }
+      return refuse(std::format("the body writes latch `{}`", n));
+    }
     if (!facts.regs.contains(n)) {
       continue;
     }
@@ -16067,6 +16079,12 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
     return body->add_child(guard, Lnast_ntype::create_stmts());
   };
 
+  // A write of some bits, a field or an entry of a variable: it is no temporary.
+  const auto updates_variable = [&](const Lnast_nid& stmt, Lnast_ntype::Lnast_ntype_int type) {
+    const auto dst = Lnast_ntype::is_primitive_op(type) && !Lnast_ntype::is_attr_set(type) ? src->get_first_child(stmt) : Lnast_nid{};
+    return dst.is_valid() && Lnast_ntype::is_ref(src->get_type(dst)) && !Lnast::is_tmp(src->get_name(dst));
+  };
+
   copy_controlled_stmts = [&](const Lnast_nid& source_stmts, const Lnast_nid& target_stmts) {
     for (auto c : src->children(source_stmts)) {
       copy_controlled_stmt(c, target_stmts);
@@ -16082,7 +16100,7 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
     // Observable writes/calls/properties and control nodes stay guarded.
     const bool needs_guard = Lnast_ntype::is_store(type) || Lnast_ntype::is_func_call(type) || Lnast_ntype::is_cassert(type) || Lnast_ntype::is_if(type)
                              || Lnast_ntype::is_unique_if(type) || Lnast_ntype::is_for(type) || Lnast_ntype::is_while(type) || Lnast_ntype::is_func_break(type)
-                             || Lnast_ntype::is_func_continue(type) || Lnast_ntype::is_func_return(type);
+                             || Lnast_ntype::is_func_continue(type) || Lnast_ntype::is_func_return(type) || updates_variable(source_stmt, type);
     if (!needs_guard) {
       copy_body(source_stmt, target_stmts);
       return;
@@ -16151,13 +16169,20 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
     std::function<void(const Lnast_nid&, bool)> rewrite_registers = [&](const Lnast_nid& nid, bool keys) {
       const auto type = body->get_type(nid);
       auto target = body->get_first_child(nid);
-      if (Lnast_ntype::is_store(type) && !keys && !target.is_invalid()) {
+      bool in_place = false;  // a partial write of the register itself, on top of what is pending
+      if ((Lnast_ntype::is_store(type) || Lnast_ntype::is_set_mask(type)) && !keys && !target.is_invalid()) {
         const std::string name{body->get_name(target)};
         if (plan.registers.contains(name)) {
           body->set_name(target, name + std::string(kCarryNextSuffix));
+          in_place = Lnast_ntype::is_set_mask(type);
+          if (in_place) {
+            if (auto base = body->get_sibling_next(target); base.is_valid() && Lnast_ntype::is_ref(body->get_type(base))) {
+              body->set_name(base, name + std::string(kCarryNextSuffix));
+            }
+          }
         }
       }
-      if (Lnast_ntype::is_set_mask(type) && !target.is_invalid()) {
+      if (Lnast_ntype::is_set_mask(type) && !in_place && !target.is_invalid()) {
         auto base = body->get_sibling_next(target);
         if (!base.is_invalid()) {
           const std::string name{body->get_name(base)};
@@ -16689,6 +16714,10 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
         hi = *Dlop::create_integer(1);
       }
     }
+    const bool narrow = lo && hi && lo->is_integer() && hi->is_integer() && lo->get_signed_bits() <= 62 && hi->get_signed_bits() <= 62;
+    for (auto& e : upasses) {
+      e.pass->notify_loop_result(name, narrow ? std::optional(std::pair{lo->to_just_i64(), hi->to_just_i64()}) : std::nullopt);
+    }
     // A wide carry does not fit the i64 analysis side table. Its pre-loop
     // seed still must be invalidated in both representations. Preserve the
     // arbitrary-width declaration when available.
@@ -16705,7 +16734,7 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
       b->set(field, std::move(e));
     }
     auto& ranges = lm->get_lnast()->bw_meta().ranges;
-    if (lo && hi && lo->is_integer() && hi->is_integer() && lo->get_signed_bits() <= 62 && hi->get_signed_bits() <= 62) {
+    if (narrow) {
       ranges[name] = BitwidthEntry{.min = lo->to_just_i64(), .max = hi->to_just_i64(), .unbounded = false};
     } else {
       ranges.erase(name);

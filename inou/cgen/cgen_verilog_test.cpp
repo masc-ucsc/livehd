@@ -609,6 +609,151 @@ TEST(CgenVerilog, AsyncReadClockDoesNotSplitWriteDomain) {
   }
 }
 
+// Two writes of one process on one clock and a third on another: the last write of the process wins, so its ports share a block.
+TEST(CgenVerilog, WritePortsOfOneClockShareABlock) {
+  const std::string name = "write_ports_of_one_clock";
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
+  int port = 1;
+  for (const auto& [input, bits] : {
+           std::tuple{"clk", 1},
+           std::tuple{"ck2", 1},
+           std::tuple{ "ra", 2},
+           std::tuple{"din", 8}
+  }) {
+    io->add_input(input, port++);
+    io->set_bits(input, bits);
+    io->set_unsign(input, true);
+  }
+  io->add_output("dout", port++);
+  io->set_bits("dout", 8);
+  io->set_unsign("dout", true);
+  auto graph = io->create_graph();
+  auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
+  const int stride = static_cast<int>(Ntype::Memory_port_stride);
+  auto konst = [&](int64_t v) { return gu::create_const(*graph, *Dlop::create_integer(v)); };
+  auto pin = [&](const char* n, int idx) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + idx * stride); };
+  for (const auto& [field, value] : {
+           std::tuple{   "bits", 8},
+           std::tuple{   "size", 4},
+           std::tuple{"wensize", 1},
+           std::tuple{    "fwd", 0},
+           std::tuple{ "posclk", 1},
+           std::tuple{   "type", 0}
+  }) {
+    konst(value).connect_sink(pin(field, 0));
+  }
+  graph->get_input_pin("ra").connect_sink(pin("addr", 0));
+  konst(1).connect_sink(pin("enable", 0));
+  konst(0).connect_sink(pin("clock_pin", 0));
+  konst(Ntype::Memory_rdport_async).connect_sink(pin("rdport", 0));
+  auto dout = mem.create_driver_pin(0);
+  gu::set_ubits(dout, 8);
+  dout.connect_sink(graph->get_output_pin("dout"));
+  for (int w = 1; w <= 3; ++w) {
+    graph->get_input_pin("ra").connect_sink(pin("addr", w));
+    graph->get_input_pin("din").connect_sink(pin("din", w));
+    konst(1).connect_sink(pin("enable", w));
+    graph->get_input_pin(w == 1 ? "clk" : "ck2").connect_sink(pin("clock_pin", w));
+    konst(Ntype::Memory_rdport_write).connect_sink(pin("rdport", w));
+  }
+  std::filesystem::create_directories(name);
+  Cgen_verilog{name}.do_from_graph(graph);
+  std::ifstream input(name + "/" + name + ".v");
+  const std::string text{std::istreambuf_iterator<char>(input), {}};
+  EXPECT_NE(text.find("_ck0_1x2"), std::string::npos) << text;
+  size_t blocks = 0;
+  for (auto pos = text.find("always @(posedge wr_clock_"); pos != std::string::npos; pos = text.find("always @(posedge wr_clock_", pos + 1)) {
+    ++blocks;
+  }
+  EXPECT_EQ(blocks, 2u) << text;
+  EXPECT_EQ(text.find("always @(posedge wr_clock_2"), std::string::npos) << text;
+}
+
+// `(8'h80 >> i) == 8'h80`: the constant prints as a signed literal, so the size cast of the shift alone reads 128 as -128.
+TEST(CgenVerilog, ComparedUnsignedExpressionsReadUnsigned) {
+  const std::string name = "compared_unsigned";
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
+  io->add_input("i", 1);
+  io->set_bits("i", 3);
+  io->set_unsign("i", true);
+  auto graph = io->create_graph();
+  gu::set_ubits(graph->get_input_pin("i"), 3);
+  int port = 2;
+  for (const auto op : {Ntype_op::EQ, Ntype_op::LT, Ntype_op::GT}) {
+    const std::string output = "o" + std::to_string(port);
+    io->add_output(output, port++);
+    io->set_bits(output, 1);
+    io->set_unsign(output, true);
+    auto shift = gu::create_typed_node(*graph, Ntype_op::SRA);
+    gu::setup_sink_by_name(shift, "a").connect_driver(gu::create_const(*graph, *Dlop::create_integer(128)));
+    gu::setup_sink_by_name(shift, "b").connect_driver(graph->get_input_pin("i"));
+    gu::set_ubits(shift.create_driver_pin(0), 8);
+    auto compare = gu::create_typed_node(*graph, op);
+    gu::setup_sink_pid(compare, 0).connect_driver(shift.create_driver_pin(0));
+    gu::setup_sink_pid(compare, op == Ntype_op::EQ ? 0 : 1).connect_driver(gu::create_const(*graph, *Dlop::create_integer(op == Ntype_op::EQ ? 128 : 100)));
+    gu::set_ubits(compare.create_driver_pin(0), 1);
+    compare.create_driver_pin(0).connect_sink(graph->get_output_pin(output));
+  }
+  std::filesystem::create_directories(name);
+  Cgen_verilog{name}.do_from_graph(graph);
+  std::ifstream input(name + "/" + name + ".v");
+  const std::string text{std::istreambuf_iterator<char>(input), {}};
+  size_t sized = 0;
+  size_t unsign = 0;
+  for (auto pos = text.find("8'("); pos != std::string::npos; pos = text.find("8'(", pos + 1)) {
+    ++sized;
+    unsign += pos >= 10 && text.compare(pos - 10, 10, "$unsigned(") == 0 ? 1 : 0;
+  }
+  EXPECT_EQ(sized, 3u) << text;
+  EXPECT_EQ(unsign, sized) << text;
+}
+
+// yosys keeps a constant shift amount in 32 bits and reads 2^32 - 2 as -2.
+TEST(CgenVerilog, AShiftPastTheOperandIsSpelledAsItsWidth) {
+  const std::string name = "shift_past_the_operand";
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
+  io->add_input("a", 1);
+  io->set_bits("a", 5);
+  io->add_output("o", 2);
+  io->set_bits("o", 5);
+  auto graph = io->create_graph();
+  gu::set_sbits(graph->get_input_pin("a"), 5);
+  auto shift = gu::create_typed_node(*graph, Ntype_op::SRA);
+  gu::setup_sink_by_name(shift, "a").connect_driver(graph->get_input_pin("a"));
+  gu::setup_sink_by_name(shift, "b").connect_driver(gu::create_const(*graph, *Dlop::create_integer(4294967294)));
+  gu::set_sbits(shift.create_driver_pin(0), 5);
+  shift.create_driver_pin(0).connect_sink(graph->get_output_pin("o"));
+  std::filesystem::create_directories(name);
+  Cgen_verilog{name}.do_from_graph(graph);
+  std::ifstream input(name + "/" + name + ".v");
+  const std::string text{std::istreambuf_iterator<char>(input), {}};
+  EXPECT_NE(text.find(">>> 5"), std::string::npos) << text;
+  EXPECT_EQ(text.find("fffffffe"), std::string::npos) << text;
+}
+
+TEST(CgenVerilog, AMalformedBitRangeIsRefused) {
+  const std::string name = "malformed_range";
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
+  io->add_input("a", 1);
+  io->set_bits("a", 8);
+  io->add_output("o", 2);
+  io->set_bits("o", 8);
+  auto graph = io->create_graph();
+  gu::set_sbits(graph->get_input_pin("a"), 8);
+  auto mask = gu::create_typed_node(*graph, Ntype_op::Get_mask);
+  gu::setup_sink_by_name(mask, "a").connect_driver(graph->get_input_pin("a"));
+  gu::setup_sink_by_name(mask, "lo").connect_driver(gu::create_const(*graph, *Dlop::create_integer(2147483640)));
+  gu::setup_sink_by_name(mask, "hi").connect_driver(gu::create_const(*graph, *Dlop::create_integer(2147483648)));
+  gu::set_ubits(mask.create_driver_pin(0), 8);
+  mask.create_driver_pin(0).connect_sink(graph->get_output_pin("o"));
+  std::filesystem::create_directories(name);
+  EXPECT_THROW(Cgen_verilog{name}.do_from_graph(graph), std::runtime_error);
+}
+
 TEST(CgenVerilog, ArrayInitializationUsesLocalCounters) {
   const std::string name = "array_local_counters";
   auto& library = livehd::Hhds_graph_library::instance("lgdb_" + name);
