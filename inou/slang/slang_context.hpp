@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -327,6 +328,7 @@ struct Slang_module_state {
     std::map<int64_t, int64_t> at;  // lo -> hi
 
     bool empty() const { return at.empty(); }
+    int64_t count() const;  // how many bits
     void add(int64_t lo, int64_t hi);
     void add(const Bit_ranges& other);
     void remove(const Bit_ranges& other);
@@ -347,8 +349,13 @@ struct Slang_module_state {
     bool vague = false;       // written in a statement whose paths are not known, such as a `while` loop
     bool delayed = false;     // written with `<=`
     bool looks_back = false;  // read where the driver may have written it before, with `=`
+    std::set<int64_t> edges;  // where the writes at constant positions start and end
+    int64_t least = 0;        // the fewest bits that some arm (or the whole driver) is sure to write, of those that write any
 
     Bit_ranges written() const;
+    // Do some paths write other bits than others, all at constant positions? The bits between two edges go together.
+    bool uneven() const;
+    static constexpr size_t kMaxEdges = 8192;
   };
   using Drive_map = absl::flat_hash_map<const slang::ast::ValueSymbol*, Drive_bits>;
   std::unordered_map<const slang::ast::Symbol*, Drive_map> drive_maps_;  // of each driver (and subroutine) asked about
@@ -388,6 +395,17 @@ struct Slang_module_state {
   std::optional<absl::flat_hash_map<const slang::ast::Symbol*, absl::flat_hash_set<const slang::ast::Symbol*>>> references_;
   // The part of a split variable that each of them writes; -1 when its only writes are in arms that never run.
   absl::flat_hash_map<std::pair<const slang::ast::Symbol*, const slang::ast::ProceduralBlockSymbol*>, int> state_part_of_;
+  // A latch process whose paths write different bits of a variable (`if (en) r = d; else r.valid = 0;`): one latch would
+  // have to hold some of its bits while it is open. So the bits that are written together have a latch of their own, and
+  // these are its parts, after the one in state_part_of_.
+  absl::flat_hash_map<std::pair<const slang::ast::Symbol*, const slang::ast::ProceduralBlockSymbol*>, std::vector<int>> latch_lanes_;
+  // While such a process is lowered: the values that take every write to the variable next to the one that its reads
+  // see. `load` starts from nothing, and `open` has the bits written so far.
+  struct Latch_writes {
+    std::string load;
+    std::string open;
+  };
+  absl::flat_hash_map<const slang::ast::Symbol*, Latch_writes> latch_writes_;
   // Is `sym` split, and is the process being lowered one of its clocked or latch writers?
   bool writes_state(const slang::ast::Symbol& sym) const { return state_part_of_.contains({&sym, cur_proc_}); }
   State_part* state_part(const slang::ast::Symbol& sym);  // the part it writes, if any
@@ -966,6 +984,8 @@ private:
     Latch_stores& operator=(const Latch_stores&) = delete;
   };
   void lower_latch_data(const slang::ast::Statement& body);
+  const slang::ast::Statement& open_statement(const slang::ast::Statement& body);
+  const slang::ast::ConditionalStatement* latch_gate(const slang::ast::Statement& stmt);
   void lower_comb_process(const slang::ast::Statement& body);
   void lower_ff_process(const slang::ast::SignalEventControl& clock, const slang::ast::Statement& body,
                         std::vector<const slang::ast::Statement*>& prologue, const std::vector<std::string>& inactive_async_guards);

@@ -251,6 +251,17 @@ pair table_once "$IO" "logic [3:0] col [4]; integer i, n; assign v = col[a];
   "assign v = a == 0 ? 7 : a == 1 ? 11 : a == 2 ? 13 : 14;"
 pair real_latch "$IO" "logic [7:0] y; assign v = y; always @* for (int i = 0; i < 3; i++) if (a == i) y = d ^ 8'(i);" \
   "logic [7:0] y; assign v = y; always_latch if (a != 3) y = d ^ {6'd0, a};"
+# The paths of a latch process write different bits: each group of bits opens when it is written.
+pair latch_loop "$IO" "$S4 $O4 always_latch for (int i = 0; i < 4; i++) if (d[i]) s[i] = e;" \
+  "$S4 $O4 always_latch if (d[0]) s[0] = e; always_latch if (d[1]) s[1] = e; always_latch if (d[2]) s[2] = e; always_latch if (d[3]) s[3] = e;"
+pair latch_bits "$IO" "logic [7:0] x; assign v = x; always @* begin if (en) x = d; x[7:4] = e[3:0]; end" \
+  "logic [3:0] x; assign v = {24'd0, e[3:0], x}; always_latch if (en) x = d[3:0];"
+pair latch_field "$IO" "struct packed {logic [6:0] n; logic f;} x; assign v = x;
+   always_latch unique case (a) 0: x = d; 1: begin x = e; x.f = c; end 2: x.f = c; default: x = ~d; endcase" \
+  "logic [6:0] n; logic f; assign v = {24'd0, n, f}; always_comb f = a == 0 ? d[0] : a == 3 ? ~d[0] : c;
+   always_latch if (a != 2) n = a == 0 ? d[7:1] : a == 1 ? e[7:1] : ~d[7:1];"
+pair latch_reads "$IO" "logic [7:0] x, y; assign v = {16'd0, y, x}; always @* begin if (en) x[3:0] = d[3:0]; y = x; if (c) x = e; end" \
+  "logic [3:0] h, l; assign v = {16'd0, h, en ? d[3:0] : l, h, l}; always_latch if (c) h = e[7:4]; always_latch if (en | c) l = c ? e[3:0] : d[3:0];"
 # The values between two writes of one run are the process's own, on a latch too.
 pair latch_steps "$IO" "logic [7:0] t, x, y; assign v = {t, x, y}; always @* begin x = 0; y = 0; if (en) begin t = d ^ e; x = t; t = d & e; y = t; end end" \
   "logic [7:0] t; assign v = {t, en ? d ^ e : 8'd0, en ? d & e : 8'd0}; always_latch if (en) t = d & e;"
@@ -340,10 +351,9 @@ export -f check
 export LHD W
 printf '%s\n' "${NAMES[@]}" | xargs -P 8 -I{} bash -c 'check {}'
 refused part_reset unsupported-partial-async-reset "assign s[0] = d; $AR s[1] <= 3; $RUN" &
-refused latch_loop latch-contract 'always_latch for (int i = 0; i < 4; i++) if (we[i]) s[i] = d;' &
+refused latch_feeds_itself latch-contract 'always_latch if (en) s[a] = d;' &
 refused two_writers multiple-clock-drivers "always @(posedge clk) s[a] = d; always @(posedge ck2) s[a] = e;" &
 refused lost_z unsupported-release-storage "wire [7:0] n; assign s[0] = en ? d : 'z; $CK s[1] <= e; assign n = s[0]; assign n = en ? 'z : e; wire [7:0] m = n;" &
-refused latch_bits latch-contract "always @* begin if (en) s[0] = d; s[0][7:4] = e[3:0]; end" &
 refused shared_register unsupported-shared-net "part_if i (); $CK i.s[1] <= d; part_a u(.p(i), .x(e)); always_comb s[0] = i.s[a[0]];" '' "$PART" &
 refused real_loop comb-loop "assign s[0] = s[a] ^ d; assign s[1] = d; assign s[2] = e; assign s[3] = d;" &
 refused too_big mixed-drivers "assign s[0] = d; $CK s[1] <= s[0];" 'logic [7:0] s [200000];' &
@@ -356,7 +366,7 @@ for n in "${NAMES[@]}"; do
     [[ "$v" == PROVEN-* ]] && [ ! -s "$W/$n.said" ]; say $? "$n is equivalent to one variable per entry ($v $(tr '\n' ' ' <"$W/$n.said"))"
   fi
 done
-for n in part_reset latch_loop two_writers lost_z latch_bits shared_register real_loop too_big; do
+for n in part_reset latch_feeds_itself two_writers lost_z shared_register real_loop too_big; do
   [ "$(cat "$W/$n.verdict")" = 0 ]; say $? "$n is refused"
 done
 exit $fail

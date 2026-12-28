@@ -274,7 +274,9 @@ Key invariants the lowering maintains:
   @(posedge clk) s[i] <= s[i-1];`), two clocks, a clock and a latch, one latch
   per entry. One register would delay the combinational bits by a cycle, so
   `split_mixed_state` gives the variable one register per event list (clock and
-  asynchronous resets) and one latch per latch process, named `<name>___q`;
+  asynchronous resets) and one latch per latch process, named `<name>___q`
+  (one per group of bits when the paths of the process write different bits:
+  `if (we[i]) s[i] = d;` in a loop, or an arm that writes one field);
   `<name>` is the combinational value that every read sees. An unpacked array
   of this kind, or one that a latch writes, is one flat value in Verilog order
   and not a memory. Processes that write part of a variable and read a part that
@@ -291,9 +293,9 @@ Key invariants the lowering maintains:
   `if (a != 0)`. Refused by name: more than 2^20 bits (`mixed-drivers`),
   `$readmem` contents (`readmem-mixed-drivers`), an asynchronous reset that
   leaves out bits its process writes (`unsupported-partial-async-reset`), the
-  same bits on two clocks (`multiple-clock-drivers`), and a latch process whose
-  writes have several enables, such as a loop of `if (we[i]) s[i] = d;`
-  (`latch-contract`). Not checked: a bit with both a combinational and a clocked
+  same bits on two clocks (`multiple-clock-drivers`), and a latch that an open
+  path writes at a runtime position (`always_latch if (en) s[i] = d;`,
+  `latch-contract`). Not checked: a bit with both a combinational and a clocked
   driver, which is illegal, takes the combinational one;
 - the parts of a concatenated target are written from the left, as Yosys and
   Verilator do: in `{i, w[i]} = x;` the second part selects with the new `i`;

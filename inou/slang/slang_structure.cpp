@@ -3956,6 +3956,23 @@ void Slang_context::split_mixed_state() {
       has_comb = false;
     }
 
+    // Latch processes whose paths write different bits. What `<=` stores is not what the process reads, and stays one latch.
+    const auto uneven = [&](const slang::ast::ProceduralBlockSymbol& pbs) {
+      const auto& bits = drive_bits(pbs, vs);
+      if (!latch || edge_trigger_count(pbs) != 0 || !bits.uneven() || (bits.delayed && !(bits.reads.empty() && bits.scans.empty())) || !bit_layout_type(ty)
+          || struct_var_info_.contains(sym)) {
+        return false;
+      }
+      const auto* stmt = &open_statement(pbs.getBody());
+      while (const auto* gate = latch_gate(*stmt)) {
+        stmt = &open_statement(gate->ifTrue);
+      }
+      const auto drives = statement_bits(*stmt);
+      const auto open = drives.find(&vs);
+      return open != drives.end() && !open->second.always.covers(open->second.written());
+    };
+    const bool lanes = std::ranges::any_of(writers, [&](const auto* pbs) { return uneven(*pbs); });
+
     // One group for each register: the processes with the same events, and those that write the same bits.
     std::vector<Writer> live;
     std::vector<size_t> root;
@@ -3973,7 +3990,7 @@ void Slang_context::split_mixed_state() {
     std::vector<std::vector<std::string>> events;  // of each group before the overlaps join them
     std::vector<size_t> groups;                    // the ones that are left
     const bool memory = is_memory_array(vs) && !options_.flatten_state_arrays && !latch && !several_blocking;
-    const bool analyze = has_comb || (writers.size() > 1 && !memory && !bit_regs_.contains(sym));  // each port of a memory has its own clock
+    const bool analyze = has_comb || lanes || (writers.size() > 1 && !memory && !bit_regs_.contains(sym));  // each port of a memory has its own clock
     if (analyze) {
       std::map<std::vector<std::string>, size_t> known;
       for (const auto* pbs : writers) {
@@ -4052,7 +4069,7 @@ void Slang_context::split_mixed_state() {
     }
 
     const bool flat = array && (latch || several_blocking);
-    if (!has_comb && groups.size() < 2 && !flat) {
+    if (!has_comb && groups.size() < 2 && !flat && !lanes) {
       continue;
     }
     if (mem_init_images_.contains(sym)) {
@@ -4079,7 +4096,7 @@ void Slang_context::split_mixed_state() {
       mem_info_.erase(sym);
       settle_flat_contents(vs);
     }
-    if (!has_comb && groups.size() < 2) {
+    if (!has_comb && groups.size() < 2 && !lanes) {
       continue;  // one register holds all of it
     }
     packed_mem_regs_.erase(sym);
@@ -4096,7 +4113,6 @@ void Slang_context::split_mixed_state() {
       const auto lo = written.at.begin()->first;
       const auto hi = written.at.rbegin()->second;
       if (fresh) {
-        part.net = suffixed_ref_of(lname_of(vs), "___q");
         part.latch = edge_trigger_count(*w.pbs) == 0;
         part.lo = lo;
         part.bits = hi - lo;
@@ -4110,6 +4126,43 @@ void Slang_context::split_mixed_state() {
       moving.remove(comb);  // a runtime position is never that of an entry with another driver
       part.owned.add(moving);
       part.owned.add(w.bits->fixed);
+    }
+    for (const auto& w : live) {
+      const auto first = static_cast<size_t>(state_part_of_.at({sym, w.pbs}));
+      if (!uneven(*w.pbs) || parts[first].procs.size() != 1) {
+        continue;
+      }
+      std::vector<int> others;
+      const auto add_lane = [&](int64_t lo, int64_t hi, bool is_first) {
+        if (!is_first) {
+          others.push_back(static_cast<int>(parts.size()));
+          parts.push_back({.procs = {w.pbs}, .latch = true});
+        }
+        auto& part = is_first ? parts[first] : parts.back();
+        part.lo = lo;
+        part.bits = hi - lo;
+        part.owned = {};
+        part.owned.add(lo, hi);
+      };
+      bool is_first = true;
+      for (const auto& [lo, hi] : w.bits->fixed.at) {
+        auto from = lo;
+        for (auto edge = w.bits->edges.upper_bound(lo); from < hi; ++edge) {
+          const auto to = edge == w.bits->edges.end() ? hi : std::min(hi, *edge);
+          add_lane(from, to, std::exchange(is_first, false));
+          from = to;
+        }
+      }
+      latch_lanes_[{sym, w.pbs}] = std::move(others);
+    }
+    // Named by position, not by the order of the processes: LEC pairs state by name.
+    std::vector<State_part*> by_position;
+    for (auto& part : parts) {
+      by_position.push_back(&part);
+    }
+    std::ranges::stable_sort(by_position, {}, &State_part::lo);
+    for (auto* part : by_position) {
+      part->net = suffixed_ref_of(lname_of(vs), "___q");
     }
     split_state_.emplace(sym, std::move(parts));
   }
@@ -9828,6 +9881,9 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
     return false;
   }
   mirror_drive_writes(wc.nonblocking);
+  if (std::ranges::any_of(wc.nonblocking, [this](const auto* sym) { return latch_lanes_.contains({sym, cur_proc_}); })) {
+    return false;  // each of its latches opens on its own
+  }
   for (const auto* sym : wc.nonblocking) {
     const auto& ty = sym->getType().getCanonicalType();
     const auto* part = state_part(*sym);
@@ -9888,11 +9944,8 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
   return true;
 }
 
-// Lower what an open latch loads. When every path writes the same bits, those do
-// not hold and the process writes no other: a value of its own collects them,
-// because one that starts from the latch's output (what a write to some of the
-// bits reads) is a combinational loop.
-void Slang_context::lower_latch_data(const slang::ast::Statement& body) {
+// A statement without the plain blocks around it.
+const slang::ast::Statement& Slang_context::open_statement(const slang::ast::Statement& body) {
   const auto* stmt = &body;
   while (true) {
     if (stmt->kind == StatementKind::List && stmt->as<slang::ast::StatementList>().list.size() == 1) {
@@ -9900,29 +9953,43 @@ void Slang_context::lower_latch_data(const slang::ast::Statement& body) {
       continue;
     }
     if (stmt->kind != StatementKind::Block) {
-      break;
+      return *stmt;
     }
     const auto& block = stmt->as<slang::ast::BlockStatement>();
     const auto& comp = body_->getCompilation();
     if (block.blockKind != slang::ast::StatementBlockKind::Sequential || !synth_attributes(comp.getAttributes(block), 2).empty()
         || (block.blockSymbol != nullptr && !synth_attributes(comp.getAttributes(*block.blockSymbol), 2).empty())) {
-      break;
+      return *stmt;
     }
     stmt = &block.body;
   }
-  if (stmt->kind == StatementKind::Conditional) {
-    const auto& branch = stmt->as<slang::ast::ConditionalStatement>();
-    if (branch.ifFalse == nullptr && branch.conditions.size() == 1 && branch.conditions.front().pattern == nullptr && !const_cond_value(branch)) {
-      const auto cond = booleanize(lower_rvalue(*branch.conditions.front().expr));
-      set_pending_loc(branch.sourceRange);
-      const auto node = builder_.create_if_stmt(false);
-      clear_pending_loc();
-      builder_.add_if_cond(node, cond);
-      builder_.push_stmts(builder_.add_if_stmts(node));
-      lower_latch_data(branch.ifTrue);
-      builder_.pop_stmts();
-      return;
-    }
+}
+
+// The `if` without an `else` that is all of what a latch process does.
+const slang::ast::ConditionalStatement* Slang_context::latch_gate(const slang::ast::Statement& stmt) {
+  const auto* branch = stmt.as_if<slang::ast::ConditionalStatement>();
+  return branch != nullptr && branch->ifFalse == nullptr && branch->conditions.size() == 1 && branch->conditions.front().pattern == nullptr
+                 && !const_cond_value(*branch)
+             ? branch
+             : nullptr;
+}
+
+// Lower what an open latch loads. When every path writes the same bits, those do
+// not hold and the process writes no other: a value of its own collects them,
+// because one that starts from the latch's output (what a write to some of the
+// bits reads) is a combinational loop.
+void Slang_context::lower_latch_data(const slang::ast::Statement& body) {
+  const auto* stmt = &open_statement(body);
+  if (const auto* branch = latch_gate(*stmt)) {
+    const auto cond = booleanize(lower_rvalue(*branch->conditions.front().expr));
+    set_pending_loc(branch->sourceRange);
+    const auto node = builder_.create_if_stmt(false);
+    clear_pending_loc();
+    builder_.add_if_cond(node, cond);
+    builder_.push_stmts(builder_.add_if_stmts(node));
+    lower_latch_data(branch->ifTrue);
+    builder_.pop_stmts();
+    return;
   }
   const auto drives = statement_bits(*stmt);
   absl::flat_hash_set<const slang::ast::ValueSymbol*> written;
@@ -9933,6 +10000,7 @@ void Slang_context::lower_latch_data(const slang::ast::Statement& body) {
   }
   std::vector<const slang::ast::ValueSymbol*> loaded;
   std::vector<const slang::ast::ValueSymbol*> read_back;
+  std::vector<const slang::ast::ValueSymbol*> split_up;
   for (const auto* sym : emit_ordered(written)) {
     const auto& bits = drives.at(sym);
     const auto all = bits.written();
@@ -9940,6 +10008,24 @@ void Slang_context::lower_latch_data(const slang::ast::Statement& body) {
     const auto* part = state_part(*sym);
     auto read = bits.reads;
     read.add(bits.scans);
+    if (latch_lanes_.contains({sym, cur_proc_})) {
+      if (blocking_values_.contains(sym)) {
+        continue;
+      }
+      const auto declare = [&](std::string_view suffix, const std::string& start) {
+        auto value = suffixed_ref_of(lname_of(*sym), suffix);
+        builder_.create_declare_stmts(value, "mut", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
+        builder_.create_assign_stmts(value, start);
+        return value;
+      };
+      Latch_writes writes{.load = declare("__load", "0"), .open = declare("__open", "0")};
+      // A read of the variable sees what the latches have, under what was written before it.
+      const bool is_read = !read.empty() || bits.looks_back;
+      blocking_values_.emplace(sym, is_read ? declare("__current", lname_of(*sym)) : std::exchange(writes.load, {}));
+      latch_writes_.emplace(sym, std::move(writes));
+      split_up.push_back(sym);
+      continue;
+    }
     // Another bit of an unsplit latch keeps its power-on value.
     const bool contents = part == nullptr && !all.covers(0, ti.bits) && (reg_init_vals_.contains(sym) || mem_init_vals_.contains(sym));
     if ((part == nullptr ? writes_state(*sym) : !part->latch) || blocking_values_.contains(sym) || (!sym->getType().isIntegral() && !held_as_bits(*sym))
@@ -9982,6 +10068,31 @@ void Slang_context::lower_latch_data(const slang::ast::Statement& body) {
     blocking_values_.erase(sym);
   }
   store_due_latches();
+  for (const auto* sym : split_up) {
+    const auto writes = latch_writes_.at(sym);
+    const auto value = writes.load.empty() ? blocking_values_.at(sym) : writes.load;
+    latch_writes_.erase(sym);
+    blocking_values_.erase(sym);
+    const auto& bits = drives.at(sym);
+    const auto store = [&](const State_part& part) {
+      const bool always = bits.always.covers(part.lo, part.lo + part.bits);
+      if (!always) {
+        const auto opens = booleanize(extract_field(writes.open, part.lo, 1));
+        const auto branch = builder_.create_if_stmt(false);
+        builder_.add_if_cond(branch, opens);
+        builder_.push_stmts(builder_.add_if_stmts(branch));
+      }
+      builder_.create_assign_stmts(part.net, extract_field(value, part.lo, static_cast<int>(part.bits)));
+      if (!always) {
+        builder_.pop_stmts();
+      }
+    };
+    const auto& parts = split_state_.at(sym);
+    store(*state_part(*sym));
+    for (const auto other : latch_lanes_.at({sym, cur_proc_})) {
+      store(parts[static_cast<size_t>(other)]);
+    }
+  }
   for (const auto* sym : read_back) {
     blocking_values_.erase(sym);
     read_back_latches_.erase(sym);

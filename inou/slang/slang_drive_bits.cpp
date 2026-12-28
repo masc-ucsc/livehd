@@ -74,6 +74,14 @@ void Slang_module_state::Bit_ranges::keep(const Bit_ranges& other) {
   remove(outside);
 }
 
+int64_t Slang_module_state::Bit_ranges::count() const {
+  int64_t bits = 0;
+  for (const auto& [lo, hi] : at) {
+    bits += hi - lo;
+  }
+  return bits;
+}
+
 bool Slang_module_state::Bit_ranges::covers(int64_t lo, int64_t hi) const {
   const auto it = at.upper_bound(lo);
   return lo >= hi || (it != at.begin() && std::prev(it)->second >= hi);
@@ -97,6 +105,8 @@ Slang_module_state::Bit_ranges Slang_module_state::Drive_bits::written() const {
   all.add(moving);
   return all;
 }
+
+bool Slang_module_state::Drive_bits::uneven() const { return moving.empty() && !vague && edges.size() < kMaxEdges && least != 0 && least < fixed.count(); }
 
 std::optional<Slang_context::Bit_reach> Slang_context::reach_of(const slang::ast::Expression& e) {
   // Elements lo..hi (counted from the low end) of what `r` selects.
@@ -328,10 +338,26 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
 
   Drive_map finish() {
     resettle({});
+    sure(frames.front());
     for (const auto& [key, bits] : frames.front()) {
       out[key.first].always.add(bits);
     }
     return std::move(out);
+  }
+
+  static void add_edges(Drive_bits& all, const Bit_ranges& bits) {
+    for (const auto& [lo, hi] : bits.at) {
+      if (all.edges.size() < Drive_bits::kMaxEdges) {
+        all.edges.insert({lo, hi});
+      }
+    }
+  }
+  // What an arm writes for certain.
+  void sure(const Frame& arm) {
+    for (const auto& [key, bits] : arm) {
+      auto& least = out[key.first].least;
+      least = least == 0 ? bits.count() : std::min(least, bits.count());
+    }
   }
 
   // ── reads and writes ──────────────────────────────────────────────────────
@@ -359,6 +385,9 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
     all.delayed = all.delayed || nonblocking;
     all.looks_back = all.looks_back || (vague > 0 && !nonblocking && (all.reads.overlaps(bits) || all.scans.overlaps(bits)));  // in the next iteration
     (exact ? all.fixed : all.moving).add(bits);
+    if (exact) {
+      add_edges(all, bits);
+    }
     all.vague = all.vague || vague > 0;
     if (exact && certain && maybe == 0 && left == Flow::next) {
       frames.back()[{&sym, nonblocking}].add(bits);
@@ -520,6 +549,11 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
         write(*sym, bits.fixed, true, false, /*certain=*/false);
         write(*sym, bits.moving, false, false);
         vague -= bits.vague ? 1 : 0;
+        if (bits.least != 0) {
+          auto& all = out[sym];
+          all.edges.insert(bits.edges.begin(), bits.edges.end());
+          all.least = all.least == 0 ? bits.least : std::min(all.least, bits.least);
+        }
         if (bits.looks_back) {
           out[sym].looks_back = true;
         }
@@ -543,6 +577,7 @@ struct Slang_context::Bit_walk : public slang::ast::ASTVisitor<Bit_walk, slang::
       left = before;
       ends.push_back(arm != nullptr ? run(*arm) : Flow::next);
       after = std::max({after, left, ends.back()});
+      sure(frames.back());
       done.push_back(std::move(frames.back()));
       frames.pop_back();
       if (!start.empty() || !settled.empty()) {

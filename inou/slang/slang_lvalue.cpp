@@ -683,6 +683,13 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
         return;
       }
       note_write(sym, current_assign_nonblocking_, lhs.sourceRange.start());
+      if (const auto it = latch_writes_.find(&sym); it != latch_writes_.end()) {
+        const auto ti = tinfo(sym.getType());
+        if (!it->second.load.empty()) {
+          builder_.create_assign_stmts(it->second.load, ti.is_signed ? to_int_value(rhs) : trunc_to(to_int_value(rhs), ti.bits));
+        }
+        builder_.create_assign_stmts(it->second.open, ti.is_signed ? "-1" : int_max_str(ti.bits, false));
+      }
       if (packed_by_entry(sym)) {
         // A packed vector kept as an indexed memory still assigns BITS as a
         // whole. A plain array store broadcasts the scalar into every element
@@ -709,7 +716,7 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
         } else {
           builder_.create_assign_stmts(wname, value);
         }
-      } else if (flat_array_syms_.contains(&sym) || state_part(sym) != nullptr) {
+      } else if (flat_array_syms_.contains(&sym) || (state_part(sym) != nullptr && !blocking_values_.contains(&sym))) {
         builder_.create_assign_stmts(wname, trunc_to(to_int_value(rhs), tinfo(sym.getType()).bits));  // the bits of a memory, when it is one
       } else {
         builder_.create_assign_stmts(wname, to_int_value(rhs));
@@ -2448,6 +2455,19 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
 void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs, slang::SourceRange sr) {
   if (lv.in_range == "false") {
     return;
+  }
+  if (const auto it = latch_writes_.find(lv.base); it != latch_writes_.end()) {
+    const auto writes = std::move(it->second);
+    latch_writes_.erase(it);
+    const auto seen = blocking_values_.at(lv.base);
+    if (!writes.load.empty()) {
+      blocking_values_[lv.base] = writes.load;
+      emit_packed_rmw(lv, rhs, sr);
+    }
+    blocking_values_[lv.base] = writes.open;
+    emit_packed_rmw(lv, int_max_str(static_cast<int>(lv.width), false), sr);
+    blocking_values_[lv.base] = seen;
+    latch_writes_.emplace(lv.base, writes);
   }
   if (auto it = packed_wire_bits_.find(lv.base); it != packed_wire_bits_.end()) {
     if (!lv.dyn_off.empty() || lv.const_off < 0 || lv.const_off + lv.width > static_cast<int64_t>(it->second.size())) {
