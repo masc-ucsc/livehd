@@ -5457,6 +5457,15 @@ namespace {
 struct Store_counter : public slang::ast::ASTVisitor<Store_counter, slang::ast::VisitFlags::AllGood> {
   absl::flat_hash_map<const slang::ast::ValueSymbol*, int>* counts = nullptr;
   absl::flat_hash_set<const slang::ast::ValueSymbol*>* partial = nullptr;  // any bit-slice/field/element store
+  // The stores that the body of a called function makes outside it.
+  std::function<void(const slang::ast::SubroutineSymbol&, Store_counter&)> called;
+
+  void handle(const slang::ast::CallExpression& expr) {
+    if (called && !expr.isSystemCall()) {
+      called(*std::get<0>(expr.subroutine), *this);
+    }
+    visitDefault(expr);
+  }
 
   void note(const slang::ast::Expression& l) {
     const slang::ast::Expression* e = &l;
@@ -5489,6 +5498,10 @@ struct Store_counter : public slang::ast::ASTVisitor<Store_counter, slang::ast::
     if (lhs.kind == ExpressionKind::Concatenation) {
       for (const auto* op : lhs.as<slang::ast::ConcatenationExpression>().operands()) {
         note(*op);
+      }
+    } else if (lhs.kind == ExpressionKind::SimpleAssignmentPattern) {
+      for (const auto* op : lhs.as<slang::ast::SimpleAssignmentPatternExpression>().elements()) {
+        note(slang_release::output_target(*op));
       }
     } else {
       note(lhs);
@@ -7028,6 +7041,14 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       Store_counter sc;
       sc.counts = &store_counts;
       sc.partial = &partial_writes;
+      sc.called = [this](const slang::ast::SubroutineSymbol& sub, Store_counter& caller) {
+        for (const auto& [sym, bits] : drive_map(sub)) {
+          if (!bits.written().empty()) {
+            ++(*caller.counts)[sym];
+            caller.partial->insert(sym);
+          }
+        }
+      };
       if (d.member->kind == SymbolKind::ProceduralBlock) {
         // A procedural write can be CONDITIONAL (an `if` with no covering else
         // leaves the net undriven on some path) — a plain wire is then

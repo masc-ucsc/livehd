@@ -2517,8 +2517,9 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
   // not 3). A flop target is excluded -- its declared range already wraps the
   // stored value -- but a blocking local, a latch, and a combinational
   // nonblocking target are not (random Verilog fuzz + review).
-  const bool resign_target = packed_root && bi.is_signed && part == nullptr && !flat_port_syms_.contains(lv.base)
-                             && (!reg_syms_.contains(lv.base) || latch_syms_.contains(lv.base) || blocking_values_.contains(lv.base));
+  const bool flop_target
+      = reg_syms_.contains(lv.base) && !latch_syms_.contains(lv.base) && !blocking_values_.contains(lv.base) && (!split_state_.contains(lv.base) || to_state);
+  const bool resign_target = packed_root && bi.is_signed && part == nullptr && !flat_port_syms_.contains(lv.base) && !flop_target;
   const auto resign = [&]() { builder_.create_assign_stmts(base_name, fit_wrap(base_name, bi.bits, true)); };
 
   if (lv.dyn_off.empty()) {
@@ -2587,7 +2588,7 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
     if (part->latch) {
       builder_.create_assign_stmts(base_name, builder_.create_get_mask_stmts(base_name, "0", std::to_string(part->bits)));
     }
-  } else if (packed_root && !flat_port_syms_.contains(lv.base) && (!reg_syms_.contains(lv.base) || latch_syms_.contains(lv.base))) {
+  } else if (packed_root && !flat_port_syms_.contains(lv.base) && !flop_target) {
     if (bi.is_signed) {
       resign();
     } else {

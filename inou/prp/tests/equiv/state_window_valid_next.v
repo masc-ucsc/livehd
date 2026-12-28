@@ -10,19 +10,18 @@ module state_window_valid_next (
     output logic [1:0]      out_valid_next_stages,
     output logic [1:0][3:0] out_stages
 );
+  // Nothing reads entry 0 of either register, a registered copy of the input.
   logic [1:0]      stage_valid_next;
   logic [1:0][3:0] stage;
-  assign stage_valid_next[0] = in_valid_next;
-  assign stage[0]            = in;
   always_ff @(posedge clk) begin
-    if (rst) stage_valid_next[1] <= 1'b0;
-    else stage_valid_next[1] <= stage_valid_next[0];
+    if (rst) stage_valid_next <= 2'd0;
+    else stage_valid_next <= {in_valid_next, in_valid_next};
   end
   always_ff @(posedge clk) begin
-    if (stage_valid_next[1]) stage[1] <= stage[0];
+    if (stage_valid_next[1]) stage <= {in, in};
   end
   assign out_valid_next        = stage_valid_next[1];
   assign out                   = stage[1];
-  assign out_valid_next_stages = stage_valid_next;
-  assign out_stages            = stage;
+  assign out_valid_next_stages = {stage_valid_next[1], in_valid_next};
+  assign out_stages            = {stage[1], in};
 endmodule

@@ -243,6 +243,9 @@ pair every_select "$IO" "$S4 logic [7:0] y; assign v = y; always_comb for (int i
   "assign v = {24'd0, d ^ {6'd0, a}};"
 pair by_value "$IO" "logic [7:0] y; assign v = y; always @* begin if (a == 0) y = d; if (a == 1) y = ~d; if (a == 2) y = d + 1; if (a == 3) y = e; end" \
   "wire [7:0] y = a == 0 ? d : a == 1 ? ~d : a == 2 ? d + 8'd1 : e; assign v = {24'd0, y};"
+pair past_the_end "$IO" "logic [2:0] x; logic [7:0] y; assign v = {21'd0, x, y}; always @(posedge clk) begin x = d[2:0]; x[a] = e[0]; y <= d >> x; end" \
+  "logic [2:0] x; logic [7:0] y; assign v = {21'd0, x, y}; wire [2:0] m = 3'd1 << a; wire [2:0] n = (d[2:0] & ~m) | (e[0] ? m : 3'd0);
+   $CK begin x <= n; y <= d >> n; end"
 pair table_once "$IO" "logic [3:0] col [4]; integer i, n; assign v = col[a];
    always @* begin n = 0; for (i = 0; i < 16; i = i + 1) if (i[0] + i[1] + i[2] + i[3] == 3 && n < 4) begin col[n] = i[3:0]; n = n + 1; end end" \
   "assign v = a == 0 ? 7 : a == 1 ? 11 : a == 2 ? 13 : 14;"
