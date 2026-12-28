@@ -86,6 +86,10 @@ gate unit UnitProof.per_tag
 check core '«core».«token».«i».«stage».«ex»' '«core».«token».«i».«overwritten».«ex»'
 gate core CoreProof.retired_steps CoreProof.start
 check two '«two».«token».«t».«order»' '«two».«token».«t».«capacity»'
+check stg3 '«stg3».«token».«t».«stage».«s1»' '«stg3».«token».«t».«overwritten».«s1»' '«stg3».«token».«t».«stage».«s2»' \
+  '«stg3».«token».«t».«overwritten».«s2»' '«stg3».«token».«t».«stage».«s3»' '«stg3».«token».«t».«overwritten».«s3»' \
+  '«stg3».«ensures».«payload»'
+gate stg3 Stg3Proof.chain
 check lags '«refines_lag2».«refines».«t»' '«refines_lag2».«refines».«t».«lag»' '«refines_lag2».«refines».«t».«within»'
 gate lags LagProof.refines LagProof.within
 

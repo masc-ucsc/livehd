@@ -18,6 +18,7 @@ runs refining a spec up to stuttering, ranks).
 | `Window.lean` | a unit's run up to cycle `n` as HDLProof's run of a channel spec (`Model.window`, `window_refines`, `window_valid`), the cycles' events and what they present (`evsFrom`, `catFrom`, `annot_window`) |
 | `Token.lean` | what each token rule means. Specs `fifo` (`order`, `one`) and `tagged` (`tag`); the goals of each rule as the goals mode writes them (`orderOK`, `capOK`, `stageOK`, `tagOK`) and its ghost model's update (`fifoNext`, `stageNext`, `tagNext`); conservation (`conserve`, `gone_prefix`, `left_sublist`); for a unit: `order_run`, `stage_run`, `stage_here`, `tag_run` |
 | `Hops.lean` | two hops in a row (`chain_sublist`, `chain_conserve`, `two_run`) |
+| `HopsN.lean` | `N` hops in a row as HDLProof's wired product (`Theory.WireN`): the chain wiring `chainPD`, the product `chainSpec`, `chain_refines` (the product refines one queue of the summed capacity), a unit's cycle as the product's events (`chainEvs`, `chain_proj`) and `chain_run` |
 | `Atomic.lean` | from token-atomic claims to "the pipeline is one token at a time": the reference `oneAtATime step`, the claim `AtomicOK`, `atomic_refines`, `atomic_run`, `pipe_run` |
 | `Arch.lean` | an architecture refined by a pipeline's retired tokens: `Isa` (a step and an end test), `isaSpec`, `ArchOK`, `arch_refines`, `arch_run` |
 | `ArchLIFT.lean` | LIFT's references (`LIFT.IsaRef`) as the architecture: `ofRef`, `runN_ofRef` (LIFT's loop and record are `Isa.state` and `Isa.trace`), `arch_run_ref` |
@@ -79,6 +80,7 @@ with a wrong invariant must be refused, and one with `sorry` must not count the 
 | `stg` (`lhd_formal_contracts_test.sh`) | `stage` twice, with a kill | the six goals | `Hops.two_run`, `Atomic.atomic_run`: the outputs are the inputs, one token at a time |
 | `ff` (again) | | | `Progress.eventually`: an item at the head leaves when the consumer takes infinitely often |
 | `two` (`lhd_formal_refines_test.sh`) | `order`, no `max` (counted) | `token.t.order`, `token.t.capacity` | `Model`: an invariant over the 32-bit counters; no claim, so `Tracker.queue_law` adds only the count |
+| `stg3` (written for this table: three `stage` hops, a stall) | `stage` three times | the six token goals and `ensures.payload` | `HopsN.chain_run`: the run refines the wired product of the three hops and one queue of three; what entered at `s0` is what left `s3` followed by the pipeline's tokens |
 | `lags` (written for this table: `lag2` refines `lag1`, both without back-pressure; checked with `formal.refines=lag1`, `formal.refines_within=1`) | `formal.refines` | `refines.t`, `refines.t.lag`, `refines.t.within` of the product unit | `Refines.refines_prefix`: `lag2`'s tokens are `lag1`'s, in order, never earlier, at most two behind; `Refines.within_eventually`: each token `lag2` owes comes after at most one ready cycle |
 | `core` (written for this table: no unit of the contract tests fetches its own instructions) | `stage` | `token.i.stage.ex`, `token.i.overwritten.ex` | `Arch.arch_run`: the instructions retired, in order, are the steps of its architecture |
 
@@ -97,6 +99,8 @@ Proved (kernel-checked, only `propext`, `Classical.choice`, `Quot.sound`; every 
 | `Token.order_run`, `stage_run`, `stage_here`, `tag_run` | the meaning of `order`/`one`, `stage` and `tag` for a unit, for any number of cycles and any capacity |
 | `Token.tag_proj` | on one tag, `tag` is `one` |
 | `Hops.chain_sublist`, `chain_conserve`, `two_run` | two hops in a row: moved on from the second is a sublist of in to the first; without a drop between them, one queue of both capacities |
+| `Hops.chain_refines` | the wired product of `N ≥ 1` queues (`fifo` of capacity `caps k`), joined hop to hop, refines one queue of capacity `capSum caps N` (HDLProof's `SpecRefines`): entering and leaving the chain are the queue's events, a move between hops a stutter |
+| `Hops.chain_proj`, `chain_run` | a unit's cycle as the product's events projects onto each hop's own events (the order its queue needs: an empty hop takes a token before passing it on); for `N` hops that meet `order_run`'s hypotheses, linked hop to hop with no drop before the last point, the run refines the product (`Exec.prodN_refines`) and one queue of the summed capacity (`Exec.map_refines`), what entered the first hop is what was over at the last point followed by every hop's queue, and at most `capSum caps N` tokens are in the chain |
 | `Atomic.atomic_refines`, `atomic_run`, `pipe_run` | token-atomic claims: the unit refines the one-token-at-a-time machine up to stuttering, retires its results on a sublist (a prefix without drops) of what it accepted |
 | `Arch.arch_refines`, `arch_run`, `ArchLIFT.arch_run_ref` | a pipeline whose retiring tokens are steps refines the architecture; what they show is the architecture's trace (LIFT's `IsaRef.trace` for a LIFT reference) |
 | `Progress.within`, `Progress.eventually` | a waiting token fires within the measure (falling every cycle), or eventually under justice (falling on helpful cycles) |
@@ -119,8 +123,8 @@ Not covered:
   values (a design's own registers in the example), not of that ghost.
 - `kill` between points, `beats` (bursts), `stable`, `when`, `program_order` and fluid ports as
   points: no theorem here.
-- Two hops are composed by their conservation laws; a chain of more hops is the same lemma applied
-  again, not a theorem of its own. HDLProof's wired product (`Spec.wire`) is not used.
+- `HopsN.chain_run` composes hops with no drop before the last point; a chain with a drop (or a kill)
+  between hops is composed by the conservation laws of `Hops.lean`, hop by hop (`chain_sublist`).
 - `Progress.within`/`eventually` take the waiting predicate and the measure from the proof file; no
   Pyrope syntax (`progress[op](within=N)` is reserved) generates them. `formal.refines_within=N` is
   the one goal that bounds progress; `Refines.within_run` takes the age of the head (the ready cycles

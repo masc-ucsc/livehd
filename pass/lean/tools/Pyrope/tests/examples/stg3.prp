@@ -1,0 +1,24 @@
+// Written for the n-hop example: three `stage` hops s0 → s1 → s2 → s3; a stall `hold` keeps the token at s2.
+pub mod stg3(go:Bool, a:U8, hold:Bool) -> (o:U8@[], done:Bool@[])
+  token t(s0=(valid=go, retry=hold and v1 and v2, data=a), s1=(valid=v1, retry=hold and v2), s2=(valid=v2, retry=hold), s3=(valid=v3, data=o), pair=stage)
+  ensures[t](o == a, "payload")
+{
+  reg v1:Bool:[ordering="old"] = false
+  reg x1:U8@[t.s1]:[ordering="old"] = nil
+  reg v2:Bool:[ordering="old"] = false
+  reg x2:U8@[t.s2]:[ordering="old"] = nil
+  reg v3:Bool:[ordering="old"] = false
+  reg x3:U8@[t.s3]:[ordering="old"] = nil
+  o = x3
+  done = v3
+  v3 = v2 and !hold
+  x3 = x2
+  if !(hold and v2) {
+    v2 = v1
+    x2 = x1
+  }
+  if !(hold and v2 and v1) {
+    v1 = go
+    x1 = a
+  }
+}

@@ -14,6 +14,7 @@ import Pyrope.ArchLIFT
 import Pyrope.Progress
 import Pyrope.Bits
 import Pyrope.Refines
+import Pyrope.HopsN
 
 -- Model.lean
 #audit_axioms Pyrope.Model.after_unique
@@ -149,3 +150,25 @@ import Pyrope.Refines
 #audit_axioms Pyrope.Refines.tag_cycle
 #audit_axioms Pyrope.Refines.tag_run
 #audit_axioms Pyrope.Refines.tag_prefix
+
+-- HopsN.lean
+#audit_axioms Pyrope.Hops.chainPD_wf
+#audit_axioms Pyrope.Hops.inside_congr
+#audit_axioms Pyrope.Hops.inside_length_le
+#audit_axioms Pyrope.Hops.inside_upd_zero
+#audit_axioms Pyrope.Hops.inside_move
+#audit_axioms Pyrope.Hops.inside_upd_last
+#audit_axioms Pyrope.Hops.inside_length_lt0
+#audit_axioms Pyrope.Hops.inside_ne_nil
+#audit_axioms Pyrope.Hops.inside_head
+#audit_axioms Pyrope.Hops.inside_tail
+#audit_axioms Pyrope.Hops.chainPD_cases
+#audit_axioms Pyrope.Hops.chain_refines
+#audit_axioms Pyrope.Hops.projN_append
+#audit_axioms Pyrope.Hops.projN_below
+#audit_axioms Pyrope.Hops.wIn_facts
+#audit_axioms Pyrope.Hops.above_mono
+#audit_axioms Pyrope.Hops.above_append
+#audit_axioms Pyrope.Hops.chain_proj
+#audit_axioms Pyrope.Hops.projN_above
+#audit_axioms Pyrope.Hops.chain_run
