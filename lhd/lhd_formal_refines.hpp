@@ -18,9 +18,10 @@ namespace lhd {
 // a point may mix inputs and outputs; a `when` sends a token to one point or
 // another, so both are); a point that reads no port is inside the unit. A
 // token whose first point takes no tokens in starts inside the unit. A `fluid`
-// unit with one fluid input and one fluid output is compared through its
-// fluid ports (`token op(req, resp)`): the product gives each version the
-// offered token as a fluid argument and drives the output's retry. Both versions
+// unit is compared through its fluid ports (`token op(req, resp)`): the
+// product gives each version the offered tokens as fluid arguments and drives
+// each output's retry. A fluid port no token names is a channel of its own: an
+// input's tokens come in on it, an output's stream is compared. Both versions
 // see the same environment: a token arrives at the first point when the point's
 // `valid` input is 1, with the point's `data` inputs, and stays offered to each
 // version until that version takes it (its `retry` allows); every other input,

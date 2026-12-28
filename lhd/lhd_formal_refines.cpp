@@ -66,7 +66,9 @@ struct Token {
   std::vector<Point> points;
   bool by_tag = false;
   int max = k_default_max;
+  bool channel = false;  // a fluid port no token names: its stream, on its own
 };
+constexpr int k_channel_max = 4;  // tokens a fluid port's own channel keeps
 
 struct Port {
   std::string name;
@@ -456,73 +458,102 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
                                 ports(now.ins), ports(now.outs)),
                     "refinement compares two versions of one interface"};
   }
-  if (now.tokens.empty()) {
+  if (now.tokens.empty() && !now.fluid) {
     throw Lhd_error{"usage", std::format("formal.refines: '{}' declares no token", top),
                     "declare the unit's tokens (`token t(in=(valid=…, retry=…, data=…), out=(…), pair=order)`): the relation is on their streams"};
   }
 
-  // The ports as the relation sees them. A `fluid` unit has one fluid input P
-  // and one fluid output Q, each with its handshake: the product drives
-  // P_valid and P, and Q_retry; it reads P's retry and Q's valid and data from
-  // each version.
+  // The ports as the relation sees them. Each fluid input P and fluid output Q
+  // of a `fluid` unit carries its handshake: the product drives P_valid and P,
+  // and Q_retry; it reads P's retry and Q's valid and data from each version.
+  // A port that no token names is a channel of its own: P's tokens come in on
+  // it, and Q's stream is compared.
   auto tokens = now.tokens;
   std::vector<Port> ins = now.ins;
   std::vector<Port> outs = now.outs;
-  std::string fin;   // P
-  std::string fout;  // Q
-  std::vector<std::pair<std::string, std::string>> fout_fields;  // Q's fields, or Q itself
+  std::vector<std::string> fins;
+  std::vector<std::string> fouts;
+  std::map<std::string, std::vector<std::pair<std::string, std::string>>> fout_fields;  // Q -> its fields, or Q itself
   if (now.fluid) {
-    if (now.ins.size() != 1 || now.outs.size() != 1) {
+    if (now.ins.empty() || now.outs.empty()) {
       throw Lhd_error{"unsupported", std::format("formal.refines: the fluid '{}' has {} input(s) and {} output(s)", top, now.ins.size(), now.outs.size()),
-                      "a fluid unit is compared with one fluid input and one fluid output"};
+                      "a fluid unit is compared through its fluid inputs and outputs: it needs one of each at least"};
     }
-    fin = now.ins.front().name;
-    fout = now.outs.front().name;
-    auto out_type = now.outs.front().type;
-    for (int depth = 0; depth < 8; ++depth) {  // a named type: its tuple
-      const auto it = std::ranges::find_if(now.types, [&](const auto& t) { return std::get<0>(t) == out_type; });
-      if (it == now.types.end()) {
-        break;
+    ins.clear();
+    outs.clear();
+    std::map<std::string, std::vector<std::string>> qdata;
+    for (const auto& p : now.ins) {
+      fins.push_back(p.name);
+      ins.push_back(Port{.name = p.name + "_valid", .type = "Bool", .timing = {}});
+      ins.push_back(Port{.name = p.name, .type = p.type, .timing = {}});
+      outs.push_back(Port{.name = p.name + "__retry", .type = "Bool", .timing = "@[]"});
+    }
+    for (const auto& q : now.outs) {
+      fouts.push_back(q.name);
+      ins.push_back(Port{.name = q.name + "_retry", .type = "Bool", .timing = {}});
+      outs.push_back(Port{.name = q.name + "__valid", .type = "Bool", .timing = "@[]"});
+      auto out_type = q.type;
+      for (int depth = 0; depth < 8; ++depth) {  // a named type: its tuple
+        const auto it = std::ranges::find_if(now.types, [&](const auto& t) { return std::get<0>(t) == out_type; });
+        if (it == now.types.end()) {
+          break;
+        }
+        out_type = std::get<1>(*it);
       }
-      out_type = std::get<1>(*it);
+      auto& ff = fout_fields[q.name];
+      ff = tuple_fields(out_type);
+      if (ff.empty()) {
+        ff.emplace_back("", q.type);
+      }
+      for (const auto& [f, type] : ff) {
+        outs.push_back(Port{.name = q.name + "__" + (f.empty() ? std::string{"v"} : f), .type = type, .timing = "@[]"});
+        qdata[q.name].push_back(outs.back().name);
+      }
     }
-    fout_fields = tuple_fields(out_type);
-    if (fout_fields.empty()) {
-      fout_fields.emplace_back("", now.outs.front().type);
-    }
-    ins = {
-        Port{.name = fin + "_valid", .type = "Bool", .timing = {}},
-        Port{.name = fin, .type = now.ins.front().type, .timing = {}},
-        Port{.name = fout + "_retry", .type = "Bool", .timing = {}}
-    };
-    outs = {
-        Port{.name = fin + "__retry", .type = "Bool", .timing = "@[]"},
-        Port{.name = fout + "__valid", .type = "Bool", .timing = "@[]"}
-    };
-    std::vector<std::string> data;
-    for (const auto& [f, type] : fout_fields) {
-      outs.push_back(Port{.name = fout + "__" + (f.empty() ? std::string{"v"} : f), .type = type, .timing = "@[]"});
-      data.push_back(outs.back().name);
-    }
+    std::set<std::string> named;
     for (auto& t : tokens) {
-      for (auto& p : t.points) {
+      for (size_t i = 0; i < t.points.size(); ++i) {
+        auto& p = t.points[i];
         const auto port = p.fields.find("port");
         if (port == p.fields.end()) {
           continue;
         }
         const auto x = port->second.text;
         p.fields.erase(port);
-        if (x == fin) {
-          p.fields["valid"] = names_expr({fin + "_valid"});
-          p.fields["data"] = names_expr({fin});
-          p.fields["retry"] = names_expr({fin + "__retry"});
-        } else if (x == fout) {
-          p.fields["valid"] = names_expr({fout + "__valid"});
-          p.fields["data"] = names_expr(data);
-          p.fields["retry"] = names_expr({fout + "_retry"});
+        if (std::ranges::find(fins, x) != fins.end()) {
+          if (i != 0) {
+            throw Lhd_error{"unsupported", std::format("formal.refines: fluid input `{}` is point `{}` of token '{}' but not its first", x, p.name, t.name),
+                            "a token comes in at its first point; name a fluid input there"};
+          }
+          p.fields["valid"] = names_expr({x + "_valid"});
+          p.fields["data"] = names_expr({x});
+          p.fields["retry"] = names_expr({x + "__retry"});
+        } else if (std::ranges::find(fouts, x) != fouts.end()) {
+          p.fields["valid"] = names_expr({x + "__valid"});
+          p.fields["data"] = names_expr(qdata.at(x));
+          p.fields["retry"] = names_expr({x + "_retry"});
         } else {
           throw Lhd_error{"unsupported", std::format("formal.refines: point `{}` of token '{}' names `{}`, which is not a port", p.name, t.name, x), ""};
         }
+        named.insert(x);
+      }
+    }
+    for (const auto& x : fins) {
+      if (!named.contains(x)) {
+        Point p{.name = x, .fields = {}};
+        p.fields["valid"] = names_expr({x + "_valid"});
+        p.fields["data"] = names_expr({x});
+        p.fields["retry"] = names_expr({x + "__retry"});
+        tokens.push_back(Token{.name = x, .points = {std::move(p)}, .by_tag = false, .max = k_channel_max, .channel = true});
+      }
+    }
+    for (const auto& x : fouts) {
+      if (!named.contains(x)) {
+        Point p{.name = x, .fields = {}};
+        p.fields["valid"] = names_expr({x + "__valid"});
+        p.fields["data"] = names_expr(qdata.at(x));
+        p.fields["retry"] = names_expr({x + "_retry"});
+        tokens.push_back(Token{.name = x, .points = {std::move(p)}, .by_tag = false, .max = k_channel_max, .channel = true});
       }
     }
   }
@@ -555,7 +586,7 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
   std::map<std::string, std::vector<Side>> sides;
   std::map<std::string, std::string> stream_port;  // input -> its token
   for (const auto& t : tokens) {
-    if (t.points.size() < 2) {
+    if (t.points.size() < 2 && !t.channel) {
       throw Lhd_error{"usage", std::format("formal.refines: token '{}' has fewer than two points", t.name), ""};
     }
     auto& sv = sides[t.name];
@@ -597,7 +628,7 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
       }
       sv.push_back(s);
     }
-    if (std::ranges::none_of(sv, [](Side s) { return s == Side::output; })) {
+    if (!t.channel && std::ranges::none_of(sv, [](Side s) { return s == Side::output; })) {
       throw Lhd_error{"unsupported", std::format("formal.refines: token '{}' is never seen outside the unit after it comes in", t.name),
                       "the relation compares what the versions show: one point after the first reads a port"};
     }
@@ -646,20 +677,30 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
       side_new[p.name] = std::format("rf_new_{}", p.name);
     }
   }
+  // A version's fluid output: the call's binding when it has one output, else
+  // that output of the binding.
+  const auto fref = [&](const std::string& v, const std::string& q) {
+    return fouts.size() == 1 ? std::format("rf_{}_{}", v, q) : std::format("rf_{}.{}", v, q);
+  };
   if (now.fluid) {
     // Each version's handshakes and data, by the names of the view.
     for (const auto& [v, side] : {std::pair{std::string{"o"}, &side_old}, std::pair{std::string{"n"}, &side_new}}) {
-      (*side)[fin + "__retry"] = std::format("rf_{}_{}.[retry]", v, fin);
-      (*side)[fout + "__valid"] = std::format("rf_{}_{}.[valid]", v, fout);
-      for (const auto& [f, type] : fout_fields) {
-        (*side)[fout + "__" + (f.empty() ? std::string{"v"} : f)] = f.empty() ? std::format("rf_{}_{}", v, fout) : std::format("rf_{}_{}.{}", v, fout, f);
+      for (const auto& p : fins) {
+        (*side)[p + "__retry"] = std::format("rf_{}_{}.[retry]", v, p);
+      }
+      for (const auto& q : fouts) {
+        (*side)[q + "__valid"] = fref(v, q) + ".[valid]";
+        for (const auto& [f, type] : fout_fields.at(q)) {
+          (*side)[q + "__" + (f.empty() ? std::string{"v"} : f)] = f.empty() ? fref(v, q) : fref(v, q) + "." + f;
+        }
       }
     }
-    const auto& q = now.outs.front();
-    add_port(sig_out, "old_" + q.name, q.type + "@[]");
-    add_port(sig_out, "new_" + q.name, q.type + "@[]");
-    add_port(sig_out, "old_" + q.name + "_valid", "Bool@[]");
-    add_port(sig_out, "new_" + q.name + "_valid", "Bool@[]");
+    for (const auto& q : now.outs) {
+      add_port(sig_out, "old_" + q.name, q.type + "@[]");
+      add_port(sig_out, "new_" + q.name, q.type + "@[]");
+      add_port(sig_out, "old_" + q.name + "_valid", "Bool@[]");
+      add_port(sig_out, "new_" + q.name + "_valid", "Bool@[]");
+    }
   } else {
     for (const auto& p : outs) {
       add_port(sig_out, "old_" + p.name, p.type + (p.timing.empty() ? "@[]" : p.timing));
@@ -772,16 +813,23 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
 
   say("// the two versions");
   if (now.fluid) {
-    // A fluid argument is valid when it is given a value; the call's result
-    // is valid when the version delivers, and the product drives its retry.
-    const auto& p = now.ins.front();
+    // A fluid argument is valid when it is given a value; each output of the
+    // call is valid when the version delivers there, and the product drives
+    // its retry.
     for (const auto& [v, side, lambda] : {std::tuple{std::string{"o"}, &side_old, std::string{"rf_old"}}, std::tuple{std::string{"n"}, &side_new, std::string{"rf_new"}}}) {
-      say(std::format("fluid mut rf_{}_{}:{} = nil", v, fin, p.type));
-      say(std::format("if {} {{ rf_{}_{} = {} }}", side->at(fin + "_valid"), v, fin, side->at(fin)));
-      say(std::format("fluid rf_{0}_{1} = {2}(rf_{0}_{3})", v, fout, lambda, fin));
-      say(std::format("rf_{}_{}.[retry] = {}_retry", v, fout, fout));
-      say(std::format("{}_{} = rf_{}_{}", v == "o" ? "old" : "new", fout, v, fout));
-      say(std::format("{}_{}_valid = rf_{}_{}.[valid]", v == "o" ? "old" : "new", fout, v, fout));
+      std::string args;
+      for (const auto& p : now.ins) {
+        say(std::format("fluid mut rf_{}_{}:{} = nil", v, p.name, p.type));
+        say(std::format("if {} {{ rf_{}_{} = {} }}", side->at(p.name + "_valid"), v, p.name, side->at(p.name)));
+        args += std::format("{}{}=rf_{}_{}", args.empty() ? "" : ", ", p.name, v, p.name);
+      }
+      say(fouts.size() == 1 ? std::format("fluid rf_{}_{} = {}({})", v, fouts.front(), lambda, args) : std::format("fluid rf_{} = {}({})", v, lambda, args));
+      for (const auto& q : fouts) {
+        const auto who = v == "o" ? "old" : "new";
+        say(std::format("{}.[retry] = {}_retry", fref(v, q), q));
+        say(std::format("{}_{} = {}", who, q, fref(v, q)));
+        say(std::format("{}_{}_valid = {}.[valid]", who, q, fref(v, q)));
+      }
     }
   } else {
     std::string args_old;
@@ -949,7 +997,7 @@ Refines_product write_refines_product(const std::string& new_file, const std::st
   std::string shared;
   for (const auto& t : tokens) {
     if (sides[t.name].front() != Side::input) {
-      arrivals += std::format("{}`{}` starts inside the unit", arrivals.empty() ? "" : "; ", t.name);
+      arrivals += std::format("{}`{}` {}", arrivals.empty() ? "" : "; ", t.name, t.channel ? "is compared as its own stream" : "starts inside the unit");
       continue;
     }
     const auto& first = t.points.front();

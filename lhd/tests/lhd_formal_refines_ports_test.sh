@@ -8,7 +8,11 @@
 #     that hands out the newest token first is refuted;
 #   * a `fluid` unit whose token names its fluid ports (`token op(req, resp)`):
 #     a fluid stage inserted proves, a version that changes the data is
-#     refuted, and a fluid against a `mod` is refused.
+#     refuted, and a fluid against a `mod` is refused;
+#   * a `fluid` unit with several fluid inputs or outputs: each fluid port no
+#     token names is a channel of its own (a join: the token `op` from `a` to
+#     `s` and the channel `b`; a fork: the channels `i`, `x` and `y`). Stages
+#     inserted prove; a changed value is refuted on its channel.
 
 set -u
 
@@ -135,5 +139,58 @@ verify fluid_bad 10 fl.prp --top f_bad --set formal.refines=f1
 row refines.op REFUTED-cex
 verify fluid_kind 2 fl.prp --top m1 --set formal.refines=f1
 grep -q 'one version is a `fluid` and the other a `mod`' "$OUT" || fail "a fluid against a mod is not refused: $(cat "$OUT")"
+
+# ── several fluid inputs and outputs: a channel per port ────────────────────
+cat >"$W/multi.prp" <<'EOF'
+pub fluid j1(a:U8, b:U8) -> (s:U8)
+  token op::[max=2](a, s, pair=order)
+{
+  fluid stage[1] t = a ^ b
+  s = t
+}
+pub fluid j2(a:U8, b:U8) -> (s:U8)
+  token op::[max=2](a, s, pair=order)
+{
+  fluid stage[1] ta = a
+  fluid stage[1] tb = b
+  fluid stage[1] t = ta ^ tb
+  s = t
+}
+pub fluid j_bad(a:U8, b:U8) -> (s:U8)
+  token op::[max=2](a, s, pair=order)
+{
+  fluid stage[1] t = (a ^ b) + 1
+  s = t
+}
+pub fluid g1(i:U8) -> (x:U8, y:U8) {
+  fluid stage[1] t = i
+  x = t
+  y = t ^ 1
+}
+pub fluid g2(i:U8) -> (x:U8, y:U8) {
+  fluid stage[1] t = i
+  fluid stage[1] u = t
+  x = u
+  y = u ^ 1
+}
+pub fluid g_bad(i:U8) -> (x:U8, y:U8) {
+  fluid stage[1] t = i
+  fluid stage[1] u = t
+  x = u
+  y = u ^ 2
+}
+EOF
+verify join_ok 0 multi.prp --top j2 --set formal.refines=j1
+grep -q "inputs: \`op\` arrives when a_valid is 1, with a; \`b\` arrives when b_valid is 1, with b;" "$OUT" || fail "the join's channels are not the coupling: $(cat "$OUT")"
+row refines.op PROVEN
+verify join_bad 10 multi.prp --top j_bad --set formal.refines=j1
+row refines.op REFUTED-cex
+verify fork_ok 0 multi.prp --top g2 --set formal.refines=g1
+grep -q "\`x\` is compared as its own stream; \`y\` is compared as its own stream" "$OUT" || fail "the fork's outputs are not channels: $(cat "$OUT")"
+row refines.x PROVEN
+row refines.y PROVEN
+verify fork_bad 10 multi.prp --top g_bad --set formal.refines=g1
+row refines.x PROVEN
+row refines.y REFUTED-cex
 
 echo "PASS"
