@@ -265,6 +265,14 @@ sh_test(
     deps = [":scripts"],
 )
 
+# Several registers in one asynchronously reset process (packages/sv_elab.patch).
+sh_test(
+    name = "yosys_async_reset_test",
+    srcs = ["tests/yosys_async_reset_test.sh"],
+    data = ["//lhd"],
+    deps = [":scripts"],
+)
+
 # A register that separate processes write in slices: one flop per bit, or one per
 # slice with yosys.split_registers=false (the Lean exports use it).
 sh_test(
