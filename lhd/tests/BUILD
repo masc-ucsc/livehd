@@ -639,6 +639,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# `capacity` without `max` and without helper facts: the facts the goals mode
+# proposes, kept when proven.
+sh_test(
+    name = "lhd_formal_token_capacity_test",
+    size = "large",
+    srcs = ["lhd_formal_token_capacity_test.sh"],
+    data = ["//lhd"],
+)
+
 # Second part: claims that read state, `kill`, clauses of a `pipe`, fluid ports
 # as points, and the home check.
 sh_test(

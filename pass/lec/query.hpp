@@ -1362,7 +1362,7 @@ struct Verify_result {
   bool any = false;
   Outcome fold = Outcome::Proven_full;
   for (const auto& p : v.props) {
-    if (p.kind == "assume" && (is_unchecked_assume_class(p.aclass) || p.verdict != Verdict::Refuted)) {
+    if (p.kind == "assume" && (is_unchecked_assume_class(p.aclass) || p.verdict != Verdict::Refuted || is_candidate_message(p.msg))) {
       continue;
     }
     const Outcome o = prop_outcome(p, engine_forced);

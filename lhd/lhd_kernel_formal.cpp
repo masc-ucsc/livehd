@@ -10174,6 +10174,10 @@ void formal_verify_command(Options& opts, Result& res) {
         }
         break;
       case livehd::lec::Verdict::Refuted:
+        if (p.kind == "assume" && livehd::lec::is_candidate_message(p.msg)) {  // a proposed fact, dropped: no verdict
+          std::print("  {}{}{}: dropped (a proposed fact the design does not keep, refuted at cycle {}){}\n", p.kind, where, msg, p.refuted_at, coi);
+          break;
+        }
         std::print("  {}{}{}: {} at cycle {}{}\n", p.kind, where, msg, po.word, p.refuted_at, coi);
         if (!p.witness.empty()) {
           std::print("    counterexample inputs: {}\n", p.witness);

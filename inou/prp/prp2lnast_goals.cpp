@@ -777,6 +777,7 @@ private:
   void resolve_forks();
   void lower_joins();
   void lower_status(Tok& t);
+  void candidates(Tok& t);
   void lower_early(Tok& t);
   void collect_values(const Ast* scope);
   void collect_scope(const Ast* scope, const Ast* parent);
@@ -3326,8 +3327,88 @@ void Contract_goals::lower_token(Tok& t) {
       }
     }
   }
+  candidates(t);
   lower_status(t);
   lower_early(t);
+}
+
+// Helper facts a proof of a hop that counts may need, found by the tool: the
+// tokens in the hop are as many as one register of the design holds, or as
+// many of its valid bits as are set. Each is a `candidate.` assumption: the
+// solver keeps the ones it proves for every cycle and uses them, and drops
+// the others without a verdict on the run.
+void Contract_goals::candidates(Tok& t) {
+  if (wall_ || !t.counted) {
+    return;
+  }
+  std::vector<std::string> ints;
+  std::vector<std::pair<std::string, int>> sized;  // the integer registers and their widths
+  std::vector<std::string> bits;
+  for (const auto& [name, list] : decls_) {
+    for (const auto& d : list) {
+      if (!d.is_reg || d.comptime || d.stmt == nullptr || d.scope != t.scope || name.starts_with("__ct_")) {
+        continue;
+      }
+      const auto& type = d.type;
+      const auto width = [](std::string_view ty) -> int {
+        if (ty.size() > 1 && ty[0] == 'U' && std::all_of(ty.begin() + 1, ty.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+          return std::stoi(std::string(ty.substr(1)));
+        }
+        if (ty.starts_with("Unsigned(bits=") && ty.ends_with(")")) {
+          const auto n = ty.substr(14, ty.size() - 15);
+          return std::all_of(n.begin(), n.end(), [](char c) { return c >= '0' && c <= '9'; }) && !n.empty() ? std::stoi(std::string(n)) : 0;
+        }
+        return 0;
+      };
+      if (type == "Bool") {
+        bits.push_back(current(name, t.scope));
+      } else if (const int w = width(type); w > 0 && w <= 16) {
+        ints.push_back(current(name, t.scope));
+        sized.emplace_back(current(name, t.scope), w);
+      } else if (type.starts_with("[") && type.ends_with("]Bool")) {
+        const auto n = type.substr(1, type.find(']') - 1);
+        if (!n.empty() && n.size() <= 2 && std::all_of(n.begin(), n.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+          for (int j = 0; j < std::stoi(n) && j < 8; ++j) {
+            bits.push_back(std::format("{}[{}]", current(name, t.scope), j));
+          }
+        }
+      }
+    }
+  }
+  const auto one = [](const std::string& b) { return std::format("(if {} {{ 1 }} else {{ 0 }})", b); };
+  for (size_t q = 1; q < t.t.points.size(); ++q) {
+    if (!t.counts(q)) {
+      continue;
+    }
+    const auto n = pre(t, q);
+    std::vector<std::string> sums;
+    for (const auto& r : ints) {
+      sums.push_back(r);
+    }
+    for (const auto& [a, wa] : sized) {  // a write pointer less a read pointer
+      for (const auto& [b, wb] : sized) {
+        if (a != b && wa == wb && sized.size() <= 6) {
+          sums.push_back(std::format("({} - {})#[0..<{}]", a, b, wa));
+        }
+      }
+    }
+    for (size_t a = 0; a < bits.size(); ++a) {
+      sums.push_back(one(bits[a]));
+      for (size_t b = a + 1; b < bits.size() && bits.size() <= 5; ++b) {
+        sums.push_back(one(bits[a]) + " + " + one(bits[b]));
+      }
+    }
+    if (bits.size() > 2 && bits.size() <= 8) {
+      std::vector<std::string> all;
+      for (const auto& b : bits) {
+        all.push_back(one(b));
+      }
+      sums.push_back(join_with(all, " + "));
+    }
+    for (size_t i = 0; i < sums.size() && i < 24; ++i) {
+      check(t.scope, "assume", std::format("{}_len == {}", n, sums[i]), std::format("candidate.{}.{}", label_of(t, t.t.points[q].name), i), t.t.decl);
+    }
+  }
 }
 
 // The status of one token identity (its number as it left the first point),

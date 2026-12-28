@@ -14744,7 +14744,7 @@ void aggregate_verify_verdict(Verify_result& v) {
       if (is_unchecked_assume_class(pr.aclass)) {
         continue;
       }
-      if (pr.verdict == Verdict::Refuted) {
+      if (pr.verdict == Verdict::Refuted && !is_candidate_message(pr.msg)) {
         any_refuted = true;  // a refuted checked assume is a hard error (P1)
       } else if (pr.verdict != Verdict::Proven) {
         open_assume = true;
@@ -17987,7 +17987,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // P1 assume disclosure: verdicts are conditional on UNCHECKED assumes; the
   // checked-assume ledger says which claims were actually usable.
   if (!opts.ignore_assumes) {
-    int n_unch = 0, n_cp = 0, n_cu = 0, n_cr = 0;
+    int n_unch = 0, n_cp = 0, n_cu = 0, n_cr = 0, n_cd = 0;
     for (const auto& pr : res.props) {
       if (pr.kind != "assume") {
         continue;
@@ -17996,6 +17996,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         ++n_unch;
       } else if (pr.verdict == Verdict::Proven) {
         ++n_cp;
+      } else if (pr.verdict == Verdict::Refuted && is_candidate_message(pr.msg)) {
+        ++n_cd;
       } else if (pr.verdict == Verdict::Refuted) {
         ++n_cr;
       } else {
@@ -18012,6 +18014,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
       if (n_cr > 0) {
         res.detail += ", " + std::to_string(n_cr) + " REFUTED";
+      }
+      if (n_cd > 0) {
+        res.detail += ", " + std::to_string(n_cd) + " proposed fact(s) dropped";
       }
     }
   }

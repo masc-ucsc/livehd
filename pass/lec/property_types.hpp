@@ -270,4 +270,15 @@ struct Outcome_info {
 
 [[nodiscard]] inline bool is_unchecked_assume_class(std::string_view aclass) { return aclass == "unchecked" || aclass == "check_disabled"; }
 
+// A checked assume whose message starts with `candidate.` is a helper fact a
+// tool proposed (inou/prp/prp2lnast_goals.cpp: a hop's token count against the
+// design's registers): proven ones are used like any checked assume, and a
+// refuted one is dropped, never a verdict on the run.
+[[nodiscard]] inline bool is_candidate_message(std::string_view msg) {
+  if (msg.starts_with('\'')) {
+    msg.remove_prefix(1);
+  }
+  return msg.starts_with("candidate.");
+}
+
 }  // namespace livehd::lec
