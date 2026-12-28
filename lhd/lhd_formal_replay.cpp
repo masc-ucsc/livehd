@@ -14,6 +14,7 @@
 #include "file_utils.hpp"
 #include "lean_format.hpp"
 #include "lhd_kernel_internal.hpp"
+#include "encode.hpp"
 #include "node_util.hpp"
 #include "rapidjson/document.h"
 
@@ -82,22 +83,114 @@ Formal_replay::Formal_replay(Options& opts, Result& res, Lean_goals goals, std::
 
   // The ports, and which inputs are clocks (an edge, not a value).
   std::set<std::string> clocks;
+  std::vector<hhds::Node_class> flops;
   for (const auto node : g->body().nodes()) {
     if (gu::type_op_of(node) == Ntype_op::Memory) {
-      free_start_.emplace_back(gu::node_name_of(node));
+      arrays_.emplace_back(gu::node_name_of(node));
       continue;
     }
-    if (!gu::is_type_flop(node)) {
+    if (!gu::is_type_flop(node) || node.get_driver_pin(0).is_invalid()) {
       continue;
     }
     if (const auto clk = gu::get_driver_of_sink_name(node, "clock_pin"); !clk.is_invalid() && gu::is_graph_input_pin(clk)) {
       clocks.insert(std::string{clk.get_pin_name()});
     }
-    const auto rst = gu::get_driver_of_sink_name(node, "reset_pin");
-    if (rst.is_invalid() || (rst.is_const() && gu::const_of(rst).is_known_false())) {
-      const auto q = node.get_driver_pin(0);
-      std::string name{q.is_invalid() ? std::string_view{} : q.get_pin_name()};
-      free_start_.push_back(name.empty() ? std::string{gu::node_name_of(node)} : name);
+    // A fluid flop (two entries) and a register of several stages hold more
+    // state than their output: they start at reset (open when none sets them).
+    if (gu::type_op_of(node) != Ntype_op::Flop || !gu::get_driver_of_sink_name(node, "pipe_min").is_invalid()
+        || !gu::get_driver_of_sink_name(node, "pipe_max").is_invalid()) {
+      const auto rst = gu::get_driver_of_sink_name(node, "reset_pin");
+      if (rst.is_invalid() || (rst.is_const() && gu::const_of(rst).is_known_false())) {
+        unstarted_.emplace_back(gu::node_name_of(node));
+      }
+      continue;
+    }
+    flops.push_back(node);
+  }
+  // Every register reads, in cycle 0, the value a run starts it at: while the
+  // input `lhd_replay_start` is high (cycle 0 of a replay) the readers of a
+  // register see the input `lhd_replay_s<k>` instead. So every route starts
+  // from the counterexample's state with no state format of its own, and with
+  // the input low the unit is unchanged.
+  {
+    const auto io = g->get_io();
+    hhds::Port_id next = 1;
+    for (const auto& d : io->decls_in_port_order()) {
+      next = std::max<hhds::Port_id>(next, d.decl->port_id + 1);
+    }
+    const auto add_input = [&](const std::string& name, int32_t bits, bool is_unsigned) {
+      io->add_input(name, next++);
+      io->set_bits(name, bits);
+      io->set_unsign(name, is_unsigned);
+      auto in = g->get_input_pin(name);
+      if (is_unsigned) {
+        gu::set_ubits(in, bits);
+      } else {
+        gu::set_sbits(in, bits);
+      }
+      return in;
+    };
+    if (!flops.empty()) {
+      const auto start = add_input(std::string{k_start}, 1, true);
+      int k = 0;
+      for (const auto& node : flops) {
+        const auto q = node.get_driver_pin(0);
+        const int32_t bits = std::max<int32_t>(1, gu::bits_of(q));
+        const bool is_unsigned = gu::is_unsign(q);
+        Start_reg r;
+        r.port = std::format("lhd_replay_s{}", k++);
+        r.bits = bits;
+        r.keys.push_back(livehd::lec::canon_flop_name(gu::node_name_of(node)));
+        if (const auto pn = q.get_pin_name(); !pn.empty()) {
+          r.keys.push_back(livehd::lec::canon_flop_name(pn));
+        }
+        const auto rst = gu::get_driver_of_sink_name(node, "reset_pin");
+        r.no_reset = rst.is_invalid() || (rst.is_const() && gu::const_of(rst).is_known_false());
+        r.name = std::string{gu::node_name_of(node)};
+        std::vector<hhds::Edge_class> uses;
+        for (const auto& e : node.out_edges()) {
+          if (e.driver.get_port_id() == q.get_port_id()) {
+            uses.push_back(e);
+          }
+        }
+        const auto in = add_input(r.port, bits, is_unsigned);
+        const auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
+        start.connect_sink(mux.create_sink_pin(0));
+        q.connect_sink(mux.create_sink_pin(1));
+        in.connect_sink(mux.create_sink_pin(2));
+        const auto out = mux.create_driver_pin(0);
+        if (is_unsigned) {
+          gu::set_ubits(out, bits);
+        } else {
+          gu::set_sbits(out, bits);
+        }
+        for (const auto& e : uses) {
+          const auto sink = e.sink;
+          e.del_edge();
+          out.connect_sink(sink);
+        }
+        // A register that holds while its enable is low holds what its
+        // readers see, the start value in cycle 0: the enable becomes a mux
+        // in front of din (`en ? din : held`), and the register has none.
+        if (const auto en = gu::get_driver_of_sink_name(node, "enable"); !en.is_invalid() && !(en.is_const() && gu::const_of(en).is_known_true())) {
+          const auto din = gu::get_driver_of_sink_name(node, "din");
+          const auto hold = gu::create_typed_node(*g, Ntype_op::Mux);
+          en.connect_sink(hold.create_sink_pin(0));
+          out.connect_sink(hold.create_sink_pin(1));
+          din.connect_sink(hold.create_sink_pin(2));
+          const auto hold_out = hold.create_driver_pin(0);
+          if (is_unsigned) {
+            gu::set_ubits(hold_out, bits);
+          } else {
+            gu::set_sbits(hold_out, bits);
+          }
+          const auto din_sink = gu::find_sink_pin(node, "din");
+          gu::drop_drivers(gu::find_sink_pin(node, "enable"));
+          gu::drop_drivers(din_sink);
+          hold_out.connect_sink(din_sink);
+        }
+        start_regs_.push_back(std::move(r));
+      }
     }
   }
   const auto io = g->get_io();
@@ -399,6 +492,14 @@ Replay_run Formal_replay::run_cert(const std::string& route, const Replay_stim& 
   return run;
 }
 
+std::vector<std::vector<Replay_run>> Formal_replay::run_all(const std::vector<Replay_stim>& stims, const std::string& tag) {
+  std::vector<std::vector<Replay_run>> out;
+  for (size_t g = 0; g < stims.size(); ++g) {
+    out.push_back(run(stims[g], std::format("{}_{}", tag, g)));
+  }
+  return out;
+}
+
 // `lhd sim` on the same graph: a test drives the inputs of each cycle, and
 // `--probe` reads the outputs during the cycle, which is before the edge
 // (sim/formats/trace.md; a `puts` before `step` would still see the inputs of
@@ -499,7 +600,15 @@ std::vector<Goal_replay> replay_refuted(Formal_replay& replay, const livehd::lec
   for (const auto& [name, bits] : replay.inputs()) {
     known.insert(name);
   }
-  int n = 0;
+  // Every goal's stimulus first, so each Lean route runs once for all of them.
+  struct Pending {
+    Goal_replay g;
+    size_t at = 0;
+    size_t from = 0;
+    std::vector<std::string> open;
+  };
+  std::vector<Pending> pending;
+  std::vector<Replay_stim> stims;
   for (const auto& p : r.props) {
     if (p.verdict != livehd::lec::Verdict::Refuted || p.kind == "assume" || p.trace.empty() || p.refuted_at < 0) {
       continue;
@@ -529,18 +638,62 @@ std::vector<Goal_replay> replay_refuted(Formal_replay& replay, const livehd::lec
       }
       stim.cycles.push_back(std::move(c));
     }
-    // What the trace leaves to the replay: inputs it does not give (a closed
-    // child's outputs, an unknown constant) and the start of state no reset sets.
+    // The start state: each register at the value the solver started it at,
+    // through its start input in cycle 0.
+    std::map<std::string, const livehd::lec::Witness_in*> start_of;
+    for (const auto& w : tr.start_regs) {
+      start_of.emplace(w.name, &w);
+    }
     std::vector<std::string> open;
+    if (!stim.cycles.empty() && !replay.start_regs().empty()) {
+      stim.cycles.front()[std::string{Formal_replay::k_start}] = "1";
+      given_inputs.insert(std::string{Formal_replay::k_start});
+    }
+    for (const auto& reg : replay.start_regs()) {
+      const livehd::lec::Witness_in* w = nullptr;
+      for (const auto& k : reg.keys) {
+        if (const auto it = start_of.find(k); it != start_of.end() && w == nullptr) {
+          w = it->second;
+        }
+      }
+      given_inputs.insert(reg.port);
+      if (w != nullptr && !stim.cycles.empty()) {
+        stim.cycles.front()[reg.port] = w->value;
+      } else if (reg.no_reset) {
+        open.push_back("the start of " + reg.name);  // the solver chose it, and the trace does not say what
+      }
+    }
+    // What else the trace leaves to the replay: inputs it does not give (a
+    // closed child's outputs, an unknown constant), and an array the solver
+    // started with other contents than the routes (they start every array at 0).
     for (const auto& [name, bits] : replay.inputs()) {
       if (!given_inputs.contains(name)) {
         open.push_back("input " + name);
       }
     }
-    for (const auto& s : replay.free_start()) {
-      open.push_back("the start of " + s);
+    for (const auto& u : replay.unstarted()) {
+      open.push_back("the start of " + u);
     }
-    const auto runs = replay.run(stim, std::format("g{}", n++));
+    if (tr.start_arrays.empty()) {
+      for (const auto& a : replay.arrays()) {
+        open.push_back("the start of " + a);
+      }
+    }
+    for (const auto& a : tr.start_arrays) {
+      if (!a.entries.empty() || norm(a.fill) != "0") {
+        open.push_back("the start of array " + a.key);
+      }
+    }
+    pending.push_back(Pending{.g = std::move(g), .at = at, .from = from, .open = std::move(open)});
+    stims.push_back(std::move(stim));
+  }
+  const auto all = stims.empty() ? std::vector<std::vector<Replay_run>>{} : replay.run_all(stims, "g");
+  for (size_t pi = 0; pi < pending.size(); ++pi) {
+    auto& g = pending[pi].g;
+    const auto& runs = all[pi];
+    const size_t at = pending[pi].at;
+    const size_t from = pending[pi].from;
+    const auto& open = pending[pi].open;
     std::vector<std::string> problems;
     const Replay_run* first = nullptr;
     int ran = 0;
@@ -618,6 +771,7 @@ std::vector<std::string> replay_consistency(Formal_replay& replay, int traces, i
   const auto& goals = replay.goals();
   int ran_routes = 0;
   std::set<std::string> ran;
+  std::vector<Replay_stim> stims;
   for (int t = 0; t < traces; ++t) {
     Replay_stim stim;
     for (int k = 0; k < reset + cycles; ++k) {
@@ -625,13 +779,19 @@ std::vector<std::string> replay_consistency(Formal_replay& replay, int traces, i
       for (const auto& [name, bits] : replay.inputs()) {
         if (name == goals.reset) {
           c.emplace(name, (k < reset) != goals.reset_low ? "1" : "0");
+        } else if (name == Formal_replay::k_start) {
+          c.emplace(name, k == 0 ? "1" : "0");  // a random start state, then the unit as it is
         } else {
           c.emplace(name, random_value(rng, bits));
         }
       }
       stim.cycles.push_back(std::move(c));
     }
-    const auto runs = replay.run(stim, std::format("t{}", t));
+    stims.push_back(std::move(stim));
+  }
+  const auto all = stims.empty() ? std::vector<std::vector<Replay_run>>{} : replay.run_all(stims, "t");
+  for (int t = 0; t < traces; ++t) {
+    const auto& runs = all[static_cast<size_t>(t)];
     const Replay_run* first = nullptr;
     for (const auto& run : runs) {
       if (!run.error.empty()) {

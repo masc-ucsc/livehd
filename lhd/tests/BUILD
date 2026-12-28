@@ -685,9 +685,9 @@ sh_test(
 )
 
 # One model for proofs and simulation: a counterexample replays the same on the
-# exported unit's routes, a broken copy is caught, and a sign-off compares the
-# routes on random inputs. The Lean routes run when LEAN_PATH names a build of
-# formal/lean; here only lhd sim runs.
+# exported unit's routes, from the solver's start state, a broken copy is
+# caught, and a sign-off compares the routes on random inputs. The Lean routes
+# run when LEAN_PATH names a build of formal/lean; here only lhd sim runs.
 sh_test(
     name = "lhd_formal_replay_test",
     size = "large",

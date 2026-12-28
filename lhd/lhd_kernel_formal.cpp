@@ -5836,7 +5836,27 @@ static void emit_witness_json(const std::string& path, std::string_view kind, st
     }
     j += std::format("]}}{}\n", c + 1 < t.cycles.size() ? "," : "");
   }
-  j += "    ]\n  }\n}\n";
+  j += "    ]\n  }";
+  if (!t.start_regs.empty() || !t.start_arrays.empty()) {
+    // The state the trace starts from, as the solver chose it.
+    j += ",\n  \"start\": {\n    \"registers\": [";
+    for (size_t i = 0; i < t.start_regs.size(); ++i) {
+      j += std::format("{}{{\"key\": \"{}\", \"value\": \"{}\", \"width\": {}}}", i ? ", " : "", esc(t.start_regs[i].name), esc(t.start_regs[i].value),
+                       t.start_regs[i].width);
+    }
+    j += "],\n    \"arrays\": [";
+    for (size_t i = 0; i < t.start_arrays.size(); ++i) {
+      const auto& a = t.start_arrays[i];
+      std::string entries;
+      for (const auto& [at, v] : a.entries) {
+        entries += std::format("{}[\"{}\", \"{}\"]", entries.empty() ? "" : ", ", at, v);
+      }
+      j += std::format("{}{{\"key\": \"{}\", \"size\": {}, \"bits\": {}, \"fill\": \"{}\", \"entries\": [{}]}}", i ? ", " : "", esc(a.key), a.size,
+                       a.bits, esc(a.fill), entries);
+    }
+    j += "]\n  }";
+  }
+  j += "\n}\n";
   std::ofstream ofs(path);
   if (ofs.is_open()) {
     ofs << j;

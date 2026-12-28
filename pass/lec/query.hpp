@@ -59,6 +59,20 @@ struct Witness_trace {
   int root_cycle = -1;              // checked step of the diverging cut
   std::string root_ref, root_impl;  // paired current values (unsigned-magnitude decimal)
   std::string root_src;             // "file:line" of the flop decl, or ""
+  // The start state the counterexample chose (formal verify's cvc5 engine;
+  // empty from the others): every register by its flop key (canon_flop_name)
+  // and every array by its cut key, the values it holds before cycle 0. A run
+  // from this state with these inputs reproduces the trace.
+  std::vector<Witness_in> start_regs;
+  struct Array_start {
+    std::string key;
+    int addr_w = 0;
+    int bits = 0;
+    int size = 0;
+    std::string fill;                                       // every entry not listed (decimal)
+    std::vector<std::pair<std::string, std::string>> entries;  // address, value (decimal), increasing
+  };
+  std::vector<Array_start> start_arrays;
   bool empty() const { return cycles.empty(); }
 };
 

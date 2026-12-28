@@ -88,6 +88,36 @@ verify chain 0 chain.prp --top chain --set formal.bound=6 --emit-dir lean:lean_c
 grep -q 'checked steps after 3 reset-hold' "$OUT" || fail "the solver's reset is not 3 cycles: $(cat "$OUT")"
 grep -q '∀ i s n, 3 ≤ n → Run i s n' "$W/lean_chain/chain_Goals.lean" || fail "the goals are not over the same runs: $(cat "$W/lean_chain/chain_Goals.lean")"
 
+# ── registers that no reset sets start where the solver started them ───────
+# `s` holds its start value until `a` is 200 and no reset sets it: the solver
+# refutes the goal by starting it at 77, and the replay starts it there too
+# (`s` has an enable: it holds the start value in cycle 0 with the enable low).
+cat >"$W/hold.prp" <<'EOF'
+pub mod hold(a:U8) -> (o:U8@[], p:U8@[])
+  ensures(o != 77, "not77")
+{
+  reg s:U8 = nil
+  reg t:U8 = 1
+  o = s
+  p = t
+  if a == 200 { s = 0 }
+  wrap t = t + a
+}
+EOF
+verify unreset 10 hold.prp --top hold --set formal.bound=4 --emit-dir lean:lean_hold
+grep -q "^    replay: agree (${ROUTES//,/, } reproduce the failure at cycle [0-9]*)" "$OUT" || fail "the unreset register is not replayed: $(grep replay "$OUT")"
+grep -q '"start": {' "$W/w_unreset/simfail_hold.json" || fail "the counterexample has no start state: $(cat "$W/w_unreset/simfail_hold.json")"
+grep -q '"key": "s", "value": "77"' "$W/w_unreset/simfail_hold.json" || fail "s does not start at 77: $(cat "$W/w_unreset/simfail_hold.json")"
+for copy in sim cert; do
+  case "$copy" in
+    sim) route=sim ;;
+    cert) route=ir ;;
+  esac
+  case ",$ROUTES," in *",$route,"*) ;; *) continue ;; esac
+  verify "unreset_break_$copy" 10 hold.prp --top hold --set formal.bound=4 --emit-dir lean:lean_hold_b --set formal.replay_break=$copy
+  grep -q "^    replay: DISAGREE (the encodings differ: $route: " "$OUT" || fail "the broken $copy copy is not caught: $(grep replay "$OUT")"
+done
+
 # ── a broken copy of the unit is caught ─────────────────────────────────────
 for copy in sim cert model; do
   case "$copy" in

@@ -45,13 +45,29 @@ public:
   Formal_replay(Options& opts, Result& res, Lean_goals goals, std::string unit, std::string dir, std::vector<std::string> routes, std::string broken);
 
   [[nodiscard]] std::vector<Replay_run> run(const Replay_stim& stim, const std::string& tag);
+  // Every stimulus on every route. Index: stimulus, route.
+  [[nodiscard]] std::vector<std::vector<Replay_run>> run_all(const std::vector<Replay_stim>& stims, const std::string& tag);
 
   [[nodiscard]] const std::vector<std::pair<std::string, int>>& inputs() const { return inputs_; }  // name, bits; no clock
   [[nodiscard]] const std::vector<std::string>& outputs() const { return outputs_; }
   [[nodiscard]] const Lean_goals& goals() const { return goals_; }
-  // Registers and memories no reset sets: a counterexample may rest on their
-  // start value, which its trace does not give.
-  [[nodiscard]] const std::vector<std::string>& free_start() const { return free_start_; }
+  // Each register of the unit, read through an input that gives its start value
+  // in cycle 0 (`lhd_replay_start` high): its names as the solver keys them,
+  // whether a reset sets it, and the input.
+  struct Start_reg {
+    std::string name;
+    std::vector<std::string> keys;  // canon_flop_name of its node and pin names
+    std::string port;
+    int bits = 1;
+    bool no_reset = false;
+  };
+  static constexpr std::string_view k_start = "lhd_replay_start";
+  [[nodiscard]] const std::vector<Start_reg>& start_regs() const { return start_regs_; }
+  // The arrays (memories) of the unit: every route starts them at 0.
+  [[nodiscard]] const std::vector<std::string>& arrays() const { return arrays_; }
+  // Registers no reset sets whose start the replay cannot give (a fluid flop,
+  // a register of several stages): they start at 0.
+  [[nodiscard]] const std::vector<std::string>& unstarted() const { return unstarted_; }
   // A route that cannot run here, and why.
   [[nodiscard]] const std::map<std::string, std::string>& unavailable() const { return unavailable_; }
   [[nodiscard]] const std::vector<std::string>& routes() const { return routes_; }
@@ -72,7 +88,9 @@ private:
   std::string broken_;
   std::vector<std::pair<std::string, int>> inputs_;
   std::vector<std::string> outputs_;
-  std::vector<std::string> free_start_;
+  std::vector<Start_reg> start_regs_;
+  std::vector<std::string> arrays_;
+  std::vector<std::string> unstarted_;
   std::map<std::string, std::string> unavailable_;
   std::map<std::string, std::string> model_inputs_;   // port -> field of `<Unit>_in`
   std::map<std::string, std::string> model_outputs_;  // port -> field of `<Unit>_out`

@@ -990,8 +990,13 @@ The model and the certificate come from one scan of one graph (pass/lean/README.
 `pass/lean/tools/tests/sim_compare_test.sh` compares `lhd sim` with the Lean simulators.
 The replay ties the solver to the others: the trace of every refuted goal runs again on the
 unit as exported for Lean (`lower_lean_goals`: the hierarchy flattened, each goal an output
-`goal<k>`, each `assume_nocheck` an output `given<k>`), from the zero state, on each route
-(lhd/lhd_formal_replay.hpp):
+`goal<k>`, each `assume_nocheck` an output `given<k>`), on each route
+(lhd/lhd_formal_replay.hpp), from the state the solver started the trace at. The solver
+reports that state with the trace (`start` in `simfail_*.json`): every register by its flop
+key and every array by its cut key. The replay's copy of the unit reads each register, in
+cycle 0, through an input `lhd_replay_s<k>` that an input `lhd_replay_start` selects, so every
+route starts there with no state format of its own; with `lhd_replay_start` low the copy is
+the unit. Every route starts the arrays at 0.
 
 - `model`: `<Unit>_comb` and `<Unit>_next` stepped by `lean --run`, the cycles of `out` in the goals;
 - `ir`, `vc`, `fp`: `cert_run` on the certificate, its `STEP` lines;
@@ -1008,10 +1013,10 @@ the same outputs as the first route that ran, from the end of reset on:
 ```
 
 A disagreement means that two programs give the unit different meanings: a LiveHD bug. The
-replay is inconclusive when the trace leaves a value open: a register or a memory no reset
-sets, whose start the solver chose, or an input of the unit the trace does not give (the
-output of a closed child). `formal_report.json` carries each replay in the obligation's
-`replay` field.
+replay is inconclusive when the trace leaves a value open: an array the solver started with
+other contents than 0, a register whose start the trace does not give (a trace from the ABC
+engine has no start state), or an input of the unit the trace does not give (the output of a
+closed child). `formal_report.json` carries each replay in the obligation's `replay` field.
 
 The goals are stated over the runs the solver checked: a reset of `reset_hold` cycles (the
 report's field), which a pipeline makes longer than `formal.reset_cycles`.

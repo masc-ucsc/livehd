@@ -833,6 +833,26 @@ void put_trace(std::string& b, const Witness_trace& tr) {
   put_str(b, tr.root_ref);
   put_str(b, tr.root_impl);
   put_str(b, tr.root_src);
+  // The start state (formal verify): the registers, then the arrays.
+  put_u32(b, static_cast<uint32_t>(tr.start_regs.size()));
+  for (const auto& in : tr.start_regs) {
+    put_str(b, in.name);
+    put_str(b, in.value);
+    put_u32(b, static_cast<uint32_t>(in.width));
+  }
+  put_u32(b, static_cast<uint32_t>(tr.start_arrays.size()));
+  for (const auto& a : tr.start_arrays) {
+    put_str(b, a.key);
+    put_u32(b, static_cast<uint32_t>(a.addr_w));
+    put_u32(b, static_cast<uint32_t>(a.bits));
+    put_u32(b, static_cast<uint32_t>(a.size));
+    put_str(b, a.fill);
+    put_u32(b, static_cast<uint32_t>(a.entries.size()));
+    for (const auto& [at, v] : a.entries) {
+      put_str(b, at);
+      put_str(b, v);
+    }
+  }
 }
 
 // ── Cvc5_stats codec (lhd.stats) ─────────────────────────────────────────
@@ -1060,8 +1080,47 @@ bool get_trace(std::string_view& b, Witness_trace& tr) {
   }
   // F7 root cut — optional tail; a truncated blob leaves the root_* defaults.
   uint32_t rcyc = 0;
-  if (get_str(b, tr.root_key) && get_u32(b, rcyc) && get_str(b, tr.root_ref) && get_str(b, tr.root_impl) && get_str(b, tr.root_src)) {
-    tr.root_cycle = static_cast<int>(rcyc);
+  if (!(get_str(b, tr.root_key) && get_u32(b, rcyc) && get_str(b, tr.root_ref) && get_str(b, tr.root_impl) && get_str(b, tr.root_src))) {
+    return true;
+  }
+  tr.root_cycle = static_cast<int>(rcyc);
+  // The start state, written after the root cut.
+  uint32_t nr = 0;
+  if (!get_u32(b, nr)) {
+    return true;
+  }
+  tr.start_regs.clear();
+  for (uint32_t i = 0; i < nr; ++i) {
+    Witness_in in;
+    uint32_t w = 0;
+    if (!get_str(b, in.name) || !get_str(b, in.value) || !get_u32(b, w)) {
+      return false;
+    }
+    in.width = static_cast<int>(w);
+    tr.start_regs.push_back(std::move(in));
+  }
+  uint32_t na = 0;
+  if (!get_u32(b, na)) {
+    return false;
+  }
+  tr.start_arrays.clear();
+  for (uint32_t i = 0; i < na; ++i) {
+    Witness_trace::Array_start a;
+    uint32_t aw = 0, bits = 0, size = 0, ne = 0;
+    if (!get_str(b, a.key) || !get_u32(b, aw) || !get_u32(b, bits) || !get_u32(b, size) || !get_str(b, a.fill) || !get_u32(b, ne)) {
+      return false;
+    }
+    a.addr_w = static_cast<int>(aw);
+    a.bits = static_cast<int>(bits);
+    a.size = static_cast<int>(size);
+    for (uint32_t j = 0; j < ne; ++j) {
+      std::string at, v;
+      if (!get_str(b, at) || !get_str(b, v)) {
+        return false;
+      }
+      a.entries.emplace_back(std::move(at), std::move(v));
+    }
+    tr.start_arrays.push_back(std::move(a));
   }
   return true;
 }
@@ -15679,6 +15738,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
 
   // Memory state[0]: fresh array per cut key.
   Io_name_map<cvc5::Term> mem;
+  Io_name_map<Mem_sig> start_shape;
   {
     Io_name_map<int> occ;
     for (auto node : design->body().nodes(hhds::Node_order::forward)) {
@@ -15696,8 +15756,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
       cvc5::Sort asort = tm.mkArraySort(tm.mkBitVectorSort(static_cast<uint32_t>(sig.addr_w)), tm.mkBitVectorSort(static_cast<uint32_t>(sig.bits)));
       mem[key] = tm.mkConst(asort, "m0_" + key);
+      start_shape[key] = sig;
     }
   }
+  // The state before cycle 0, for the start of a counterexample's trace.
+  const Io_name_map<Val> start_state = state;
+  const Io_name_map<cvc5::Term> start_mem = mem;
 
   // ── P1 assume classification: input | internal | unchecked ────────────────
   // One PROBE encode against FRESH state/memory symbols classifies every
@@ -15906,6 +15970,66 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     for (auto& cy : tr.cycles) {
       std::sort(cy.inputs.begin(), cy.inputs.end(), [](const Witness_in& a, const Witness_in& b) { return a.name < b.name; });
     }
+    // The start state: what the solver chose for every register and array.
+    // Best effort: a value the solver cannot give leaves that start open.
+    for (const auto& [key, val] : start_state) {
+      try {
+        if (cvc5::Term v = solver.getValue(solver_term(val.term)); !v.isNull() && v.getSort().isBitVector()) {
+          tr.start_regs.push_back(Witness_in{key, v.getBitVectorValue(10), static_cast<int>(v.getSort().getBitVectorSize())});
+        }
+      } catch (const cvc5::CVC5ApiException&) {
+      }
+    }
+    std::sort(tr.start_regs.begin(), tr.start_regs.end(), [](const Witness_in& a, const Witness_in& b) { return a.name < b.name; });
+    for (const auto& [key, term] : start_mem) {
+      const auto shape = start_shape.find(key);
+      if (shape == start_shape.end() || !term.getSort().isArray()) {
+        continue;
+      }
+      Witness_trace::Array_start a{.key = key, .addr_w = shape->second.addr_w, .bits = shape->second.bits, .size = shape->second.size, .fill = "0", .entries = {}};
+      try {
+        if (arrays) {
+          // Blasted to bit-vectors: read each entry through a select.
+          if (a.size > 4096) {
+            continue;
+          }
+          const auto iw = term.getSort().getArrayIndexSort().getBitVectorSize();
+          for (int i = 0; i < a.size; ++i) {
+            const auto sel = tm.mkTerm(cvc5::Kind::SELECT, {term, tm.mkBitVector(iw, static_cast<uint64_t>(i))});
+            const auto e = solver.getValue(solver_term(sel)).getBitVectorValue(10);
+            if (e != "0") {
+              a.entries.emplace_back(std::to_string(i), e);
+            }
+          }
+        } else {
+          // An array value is stores over a constant array; the outer store wins.
+          cvc5::Term v = solver.getValue(term);
+          std::map<std::string, std::string> seen;
+          std::vector<std::pair<uint64_t, std::string>> at;
+          while (v.getKind() == cvc5::Kind::STORE && v.getNumChildren() == 3) {
+            const auto ix = v[1].getBitVectorValue(10);
+            if (seen.emplace(ix, v[2].getBitVectorValue(10)).second) {
+              at.emplace_back(std::stoull(ix), ix);
+            }
+            v = v[0];
+          }
+          if (v.getKind() != cvc5::Kind::CONST_ARRAY) {
+            continue;  // not a value this reader knows: the start of the array stays open
+          }
+          a.fill = v.getConstArrayBase().getBitVectorValue(10);
+          std::sort(at.begin(), at.end());
+          for (const auto& [n, ix] : at) {
+            if (n < static_cast<uint64_t>(a.size) && seen.at(ix) != a.fill) {
+              a.entries.emplace_back(ix, seen.at(ix));
+            }
+          }
+        }
+        tr.start_arrays.push_back(std::move(a));
+      } catch (const cvc5::CVC5ApiException&) {
+      }
+    }
+    std::sort(tr.start_arrays.begin(), tr.start_arrays.end(),
+              [](const Witness_trace::Array_start& x, const Witness_trace::Array_start& y) { return x.key < y.key; });
     return tr;
   };
   auto witness_string = [&](const Witness_trace& tr) -> std::string {
