@@ -2843,8 +2843,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
           }
         }
       }
-      // A lane costs an evaluation of the design: a few trials pay for it.
-      Trial_pool trials(timer, reference, incumbent, std::min<size_t>(std::max(1u, inputs.threads), 1 + pool.size() / 8));
+      // A lane costs an evaluation of the design and a copy of its timing: a few trials pay for it, and with many lanes the
+      // copies wait for the memory more than they compute.
+      constexpr size_t kMaxLanes = 32;
+      Trial_pool trials(timer, reference, incumbent, std::min<size_t>({std::max(1u, inputs.threads), kMaxLanes, 1 + pool.size() / 8}));
       livehd::diag::info("pass.tmap", "backward-batch", "time").msg("round {}: {} proposals on {} lanes", round, pool.size(), trials.lanes()).emit();
       const auto start = trials.front().result();
       const auto left = [&](const Trial_session::Result& next, double from) {
@@ -2916,7 +2918,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       const std::vector<Candidate> rest(swept, pool.end());
       pool.erase(swept, pool.end());
       // Add the candidates up in order. The lanes try the next ones on the same state. The first that gains is kept on
-      // every lane, and the ones after it are tried behind it.
+      // every lane, and the ones after it are tried behind it. Most turns end after a few trials, so more lanes would mostly
+      // repeat kept edits. The result does not depend on their number.
+      constexpr size_t kPickLanes = 8;
+      trials.narrow(kPickLanes);
       enum class Outcome : uint8_t { blocked, refused, accepted };
       const size_t lanes = trials.lanes();
       for (unsigned pass = 0; pass < passes; ++pass) {

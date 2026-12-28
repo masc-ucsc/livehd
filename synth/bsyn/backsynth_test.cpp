@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "backsynth.hpp"
 
+#include <atomic>
 #include <filesystem>
 #include <format>
 #include <set>
@@ -3122,7 +3123,7 @@ TEST(Backsynth, InPlaceTrialsMatchAFullBinding) {
     session.undo(at);
   }
   // Every lane of a pool answers as one session does, whatever it timed before.
-  const auto run = [&](size_t threads) {
+  const auto run = [&](size_t threads, size_t kept) {
     Trial_pool pool(timer, timer.initial, timer.initial, threads);
     EXPECT_EQ(pool.lanes(), threads);
     std::vector<std::array<float, 2>> out(24);
@@ -3138,17 +3139,25 @@ TEST(Backsynth, InPlaceTrialsMatchAFullBinding) {
       return out;
     };
     auto all = time(0);
+    pool.narrow(kept);
+    EXPECT_EQ(pool.lanes(), kept);
+    std::atomic<size_t> took{0};
     pool.all([&](Trial_session& session) {
+      ++took;
       session.mark();
       EXPECT_TRUE(session.apply(edits[0], {}, 0));
       same(session.result(), full(std::span(edits).first(1)));
     });
+    EXPECT_EQ(took.load(), kept) << "the lanes left out miss the kept edit";
     const auto after = time(1);
     EXPECT_EQ(after[0][0], -1) << "the kept edit took this window";
     all.insert(all.end(), after.begin(), after.end());
     return all;
   };
-  EXPECT_EQ(run(1), run(3));
+  const auto alone = run(1, 1);
+  EXPECT_EQ(alone, run(3, 3));
+  EXPECT_EQ(alone, run(4, 2));
+  EXPECT_EQ(alone, run(3, 1));
   ASSERT_EQ(timer.timing.bound().netlist->pins(), before.size());
   for (uint32_t pin = 0; pin < before.size(); ++pin) {
     EXPECT_EQ(engine.slack(pin), before[pin]);

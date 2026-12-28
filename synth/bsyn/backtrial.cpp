@@ -7,7 +7,6 @@
 #include <format>
 #include <limits>
 
-#include "core/worker_pool.hpp"
 #include "host_mem.hpp"
 #include "node_util.hpp"
 
@@ -643,10 +642,13 @@ Trial_pool::Trial_pool(Timer& timer, const Score& seed, const Score& current, si
     auto& lane = lanes_[i + 1];
     lane.session = std::make_unique<Trial_session>(front(), *lane.netlist, *lane.engine, graph_);
   });
+  used_ = lanes_.size();
 }
 
+void Trial_pool::narrow(size_t lanes) { used_ = std::clamp<size_t>(lanes, 1, this->lanes()); }
+
 void Trial_pool::each(size_t count, const std::function<void(Trial_session&, size_t)>& work) {
-  const auto used = std::min(lanes_.size(), count);
+  const auto used = std::min(lanes(), count);
   if (used < 2) {
     for (size_t i = 0; i < count; ++i) {
       work(front(), i);
@@ -654,7 +656,7 @@ void Trial_pool::each(size_t count, const std::function<void(Trial_session&, siz
     return;
   }
   std::atomic<size_t> next{0};
-  run_workers(used, [&](size_t lane) {
+  crew_.run(used, [&](size_t lane) {
     for (size_t i = 0; (i = next.fetch_add(1, std::memory_order_relaxed)) < count;) {
       work(*lanes_[lane].session, i);
     }
@@ -662,10 +664,10 @@ void Trial_pool::each(size_t count, const std::function<void(Trial_session&, siz
 }
 
 void Trial_pool::all(const std::function<void(Trial_session&)>& work) {
-  if (lanes_.size() < 2) {
+  if (lanes() < 2) {
     work(front());
     return;
   }
-  run_workers(lanes_.size(), [&](size_t lane) { work(*lanes_[lane].session); });
+  crew_.run(lanes(), [&](size_t lane) { work(*lanes_[lane].session); });
 }
 }  // namespace livehd::bsyn

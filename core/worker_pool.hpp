@@ -191,6 +191,87 @@ void run_workers(size_t worker_count, Work&& work) {
   }
 }
 
+// Threads that stay between the turns of a loop. run_workers starts its threads and joins them, which costs more than
+// a turn of a few microseconds. The calling thread works too.
+class Worker_crew {
+public:
+  Worker_crew() = default;
+  Worker_crew(const Worker_crew&) = delete;
+  Worker_crew& operator=(const Worker_crew&) = delete;
+  ~Worker_crew() {
+    for (auto& helper : helpers_) {
+      helper->work.store(&kStop, std::memory_order_release);
+      helper->work.notify_one();
+    }
+  }
+
+  // Call work(i) once for each i < count, each on a thread of its own, and wait for them. Threads start the first time
+  // that a turn needs them. The error of the lowest index surfaces.
+  void run(size_t count, const std::function<void(size_t)>& work) {
+    if (count == 0) {
+      return;
+    }
+    while (helpers_.size() + 1 < count) {
+      auto helper = std::make_unique<Helper>();
+      helper->thread.start([this, state = helper.get(), index = helpers_.size() + 1] { serve(*state, index); });
+      helpers_.push_back(std::move(helper));
+    }
+    std::vector<std::exception_ptr> errors(count);
+    errors_ = &errors;
+    left_.store(count - 1, std::memory_order_relaxed);
+    for (size_t i = 1; i < count; ++i) {
+      helpers_[i - 1]->work.store(&work, std::memory_order_release);
+      helpers_[i - 1]->work.notify_one();
+    }
+    try {
+      work(0);
+    } catch (...) {
+      errors[0] = std::current_exception();
+    }
+    for (size_t left = 0; (left = left_.load(std::memory_order_acquire)) != 0;) {
+      left_.wait(left, std::memory_order_acquire);
+    }
+    for (const auto& error : errors) {
+      if (error) {
+        std::rethrow_exception(error);
+      }
+    }
+  }
+
+private:
+  using Work = std::function<void(size_t)>;
+  static inline const Work kStop;
+  struct alignas(64) Helper {
+    std::atomic<const Work*> work{nullptr};  // of this turn; null: wait
+    Async_worker thread;                     // joins before `work` goes away
+  };
+
+  void serve(Helper& helper, size_t index) {
+    for (;;) {
+      const Work* work = nullptr;
+      while ((work = helper.work.load(std::memory_order_acquire)) == nullptr) {
+        helper.work.wait(nullptr, std::memory_order_acquire);
+      }
+      if (work == &kStop) {
+        return;
+      }
+      helper.work.store(nullptr, std::memory_order_relaxed);
+      try {
+        (*work)(index);
+      } catch (...) {
+        (*errors_)[index] = std::current_exception();
+      }
+      if (left_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        left_.notify_one();
+      }
+    }
+  }
+
+  std::vector<std::exception_ptr>* errors_ = nullptr;
+  std::atomic<size_t> left_{0};
+  std::vector<std::unique_ptr<Helper>> helpers_;
+};
+
 // Claim indices dynamically. Keep one scratch context per worker, stop
 // claiming work after a failure, and report errors in original index order.
 template <class Make_worker>

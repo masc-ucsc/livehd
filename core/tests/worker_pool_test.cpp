@@ -34,3 +34,37 @@ TEST(WorkerPool, PropagatesWorkerExceptionAfterJoin) {
                                    }),
                std::runtime_error);
 }
+
+TEST(WorkerCrew, EveryTurnRunsEachIndexOnce) {
+  livehd::Worker_crew crew;
+  crew.run(0, [](size_t) { FAIL() << "no index to run"; });
+  // Turns that need more threads, fewer, and none but the calling one.
+  for (const size_t count : {1, 4, 2, 7, 1, 7, 3}) {
+    for (unsigned turn = 0; turn < 200; ++turn) {
+      std::vector<std::atomic<size_t>> visits(count);
+      crew.run(count, [&](size_t i) { ++visits[i]; });
+      for (const auto& visit : visits) {
+        ASSERT_EQ(visit.load(), 1U);
+      }
+    }
+  }
+}
+
+TEST(WorkerCrew, AnErrorSurfacesAfterTheTurnAndTheCrewGoesOn) {
+  livehd::Worker_crew crew;
+  for (const size_t thrower : {0, 2}) {
+    std::atomic<size_t> visits{0};
+    EXPECT_THROW(crew.run(4,
+                          [&](size_t i) {
+                            ++visits;
+                            if (i == thrower) {
+                              throw std::runtime_error("worker failed");
+                            }
+                          }),
+                 std::runtime_error);
+    EXPECT_EQ(visits.load(), 4U);
+  }
+  std::atomic<size_t> sum{0};
+  crew.run(4, [&](size_t i) { sum += i; });
+  EXPECT_EQ(sum.load(), 6U);
+}

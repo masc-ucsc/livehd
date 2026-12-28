@@ -8,6 +8,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "backedit.hpp"
+#include "core/worker_pool.hpp"
 
 namespace livehd::bsyn {
 // Time edits on the graph the timer holds without binding it again. Every
@@ -129,7 +130,9 @@ public:
   Trial_pool(Timer& timer, const Score& seed, const Score& current, size_t threads);
   Trial_pool(const Trial_pool&) = delete;
   Trial_pool& operator=(const Trial_pool&) = delete;
-  [[nodiscard]] size_t lanes() const { return lanes_.size(); }
+  [[nodiscard]] size_t lanes() const { return used_; }
+  // Go on with the first `lanes` only. The others miss the edits kept from here on, so there is no way back.
+  void narrow(size_t lanes);
   Trial_session& front() { return *lanes_.front().session; }
   // work(session, i) for every i < count, each on one lane.
   void each(size_t count, const std::function<void(Trial_session&, size_t)>& work);
@@ -144,5 +147,7 @@ private:
   };
   std::mutex graph_;
   std::vector<Lane> lanes_;
+  size_t used_ = 0;
+  Worker_crew crew_;
 };
 }  // namespace livehd::bsyn
