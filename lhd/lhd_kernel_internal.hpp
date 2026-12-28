@@ -88,6 +88,7 @@ inline constexpr std::string_view kFormalCommonFlags[] = {
     "replay",
     "replay_routes",
     "replay_cert_run",
+    "replay_lean",
     "replay_break",
     "consistency",
     "consistency_cycles",

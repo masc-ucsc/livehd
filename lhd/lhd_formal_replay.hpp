@@ -99,6 +99,7 @@ private:
   std::string lean_path_;
   std::string toolchain_dir_;
   std::string cert_run_;
+  std::string lean_ = "lean";  // formal.replay_lean
   std::string graph_name_;
 };
 

@@ -687,12 +687,18 @@ sh_test(
 # One model for proofs and simulation: a counterexample replays the same on the
 # exported unit's routes, from the solver's start state, a broken copy is
 # caught, and a sign-off compares the routes on random inputs. The Lean routes
-# run when LEAN_PATH names a build of formal/lean; here only lhd sim runs.
+# run when LEAN_PATH names the build of formal/lean and LEAN its `lean`
+# (passed through from the environment); without them only lhd sim runs and
+# the test says SKIP for the others.
 sh_test(
     name = "lhd_formal_replay_test",
     size = "large",
     srcs = ["lhd_formal_replay_test.sh"],
     data = ["//lhd"],
+    env_inherit = [
+        "LEAN_PATH",
+        "LEAN",
+    ],
 )
 
 # `formal.refines`: an inserted elastic stage refines, a reordering buffer does

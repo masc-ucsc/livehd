@@ -28,11 +28,20 @@ fail() {
   exit 1
 }
 
+# The Lean routes need LEAN_PATH, the build of formal/lean (formal/lean/.olean-dev,
+# `bash formal/lean/.build-proj.sh`), and LEAN, its toolchain's `lean` (or a
+# `lean` on PATH). bazel passes both through (env_inherit):
+#   LEAN_PATH=$PWD/formal/lean/.olean-dev LEAN=~/.elan/toolchains/<pin>/bin/lean bazel test ...
 ROUTES=sim
-if [ -n "${LEAN_PATH:-}" ] && command -v lean >/dev/null 2>&1; then
+LEAN_BIN="${LEAN:-}"
+if [ -z "$LEAN_BIN" ] && command -v lean >/dev/null 2>&1; then
+  LEAN_BIN=lean
+fi
+if [ -n "${LEAN_PATH:-}" ] && [ -n "$LEAN_BIN" ]; then
   ROUTES=model,ir,vc,fp,sim
 else
-  echo "note: LEAN_PATH is not set: the Lean routes (model, ir, vc, fp) are not run"
+  echo "SKIP the Lean routes (model, ir, vc, fp): LEAN_PATH or LEAN is not set; only lhd sim runs"
+  LEAN_BIN=lean
 fi
 
 # verify <name> <rc> <args...>
@@ -40,7 +49,7 @@ verify() {
   local name="$1" want="$2"
   shift 2
   OUT="$W/$name.out"
-  (cd "$W" && "$LHD" formal verify "$@" --set formal.replay_routes="$ROUTES" --workdir "w_$name") >"$OUT" 2>&1
+  (cd "$W" && "$LHD" formal verify "$@" --set formal.replay_routes="$ROUTES" --set formal.replay_lean="$LEAN_BIN" --workdir "w_$name") >"$OUT" 2>&1
   local rc=$?
   [ "$rc" -eq "$want" ] || fail "$name: rc=$rc, expected $want: $(cat "$OUT")"
 }

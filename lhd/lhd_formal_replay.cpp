@@ -227,6 +227,9 @@ Formal_replay::Formal_replay(Options& opts, Result& res, Lean_goals goals, std::
   }
   Eprp_var::Eprp_dict labels;
   merge_sets(opts_, "formal", labels);
+  if (const auto it = labels.find("replay_lean"); it != labels.end() && !it->second.empty()) {
+    lean_ = it->second;
+  }
   if (const auto it = labels.find("replay_cert_run"); it != labels.end() && !it->second.empty()) {
     cert_run_ = it->second;
   } else if (!toolchain_dir_.empty()) {
@@ -353,7 +356,8 @@ Formal_replay::Formal_replay(Options& opts, Result& res, Lean_goals goals, std::
 // `lean` from the folder of formal/lean, so its toolchain is the one that built LEAN_PATH.
 int Formal_replay::lean(const std::string& args, const std::string& log) const {
   const auto lp = std::format("{}/model:{}", dir_, lean_path_);
-  const auto cmd = std::format("cd {} && LEAN_PATH={} lean {} > {} 2>&1", quote(toolchain_dir_.empty() ? dir_ : toolchain_dir_), quote(lp), args, quote(log));
+  const auto cmd = std::format("cd {} && LEAN_PATH={} {} {} > {} 2>&1", quote(toolchain_dir_.empty() ? dir_ : toolchain_dir_), quote(lp), quote(lean_), args,
+                               quote(log));
   return std::system(cmd.c_str());
 }
 

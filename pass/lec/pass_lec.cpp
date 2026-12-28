@@ -294,6 +294,7 @@ void Pass_lec::setup() {
   m.add_label_optional("replay_routes", "formal verify: the routes a replay runs, from model, ir, vc, fp and sim", "model,ir,vc,fp,sim");
   m.add_label_optional("replay_cert_run",
                        "formal verify: the cert_run a replay runs (a program, or cert_run.lean run by `lean --run`); default: beside LEAN_PATH", "");
+  m.add_label_optional("replay_lean", "formal verify: the `lean` a replay runs (default: `lean` on PATH, from the folder of LEAN_PATH's build)", "");
   m.add_label_optional("replay_break", "formal verify, a test of the replay: invert every goal of one copy of the unit (model | cert | sim)", "");
   m.add_label_optional("consistency",
                        "formal verify with formal.signoff: run this many random input sequences on every route of the exported unit; a difference "

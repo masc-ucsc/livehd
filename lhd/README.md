@@ -1032,6 +1032,7 @@ Options (`--set formal.<name>=...`):
 | `replay` | `auto` | `auto` replays when the unit is exported for Lean (`--emit-dir lean:`, `formal.proofs`); `true`; `false` |
 | `replay_routes` | `model,ir,vc,fp,sim` | the routes to run |
 | `replay_cert_run` | beside `LEAN_PATH` | `cert_run`: a native program, or `cert_run.lean` run by `lean --run` |
+| `replay_lean` | `lean` | the `lean` the Lean routes run, such as the toolchain's own `bin/lean` |
 | `consistency` | `0` | with `formal.signoff`: this many random input sequences on every route; a difference leaves the sign-off open and `signoff.json` lists it |
 | `consistency_cycles` | `16` | the cycles of each sequence, after reset |
 | `replay_break` | | a test of the check: invert the goals of one copy of the unit (`model`, `cert` or `sim`) |
@@ -1045,6 +1046,15 @@ root's Mathlib-free modules instead.
 What this does not do: it does not prove that the solver's encoding and the model agree on
 every run. A replay checks one trace, and the consistency check a few random ones; the
 solver's verdict stays trusted.
+
+The replay tests run the Lean routes when `LEAN_PATH` names the build of formal/lean and
+`LEAN` its `lean`; bazel passes both through (`env_inherit`), and without them only `lhd sim`
+runs and the test prints SKIP for the others:
+
+```
+LEAN_PATH=$PWD/formal/lean/.olean-dev LEAN=~/.elan/toolchains/<the pin of formal/lean>/bin/lean \
+  bazel test --config=all //lhd/tests:lhd_formal_replay_test
+```
 
 ## Formal verify: refinement between two versions of a unit
 
