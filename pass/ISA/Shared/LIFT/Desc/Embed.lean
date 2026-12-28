@@ -261,11 +261,11 @@ theorem embedS_run {S : Sig} {C σ : Type} (I : Iface S C σ) {Γ : List Ty} (t 
 /-- What `ISem`'s interface declares, as ISem+ declarations. -/
 def isemDecls (S : Sig) (causes : List String) : Decls where
   params  := []
-  scalars := [("priv", .bv S.xlen)]
-  files   := [("x", S.rw, S.xlen), ("csr", S.cw, S.xlen)]
-  spaces  := [("mem", S.xlen)]
-  fns     := [("csrOK", [.bv S.cw, .bool], .bool)]
-  effs    := [("xret", [], .bv S.xlen)]
+  scalars := [(("priv", .bv S.xlen) : String × Ty)]
+  files   := [(("x", S.rw, S.xlen) : String × Nat × Nat), (("csr", S.cw, S.xlen) : String × Nat × Nat)]
+  spaces  := [(("mem", S.xlen) : String × Nat)]
+  fns     := [(("csrOK", [(.bv S.cw : Ty), (.bool : Ty)], .bool) : String × List Ty × Ty)]
+  effs    := [(("xret", [], .bv S.xlen) : String × List Ty × Ty)]
   causes  := causes
   pcw     := S.xlen
   tvw     := S.xlen

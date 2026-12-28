@@ -25,6 +25,9 @@ import LIFT.Desc.Compose
 open LIFT LIFT.Desc LIFT.Desc.Fixture
 open LIFT.ISem (Ty)
 
+-- every entry of a literal list is typed, and the heartbeat limit is explicit (descriptions are large terms)
+set_option maxHeartbeats 400000
+
 /-! ## Mutants: each must be refused by the fault named -/
 
 def withScalars (d : IsaDesc) (ss : List Scalar) : IsaDesc := { d with state := { d.state with scalars := ss } }
@@ -42,59 +45,83 @@ def mapKind (k : String) (f : Kind → Kind) (ks : List Kind) : List Kind :=
 def xtraPattern : Pattern :=
   { kind := "XTRA", parcels := 1, mask := 0xFFFF, bits := 0xE000, fields := [], prio := 0, asm := none }
 
-def descMutants : List (String × IsaDesc × String) :=
-  [ ("a state element declared twice",
-      withScalars toy (toy.state.scalars ++ [{ name := "f", ty := .bv 3, reset := 0, shared := false }]), "dupName"),
-    ("a name the text form cannot carry", { toy with config := { toy.config with name := "toy isa" } }, "badName"),
-    ("a register file of width 0", withFile toy fun f => { f with width := 0 }, "zeroWidth"),
-    ("an index map one entry short", withFile toy fun f => { f with map := f.map.dropLast }, "indexMap"),
-    ("an index mapped past the file's size", withFile toy fun f => { f with map := f.map.dropLast ++ [.slot 7] },
-      "slotRange"),
-    ("a hard-wired value wider than the file", withFile toy fun f => { f with map := .fixed 0x10000 :: f.map.tail },
-      "valueRange"),
-    ("a length rule of 0 parcels", { toy with decode := { toy.decode with lenDefault := 0 } }, "lengthRule"),
-    ("a 32-bit pattern the length rule calls 16-bit",
-      withPatterns toy (mapPat "LIW" fun p => { p with mask := 0x01FF, bits := 0 }), "lengthMismatch"),
-    ("a field outside the word",
-      withPatterns toy (mapPat "LI" fun p => { p with fields := [⟨"rd", [(11, 9)]⟩, ⟨"imm", [(17, 10)]⟩] }),
-      "fieldOutside"),
-    ("fixed bits outside the mask", withPatterns toy (mapPat "RETI" fun p => { p with mask := 0xF000, bits := 0xA001 }),
-      "fixedOutside"),
-    ("a kind without a pattern", withKinds toy (· ++ [{ name := "XTRA", fields := [], body := .ret }]), "kindNoPattern"),
-    ("a pattern without a kind",
-      withPatterns toy (· ++ [xtraPattern]), "patternNoKind"),
-    ("a pattern whose fields are not its kind's",
-      withPatterns toy (mapPat "JR" fun p => { p with fields := [⟨"rs2", [(8, 6)]⟩] }), "fieldMismatch"),
-    ("two overlapping patterns at one priority", withPatterns toy (mapPat "NOP" fun p => { p with prio := 0 }), "overlap"),
-    ("a body that writes an undeclared state element",
-      withKinds toy (mapKind "NOP" fun k => { k with body := .wsreg "g" (.lit 1 0) .ret }), "undeclared"),
-    ("a body that calls an undeclared effect",
-      withKinds toy (mapKind "RETI" fun k => { k with body := .eff "rete" .nil (.setpc (.var 0) .ret) }), "undeclared"),
-    ("an ill-typed body",
-      withKinds toy (mapKind "LI" fun k => { k with body := .wreg "r" (.fld "rd") (.fld "imm") .ret }), "illTyped"),
-    ("a helper that calls a helper",
-      { toy with sem := { toy.sem with fns := toy.sem.fns.map fun f =>
-          { f with body := .call "flags" (.cons (.var 0) (.cons (.var 1) .nil)) } } }, "fnCalls"),
-    ("two regions that overlap",
-      { toy with platform := { toy.platform with regions := toy.platform.regions.map fun r =>
-          if r.name == "ctr" then { r with base := 0xFF00 } else r } }, "regionOverlap"),
-    ("a hint naming an undeclared kind", { toy with hints := { toy.hints with blockEnds := ["JMP"] } }, "hintName") ]
+/-- A mutant: what is wrong, the mutant, the fault that must refuse it. -/
+abbrev DMut := String × IsaDesc × String
+abbrev MMut := String × Module × String
 
-def modMutants : List (String × Module × String) :=
-  [ ("a module declaring the base's flags",
-      { toyMac with scalars := [{ name := "f", ty := .bv 16, reset := 0, shared := false }] }, "clashName"),
-    ("a module writing the base's flags (not shared)",
-      { toyMac with kinds := toyMac.kinds.map fun k => { k with body := .wsreg "f" (.lit 3 0) k.body } }, "foreignWrite"),
-    ("a module taking ADD's encoding at ADD's priority", toyClash, "clashEncoding"),
-    ("a module whose illegal encoding takes base words",
-      { toyMac with illegal := [{ parcels := 1, mask := 0xF000, bits := 0x1000 }] }, "clashEncoding") ]
+def fieldOf (n : String) (hi lo : Nat) : Field := { name := n, slices := [((hi, lo) : Nat × Nat)] }
+def scalarF (w : Nat) : Scalar := { name := "f", ty := .bv w, reset := 0, shared := false }
+def xtraKind : Kind := { name := "XTRA", fields := [], body := .ret }
+def callFlags : PExpr := .call "flags" (.cons (.var 0) (.cons (.var 1) .nil))
+
+def descMutants : List DMut :=
+  [ (("a state element declared twice",
+      withScalars toy (toy.state.scalars ++ [(scalarF 3 : Scalar)]), "dupName") : DMut),
+    (("a name the text form cannot carry",
+      { toy with config := { toy.config with name := "toy isa" } }, "badName") : DMut),
+    (("a register file of width 0", withFile toy fun f => { f with width := 0 }, "zeroWidth") : DMut),
+    (("an index map one entry short", withFile toy fun f => { f with map := f.map.dropLast }, "indexMap") : DMut),
+    (("an index mapped past the file's size",
+      withFile toy fun f => { f with map := f.map.dropLast ++ [(.slot 7 : RegIx)] }, "slotRange") : DMut),
+    (("a hard-wired value wider than the file",
+      withFile toy fun f => { f with map := .fixed 0x10000 :: f.map.tail }, "valueRange") : DMut),
+    (("a length rule of 0 parcels", { toy with decode := { toy.decode with lenDefault := 0 } }, "lengthRule") : DMut),
+    (("a 32-bit pattern the length rule calls 16-bit",
+      withPatterns toy (mapPat "LIW" fun p => { p with mask := 0x01FF, bits := 0 }), "lengthMismatch") : DMut),
+    (("a field outside the word",
+      withPatterns toy (mapPat "LI" fun p =>
+        { p with fields := [(fieldOf "rd" 11 9 : Field), (fieldOf "imm" 17 10 : Field)] }),
+      "fieldOutside") : DMut),
+    (("fixed bits outside the mask",
+      withPatterns toy (mapPat "RETI" fun p => { p with mask := 0xF000, bits := 0xA001 }), "fixedOutside") : DMut),
+    (("a kind without a pattern", withKinds toy (· ++ [(xtraKind : Kind)]), "kindNoPattern") : DMut),
+    (("a pattern without a kind", withPatterns toy (· ++ [(xtraPattern : Pattern)]), "patternNoKind") : DMut),
+    (("a pattern whose fields are not its kind's",
+      withPatterns toy (mapPat "JR" fun p => { p with fields := [(fieldOf "rs2" 8 6 : Field)] }),
+      "fieldMismatch") : DMut),
+    (("two overlapping patterns at one priority",
+      withPatterns toy (mapPat "NOP" fun p => { p with prio := 0 }), "overlap") : DMut),
+    (("a body that writes an undeclared state element",
+      withKinds toy (mapKind "NOP" fun k => { k with body := .wsreg "g" (.lit 1 0) .ret }), "undeclared") : DMut),
+    (("a body that calls an undeclared effect",
+      withKinds toy (mapKind "RETI" fun k => { k with body := .eff "rete" .nil (.setpc (.var 0) .ret) }),
+      "undeclared") : DMut),
+    (("an ill-typed body",
+      withKinds toy (mapKind "LI" fun k => { k with body := .wreg "r" (.fld "rd") (.fld "imm") .ret }),
+      "illTyped") : DMut),
+    (("a helper that calls a helper",
+      { toy with sem := { toy.sem with fns := toy.sem.fns.map fun f => { f with body := callFlags } } },
+      "fnCalls") : DMut),
+    (("two regions that overlap",
+      { toy with platform := { toy.platform with regions := toy.platform.regions.map fun r =>
+          if r.name == "ctr" then { r with base := 0xFF00 } else r } }, "regionOverlap") : DMut),
+    (("a hint naming an undeclared kind",
+      { toy with hints := { toy.hints with blockEnds := [("JMP" : String)] } }, "hintName") : DMut) ]
+
+def modMutants : List MMut :=
+  [ (("a module declaring the base's flags", { toyMac with scalars := [(scalarF 16 : Scalar)] }, "clashName") : MMut),
+    (("a module writing the base's flags (not shared)",
+      { toyMac with kinds := toyMac.kinds.map fun k => { k with body := .wsreg "f" (.lit 3 0) k.body } },
+      "foreignWrite") : MMut),
+    (("a module taking ADD's encoding at ADD's priority", toyClash, "clashEncoding") : MMut),
+    (("a module whose illegal encoding takes base words",
+      { toyMac with illegal := [({ parcels := 1, mask := 0xF000, bits := 0x1000 } : Enc)] },
+      "clashEncoding") : MMut) ]
 
 /-! ## Runs -/
 
-/-- The programs run on the toy, their fuel, and whether they start with the interrupt line set. -/
-def programs : List (String × Nat × Bool) :=
-  [ ("p_arith", 50, false), ("p_loop", 50, false), ("p_sys", 50, false), ("p_mem", 50, false), ("p_irq", 50, true),
-    ("p_illegal", 50, false), ("p_nopattern", 50, false), ("p_fetchfault", 50, false), ("p_jump", 50, false) ]
+/-- A program run on the toy: its name, its fuel, the interrupt line at the start. -/
+abbrev PRun := String × Nat × Bool
+
+/-- The programs run on the toy. -/
+def programs : List PRun :=
+  [ (("p_arith", 50, false) : PRun), (("p_loop", 50, false) : PRun), (("p_sys", 50, false) : PRun),
+    (("p_mem", 50, false) : PRun), (("p_irq", 50, true) : PRun), (("p_illegal", 50, false) : PRun),
+    (("p_nopattern", 50, false) : PRun), (("p_fetchfault", 50, false) : PRun), (("p_jump", 50, false) : PRun) ]
+
+/-- A run: the program, its trace file, the description's name, the description, the fuel, the
+interrupt line at the start. -/
+abbrev RunSpec := String × String × String × IsaDesc × Nat × Bool
 
 def startState (d : IsaDesc) (img : HDLProof.Run.Image) (irq : Bool) : MState :=
   let s := d.load img
@@ -115,7 +142,9 @@ def main (args : List String) : IO UInt32 := do
       fails.modify (· + 1)
       IO.println s!"FAIL {what}"
   -- 1. the text form
-  for (file, txt) in [("toy_isa.sexp", toy.render), ("toy_mac.sexp", toyMac.render), ("toy_clash.sexp", toyClash.render)] do
+  let texts : List (String × String) := [(("toy_isa.sexp", toy.render) : String × String),
+    (("toy_mac.sexp", toyMac.render) : String × String), (("toy_clash.sexp", toyClash.render) : String × String)]
+  for (file, txt) in texts do
     let t ← IO.FS.readFile (fx / file)
     check (t == txt) s!"{file} is not the render of its Lean term"
   let toyT ← match IsaDesc.parse (← IO.FS.readFile (fx / "toy_isa.sexp")) with
@@ -160,10 +189,13 @@ def main (args : List String) : IO UInt32 := do
       checks.modify (· + 1)
   -- 3. known traces
   let descs : List (String × IsaDesc) :=
-    [("toy", toy), ("toy (text)", toyT), ("toy+mac", toyWithMac), ("toy+mac (text)", compose toyT macT)]
-  let runs := programs.flatMap (fun (p, fuel, irq) => descs.map fun (dn, d) => (p, p, dn, d, fuel, irq)) ++
-    [("p_mac", "p_mac", "toy+mac", toyWithMac, 50, false), ("p_mac", "p_mac", "toy+mac (text)", compose toyT macT, 50, false),
-     ("p_mac", "p_mac_base", "toy", toy, 30, false), ("p_mac", "p_mac_base", "toy (text)", toyT, 30, false)]
+    [(("toy", toy) : String × IsaDesc), (("toy (text)", toyT) : String × IsaDesc),
+     (("toy+mac", toyWithMac) : String × IsaDesc), (("toy+mac (text)", compose toyT macT) : String × IsaDesc)]
+  let runs : List RunSpec := programs.flatMap (fun (p, fuel, irq) => descs.map fun (dn, d) => (p, p, dn, d, fuel, irq)) ++
+    [(("p_mac", "p_mac", "toy+mac", toyWithMac, 50, false) : RunSpec),
+     (("p_mac", "p_mac", "toy+mac (text)", compose toyT macT, 50, false) : RunSpec),
+     (("p_mac", "p_mac_base", "toy", toy, 30, false) : RunSpec),
+     (("p_mac", "p_mac_base", "toy (text)", toyT, 30, false) : RunSpec)]
   for (p, segs) in toyPrograms do
     IO.FS.writeFile (out / s!"{p}.hex") (progHex segs)
   for (prog, tr, dn, d, fuel, irq) in runs do
@@ -183,7 +215,8 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"traces written ({runs.length} runs)"
     return 0
   if f == 0 then
-    IO.println s!"PASS isa_desc_selftest: {n} checks ({descMutants.length + modMutants.length + 1} refusals, {runs.length} runs)"
+    let refusals := descMutants.length + modMutants.length + 1
+    IO.println s!"PASS isa_desc_selftest: {n} checks ({refusals} refusals, {runs.length} runs)"
     return 0
   else
     IO.println s!"FAIL isa_desc_selftest: {f} of {n} checks failed"

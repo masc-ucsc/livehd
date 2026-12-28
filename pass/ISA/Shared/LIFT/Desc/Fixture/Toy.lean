@@ -51,6 +51,13 @@ namespace LIFT.Desc.Fixture
 open LIFT.Desc
 open LIFT.ISem (Ty)
 
+/- Every entry of a literal list here has its type written (`(… : Kind)`), and the heartbeat limit
+is set explicitly: elaborating a literal list whose entries carry no type grows fast with its length,
+so a description's lists, hand-written or generated, type each entry. Instruction kinds, patterns
+and the other declarations are lists of records, never one Lean constructor each, so the runtime's
+limit on an inductive type's data constructors (244) never bounds a description. -/
+set_option maxHeartbeats 400000
+
 /-! ## Notation for the bodies -/
 
 private def R (e : PExpr) : PExpr := .reg "r" e
@@ -59,103 +66,106 @@ private def rs1 : PExpr := R (fl "rs1")
 private def rs2 : PExpr := R (fl "rs2")
 private def setFlags (res carry : PExpr) (k : PStmt String) : PStmt String :=
   .wsreg "f" (.call "flags" (.cons res (.cons carry .nil))) k
+private def fld (n : String) (hi lo : Nat) : Field := { name := n, slices := [((hi, lo) : Nat × Nat)] }
 private def f3 (rd rs1 rs2 : Nat) : List Field :=
-  [⟨"rd", [(11, 9)]⟩, ⟨"rs1", [(8, 6)]⟩, ⟨"rs2", [(5, 3)]⟩] |>.filter fun f =>
+  [(fld "rd" 11 9 : Field), (fld "rs1" 8 6 : Field), (fld "rs2" 5 3 : Field)] |>.filter fun f =>
     (f.name == "rd" && rd == 1) || (f.name == "rs1" && rs1 == 1) || (f.name == "rs2" && rs2 == 1)
 private def pat (k : String) (n mask bits : Nat) (fields : List Field) (prio : Nat := 0) : Pattern :=
   { kind := k, parcels := n, mask, bits, fields, prio, asm := none }
+private def kind (n : String) (fields : List (String × Nat)) (body : PStmt String) : Kind :=
+  { name := n, fields, body }
 
 /-! ## The toy ISA -/
 
 def toyFlags : Fn :=
-  { name := "flags", args := [.bv 16, .bool], res := .bv 3
+  { name := "flags", args := [(.bv 16 : Ty), (.bool : Ty)], res := .bv 3
     body := .concat (.ofBool (.var 1)) (.concat (.ofBool (.bit 15 (.var 0)))
       (.ofBool (.cmp .eq (.var 0) (.lit 16 0)))) }
 
 def toyKinds : List Kind :=
-  let r3 : List (String × Nat) := [("rd", 3), ("rs1", 3), ("rs2", 3)]
+  let r3 : List (String × Nat) := [(("rd", 3) : String × Nat), (("rs1", 3) : String × Nat), (("rs2", 3) : String × Nat)]
+  let f1 (n : String) (w : Nat) : List (String × Nat) := [((n, w) : String × Nat)]
+  let f2 (n : String) (w : Nat) (m : String) (v : Nat) : List (String × Nat) :=
+    [((n, w) : String × Nat), ((m, v) : String × Nat)]
   let sum := PExpr.bin .add (.zext 17 rs1) (.zext 17 rs2)
   let zero := PExpr.cmp .eq (.extract 0 1 (.sreg "f")) (.lit 1 1)
-  [ { name := "ADD", fields := r3
-      body := .wreg "r" (fl "rd") (.extract 0 16 sum) (setFlags (.extract 0 16 sum) (.bit 16 sum) .ret) },
-    { name := "NOP", fields := [], body := .ret },
-    { name := "SUB", fields := r3
-      body := .wreg "r" (fl "rd") (.bin .sub rs1 rs2) (setFlags (.bin .sub rs1 rs2) (.cmp .ult rs1 rs2) .ret) },
-    { name := "AND", fields := r3
-      body := .wreg "r" (fl "rd") (.bin .and rs1 rs2) (setFlags (.bin .and rs1 rs2) (.blit false) .ret) },
-    { name := "LI", fields := [("rd", 3), ("imm", 8)]
-      body := .wreg "r" (fl "rd") (.sext 16 (fl "imm")) .ret },
-    { name := "LD", fields := [("rd", 3), ("rs1", 3)]
-      body := .load "mem" .read 2 rs1 (.wreg "r" (fl "rd") (.var 0) .ret) },
-    { name := "ST", fields := [("rs1", 3), ("rs2", 3)]
-      body := .store "mem" .write 2 rs1 rs2 .ret },
-    { name := "BZ", fields := [("off", 9)]
-      body := .ite zero (.setpc (.bin .add .pc (.sext 16 (.concat (fl "off") (.lit 1 0)))) .ret) .ret },
-    { name := "BNZ", fields := [("off", 9)]
-      body := .ite zero .ret (.setpc (.bin .add .pc (.sext 16 (.concat (fl "off") (.lit 1 0)))) .ret) },
-    { name := "SYS", fields := [("imm", 8)], body := .trapAt "exc" .npc },
-    { name := "RETI", fields := [], body := .eff "reti" .nil (.setpc (.var 0) .ret) },
-    { name := "JR", fields := [("rs1", 3)], body := .setpc rs1 .ret },
-    { name := "WAIT", fields := [], body := .wait },
-    { name := "LIW", fields := [("rd", 3), ("imm", 16)], body := .wreg "r" (fl "rd") (fl "imm") .ret },
-    { name := "JAL", fields := [("rd", 3), ("imm", 16)]
-      body := .wreg "r" (fl "rd") .npc (.setpc (fl "imm") .ret) },
-    { name := "BEQ", fields := [("rs1", 3), ("rs2", 3), ("imm", 16)]
-      body := .ite (.cmp .eq rs1 rs2) (.setpc (fl "imm") .ret) .ret } ]
+  let target := PExpr.bin .add .pc (.sext 16 (.concat (fl "off") (.lit 1 0)))
+  [ (kind "ADD" r3 (.wreg "r" (fl "rd") (.extract 0 16 sum) (setFlags (.extract 0 16 sum) (.bit 16 sum) .ret)) : Kind),
+    (kind "NOP" [] .ret : Kind),
+    (kind "SUB" r3
+      (.wreg "r" (fl "rd") (.bin .sub rs1 rs2) (setFlags (.bin .sub rs1 rs2) (.cmp .ult rs1 rs2) .ret)) : Kind),
+    (kind "AND" r3 (.wreg "r" (fl "rd") (.bin .and rs1 rs2) (setFlags (.bin .and rs1 rs2) (.blit false) .ret)) : Kind),
+    (kind "LI" (f2 "rd" 3 "imm" 8) (.wreg "r" (fl "rd") (.sext 16 (fl "imm")) .ret) : Kind),
+    (kind "LD" (f2 "rd" 3 "rs1" 3) (.load "mem" .read 2 rs1 (.wreg "r" (fl "rd") (.var 0) .ret)) : Kind),
+    (kind "ST" (f2 "rs1" 3 "rs2" 3) (.store "mem" .write 2 rs1 rs2 .ret) : Kind),
+    (kind "BZ" (f1 "off" 9) (.ite zero (.setpc target .ret) .ret) : Kind),
+    (kind "BNZ" (f1 "off" 9) (.ite zero .ret (.setpc target .ret)) : Kind),
+    (kind "SYS" (f1 "imm" 8) (.trapAt "exc" .npc) : Kind),
+    (kind "RETI" [] (.eff "reti" .nil (.setpc (.var 0) .ret)) : Kind),
+    (kind "JR" (f1 "rs1" 3) (.setpc rs1 .ret) : Kind),
+    (kind "WAIT" [] .wait : Kind),
+    (kind "LIW" (f2 "rd" 3 "imm" 16) (.wreg "r" (fl "rd") (fl "imm") .ret) : Kind),
+    (kind "JAL" (f2 "rd" 3 "imm" 16) (.wreg "r" (fl "rd") .npc (.setpc (fl "imm") .ret)) : Kind),
+    (kind "BEQ" ((("rs1", 3) : String × Nat) :: f2 "rs2" 3 "imm" 16)
+      (.ite (.cmp .eq rs1 rs2) (.setpc (fl "imm") .ret) .ret) : Kind) ]
 
 def toyPatterns : List Pattern :=
-  let imm16 : Field := ⟨"imm", [(31, 16)]⟩
-  [ pat "ADD" 1 0xF007 0x1000 (f3 1 1 1),
-    pat "NOP" 1 0xFFFF 0x1000 [] (prio := 1),
-    pat "SUB" 1 0xF007 0x2000 (f3 1 1 1),
-    pat "AND" 1 0xF007 0x3000 (f3 1 1 1),
-    pat "LI" 1 0xF100 0x4000 [⟨"rd", [(11, 9)]⟩, ⟨"imm", [(7, 0)]⟩],
-    pat "LD" 1 0xF03F 0x5000 (f3 1 1 0),
-    pat "ST" 1 0xFE07 0x6000 (f3 0 1 1),
-    pat "BZ" 1 0xFE00 0x7000 [⟨"off", [(8, 0)]⟩],
-    pat "BNZ" 1 0xFE00 0x8000 [⟨"off", [(8, 0)]⟩],
-    pat "SYS" 1 0xFF00 0x9000 [⟨"imm", [(7, 0)]⟩],
-    pat "RETI" 1 0xFFFF 0xA000 [],
-    pat "JR" 1 0xFE3F 0xB000 (f3 0 1 0),
-    pat "WAIT" 1 0xFFFF 0xC000 [],
-    pat "LIW" 2 0xF1FF 0xF000 [⟨"rd", [(11, 9)]⟩, imm16],
-    pat "JAL" 2 0xF1FF 0xF001 [⟨"rd", [(11, 9)]⟩, imm16],
-    pat "BEQ" 2 0xFE07 0xF002 [⟨"rs1", [(8, 6)]⟩, ⟨"rs2", [(5, 3)]⟩, imm16] ]
+  let imm16 : Field := fld "imm" 31 16
+  [ (pat "ADD" 1 0xF007 0x1000 (f3 1 1 1) : Pattern),
+    (pat "NOP" 1 0xFFFF 0x1000 [] (prio := 1) : Pattern),
+    (pat "SUB" 1 0xF007 0x2000 (f3 1 1 1) : Pattern),
+    (pat "AND" 1 0xF007 0x3000 (f3 1 1 1) : Pattern),
+    (pat "LI" 1 0xF100 0x4000 [(fld "rd" 11 9 : Field), (fld "imm" 7 0 : Field)] : Pattern),
+    (pat "LD" 1 0xF03F 0x5000 (f3 1 1 0) : Pattern),
+    (pat "ST" 1 0xFE07 0x6000 (f3 0 1 1) : Pattern),
+    (pat "BZ" 1 0xFE00 0x7000 [(fld "off" 8 0 : Field)] : Pattern),
+    (pat "BNZ" 1 0xFE00 0x8000 [(fld "off" 8 0 : Field)] : Pattern),
+    (pat "SYS" 1 0xFF00 0x9000 [(fld "imm" 7 0 : Field)] : Pattern),
+    (pat "RETI" 1 0xFFFF 0xA000 [] : Pattern),
+    (pat "JR" 1 0xFE3F 0xB000 (f3 0 1 0) : Pattern),
+    (pat "WAIT" 1 0xFFFF 0xC000 [] : Pattern),
+    (pat "LIW" 2 0xF1FF 0xF000 [(fld "rd" 11 9 : Field), (imm16 : Field)] : Pattern),
+    (pat "JAL" 2 0xF1FF 0xF001 [(fld "rd" 11 9 : Field), (imm16 : Field)] : Pattern),
+    (pat "BEQ" 2 0xFE07 0xF002 [(fld "rs1" 8 6 : Field), (fld "rs2" 5 3 : Field), (imm16 : Field)] : Pattern) ]
 
 /-- **The toy ISA** (module header). -/
 def toy : IsaDesc where
   config := { name := "toy", regWidth := 16, addrWidth := 16, exts := []
-              params := [{ name := "VECTOR", width := 16, value := 0x0100 }] }
+              params := [({ name := "VECTOR", width := 16, value := 0x0100 } : Param)] }
   state :=
-    { files := [{ name := "r", width := 16, idxWidth := 3, size := 7, shared := true
-                  map := .fixed 0 :: (List.range 7).map .slot }]
-      scalars := [{ name := "f", ty := .bv 3, reset := 0, shared := false },
-                  { name := "epc", ty := .bv 16, reset := 0, shared := false },
-                  { name := "cause", ty := .bv 4, reset := 0, shared := false },
-                  { name := "tval", ty := .bv 16, reset := 0, shared := false },
-                  { name := "irq", ty := .bv 1, reset := 0, shared := false }]
-      spaces := [{ name := "mem", addrWidth := 16 }]
-      effs := [{ name := "reti", args := [], res := .bv 16, result := .sreg "epc", upds := [], shared := false }] }
+    { files := [({ name := "r", width := 16, idxWidth := 3, size := 7, shared := true
+                   map := (.fixed 0 : RegIx) :: (List.range 7).map RegIx.slot } : RegFile)]
+      scalars := [({ name := "f", ty := .bv 3, reset := 0, shared := false } : Scalar),
+                  ({ name := "epc", ty := .bv 16, reset := 0, shared := false } : Scalar),
+                  ({ name := "cause", ty := .bv 4, reset := 0, shared := false } : Scalar),
+                  ({ name := "tval", ty := .bv 16, reset := 0, shared := false } : Scalar),
+                  ({ name := "irq", ty := .bv 1, reset := 0, shared := false } : Scalar)]
+      spaces := [({ name := "mem", addrWidth := 16 } : Space)]
+      effs := [({ name := "reti", args := [], res := .bv 16, result := .sreg "epc", upds := [], shared := false }
+        : Eff)] }
   decode :=
-    { parcel := 16, lenRules := [{ mask := 0xF000, bits := 0xF000, parcels := 2 }], lenDefault := 1
+    { parcel := 16, lenRules := [({ mask := 0xF000, bits := 0xF000, parcels := 2 } : LenRule)], lenDefault := 1
       patterns := toyPatterns
-      illegal := [{ parcels := 1, mask := 0xF000, bits := 0 }] }
-  sem := { kinds := toyKinds, fns := [toyFlags] }
+      illegal := [({ parcels := 1, mask := 0xF000, bits := 0 } : Enc)] }
+  sem := { kinds := toyKinds, fns := [(toyFlags : Fn)] }
   control :=
-    { fetch := "mem", commit := .sequential, causeWidth := 4, causes := [{ name := "exc", code := 1 }]
+    { fetch := "mem", commit := .sequential, causeWidth := 4, causes := [({ name := "exc", code := 1 } : Cause)]
       illegal := "exc"
-      faults := [(.read, "exc"), (.write, "exc"), (.rmw, "exc"), (.fetch, "exc")]
+      faults := [((.read, "exc") : Access × String), ((.write, "exc") : Access × String),
+                 ((.rmw, "exc") : Access × String), ((.fetch, "exc") : Access × String)]
       vector := .param "VECTOR"
-      entry := [.sreg "epc" (.var 2), .sreg "cause" (.var 0), .sreg "tval" (.var 1)]
+      entry := [(.sreg "epc" (.var 2) : Upd), (.sreg "cause" (.var 0) : Upd), (.sreg "tval" (.var 1) : Upd)]
       ret := some "reti"
-      hooks := [{ name := "irq", cond := .cmp .eq (.sreg "irq") (.lit 1 1), cause := "exc"
-                  ack := [.sreg "irq" (.lit 1 0)] }] }
+      hooks := [({ name := "irq", cond := .cmp .eq (.sreg "irq") (.lit 1 1), cause := "exc"
+                   ack := [(.sreg "irq" (.lit 1 0) : Upd)] } : Hook)] }
   platform :=
-    { regions := [{ name := "ram", space := "mem", base := 0x0000, size := 0x8000, dev := .ram },
-                  { name := "exit", space := "mem", base := 0xFF00, size := 2, dev := .exit },
-                  { name := "ctr", space := "mem", base := 0xFF10, size := 2, dev := .counter }]
+    { regions := [({ name := "ram", space := "mem", base := 0x0000, size := 0x8000, dev := .ram } : Region),
+                  ({ name := "exit", space := "mem", base := 0xFF00, size := 2, dev := .exit } : Region),
+                  ({ name := "ctr", space := "mem", base := 0xFF10, size := 2, dev := .counter } : Region)]
       resetPc := 0 }
-  hints := { hot := ["r", "f"], plainRam := ["ram"], blockEnds := ["BZ", "BNZ", "SYS", "RETI", "JR", "JAL", "BEQ"]
+  hints := { hot := [("r" : String), ("f" : String)], plainRam := [("ram" : String)]
+             blockEnds := [("BZ" : String), ("BNZ" : String), ("SYS" : String), ("RETI" : String), ("JR" : String),
+               ("JAL" : String), ("BEQ" : String)]
              invalidates := [] }
 
 /-! ## The extension module and the clashing module -/
@@ -164,16 +174,16 @@ def toy : IsaDesc where
 (`acc`), one configuration entry (`MAC_SHIFT`). -/
 def toyMac : Module where
   name := "mac"
-  params := [{ name := "MAC_SHIFT", width := 4, value := 0 }]
+  params := [({ name := "MAC_SHIFT", width := 4, value := 0 } : Param)]
   files := []
-  scalars := [{ name := "acc", ty := .bv 16, reset := 0, shared := false }]
+  scalars := [({ name := "acc", ty := .bv 16, reset := 0, shared := false } : Scalar)]
   effs := []
-  patterns := [pat "MAC" 1 0xF007 0xD000 (f3 1 1 1)]
+  patterns := [(pat "MAC" 1 0xF007 0xD000 (f3 1 1 1) : Pattern)]
   illegal := []
-  kinds := [{ name := "MAC", fields := [("rd", 3), ("rs1", 3), ("rs2", 3)]
-              body :=
-                let v := PExpr.bin .add (.sreg "acc") (.sh .lshr (.bin .mul rs1 rs2) (.param "MAC_SHIFT"))
-                .wsreg "acc" v (.wreg "r" (fl "rd") v .ret) }]
+  kinds :=
+    let v := PExpr.bin .add (.sreg "acc") (.sh .lshr (.bin .mul rs1 rs2) (.param "MAC_SHIFT"))
+    [(kind "MAC" [(("rd", 3) : String × Nat), (("rs1", 3) : String × Nat), (("rs2", 3) : String × Nat)]
+      (.wsreg "acc" v (.wreg "r" (fl "rd") v .ret)) : Kind)]
   fns := []
   causes := []
   hooks := []
@@ -185,10 +195,10 @@ def toyClash : Module where
   files := []
   scalars := []
   effs := []
-  patterns := [pat "DBL" 1 0xF007 0x1000 (f3 1 1 1)]
+  patterns := [(pat "DBL" 1 0xF007 0x1000 (f3 1 1 1) : Pattern)]
   illegal := []
-  kinds := [{ name := "DBL", fields := [("rd", 3), ("rs1", 3), ("rs2", 3)]
-              body := .wreg "r" (fl "rd") (.bin .add rs1 rs1) .ret }]
+  kinds := [(kind "DBL" [(("rd", 3) : String × Nat), (("rs1", 3) : String × Nat), (("rs2", 3) : String × Nat)]
+    (.wreg "r" (fl "rd") (.bin .add rs1 rs1) .ret) : Kind)]
   fns := []
   causes := []
   hooks := []
@@ -220,6 +230,11 @@ def BEQ (a b imm : Nat) : List Nat := [0xF002 ||| a <<< 6 ||| b <<< 3, imm]
 def W (w : Nat) : List Nat := [w]
 end Asm
 
+/-- A program's segment: a byte address and the 16-bit parcels from it. -/
+abbrev Seg := Nat × List Nat
+/-- A named program. -/
+abbrev Prog := String × List Seg
+
 open Asm in
 /-- **The test programs**: each a list of (byte address, 16-bit parcels). The handler is at 0x100
 (the trap vector). The exit device is at 0xff00, the counter at 0xff10.
@@ -237,20 +252,23 @@ open Asm in
 | `p_jump` | BEQ, JAL, SUB into the hard-wired r0, BZ, JR, AND | 4 |
 | `p_mac` | MAC twice: 24 with the extension; without it MAC is illegal and the handler exits with 1 | 24 / 1 |
 -/
-def toyPrograms : List (String × List (Nat × List Nat)) :=
-  [ ("p_arith", [(0, LI 1 5 ++ LI 2 7 ++ ADD 3 1 2 ++ LIW 4 0xff00 ++ ST 3 4)]),
-    ("p_loop", [(0, LI 1 3 ++ LI 2 1 ++ LI 3 0 ++ ADD 3 3 1 ++ SUB 1 1 2 ++ BNZ (-2) ++ LIW 4 0xff00 ++ ST 3 4)]),
-    ("p_sys", [(0, LI 1 9 ++ SYS 1 ++ W 0x1000 ++ LIW 4 0xff00 ++ ST 5 4), (0x100, ADD 5 5 1 ++ RETI)]),
-    ("p_mem", [(0, LIW 4 0xff10 ++ LD 1 4 ++ LD 2 4 ++ LIW 5 0x200 ++ LI 3 42 ++ ST 3 5 ++ LD 6 5 ++ ADD 7 6 2 ++
-        LIW 5 0x9000 ++ LD 6 5), (0x100, LIW 4 0xff00 ++ ST 7 4)]),
-    ("p_irq", [(0, LI 2 3 ++ ADD 6 6 2 ++ LIW 4 0xff00 ++ ST 6 4), (0x100, LI 6 42 ++ RETI)]),
-    ("p_illegal", [(0, WAIT ++ W 0x0000), (0x100, LIW 4 0xff00 ++ LI 5 77 ++ ST 5 4)]),
-    ("p_nopattern", [(0, W 0x3001), (0x100, LIW 4 0xff00 ++ LI 5 88 ++ ST 5 4)]),
-    ("p_fetchfault", [(0, LIW 1 0x9000 ++ JR 1), (0x100, LIW 4 0xff00 ++ LI 5 99 ++ ST 5 4)]),
-    ("p_jump", [(0, LI 1 5 ++ LI 2 5 ++ BEQ 1 2 0x10 ++ LI 3 1), (0x10, JAL 7 0x20 ++ AND 3 1 7 ++ LIW 4 0xff00 ++ ST 3 4),
-        (0x20, SUB 0 1 2 ++ BZ 2 ++ LI 3 9 ++ JR 7)]),
-    ("p_mac", [(0, LI 1 3 ++ LI 2 4 ++ MAC 3 1 2 ++ MAC 3 1 2 ++ LIW 4 0xff00 ++ ST 3 4),
-        (0x100, LIW 4 0xff00 ++ LI 5 1 ++ ST 5 4)]) ]
+def toyPrograms : List Prog :=
+  [ (("p_arith", [((0, LI 1 5 ++ LI 2 7 ++ ADD 3 1 2 ++ LIW 4 0xff00 ++ ST 3 4) : Seg)]) : Prog),
+    (("p_loop", [((0, LI 1 3 ++ LI 2 1 ++ LI 3 0 ++ ADD 3 3 1 ++ SUB 1 1 2 ++ BNZ (-2) ++ LIW 4 0xff00 ++
+        ST 3 4) : Seg)]) : Prog),
+    (("p_sys", [((0, LI 1 9 ++ SYS 1 ++ W 0x1000 ++ LIW 4 0xff00 ++ ST 5 4) : Seg),
+        ((0x100, ADD 5 5 1 ++ RETI) : Seg)]) : Prog),
+    (("p_mem", [((0, LIW 4 0xff10 ++ LD 1 4 ++ LD 2 4 ++ LIW 5 0x200 ++ LI 3 42 ++ ST 3 5 ++ LD 6 5 ++ ADD 7 6 2 ++
+        LIW 5 0x9000 ++ LD 6 5) : Seg), ((0x100, LIW 4 0xff00 ++ ST 7 4) : Seg)]) : Prog),
+    (("p_irq", [((0, LI 2 3 ++ ADD 6 6 2 ++ LIW 4 0xff00 ++ ST 6 4) : Seg), ((0x100, LI 6 42 ++ RETI) : Seg)]) : Prog),
+    (("p_illegal", [((0, WAIT ++ W 0x0000) : Seg), ((0x100, LIW 4 0xff00 ++ LI 5 77 ++ ST 5 4) : Seg)]) : Prog),
+    (("p_nopattern", [((0, W 0x3001) : Seg), ((0x100, LIW 4 0xff00 ++ LI 5 88 ++ ST 5 4) : Seg)]) : Prog),
+    (("p_fetchfault", [((0, LIW 1 0x9000 ++ JR 1) : Seg), ((0x100, LIW 4 0xff00 ++ LI 5 99 ++ ST 5 4) : Seg)]) : Prog),
+    (("p_jump", [((0, LI 1 5 ++ LI 2 5 ++ BEQ 1 2 0x10 ++ LI 3 1) : Seg),
+        ((0x10, JAL 7 0x20 ++ AND 3 1 7 ++ LIW 4 0xff00 ++ ST 3 4) : Seg),
+        (0x20, SUB 0 1 2 ++ BZ 2 ++ LI 3 9 ++ JR 7)]) : Prog),
+    (("p_mac", [((0, LI 1 3 ++ LI 2 4 ++ MAC 3 1 2 ++ MAC 3 1 2 ++ LIW 4 0xff00 ++ ST 3 4) : Seg),
+        (0x100, LIW 4 0xff00 ++ LI 5 1 ++ ST 5 4)]) : Prog) ]
 
 /-- A program as an image: little-endian parcels from each address. -/
 def progImage (segs : List (Nat × List Nat)) : HDLProof.Run.Image :=
@@ -276,8 +294,10 @@ def exitOf (d : IsaDesc) (n : String) (irq : Bool) : Option Nat :=
 
 /-- The programs, and whether each starts with the interrupt line set. -/
 def toyRuns : List (String × Bool) :=
-  [("p_arith", false), ("p_loop", false), ("p_sys", false), ("p_mem", false), ("p_irq", true), ("p_illegal", false),
-   ("p_nopattern", false), ("p_fetchfault", false), ("p_jump", false), ("p_mac", false)]
+  [(("p_arith", false) : String × Bool), (("p_loop", false) : String × Bool), (("p_sys", false) : String × Bool),
+   (("p_mem", false) : String × Bool), (("p_irq", true) : String × Bool), (("p_illegal", false) : String × Bool),
+   (("p_nopattern", false) : String × Bool), (("p_fetchfault", false) : String × Bool),
+   (("p_jump", false) : String × Bool), (("p_mac", false) : String × Bool)]
 
 /-! ## Kernel checks of the fixtures -/
 
@@ -291,17 +311,21 @@ theorem toyMac_ok : toyMac.OK toy := by decide +kernel
 theorem toyWithMac_wf : toyWithMac.WF := by decide +kernel
 
 /-- The clashing module is refused for its encoding: `DBL` takes ADD's words at ADD's priority. -/
-theorem toyClash_faults : toyClash.faults toy = [.clashEncoding "DBL" "ADD"] := by decide +kernel
+theorem toyClash_faults : toyClash.faults toy = [(.clashEncoding "DBL" "ADD" : Fault)] := by decide +kernel
 
 /-- **The programs' known exit codes on the toy**, decided in the kernel (MAC is illegal on the toy:
 the handler exits with 1). -/
 theorem toy_exits : toyRuns.map (fun (n, i) => exitOf toy n i) =
-    [some 12, some 6, some 9, some 43, some 45, some 77, some 88, some 99, some 4, some 1] := by decide +kernel
+    [(some 12 : Option Nat), (some 6 : Option Nat), (some 9 : Option Nat), (some 43 : Option Nat),
+     (some 45 : Option Nat), (some 77 : Option Nat), (some 88 : Option Nat), (some 99 : Option Nat),
+     (some 4 : Option Nat), (some 1 : Option Nat)] := by decide +kernel
 
 /-- **The same programs on the toy with the extension**: the toy's programs end as on the toy, and MAC
 runs (3 * 4 twice: 24). -/
 theorem toyWithMac_exits : toyRuns.map (fun (n, i) => exitOf toyWithMac n i) =
-    [some 12, some 6, some 9, some 43, some 45, some 77, some 88, some 99, some 4, some 24] := by decide +kernel
+    [(some 12 : Option Nat), (some 6 : Option Nat), (some 9 : Option Nat), (some 43 : Option Nat),
+     (some 45 : Option Nat), (some 77 : Option Nat), (some 88 : Option Nat), (some 99 : Option Nat),
+     (some 4 : Option Nat), (some 24 : Option Nat)] := by decide +kernel
 
 /-! ## Kernel checks of the text form: `parse? (render x) = some x` -/
 

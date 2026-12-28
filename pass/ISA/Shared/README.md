@@ -198,6 +198,12 @@ function that runs as the reference simulator. The format's text form: `../forma
 - **The platform**: RAM, the program-exit device (a write ends the program with its value) and a
   counter (a read returns its count and adds one: a read that changes the state). An access no region
   takes, or one its device refuses, traps with the cause the control part names for its access type.
+- **Lists of records, typed entries.** Instruction kinds, patterns and every other declaration are
+  lists of records, never one Lean constructor each, so the runtime's limit on an inductive type's
+  data constructors (244 on the pinned toolchain) never bounds a description. A literal list in a
+  description, hand-written or generated, types each entry (`(… : Kind)`), and a module that
+  elaborates a large description sets `maxHeartbeats` explicitly: a literal list whose entries carry
+  no type grows fast to elaborate with its length (the fixture and the self-test follow both rules).
 - **Modules.** A module adds state, effects, patterns and illegal encodings, kinds, helpers,
   configuration entries, causes and interrupt hooks; `compose` appends them, so base names are found
   first. A module may write only its own state and the state the base marks `shared` (the toy shares
