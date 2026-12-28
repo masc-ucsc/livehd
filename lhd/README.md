@@ -993,10 +993,14 @@ unit as exported for Lean (`lower_lean_goals`: the hierarchy flattened, each goa
 `goal<k>`, each `assume_nocheck` an output `given<k>`), on each route
 (lhd/lhd_formal_replay.hpp), from the state the solver started the trace at. The solver
 reports that state with the trace (`start` in `simfail_*.json`): every register by its flop
-key and every array by its cut key. The replay's copy of the unit reads each register, in
-cycle 0, through an input `lhd_replay_s<k>` that an input `lhd_replay_start` selects, so every
-route starts there with no state format of its own; with `lhd_replay_start` low the copy is
-the unit. Every route starts the arrays at 0.
+key, and every array by its cut key and its name, a child instance's too. ABC's engine
+reports it as well (the free start values of its registers). The replay's copy of the unit
+reads each register, in cycle 0, through an input `lhd_replay_s<k>` that an input
+`lhd_replay_start` selects, so every route starts there with no state format of its own; with
+`lhd_replay_start` low the copy is the unit. Each array that no reset sets reads its power-on
+contents from a file (`std.readmemh`), written for each trace: `lhd sim` reads it at power-on,
+`cert_run` gets it as `load:<file>:mem<k>`, and the model route writes the same contents into
+the state before cycle 0. An array that a reset sets starts from its reset on every route.
 
 - `model`: `<Unit>_comb` and `<Unit>_next` stepped by `lean --run`, the cycles of `out` in the goals;
 - `ir`, `vc`, `fp`: `cert_run` on the certificate, its `STEP` lines;
@@ -1013,10 +1017,13 @@ the same outputs as the first route that ran, from the end of reset on:
 ```
 
 A disagreement means that two programs give the unit different meanings: a LiveHD bug. The
-replay is inconclusive when the trace leaves a value open: an array the solver started with
-other contents than 0, a register whose start the trace does not give (a trace from the ABC
-engine has no start state), or an input of the unit the trace does not give (the output of a
-closed child). `formal_report.json` carries each replay in the obligation's `replay` field.
+replay is inconclusive when the trace leaves a value open and a route does not reproduce the
+failure: an array with an initializer of its own that the solver started elsewhere, a start
+the trace does not give (an array in an ABC trace), or an input of the unit the trace does
+not give (the output of a closed child). A register of several stages (`pipe`) and no reset
+starts at 0 on every route: the solver checks goals after `reset_hold` cycles, which a
+pipeline makes as long as its depth, so the start has left it by then. `formal_report.json`
+carries each replay in the obligation's `replay` field.
 
 All the refuted goals of a run replay together: the model route steps every trace in one
 `lean --run`, and the `ir`, `vc` and `fp` routes run in one process of `cert_run.lean`, whose

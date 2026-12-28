@@ -223,6 +223,9 @@ struct Seq_answer {
   bool exact = false;  // no abstracted subterm: a found trace is a real one
   // mode 2: per cycle 0..at, per watch symbol, its value as MSB-first binary
   std::vector<std::vector<std::string>> values;
+  // mode 2: per register (Seq_model::regs), its free start value as MSB-first
+  // binary; "" for a register whose start is a constant
+  std::vector<std::string> init;
   bool unbounded = false;  // mode 0 clean for every cycle (PDR, or reused)
   std::string how;         // "" | equiv | cex | inv | pdr: what settled it
 };

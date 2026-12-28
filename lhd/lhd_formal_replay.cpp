@@ -65,6 +65,66 @@ std::string value_at(const std::map<std::string, std::string>& step, const std::
   return it == step.end() ? std::string{"?"} : norm(it->second);
 }
 
+// A decimal value in hex (any width).
+std::string dec_to_hex(const std::string& dec) {
+  std::string d = dec.empty() ? std::string{"0"} : dec;
+  std::string hex;
+  while (!(d.size() == 1 && d[0] == '0')) {
+    std::string q;
+    int rem = 0;
+    for (const char ch : d) {
+      const int cur = rem * 10 + (ch - '0');
+      if (!q.empty() || cur / 16 != 0) {
+        q += static_cast<char>('0' + cur / 16);
+      }
+      rem = cur % 16;
+    }
+    hex.insert(hex.begin(), "0123456789abcdef"[rem]);
+    d = q.empty() ? std::string{"0"} : q;
+  }
+  return hex.empty() ? std::string{"0"} : hex;
+}
+
+// A `$readmemh` image: each entry at its address; an entry left out is 0.
+void write_image(const std::string& path, const std::map<uint64_t, std::string>& entries) {
+  std::ofstream f(path);
+  for (const auto& [at, v] : entries) {
+    f << std::format("@{:x}\n{}\n", at, dec_to_hex(v));
+  }
+}
+
+// The memories an export's `<Unit>_io.json` lists.
+struct Io_memory {
+  std::string name;  // the Lean selector's RTL name
+  std::string inst;  // the graph's memory
+  std::string sim;   // lhd sim's name
+  int ordinal = -1;
+  int aw = 1;
+  int dw = 1;
+};
+std::vector<Io_memory> read_io_memories(const std::string& path) {
+  std::vector<Io_memory> out;
+  const auto text = read_text(path);
+  rapidjson::Document io;
+  io.Parse(text.c_str());
+  if (io.HasParseError() || !io.IsObject() || !io.HasMember("memories") || !io["memories"].IsArray()) {
+    return out;
+  }
+  for (const auto& m : io["memories"].GetArray()) {
+    Io_memory r;
+    const auto str = [&](const char* k) { return m.HasMember(k) && m[k].IsString() ? std::string{m[k].GetString()} : std::string{}; };
+    const auto num = [&](const char* k, int dflt) { return m.HasMember(k) && m[k].IsInt() ? m[k].GetInt() : dflt; };
+    r.name = str("name");
+    r.inst = str("inst");
+    r.sim = str("sim");
+    r.ordinal = num("ordinal", -1);
+    r.aw = num("aw", 1);
+    r.dw = num("dw", 1);
+    out.push_back(std::move(r));
+  }
+  return out;
+}
+
 // A random value of `bits` bits, in decimal (the upper bits are 0 past 64).
 std::string random_value(std::mt19937_64& rng, int bits) {
   const uint64_t v = rng();
@@ -94,7 +154,38 @@ Formal_replay::Formal_replay(Options& opts, Result& res, Lean_goals goals, std::
   std::vector<hhds::Node_class> flops;
   for (const auto node : g->body().nodes()) {
     if (gu::type_op_of(node) == Ntype_op::Memory) {
-      arrays_.emplace_back(gu::node_name_of(node));
+      for (const auto& clk : gu::inp_drivers_of(node, "clock_pin")) {  // a clock, not a value to drive
+        if (!clk.is_invalid() && gu::is_graph_input_pin(clk)) {
+          clocks.insert(std::string{clk.get_pin_name()});
+        }
+      }
+      const auto type = gu::get_driver_of_sink_name(node, "type");
+      if (type.is_const() && gu::const_of(type).is_just_i64() && gu::const_of(type).to_just_i64() == 2) {
+        continue;  // a clockless array holds no state
+      }
+      const auto sig = livehd::lec::read_mem_sig(node);
+      Start_mem m;
+      m.name = std::string{gu::node_name_of(node)};
+      m.size = sig.size;
+      m.bits = sig.bits;
+      const auto rst = gu::get_driver_of_sink_name(node, "reset");
+      m.reset = !rst.is_invalid() && !(rst.is_const() && gu::const_of(rst).is_known_false());
+      if (m.reset) {
+      } else if (!gu::get_driver_of_sink_name(node, "initial").is_invalid()) {
+        m.why = "its contents come from its initializer, and the solver may start it elsewhere";
+      } else if (sig.size <= 0 || sig.bits <= 0) {
+        m.why = "its shape is unknown";
+      } else {
+        // Its power-on contents come from a file each run reads.
+        m.loaded = true;
+        m.image = std::format("{}/img/m{}.hex", dir_, start_mems_.size());
+        fs::create_directories(dir_ + "/img");
+        std::ofstream(m.image).flush();
+        gu::create_const(*g, *Dlop::create_string(hlop::memory_image_command(16, m.image))).connect_sink(gu::find_sink_pin(node, "initial").is_invalid()
+                                                                                                        ? node.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, "initial"))
+                                                                                                        : gu::find_sink_pin(node, "initial"));
+      }
+      start_mems_.push_back(std::move(m));
       continue;
     }
     if (!gu::is_type_flop(node) || node.get_driver_pin(0).is_invalid()) {
@@ -310,22 +401,42 @@ Formal_replay::Formal_replay(Options& opts, Result& res, Lean_goals goals, std::
     const auto lgraph = std::format("{}/model/{}_Lgraph.lean", dir_, base_);
     // The root module of formal/lean is not part of the plain-lean build
     // (.olean-dev); the model reads only its Mathlib-free modules, which are.
-    bool root = false;
-    for (size_t from = 0; from <= lean_path_.size() && !root;) {
-      const auto to = std::min(lean_path_.find(':', from), lean_path_.size());
-      root = to > from && fs::exists(fs::path(lean_path_.substr(from, to - from)) / "LeanSemanticPrimitives.olean");
-      from = to + 1;
-    }
-    if (auto model = read_text(lgraph); !root && model.contains("\nimport LeanSemanticPrimitives\n")) {
+    const auto built = [&](std::string_view olean) {
+      for (size_t from = 0; from <= lean_path_.size();) {
+        const auto to = std::min(lean_path_.find(':', from), lean_path_.size());
+        if (to > from && fs::exists(fs::path(lean_path_.substr(from, to - from)) / olean)) {
+          return true;
+        }
+        from = to + 1;
+      }
+      return false;
+    };
+    auto model = read_text(lgraph);
+    bool rewrote = false;
+    if (!built("LeanSemanticPrimitives.olean") && model.contains("\nimport LeanSemanticPrimitives\n")) {
       std::string imports;
       for (const auto* m : {"SemanticPrimitives", "Translation.LGraphModel", "Translation.FastBV", "Translation.GraphRefine", "Translation.LegacyFast",
                             "Translation.WholeArray", "Translation.LegacyMem"}) {
         imports += std::format("import LeanSemanticPrimitives.{}\n", m);
       }
       model.replace(model.find("\nimport LeanSemanticPrimitives\n") + 1, std::string_view{"import LeanSemanticPrimitives\n"}.size(), imports);
+      rewrote = true;
+    }
+    // A model with memories imports OpBridge, which needs Mathlib and is not
+    // part of that build either; only the certificate's proofs use it, and the
+    // model route's export emits none.
+    if (constexpr std::string_view op = "\nimport LeanSemanticPrimitives.Translation.OpBridge\n";
+        !built("LeanSemanticPrimitives/Translation/OpBridge.olean") && model.contains(op) && model.contains("emission disabled by lean.emit_cert=false")) {
+      model.erase(model.find(op) + 1, op.size() - 1);
+      if (const auto at = model.find("\nopen OpBridge\n"); at != std::string::npos) {
+        model.erase(at + 1, std::string_view{"open OpBridge\n"}.size());
+      }
+      rewrote = true;
+    }
+    if (rewrote) {
       std::ofstream(lgraph) << model;
     }
-    std::istringstream text(read_text(lgraph));
+    std::istringstream text(model);
     for (std::string line; std::getline(text, line);) {
       if (line.starts_with(std::format("structure {}_state", base_))) {
         model_state_ = true;
@@ -333,7 +444,7 @@ Formal_replay::Formal_replay(Options& opts, Result& res, Lean_goals goals, std::
       if (line.starts_with(std::format("structure {}_edges", base_))) {
         unavailable_["model"] = "the model has several clock domains";
       }
-      if (!line.starts_with("-- in_") && !line.starts_with("-- out_")) {
+      if (!line.starts_with("-- in_") && !line.starts_with("-- out_") && !line.starts_with("-- st_")) {
         continue;
       }
       const auto arrow = line.find(" -> ");
@@ -342,13 +453,51 @@ Formal_replay::Formal_replay(Options& opts, Result& res, Lean_goals goals, std::
       }
       const auto field = line.substr(3, arrow - 3);
       const auto port = line.substr(arrow + 4);
-      (field.starts_with("in_") ? model_inputs_ : model_outputs_).emplace(port, field);
+      (field.starts_with("in_") ? model_inputs_ : field.starts_with("out_") ? model_outputs_ : model_state_fields_).emplace(port, field);
+    }
+    if (model.contains(std::format("def {}_initState", base_))) {
+      model_init_ = std::format("{}_initState", base_);
+    }
+    for (const auto& iom : read_io_memories(std::format("{}/model/{}_io.json", dir_, base_))) {
+      for (auto& m : start_mems_) {
+        if (m.loaded && (iom.inst == m.name || iom.sim == m.name)) {
+          if (const auto f = model_state_fields_.find(iom.name); f != model_state_fields_.end()) {
+            m.model_field = f->second;
+          }
+          m.aw = iom.aw;
+          m.dw = iom.dw;
+        }
+      }
+    }
+    for (auto& m : start_mems_) {
+      if (m.loaded && m.model_field.empty()) {
+        unavailable_.try_emplace("model", std::format("the model has no state field for array {}", m.name));
+      }
     }
     if (!unavailable_.contains("model")
         && lean(std::format("-R {} -o {} {}", quote(dir_ + "/model"), quote(std::format("{}/model/{}_Lgraph.olean", dir_, base_)), quote(lgraph)),
                 dir_ + "/model/build.log")
                != 0) {
       unavailable_["model"] = std::format("lean does not accept the exported model: {}", tail_of(dir_ + "/model/build.log"));
+    }
+  }
+  // The certificate's index of each array, for cert_run's `load:<file>:mem<k>`.
+  if (cert_wanted) {
+    for (const auto& iom : read_io_memories(std::format("{}/cert/{}_io.json", dir_, base_))) {
+      for (auto& m : start_mems_) {
+        if (m.loaded && (iom.inst == m.name || iom.sim == m.name)) {
+          m.cert_mem = iom.ordinal;
+          m.aw = iom.aw;
+          m.dw = iom.dw;
+        }
+      }
+    }
+    for (const auto& m : start_mems_) {
+      if (m.loaded && m.cert_mem < 0) {
+        for (const auto* r : {"ir", "vc", "fp"}) {
+          unavailable_.try_emplace(r, std::format("the certificate lists no memory for array {}", m.name));
+        }
+      }
     }
   }
 }
@@ -445,6 +594,11 @@ std::vector<Replay_run> Formal_replay::run_model_all(const std::vector<Replay_st
     std::ofstream d(data);
     for (size_t g = 0; g < stims.size(); ++g) {
       d << std::format("RUN {} {}\n", g, stims[g].cycles.size());
+      for (const auto& [k, entries] : stims[g].images) {
+        for (const auto& [at, v] : entries) {
+          d << std::format("MEM {} {} {}\n", k, at, norm(v));
+        }
+      }
       for (const auto& cycle : stims[g].cycles) {
         std::string row;
         for (const auto& port : order) {
@@ -461,19 +615,35 @@ std::vector<Replay_run> Formal_replay::run_model_all(const std::vector<Replay_st
       print += std::format(" {}={{o.{}.toNat}}", port, f->second);
     }
   }
+  // The start contents of an array: written into the state before cycle 0.
+  std::string set_mem;
+  if (model_state_) {
+    set_mem = std::format("def setMem (s : {0}_state) (k a v : Nat) : {0}_state :=\n  match k with\n", base_);
+    for (size_t k = 0; k < start_mems_.size(); ++k) {
+      const auto& m = start_mems_[k];
+      if (m.loaded && !m.model_field.empty()) {
+        set_mem += std::format("  | {0} => {{ s with {1} := LMem.writeIf true s.{1} (BitVec.ofNat {2} a) (BitVec.ofNat {3} v) }}\n", k, m.model_field, m.aw,
+                               m.dw);
+      }
+    }
+    set_mem += "  | _ => s\n\n";
+  }
   std::ofstream(file) << std::format(
       "import {0}_Lgraph\nopen {0}_Lgraph\n\n"
-      "def mkIn (v : Array Nat) : {0}_in := {{ (default : {0}_in){1} }}\n\n"
+      "def mkIn (v : Array Nat) : {0}_in := {{ (default : {0}_in){1} }}\n\n{7}"
       "def main (args : List String) : IO Unit := do\n"
       "  let lines ← IO.FS.lines (args.headD \"\")\n"
       "  let mut g := 0\n  let mut k := 0\n{2}"
       "  for line in lines do\n"
       "    let w := (line.splitOn \" \").filter (· ≠ \"\")\n"
-      "    if w.headD \"\" == \"RUN\" then\n      g := (w.getD 1 \"0\").toNat!\n      k := 0\n{3}      continue\n"
+      "    if w.headD \"\" == \"RUN\" then\n      g := (w.getD 1 \"0\").toNat!\n      k := 0\n{3}      continue\n{8}"
       "    let i := mkIn (w.toArray.map String.toNat!)\n    let o := {0}_comb i{4}\n"
       "    IO.println s!\"STEP {{g}} {{k}}{5}\"\n{6}    k := k + 1\n",
-      base_, fields.empty() ? "" : " with " + fields, model_state_ ? std::format("  let mut s : {}_state := default\n", base_) : std::string{},
-      model_state_ ? "      s := default\n" : "", model_state_ ? " s" : "", print, model_state_ ? std::format("    s := {}_next i s\n", base_) : std::string{});
+      base_, fields.empty() ? "" : " with " + fields, model_state_ ? std::format("  let mut s : {}_state := {}\n", base_, model_init_) : std::string{},
+      model_state_ ? std::format("      s := {}\n", model_init_) : std::string{}, model_state_ ? " s" : "", print,
+      model_state_ ? std::format("    s := {}_next i s\n", base_) : std::string{}, set_mem,
+      model_state_ ? "    if w.headD \"\" == \"MEM\" then\n      s := setMem s (w.getD 1 \"0\").toNat! (w.getD 2 \"0\").toNat! (w.getD 3 \"0\").toNat!\n      continue\n"
+                   : "");
   const auto log = std::format("{}/model/Replay_{}.log", dir_, tag);
   if (lean(std::format("--run {} {}", quote(file), quote(data)), log) != 0) {
     for (auto& run : runs) {
@@ -532,11 +702,19 @@ std::vector<std::vector<Replay_run>> Formal_replay::run_cert_all(const std::vect
         }
       }
     }
+    std::string loads;  // the start contents of the arrays
+    for (const auto& [k, entries] : stims[g].images) {
+      if (k < start_mems_.size() && start_mems_[k].loaded && start_mems_[k].cert_mem >= 0 && !entries.empty()) {
+        const auto img = std::format("{}/cert/{}_{}_m{}.hex", dir_, tag, g, k);
+        write_image(img, entries);
+        loads += std::format("\tload:{}:mem{}", img, start_mems_[k].cert_mem);
+      }
+    }
     for (const auto& route : routes) {
       const auto trace = std::format("{}/cert/{}_{}_{}", dir_, tag, g, route);
       fs::remove_all(trace);
-      lines.push_back(std::format("{}/cert/{}.dcert\tstim:{}\tmax:{}\troute:{}\tinit:zero\ttrace:{}", dir_, base_, stim_file, stims[g].cycles.size(), route,
-                                  trace));
+      lines.push_back(std::format("{}/cert/{}.dcert\tstim:{}\tmax:{}\troute:{}\tinit:zero{}\ttrace:{}", dir_, base_, stim_file, stims[g].cycles.size(),
+                                  route, loads, trace));
     }
   }
   const auto log = std::format("{}/cert/{}.log", dir_, tag);
@@ -615,6 +793,13 @@ std::vector<std::vector<Replay_run>> Formal_replay::run_cert_all(const std::vect
 // the cycle before).
 Replay_run Formal_replay::run_sim(const Replay_stim& stim, const std::string& tag) {
   Replay_run run{.route = "sim", .error = {}, .steps = {}};
+  // lhd sim reads each array's start contents from its file at power-on.
+  for (size_t k = 0; k < start_mems_.size(); ++k) {
+    if (start_mems_[k].loaded) {
+      const auto it = stim.images.find(k);
+      write_image(start_mems_[k].image, it == stim.images.end() ? std::map<uint64_t, std::string>{} : it->second);
+    }
+  }
   const auto test = std::format("replay_{}", tag);
   std::string text = std::format("const dut = import(\"lg:{}\")\n\ntest {} {{\n  mut d = dut\n", graph_name_, test);
   for (const auto& [port, bits] : inputs_) {
@@ -754,6 +939,7 @@ std::vector<Goal_replay> replay_refuted(Formal_replay& replay, const livehd::lec
       start_of.emplace(w.name, &w);
     }
     std::vector<std::string> open;
+    bool no_start = false;  // a register or array no reset sets, and a trace without a start state
     if (!stim.cycles.empty() && !replay.start_regs().empty()) {
       stim.cycles.front()[std::string{Formal_replay::k_start}] = "1";
       given_inputs.insert(std::string{Formal_replay::k_start});
@@ -768,13 +954,56 @@ std::vector<Goal_replay> replay_refuted(Formal_replay& replay, const livehd::lec
       given_inputs.insert(reg.port);
       if (w != nullptr && !stim.cycles.empty()) {
         stim.cycles.front()[reg.port] = w->value;
-      } else if (reg.no_reset) {
+      } else if (reg.no_reset && tr.start_known) {
         open.push_back("the start of " + reg.name);  // the solver chose it, and the trace does not say what
+      } else if (reg.no_reset) {
+        no_start = true;
       }
     }
+    // Each array from the contents the solver started it with.
+    for (size_t k = 0; k < replay.start_mems().size(); ++k) {
+      const auto& m = replay.start_mems()[k];
+      if (m.reset) {
+        continue;
+      }
+      const auto a = std::ranges::find_if(tr.start_arrays, [&](const auto& x) { return !x.name.empty() && x.name == livehd::lec::canon_flop_name(m.name); });
+      if (a == tr.start_arrays.end()) {
+        if (tr.start_known) {
+          open.push_back("the start of array " + m.name);
+        } else {
+          no_start = true;
+        }
+        continue;
+      }
+      std::map<uint64_t, std::string> img;
+      if (norm(a->fill) != "0") {
+        for (int e = 0; e < m.size; ++e) {
+          img[static_cast<uint64_t>(e)] = norm(a->fill);
+        }
+      }
+      for (const auto& [addr, v] : a->entries) {
+        const auto ix = static_cast<uint64_t>(std::stoull(addr));
+        if (norm(v) == "0") {
+          img.erase(ix);
+        } else {
+          img[ix] = norm(v);
+        }
+      }
+      if (img.empty()) {
+        continue;
+      }
+      if (m.loaded) {
+        stim.images[k] = std::move(img);
+      } else {
+        open.push_back(std::format("the start of array {} ({})", m.name, m.why));
+      }
+    }
+    if (no_start) {
+      open.push_back("the start state, which a trace of the ABC engine does not report");
+    }
     // What else the trace leaves to the replay: inputs it does not give (a
-    // closed child's outputs, an unknown constant), and an array the solver
-    // started with other contents than the routes (they start every array at 0).
+    // closed child's outputs, an unknown constant), and registers the replay
+    // cannot start (a fluid flop, a register of several stages).
     for (const auto& [name, bits] : replay.inputs()) {
       if (!given_inputs.contains(name)) {
         open.push_back("input " + name);
@@ -782,16 +1011,6 @@ std::vector<Goal_replay> replay_refuted(Formal_replay& replay, const livehd::lec
     }
     for (const auto& u : replay.unstarted()) {
       open.push_back("the start of " + u);
-    }
-    if (tr.start_arrays.empty()) {
-      for (const auto& a : replay.arrays()) {
-        open.push_back("the start of " + a);
-      }
-    }
-    for (const auto& a : tr.start_arrays) {
-      if (!a.entries.empty() || norm(a.fill) != "0") {
-        open.push_back("the start of array " + a.key);
-      }
     }
     pending.push_back(Pending{.g = std::move(g), .at = at, .from = from, .open = std::move(open)});
     stims.push_back(std::move(stim));

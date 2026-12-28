@@ -6549,6 +6549,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     // contents are a pure function of this cycle's update, compared as outputs).
     if (!mc.is_comb) {
       out.next_mem[mc.key] = a_next;
+      out.cur_mem[mc.key] = mc.a_cur;
       if (!filled_next.isNull()) {
         out.filled_next_mem[mc.key] = filled_next;
       }

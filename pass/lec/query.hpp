@@ -63,9 +63,11 @@ struct Witness_trace {
   // empty from the others): every register by its flop key (canon_flop_name)
   // and every array by its cut key, the values it holds before cycle 0. A run
   // from this state with these inputs reproduces the trace.
+  bool start_known = false;  // the engine reported the start state (cvc5 and ABC traces both do)
   std::vector<Witness_in> start_regs;
   struct Array_start {
     std::string key;
+    std::string name;  // canon_flop_name of the memory's hierarchical name, for a reader that matches it to its own graph
     int addr_w = 0;
     int bits = 0;
     int size = 0;

@@ -183,6 +183,7 @@ struct Encoded {
   // corresponding memories "collapse"), and its post-cycle contents are the
   // next-state array. Read douts are ordinary BV terms in `outputs`/pin2val.
   Io_name_map<cvc5::Term> next_mem;     // key -> next-state array
+  Io_name_map<cvc5::Term> cur_mem;      // key -> the contents this cycle starts from (a counterexample's start state)
   Io_name_map<Mem_x_state> next_mem_x;  // reference-side unknown bits, threaded by BMC
   // Alternative full STORE chain with a concrete witness for literal X
   // writes. Only valid for reads of committed state in the induction step.

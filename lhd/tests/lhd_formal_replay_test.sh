@@ -10,7 +10,10 @@
 #   * a broken copy of the unit (formal.replay_break, a test-only option that
 #     inverts its goals) is caught: `replay: DISAGREE ... the encodings differ`;
 #   * a sign-off with formal.consistency runs random inputs on every route and
-#     passes when they agree, and fails on the broken copy.
+#     passes when they agree, and fails on the broken copy;
+#   * every route starts from the solver's start state: a register no reset
+#     sets, arrays no reset sets (one in a child instance, one written whole),
+#     and the start ABC's engine reports with its trace.
 # The Lean routes run when LEAN_PATH names a build of formal/lean
 # (formal/lean/.olean-dev, `bash formal/lean/.build-proj.sh`); without it only
 # lhd sim runs, and the test says so.
@@ -126,6 +129,53 @@ for copy in sim cert; do
   verify "unreset_break_$copy" 10 hold.prp --top hold --set formal.bound=4 --emit-dir lean:lean_hold_b --set formal.replay_break=$copy
   grep -q "^    replay: DISAGREE (the encodings differ: $route: " "$OUT" || fail "the broken $copy copy is not caught: $(grep replay "$OUT")"
 done
+
+# ── arrays start where the solver started them ──────────────────────────────
+# Each goal is refuted only by an array's start contents: 77 at some address.
+# `m` is the unit's, `x.m` a child instance's, `w` an array written whole.
+cat >"$W/arrs.prp" <<'EOF'
+mod cell(a:U4, b:Bool) -> (o:U8@[])
+{
+  reg m:[16]U8 = nil
+  o = m[a]
+  if b { m[a] = 1 }
+}
+pub mod arrs(a:U4, b:Bool, c:U2) -> (o:U8@[], p:U8@[], q:U8@[])
+  ensures(o != 77, "top")
+  ensures(p != 77, "child")
+  ensures(q != 77, "whole")
+{
+  reg m:[4]U8 = nil
+  o = m[c]
+  if b and c == 3 { m[c] = 0 }
+  const x = cell(a=a, b=b)
+  p = x.o
+  reg w:[4]U8 = nil
+  q = w[c]
+  if b and c == 0 { w = [1, 2, 3, 4] }
+}
+EOF
+verify arrays 10 arrs.prp --top arrs --set formal.bound=4 --emit-dir lean:lean_arrs
+[ "$(grep -c "^    replay: agree (${ROUTES//,/, } reproduce the failure at cycle [0-9]*)" "$OUT")" -eq 3 ] \
+  || fail "the arrays' starts are not replayed: $(grep replay "$OUT")"
+for name in m x_m w; do
+  grep -q "\"name\": \"$name\"" "$W/w_arrays/simfail_arrs.json" || fail "the counterexample has no start for array $name: $(cat "$W/w_arrays/simfail_arrs.json")"
+done
+for copy in sim cert; do
+  case "$copy" in
+    sim) route=sim ;;
+    cert) route=ir ;;
+  esac
+  case ",$ROUTES," in *",$route,"*) ;; *) continue ;; esac
+  verify "arrays_break_$copy" 10 arrs.prp --top arrs --set formal.bound=4 --emit-dir lean:lean_arrs_b --set formal.replay_break=$copy
+  [ "$(grep -c "^    replay: DISAGREE (the encodings differ: $route: " "$OUT")" -eq 3 ] || fail "the broken $copy copy is not caught: $(grep replay "$OUT")"
+done
+
+# ── a trace of the ABC engine carries its start state ───────────────────────
+verify unreset_abc 10 hold.prp --top hold --set formal.bound=4 --set formal.abc=true --emit-dir lean:lean_hold_abc
+grep -q "abc bmc3 pre-pass: 0 of 1 proven, 1 refuted with a trace" "$OUT" || fail "ABC did not refute the goal: $(cat "$OUT")"
+grep -q "^    replay: agree (${ROUTES//,/, } reproduce the failure at cycle [0-9]*)" "$OUT" || fail "the ABC trace is not replayed: $(grep replay "$OUT")"
+grep -q '"key": "s", "value": "77"' "$W/w_unreset_abc/simfail_hold.json" || fail "the ABC trace does not start s at 77: $(cat "$W/w_unreset_abc/simfail_hold.json")"
 
 # ── a broken copy of the unit is caught ─────────────────────────────────────
 for copy in sim cert model; do

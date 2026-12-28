@@ -3223,14 +3223,23 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
   }
   std::vector<std::vector<Bit>> cur(m.regs.size());
   std::vector<std::vector<Abc_Obj_t*>> cur_bi(m.regs.size());
+  std::vector<std::vector<Abc_Obj_t*>> init_pi(m.regs.size());  // a free start's bits, LSB first (a counterexample's start state)
+  std::vector<std::string> init_name(m.regs.size());
   for (size_t ri = 0; ri < m.regs.size(); ++ri) {
     const auto& r = m.regs[ri];
     const uint32_t w = r.cur.getSort().getBitVectorSize();
     auto init = const_bits(ntk, r.init);
     const std::string rn = r.cur.hasSymbol() ? r.cur.getSymbol() : "r" + std::to_string(ri);
+    init_name[ri] = "init:" + rn;
     for (uint32_t i = 0; i < w; ++i) {
       auto [bi, bo] = latch(rn + "_b" + std::to_string(i));
-      const Bit iv = i < init.size() ? init[i] : pi("init:" + rn + "_b" + std::to_string(i));
+      Bit iv = nullptr;
+      if (i < init.size()) {
+        iv = init[i];
+      } else {
+        iv = pi("init:" + rn + "_b" + std::to_string(i));
+        init_pi[ri].push_back(iv);
+      }
       cur[ri].push_back(Abc_AigMux(man, started, bo, iv));
       cur_bi[ri].push_back(bi);
     }
@@ -3423,6 +3432,16 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
           }
           a.values.push_back(std::move(row));
         }
+        a.init.assign(m.regs.size(), std::string{});
+        for (size_t ri = 0; ri < m.regs.size() && !tr.empty(); ++ri) {
+          auto& v = a.init[ri];
+          v.assign(init_pi[ri].size(), '0');
+          for (size_t bit = 0; bit < init_pi[ri].size(); ++bit) {
+            if (tr[0].contains(esc_name(init_name[ri] + "_b" + std::to_string(bit)))) {
+              v[init_pi[ri].size() - 1 - bit] = '1';
+            }
+          }
+        }
         return finish(a);
       }
     }
@@ -3510,6 +3529,16 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
         }
         ans.values.push_back(std::move(row));
       }
+      ans.init.assign(m.regs.size(), std::string{});
+      for (size_t ri = 0; ri < m.regs.size(); ++ri) {
+        auto& v = ans.init[ri];
+        v.assign(init_pi[ri].size(), '0');
+        for (size_t bit = 0; bit < init_pi[ri].size(); ++bit) {
+          if (auto it = pi_ix.find(Abc_ObjRegular(init_pi[ri][bit])); it != pi_ix.end() && is_1(cex->nRegs + it->second)) {
+            v[init_pi[ri].size() - 1 - bit] = '1';
+          }
+        }
+      }
       if (!p.store.empty() && (p.reuse & kReuseCex)) {  // the trace, for replay on the next version
         std::string tr;
         Abc_Obj_t* tr_pi;
@@ -3560,6 +3589,11 @@ std::string pack(const Seq_answer& a) {
     }
     s += "\n";
   }
+  s += std::to_string(a.init.size());  // the free starts, "-" for a constant one
+  for (const auto& v : a.init) {
+    s += " " + (v.empty() ? std::string{"-"} : v);
+  }
+  s += "\n";
   return s;
 }
 
@@ -3581,6 +3615,19 @@ bool unpack(std::string_view s, size_t nwatch, Seq_answer& a) {
       if (!(in >> v)) {
         return false;
       }
+    }
+  }
+  size_t ninit = 0;
+  if (!(in >> ninit)) {
+    return false;
+  }
+  a.init.assign(ninit, std::string{});
+  for (auto& v : a.init) {
+    if (!(in >> v)) {
+      return false;
+    }
+    if (v == "-") {
+      v.clear();
     }
   }
   return true;

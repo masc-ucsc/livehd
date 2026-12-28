@@ -28,6 +28,9 @@ namespace lhd {
 // cycle `out i s n` of the goals reads.
 struct Replay_stim {
   std::vector<std::map<std::string, std::string>> cycles;  // input -> decimal value; an input left out is 0
+  // The start contents of each array (index into Formal_replay::start_mems()):
+  // address -> decimal value, every entry that is not 0. An array left out starts at 0.
+  std::map<size_t, std::map<uint64_t, std::string>> images;
 };
 
 struct Replay_run {
@@ -64,8 +67,25 @@ public:
   };
   static constexpr std::string_view k_start = "lhd_replay_start";
   [[nodiscard]] const std::vector<Start_reg>& start_regs() const { return start_regs_; }
-  // The arrays (memories) of the unit: every route starts them at 0.
-  [[nodiscard]] const std::vector<std::string>& arrays() const { return arrays_; }
+  // The arrays (memories) of the unit. Every route starts one that holds state
+  // and no reset sets from a stimulus's image (`loaded`): the replay's copy
+  // reads its power-on contents from a file (`std.readmemh`), which lhd sim
+  // reads at power-on, cert_run gets as `load:<file>:mem<k>` and the model
+  // route writes into the state before cycle 0.
+  struct Start_mem {
+    std::string name;  // node name, as the solver's trace names it
+    int size = 0;
+    int bits = 0;
+    bool loaded = false;  // its start comes from the image
+    bool reset = false;   // a reset sets it: its start does not matter
+    std::string why;      // when neither: why its start stays open
+    std::string image;    // the file the copy for lhd sim reads at power-on
+    int cert_mem = -1;    // its index in the certificate (`_io.json` memories)
+    std::string model_field;
+    int aw = 1;  // address and data widths of the certificate's memory
+    int dw = 1;
+  };
+  [[nodiscard]] const std::vector<Start_mem>& start_mems() const { return start_mems_; }
   // Registers no reset sets whose start the replay cannot give (a fluid flop,
   // a register of several stages): they start at 0.
   [[nodiscard]] const std::vector<std::string>& unstarted() const { return unstarted_; }
@@ -90,11 +110,13 @@ private:
   std::vector<std::pair<std::string, int>> inputs_;
   std::vector<std::string> outputs_;
   std::vector<Start_reg> start_regs_;
-  std::vector<std::string> arrays_;
+  std::vector<Start_mem> start_mems_;
   std::vector<std::string> unstarted_;
   std::map<std::string, std::string> unavailable_;
   std::map<std::string, std::string> model_inputs_;   // port -> field of `<Unit>_in`
   std::map<std::string, std::string> model_outputs_;  // port -> field of `<Unit>_out`
+  std::map<std::string, std::string> model_state_fields_;  // RTL name -> field of `<Unit>_state`
+  std::string model_init_ = "default";                     // the model's start state
   bool model_state_ = false;
   std::string lean_path_;
   std::string toolchain_dir_;

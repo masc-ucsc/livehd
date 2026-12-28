@@ -3,8 +3,9 @@
 #
 # A randomized differential test of the encodings of `lhd formal verify`: small
 # Pyrope units with contracts, generated from a seed, each with registers that a
-# reset sets and registers that none sets. Every refuted goal's counterexample
-# runs again on every route of the exported unit (lhd/lhd_formal_replay.hpp):
+# reset sets and registers that none sets, and an array that none sets. Every
+# refuted goal's counterexample runs again on every route of the exported unit
+# (lhd/lhd_formal_replay.hpp):
 # the Lean model of the goals, LiveHD's Lean simulators (cert_run ir, vc, fp)
 # and lhd sim, from the solver's start state. Each replay must agree with the
 # solver. The control breaks one route of one unit (formal.replay_break): every
@@ -71,7 +72,7 @@ def val(depth, names):
 for u in range(units):
     name = f"fz{u}"
     ins = ["a", "b"]
-    outs = ["o0", "o1", "o2"]
+    outs = ["o0", "o1", "o2", "o3"]
     lines = []
     for g in range(goals):
         x = val(1, ins + outs)
@@ -94,7 +95,12 @@ for u in range(units):
             body.append(f"  if go {{ {r} = {e} }}")
         else:
             body.append(f"  {r} = {e}")
-    text = (f"pub mod {name}(a:U4, b:U4, go:Bool) -> (o0:U4@[], o1:U4@[], o2:U4@[])\n" + "\n".join(lines) + "\n{\n" + "\n".join(body) + "\n}\n")
+    # an array no reset sets: read at a, written at b
+    body.append("  reg mm:[4]U4 = nil")
+    body.append("  o3 = mm[a#[0..<2]]")
+    body.append(f"  if go {{ mm[b#[0..<2]] = {val(1, regs + ins)} }}")
+    text = (f"pub mod {name}(a:U4, b:U4, go:Bool) -> (o0:U4@[], o1:U4@[], o2:U4@[], o3:U4@[])\n" + "\n".join(lines) + "\n{\n" + "\n".join(body)
+            + "\n}\n")
     open(f"{w}/{name}.prp", "w").write(text)
 PYEOF
 [ -f "$W/fz0.prp" ] || fail "no unit was generated"

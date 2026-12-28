@@ -834,6 +834,7 @@ void put_trace(std::string& b, const Witness_trace& tr) {
   put_str(b, tr.root_impl);
   put_str(b, tr.root_src);
   // The start state (formal verify): the registers, then the arrays.
+  b.push_back(static_cast<char>(tr.start_known ? 1 : 0));
   put_u32(b, static_cast<uint32_t>(tr.start_regs.size()));
   for (const auto& in : tr.start_regs) {
     put_str(b, in.name);
@@ -843,6 +844,7 @@ void put_trace(std::string& b, const Witness_trace& tr) {
   put_u32(b, static_cast<uint32_t>(tr.start_arrays.size()));
   for (const auto& a : tr.start_arrays) {
     put_str(b, a.key);
+    put_str(b, a.name);
     put_u32(b, static_cast<uint32_t>(a.addr_w));
     put_u32(b, static_cast<uint32_t>(a.bits));
     put_u32(b, static_cast<uint32_t>(a.size));
@@ -1085,9 +1087,14 @@ bool get_trace(std::string_view& b, Witness_trace& tr) {
   }
   tr.root_cycle = static_cast<int>(rcyc);
   // The start state, written after the root cut.
+  if (b.empty()) {
+    return true;
+  }
+  tr.start_known = b.front() != 0;
+  b.remove_prefix(1);
   uint32_t nr = 0;
   if (!get_u32(b, nr)) {
-    return true;
+    return false;
   }
   tr.start_regs.clear();
   for (uint32_t i = 0; i < nr; ++i) {
@@ -1107,7 +1114,7 @@ bool get_trace(std::string_view& b, Witness_trace& tr) {
   for (uint32_t i = 0; i < na; ++i) {
     Witness_trace::Array_start a;
     uint32_t aw = 0, bits = 0, size = 0, ne = 0;
-    if (!get_str(b, a.key) || !get_u32(b, aw) || !get_u32(b, bits) || !get_u32(b, size) || !get_str(b, a.fill) || !get_u32(b, ne)) {
+    if (!get_str(b, a.key) || !get_str(b, a.name) || !get_u32(b, aw) || !get_u32(b, bits) || !get_u32(b, size) || !get_str(b, a.fill) || !get_u32(b, ne)) {
       return false;
     }
     a.addr_w = static_cast<int>(aw);
@@ -15738,7 +15745,6 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
 
   // Memory state[0]: fresh array per cut key.
   Io_name_map<cvc5::Term> mem;
-  Io_name_map<Mem_sig> start_shape;
   {
     Io_name_map<int> occ;
     for (auto node : design->body().nodes(hhds::Node_order::forward)) {
@@ -15756,12 +15762,14 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
       cvc5::Sort asort = tm.mkArraySort(tm.mkBitVectorSort(static_cast<uint32_t>(sig.addr_w)), tm.mkBitVectorSort(static_cast<uint32_t>(sig.bits)));
       mem[key] = tm.mkConst(asort, "m0_" + key);
-      start_shape[key] = sig;
     }
   }
   // The state before cycle 0, for the start of a counterexample's trace.
   const Io_name_map<Val> start_state = state;
   const Io_name_map<cvc5::Term> start_mem = mem;
+  Io_name_map<std::string> start_name;  // memory key -> name, filled at the first trace
+  Io_name_map<Mem_sig> start_sig;       // memory key -> shape, likewise
+  Io_name_map<cvc5::Term> mem0;         // memory key -> its contents in cycle 0, from the encoder
 
   // ── P1 assume classification: input | internal | unchecked ────────────────
   // One PROBE encode against FRESH state/memory symbols classifies every
@@ -15972,6 +15980,24 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     }
     // The start state: what the solver chose for every register and array.
     // Best effort: a value the solver cannot give leaves that start open.
+    tr.start_known = true;
+    // Each array's name, by the key the encoder gives it: the same walk
+    // (every occurrence, forward), the same shape ordinals. Built at the first trace.
+    if ((!start_mem.empty() || !mem0.empty()) && start_name.empty()) {
+      Io_name_map<int> occ;
+      for (auto node : design->occurrences().nodes(hhds::Node_order::forward)) {
+        if (graph_util::type_op_of(node) != Ntype_op::Memory || !node.has_out_edges()) {
+          continue;
+        }
+        const Mem_sig sig = read_mem_sig(node);
+        if (sig.bits <= 0 || sig.size <= 0) {
+          continue;
+        }
+        const auto key = mem_state_key(sig, occ[std::to_string(sig.size) + "x" + std::to_string(sig.bits)]++);
+        start_name.try_emplace(key, canon_flop_name(node.get_hier_name()));
+        start_sig.try_emplace(key, sig);
+      }
+    }
     for (const auto& [key, val] : start_state) {
       try {
         if (cvc5::Term v = solver.getValue(solver_term(val.term)); !v.isNull() && v.getSort().isBitVector()) {
@@ -15981,12 +16007,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
     }
     std::sort(tr.start_regs.begin(), tr.start_regs.end(), [](const Witness_in& a, const Witness_in& b) { return a.name < b.name; });
-    for (const auto& [key, term] : start_mem) {
-      const auto shape = start_shape.find(key);
-      if (shape == start_shape.end() || !term.getSort().isArray()) {
+    for (const auto& [key, term] : mem0.empty() ? start_mem : mem0) {
+      const auto shape = start_sig.find(key);
+      if (shape == start_sig.end() || term.isNull() || !term.getSort().isArray()) {
         continue;
       }
-      Witness_trace::Array_start a{.key = key, .addr_w = shape->second.addr_w, .bits = shape->second.bits, .size = shape->second.size, .fill = "0", .entries = {}};
+      const auto nm = start_name.find(key);
+      Witness_trace::Array_start a{.key = key, .name = nm == start_name.end() ? std::string{} : nm->second, .addr_w = shape->second.addr_w, .bits = shape->second.bits, .size = shape->second.size, .fill = "0", .entries = {}};
       try {
         if (arrays) {
           // Blasted to bit-vectors: read each entry through a select.
@@ -16147,6 +16174,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     }
 
     Encoded e = enc.encode(design, &sh, "d" + std::to_string(cyc) + "_", &mem, &reads);
+    if (cyc == 0) {
+      mem0 = e.cur_mem;  // every memory's start, a child's too (start_mem has the top's)
+    }
     if (!e.ok) {
       res.verdict = Verdict::Undecided;
       res.unsupported = e.unsupported;  // refusal, not a budget-out
@@ -17005,11 +17035,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           }
         }
       }
+      std::vector<std::string> sm_keys;  // the state key of each sm.regs entry, for a trace's start state
       for (const auto& [key, v] : state) {
         if (!ok) {
           break;
         }
         auto nit = ae.outputs.find("\x01nxt:" + key);
+        sm_keys.push_back(key);
         sm.regs.push_back(Seq_reg{acur[key].term, nit != ae.outputs.end() ? fit_to(tm, nit->second, v.width) : acur[key].term,
                                   v.term.getKind() == cvc5::Kind::CONST_BITVECTOR ? v.term : cvc5::Term(), phase_run && bank_hold_keys.contains(key)});
       }
@@ -17166,7 +17198,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           return d;
         };
         // A trace from ABC (round 2, or a replayed one) makes the property refuted.
-        auto take_trace = [&](Prop_result& pr, int at, const std::vector<std::vector<std::string>>& values) {
+        auto take_trace = [&](Prop_result& pr, int at, const std::vector<std::vector<std::string>>& values, const std::vector<std::string>& init) {
           pr.refuted_at = at;
           any_refuted = true;
           ++n_cex;
@@ -17192,6 +17224,21 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               auto& in = tr.cycles[static_cast<size_t>(c)].inputs;
               std::sort(in.begin(), in.end(), [](const Witness_in& x, const Witness_in& y) { return x.name < y.name; });
             }
+            // The start state: a constant start as it is, a free one as ABC chose it.
+            tr.start_known = !init.empty() || sm.regs.empty();
+            for (size_t ri = 0; ri < sm.regs.size() && ri < sm_keys.size() && tr.start_known; ++ri) {
+              const auto& r = sm.regs[ri];
+              std::string val;
+              if (!r.init.isNull()) {
+                val = r.init.getBitVectorValue(10);
+              } else if (ri < init.size() && !init[ri].empty()) {
+                val = bin_to_dec(init[ri]);
+              } else {
+                continue;
+              }
+              tr.start_regs.push_back(Witness_in{sm_keys[ri], val, static_cast<int>(r.cur.getSort().getBitVectorSize())});
+            }
+            std::sort(tr.start_regs.begin(), tr.start_regs.end(), [](const Witness_in& x, const Witness_in& y) { return x.name < y.name; });
             pr.trace = std::move(tr);
             pr.witness = witness_string(pr.trace);
           }
@@ -17207,7 +17254,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             ++n_clean;
           } else if (first[pi].frame >= 0 && first[pi].how == "cex" && first[pi].exact && first[pi].values.size() == static_cast<size_t>(first[pi].frame) + 1) {
             ++n_fail;
-            take_trace(pr, first[pi].frame, first[pi].values);  // replayed: no second round
+            take_trace(pr, first[pi].frame, first[pi].values, first[pi].init);  // replayed: no second round
           } else if (first[pi].frame >= 0) {
             pr.abc_first_fail = first[pi].frame;
             ++n_fail;
@@ -17227,7 +17274,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             if (!a.exact || a.frame < 0 || a.values.size() != static_cast<size_t>(cm.props[ci].at) + 1) {
               continue;  // cvc5 checks it from the first failing cycle on
             }
-            take_trace(res.props[asked[cex_of[ci]]], cm.props[ci].at, a.values);
+            take_trace(res.props[asked[cex_of[ci]]], cm.props[ci].at, a.values, a.init);
           }
         }
         if (solve_budget_on) {

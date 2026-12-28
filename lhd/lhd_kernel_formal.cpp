@@ -5837,7 +5837,7 @@ static void emit_witness_json(const std::string& path, std::string_view kind, st
     j += std::format("]}}{}\n", c + 1 < t.cycles.size() ? "," : "");
   }
   j += "    ]\n  }";
-  if (!t.start_regs.empty() || !t.start_arrays.empty()) {
+  if (t.start_known || !t.start_regs.empty() || !t.start_arrays.empty()) {
     // The state the trace starts from, as the solver chose it.
     j += ",\n  \"start\": {\n    \"registers\": [";
     for (size_t i = 0; i < t.start_regs.size(); ++i) {
@@ -5851,8 +5851,8 @@ static void emit_witness_json(const std::string& path, std::string_view kind, st
       for (const auto& [at, v] : a.entries) {
         entries += std::format("{}[\"{}\", \"{}\"]", entries.empty() ? "" : ", ", at, v);
       }
-      j += std::format("{}{{\"key\": \"{}\", \"size\": {}, \"bits\": {}, \"fill\": \"{}\", \"entries\": [{}]}}", i ? ", " : "", esc(a.key), a.size,
-                       a.bits, esc(a.fill), entries);
+      j += std::format("{}{{\"key\": \"{}\", \"name\": \"{}\", \"size\": {}, \"bits\": {}, \"fill\": \"{}\", \"entries\": [{}]}}", i ? ", " : "",
+                       esc(a.key), esc(a.name), a.size, a.bits, esc(a.fill), entries);
     }
     j += "]\n  }";
   }
