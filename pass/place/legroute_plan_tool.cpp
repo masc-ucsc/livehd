@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// legroute_plan_tool DEF SHARE [--layers LOW:HIGH] LEF...: the placement planner's global route (legroute.global) on a placed DEF, for
+// legroute_plan_tool DEF SHARE [--layers LOW:HIGH] [--replay-routed NETS.tsv] LEF...: the placement planner's global route on a placed DEF, for
 // comparing its capacity model against another router's result on the same placement.
+// Replay pools regular signal centerlines across layers and checks a one-tile margin around the fresh guides.
+// It preserves snapshot rules but does not charge additional tracks for nondefault widths or spacing.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -14,19 +16,26 @@
 #include <vector>
 
 #include "legroute.hpp"
+#include "legroute_replay.hpp"
 #include "steiner_topology.hpp"
 
 int main(int argc, char** argv) {
   const bool layers = argc > 3 && std::string_view(argv[3]) == "--layers";
-  const int first_lef = layers ? 5 : 3;
+  const int mode = layers ? 5 : 3;
+  const bool replay = argc > mode && std::string_view(argv[mode]) == "--replay-routed";
+  const int first_lef = mode + (replay ? 2 : 0);
   if (argc <= first_lef) {
-    std::fprintf(stderr, "usage: legroute_plan_tool DEF CAPACITY_SHARE [--layers LOW:HIGH] LEF...\n");
+    std::fprintf(stderr, "usage: legroute_plan_tool DEF CAPACITY_SHARE [--layers LOW:HIGH] [--replay-routed NETS.tsv] LEF...\n");
+    return 2;
+  }
+  if (replay && (std::getenv("TREE_LEDGER") || std::getenv("PIN_SPREAD_DEF") || std::getenv("LHD_REPAIR_DEF"))) {
+    std::fprintf(stderr, "route replay is incompatible with TREE_LEDGER, PIN_SPREAD_DEF and LHD_REPAIR_DEF\n");
     return 2;
   }
   namespace ph = livehd::physical;
   std::vector<std::string> lefs(argv + first_lef, argv + argc);
   const auto tech = ph::read_lef(lefs);
-  auto fp = ph::read_def(argv[1]);
+  auto fp = replay ? ph::read_def_snapshot(argv[1], &tech) : ph::read_def(argv[1]);
   if (const char* path = std::getenv("TREE_LEDGER")) {
     // The wire ledger's trees, TREE_LEDGER=gcell.hints: per signal net of the DEF, a TSV row on stdout
     // with its HPWL, the tree the global route followed (from the hints; empty for a maze tree), the Prim-Dijkstra tree
@@ -191,6 +200,9 @@ int main(int argc, char** argv) {
   }
   lopt.capacity_share = std::stod(argv[2]);
   lopt.global_pattern = true;
+  if (replay) {
+    lopt.keep_edge_capacity = true;
+  }
   if (const char* v = std::getenv("PIN_CHARGE")) {
     lopt.pin_charge = std::atof(v);  // pin-aware capacity (default 1, 0 off)
   }
@@ -256,7 +268,24 @@ int main(int argc, char** argv) {
   livehd::placement::Legroute_cut_check cut;
   livehd::gcell::Hints hints;  // env HINTS=path: the gcell hints file for `lhd route --set route.gcell_hints=path`
   const auto plan = livehd::placement::legroute_plan(tech, fp, livehd::timing::Feedback{}, lopt, {}, ph::detect_tech_profile(tech), 100000, &cg, nullptr,
-                                                     std::getenv("HINTS") ? &hints : nullptr, &cut);
+                                                     replay || std::getenv("HINTS") ? &hints : nullptr, &cut);
+  if (replay) {
+    std::ofstream nets(argv[mode + 1]);
+    const auto r = livehd::placement::replay_routes(fp, hints, nets);
+    nets.close();
+    if (!nets) {
+      std::fprintf(stderr, "could not write route replay to %s\n", argv[mode + 1]);
+      return 2;
+    }
+    std::printf(
+        "replay {\"x0\":%lld,\"y0\":%lld,\"tile_w\":%lld,\"tile_h\":%lld,\"cols\":%d,\"rows\":%d,"
+        "\"wired\":%zu,\"unwired\":%zu,\"excluded\":%zu,\"crossings_h\":%zu,\"crossings_v\":%zu,\"zero_capacity_crossings\":%zu,"
+        "\"overflow_edges\":%zu,\"overflow_tracks\":%zu,\"compared_nets\":%zu,\"compared_crossings\":%zu,\"guide_edges\":%zu,"
+        "\"shared_edges\":%zu,\"outside_margin1_nets\":%zu,\"outside_margin1_crossings\":%zu}\n",
+        (long long)hints.x0, (long long)hints.y0, (long long)hints.tile_w, (long long)hints.tile_h, hints.cols, hints.rows, r.wired, r.unwired, r.excluded,
+        r.crossings_h, r.crossings_v, r.zero_capacity_crossings, r.overflow_edges, r.overflow_tracks, r.compared_nets, r.compared_crossings, r.guide_edges,
+        r.shared_edges, r.outside_margin1_nets, r.outside_margin1_crossings);
+  }
   std::printf("signal cut: %zu nets across %s %d, %zu admitted tracks, ratio %.3f\n", cut.cut_nets, cut.cut_vertical ? "column" : "row", cut.cut_index,
               cut.cut_tracks, cut.cut_ratio);
   if (pin_spread_def) {

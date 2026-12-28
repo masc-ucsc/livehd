@@ -1493,11 +1493,25 @@ cc_test(
     copts = COPTS,
     deps = [":legroute_test_frame", "@googletest//:gtest_main"],
 )
+cc_library(
+    name = "legroute_replay",
+    srcs = ["legroute_replay.cpp"],
+    hdrs = ["legroute_replay.hpp"],
+    copts = COPTS,
+    deps = [":gcell_hints", "//inou/lefdef:inou_lefdef"],
+)
+cc_test(
+    name = "legroute_replay_test",
+    size = "small",
+    srcs = ["legroute_replay_test.cpp"],
+    copts = COPTS,
+    deps = [":legroute_replay", "@googletest//:gtest_main"],
+)
 cc_binary(
     name = "legroute_plan_tool",
     srcs = ["legroute_plan_tool.cpp"],
     copts = COPTS,
-    deps = [":legroute"],
+    deps = [":legroute", ":legroute_replay"],
 )
 cc_test(
     name = "legroute_plan_test",
