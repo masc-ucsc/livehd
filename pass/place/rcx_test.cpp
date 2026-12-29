@@ -373,8 +373,9 @@ END DensityModel 0
   EXPECT_DOUBLE_EQ(pairs[0][1], 1);
   EXPECT_DOUBLE_EQ(pairs[0][2], 2);
   EXPECT_DOUBLE_EQ(pairs[1][2], 2);
-  EXPECT_DOUBLE_EQ(pairs[0][3], 1);
-  EXPECT_DOUBLE_EQ(pairs[3][0], 1);
+  // The two wires alone share 2 fF/um, and half of it is new to each. The neighbor two pitches away leaves 5/6 of the ground open.
+  EXPECT_DOUBLE_EQ(pairs[0][3], .5 * 5 / 6);
+  EXPECT_DOUBLE_EQ(pairs[3][0], .5 * 5 / 6);
   EXPECT_DOUBLE_EQ(capacitance(out.nets[0].tree), 4.5);
   EXPECT_DOUBLE_EQ(capacitance(out.nets[2].tree), 1);
   // The distant segment attaches to the near end with 75% weight.
@@ -512,9 +513,145 @@ TEST(Rcx, ReflectedDiagonalAndCrossing) {
     EXPECT_DOUBLE_EQ(cc[1], 1);
     EXPECT_DOUBLE_EQ(cc[2], 1);
     EXPECT_DOUBLE_EQ(cc[3], 0);
-    EXPECT_NEAR(capacitance(out.nets[0].tree), .98 * 2 + .02 * 6, 1e-12);
+    EXPECT_NEAR(capacitance(out.nets[0].tree), .9 * 2 + .1 * 6, 1e-12);  // the crossing counts for one pitch
     std::swap(metal[1].span.cross, metal[2].span.cross);
   }
+}
+
+// The tables with metal above a wire were made under a whole grid at the smallest pitch.
+TEST(Rcx, CrossingWiresAddUpToTheCalibratedGrid) {
+  Rules rules;
+  rules.layers["bottom"] = {.metal = 1, .width = .02, .substrate = {{.08, 0, 1}}, .contexts = {{{0, 2}, {{.08, 0, 3}}}}};
+  rules.layers["top"] = {.metal = 2, .width = .02, .substrate = {{.08, 0, 1}}};
+  const auto ground = [&](int step) {
+    std::vector<Metal> metal{
+        {0, {"bottom", true, 0, 0, 1000, 0, 1, 20}}
+    };
+    for (int x = 50; x < 1000; x += step) {
+      metal.push_back({
+          1, {"top", false, x, -200, 200, 0, 1, 20}
+      });
+    }
+    Snapshot out;
+    out.nets.resize(2);
+    for (auto& net : out.nets) {
+      net.tree.nodes.resize(2);
+    }
+    extract_metal(out, rules, metal, 1000);
+    return capacitance(out.nets[0].tree);
+  };
+  EXPECT_NEAR(ground(100), 6, 1e-12);
+  EXPECT_NEAR(ground(200), (6. + 2.) / 2, 1e-12);
+}
+
+// A wider wire has a larger area but the same side walls.
+TEST(Rcx, ExtraWidthAddsAreaOnly) {
+  Rules rules;
+  rules.layers["low"] = {
+      .metal = 1, .width = .02, .substrate = {{.08, 4, 1}, {.28, 0, 3}}
+  };
+  std::vector<Metal> metal{
+      {0,     {"low", true, 0, 0, 1000, 0, 1, 40}},
+      {1, {"low", true, 110, 500, 1000, 0, 1, 20}}
+  };
+  Snapshot out;
+  out.nets.resize(2);
+  for (auto& net : out.nets) {
+    net.tree.nodes.resize(2);
+  }
+  extract_metal(out, rules, metal, 1000);
+  EXPECT_NEAR(capacitance(out.nets[0].tree), .5 * (3 + 3 + 1) + .5 * (3 + 1 + 1), 1e-12);
+  EXPECT_NEAR(capacitance(out.nets[1].tree), .5 * (3 + 1), 1e-12);
+}
+
+// A wire that covers the whole side hides what is behind it, but not a wide wire whose edge is closer.
+TEST(Rcx, WideWireBehindANeighborCanBeCloser) {
+  Rules rules;
+  rules.layers["low"] = {
+      .metal = 1, .width = .02, .substrate = {{.07, 6, 1}, {.08, 4, 1}, {.28, 1, 2}, {.48, 0, 3}}
+  };
+  std::vector<Metal> metal{
+      {0,   {"low", true, 0, 0, 1000, 0, 1, 20}},
+      {1, {"low", true, 100, 0, 1000, 0, 1, 20}},
+      {1, {"low", true, 160, 0, 500, 0, 1, 160}},
+      {2, {"low", true, 200, 0, 1000, 0, 1, 20}}
+  };
+  Snapshot out;
+  out.nets.resize(3);
+  for (auto& net : out.nets) {
+    net.tree.nodes.resize(2);
+  }
+  extract_metal(out, rules, metal, 1000);
+  double pair = 0;
+  for (const auto& c : out.nets[0].coupling) {
+    EXPECT_EQ(c.other_net, 1U);
+    pair += c.ff;
+  }
+  // The victim sees the wide piece at .07 um over half its length and the wire at .08 um over the rest. From the other side
+  // the wire sees the victim all along, and hides it from the wide piece.
+  EXPECT_NEAR(pair, .5 * (.5 * 6 + .5 * 4) + .5 * 4, 1e-12);
+}
+
+TEST(Rcx, PowerWiresAreNeighborsAndLayers) {
+  ph::Technology tech;
+  tech.routing_layers = {"M1", "M2", "M3"};
+  for (const auto& name : tech.routing_layers) {
+    tech.layers[name].width = .02;
+  }
+  ph::Floorplan fp;
+  fp.nets.push_back({
+      "a", {{"PIN", "a"}, {"PIN", "y"}},
+       {{"ROUTED", {{"M1", {}, {}, {ph::Route_point{100, 100, 0}, ph::Route_point{1100, 100, 0}}}}}}
+  });
+  for (const auto& [name, x] : {
+           std::pair{"a",  100},
+           {"y", 1100}
+  }) {
+    fp.terminals.push_back({name, "a", x == 100 ? "INPUT" : "OUTPUT", x, 100, ph::Orientation::N, ph::Status::PLACED, {{"M1", {-10, -10, 10, 10}}}});
+  }
+  ph::Parasitics rc;
+  rc.nets.push_back({
+      "a", {{"a", 0}, {"y", 0}},
+       {{0, 1, 0}}
+  });
+  Rules rules;
+  rules.layers["M1"] = {
+      .metal = 1,
+      .width = .02,
+      .resistance = 5,
+      .substrate = {                         {.08, 4, 1},                            {.28, 0, 3}},
+      .contexts = {{{0, 2}, {{.08, 2, 2}, {.28, 0, 5}}}, {{0, 3}, {{.08, 3, 1.5}, {.28, 0, 4}}}}
+  };
+  rules.layers["M2"] = {.metal = 2, .width = .02, .substrate = {{.08, 0, 1}}};
+  rules.layers["M3"] = {.metal = 3, .width = .02, .substrate = {{.08, 0, 1}}};
+  std::vector<ph::Route_path> supply;
+  const auto extract = [&] {
+    fp.special_nets = {
+        {"VSS", {}, {{"ROUTED", supply}}}
+    };
+    const auto out = detailed_route(fp, tech, rc, {}, {}, &rules);
+    EXPECT_TRUE(out.fallback.empty());
+    EXPECT_TRUE(out.nets.at(0).coupling.empty());
+    return capacitance(out.nets.at(0).tree);
+  };
+  EXPECT_NEAR(extract(), 3 + 3, 1e-12);
+  // A rail one pitch away. The supply does not switch, so what the two share is all ground of the signal.
+  supply.push_back({
+      "M1", 20, {},
+        {ph::Route_point{100, 0, {}}, ph::Route_point{1100, 0, {}}}
+  });
+  EXPECT_NEAR(extract(), 3 + 1 + 4, 1e-12);
+  // A strap across it stands for its width and half a space on both sides, .28 um of M2. A strap along it, wide enough to cover
+  // it, is metal above as well. The nearest metal counts where both do.
+  supply.push_back({
+      "M2", 200, {},
+        {ph::Route_point{600, 0, {}}, ph::Route_point{600, 1000, {}}}
+  });
+  supply.push_back({
+      "M3", 400, {},
+        {ph::Route_point{100, 100, {}}, ph::Route_point{600, 100, {}}}
+  });
+  EXPECT_NEAR(extract(), .36 * (3 + 1 + 4) + .28 * (5 + 2 + 2) + .36 * (4 + 1.5 + 3), 1e-12);
 }
 
 TEST(Rcx, BadExtractionDeck) {

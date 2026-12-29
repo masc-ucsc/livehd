@@ -244,9 +244,13 @@ multiply by 1000. OpenROAD 26Q4-1473-ga3bffd1769 gave these values in fF.
 
 Reversing declaration order did not change the values. In a separate
 two-wire control with no third conductor, the M2/M3 pairs measured
-.580000 aligned and .509422 offset. The nominal-width LiveHD model
-returns these two-wire values in both orientations. It passes the
-reflection check but can miss screening by the third conductor.
+.580000 aligned and .509422 offset. The nominal-width LiveHD model gives
+.186 and .163 for M3 and .098 for both on M4, the same for both
+orientations and both orders. It charges half of a two-wire value, because
+that is what a pair adds to each of its wires, and lets the neighbors on the
+wire's own layer screen it as much as its ground. The sums per wire are
+meant to be right. The coupling itself is low by the other half, which stays
+in the ground.
 
 For a lateral M2 pair at nominal pitch, the coupling in fF was .961991
 in LiveHD and OpenRCX and .963723 in RustRCX. The RustRCX adapter
@@ -336,6 +340,47 @@ for Rocket. With the original LEF it had been 1.166 and 1.174. The
 incident C ratios were .968 and .978. Ground ratios were .569 and .538,
 and incident mutual ratios were 1.369 and 1.384. This is further evidence
 that total C alone cannot validate a crosstalk model.
+
+### Comparison on other routed layouts
+
+The replays above were made before four corrections of the deck model. A
+crossing wire now stands for its width and half a space on both sides, and
+not for its metal alone, because the tables were made under a full grid. A
+pair on two layers is charged as described above. The power wires are
+neighbors and layers. A via landing on a cell pin adds nothing.
+
+The table compares the corrected model with OpenRCX at its default options
+(a pair below .1 fF is ground). It has one row per router and technology.
+The ranges are over the layouts of a row.
+
+| Router, technology | Layouts | Nets | Total wire C ratio | Median C ratio above 1 fF | 10 to 90% of these nets | Sinks with R within 5% |
+|---|---|---:|---:|---:|---:|---:|
+| LiveHD, ASAP7 | SHA3, NVDLA M and P, BlackParrot | 254,664 | .995–1.000 | .987–1.000 | .965–1.019 | 98.4–100% |
+| LiveHD, Nangate45 | SHA3, NVDLA M | 43,480 | .997–1.001 | .998 | .987–1.011 | 99.8–99.9% |
+| OpenROAD, ASAP7 | SHA3, NVDLA A and P, TPU | 174,872 | 1.008–1.024 | 1.003–1.023 | .972–1.043 | 99.4–100% |
+| OpenROAD, Nangate45 | SHA3, NVDLA A and P, TPU, Eyeriss | 508,890 | 1.005–1.026 | 1.005–1.020 | .979–1.059 | 96.4–99.5% |
+
+Before the corrections the totals of the LiveHD layouts were .951 to 1.028,
+and the middle 80% of their nets above 1 fF reached from .88 to 1.11.
+Between 5 and 100% of the nets of an OpenROAD layout were refused, for
+landings and pins that touch beside a centerline. The summed R is .976 to
+.990 of OpenRCX, which adds half a width at the ends of each wire piece.
+
+On the OpenROAD layouts the nets of .2 to .5 fF are 3 to 12% above OpenRCX.
+That extractor sees no metal of a via. The router leaves the landings of
+stacked vias uncovered, and LiveHD counts these as wire. A three-dimensional
+field calculation of a 140 nm landing gives the C of 90 nm of wire when it
+is alone and of 160 nm between two neighbors, so they stay counted.
+
+The same calculation for 449 ASAP7 nets, on an invented homogeneous stack
+and with a deck made from that stack, gave 6 to 9% more than the extractor.
+Most of it is on wires with few crossings: a lone wire across collects the
+field of more than half a space on each side. No table of a deck has that
+case, so the model has no term for it.
+
+For four of the layouts the clock period that OpenSTA finds with either
+set of wires agrees within .5%. Read each SPEF in a process of its own.
+A second `read_spef` keeps the coupling capacitors of the first one.
 
 ## Predicting the deck extraction
 

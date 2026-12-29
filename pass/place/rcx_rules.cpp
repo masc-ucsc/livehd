@@ -105,9 +105,10 @@ Rules Rules::read(std::istream& in, const physical::Technology& tech, const plac
       if (!rows.empty() && gap <= rows.back().gap) {
         throw std::invalid_argument("OpenRCX gaps must increase");
       }
-      // DIST capacitances are pF/um. Use the two exposed sides
-      // of the isolated DIAGUNDER calibration pair.
-      rows.push_back({gap, 1000 * (kind == "DIAGUNDER" ? 2 * cg : cc), 1000 * cg});
+      // DIST capacitances are pF/um. A DIAGUNDER row is half of what two parallel wires with nothing around them share. That
+      // half is what the pair adds to a wire: the other half replaces field that the ground rows, made without the
+      // partner, counted already.
+      rows.push_back({gap, 1000 * (kind == "DIAGUNDER" ? cg : cc), 1000 * cg});
     }
     if (!std::getline(in, line) || !line.starts_with("END DIST")) {
       throw std::invalid_argument("missing END DIST in OpenRCX rules");
@@ -203,31 +204,41 @@ void Rules::configure(placement::Route_technology_rc& model) const {
 }
 namespace {
 using Span = placement::Route_geometry::Span;
+// The wires on one line, by their low end.
 struct Track {
-  std::vector<const Metal*> wires;
-  int64_t longest = 0;
+  struct Entry {
+    int64_t reach, lo;  // the highest end up to this wire, which finds the first one that gets to a place
+    const Metal* wire;
+  };
+  std::vector<Entry> wires;
 };
+// The wires of one layer and direction. Those of the supply are apart: they are far wider, and the width sets how far to search.
 struct Plane {
   const Rules::Layer* layer = nullptr;
   std::map<int64_t, Track> lines;
   double half_width = 0;
 };
-enum Face { left, right, below, above, diagonal, faces };
+// A parallel wire beside the victim or diagonal to it.
+enum Face { left, right, diagonal, faces };
 struct Exposure {
   const Metal* wire;
   Face face;
   int metal;
   double gap;
 };
+// Where an exposure or a wire of another layer over the victim starts or ends. Starts come first: one wire of a layer takes
+// over from the last one.
 struct Event {
   double x;
-  bool start;
+  bool end;
+  int layer;  // 0 for an exposure
   size_t exposure;
   auto operator<=>(const Event&) const = default;
 };
 
 // A uniform charge over [lo,hi] is equivalent at the span endpoints to
 // its total charge at the midpoint. Both ends see the same mutual C.
+// The supply does not switch: what a signal shares with it is ground.
 void distribute(Snapshot& out, const Metal& a, const Metal* b, double x, double ff) {
   if (!(ff > 0) || (b && a.net == b->net)) {
     return;
@@ -240,7 +251,7 @@ void distribute(Snapshot& out, const Metal& a, const Metal* b, double x, double 
     };
   };
   for (auto [i, wi] : weights(a.span)) {
-    if (!b) {
+    if (!b || b->net == Metal::supply) {
       out.nets[a.net].tree.nodes[i].capacitance_ff += ff * wi;
       continue;
     }
@@ -257,12 +268,19 @@ void distribute(Snapshot& out, const Metal& a, const Metal* b, double x, double 
 struct Sweep {
   std::vector<Exposure> exposures;
   std::vector<Event> events;
+  std::vector<int> over;  // by layer, how many wires of it are over or under the place that the sweep is at
 
   void add(double lo, double hi, Exposure e) {
     if (hi > lo) {
-      events.push_back({lo, true, exposures.size()});
-      events.push_back({hi, false, exposures.size()});
+      events.push_back({lo, false, 0, exposures.size()});
+      events.push_back({hi, true, 0, exposures.size()});
       exposures.push_back(e);
+    }
+  }
+  void add(double lo, double hi, int layer) {
+    if (hi > lo) {
+      events.push_back({lo, false, layer, 0});
+      events.push_back({hi, true, layer, 0});
     }
   }
 
@@ -273,43 +291,67 @@ struct Sweep {
     const auto& s = a.span;
     const int other = plane.layer->metal;
     const bool same = other == layer.metal;
-    double reach = plane.half_width;
-    if (parallel) {
-      const auto* table = &layer.substrate;
-      if (!same) {
-        const auto it = layer.diagonal.find(other);
-        if (it == layer.diagonal.end() || it->second.front().mutual == 0) {
-          return;
-        }
-        table = &it->second;
-      }
-      reach += s.width / 2 + table->back().gap * dbu;
-    } else if (same) {
+    if (same && !parallel) {
       return;
     }
-    const auto lo = (parallel ? s.cross : s.lo) - reach;
-    const auto hi = (parallel ? s.cross : s.hi) + reach;
-    for (auto it = plane.lines.lower_bound(int64_t(std::ceil(lo))); it != plane.lines.end() && it->first <= hi; ++it) {
-      const auto& [cross, track] = *it;
-      if (same && cross == s.cross) {
-        continue;
-      }
-      const auto start = parallel ? s.lo : s.cross;
-      const auto end = parallel ? s.hi : s.cross;
-      auto p = std::ranges::lower_bound(track.wires, start - track.longest, {}, [](auto w) { return w->span.lo; });
-      for (; p != track.wires.end() && (*p)->span.lo <= end; ++p) {
-        const auto& t = (*p)->span;
-        if (t.hi < start) {
-          continue;
-        }
-        if (parallel) {
-          const double gap = std::max(0., (std::abs(cross - s.cross) - (s.width + t.width) / 2) / dbu);
-          add(std::max(s.lo, t.lo), std::min(s.hi, t.hi), {*p, same ? (cross < s.cross ? left : right) : diagonal, other, gap});
-        } else {
-          add(std::max<double>(s.lo, cross - t.width / 2), std::min<double>(s.hi, cross + t.width / 2), {*p, other < layer.metal ? below : above, other, 0});
+    // The tables with metal above or below were made under a whole grid at the smallest pitch, and are for all of its
+    // area. One wire of it stands for its width and half a space on both sides. The own net counts too: a wire ends
+    // there, and no table has the field at an end.
+    const double around = plane.layer->substrate.front().gap * dbu / 2;
+    // The wires of a line that get to [start, end].
+    const auto visit = [](const Track& track, int64_t start, int64_t end, const auto& use) {
+      for (auto p = std::ranges::lower_bound(track.wires, start, {}, &Track::Entry::reach); p != track.wires.end() && p->lo <= end; ++p) {
+        if (p->wire->span.hi >= start) {
+          use(*p->wire);
         }
       }
+    };
+    if (!parallel) {
+      const auto reach = plane.half_width + around;
+      for (auto it = plane.lines.lower_bound(int64_t(std::ceil(s.lo - reach))); it != plane.lines.end() && it->first <= s.hi + reach; ++it) {
+        visit(it->second, s.cross, s.cross, [&](const Metal& wire) {
+          const double half = wire.span.width / 2 + around;
+          add(std::max<double>(s.lo, it->first - half), std::min<double>(s.hi, it->first + half), other);
+        });
+      }
+      return;
     }
+    const Rules::Table* pairs = same ? &layer.substrate : nullptr;  // by distance
+    if (const auto it = layer.diagonal.find(other); it != layer.diagonal.end() && it->second.front().mutual > 0) {
+      pairs = &it->second;
+    }
+    if (!pairs && plane.half_width < s.width / 2 + around) {
+      return;  // nothing here is wide enough to cover the wire
+    }
+    // From the wire outwards on each side. Behind a line that covers the whole wire, only what is closer than its wires counts.
+    const auto outwards = [&](auto it, auto end) {
+      const double middles = plane.half_width + s.width / 2;
+      double reach = middles + (pairs ? pairs->back().gap * dbu : 0);
+      for (; it != end && std::abs(it->first - s.cross) <= reach; ++it) {
+        const auto cross = it->first;
+        auto covered = s.lo;
+        double farthest = 0;
+        visit(it->second, s.lo, s.hi, [&](const Metal& wire) {
+          const auto& t = wire.span;
+          const double gap = std::abs(cross - s.cross) - (s.width + t.width) / 2;
+          if (!same && gap + s.width + around <= 0) {
+            // A strap over the whole wire is a layer above or below it.
+            add(std::max(s.lo, t.lo), std::min(s.hi, t.hi), other);
+          } else if (pairs && !(same && cross == s.cross)) {
+            add(std::max(s.lo, t.lo), std::min(s.hi, t.hi),
+                Exposure{&wire, same ? (cross < s.cross ? left : right) : diagonal, other, std::max(0., gap / dbu)});
+            covered = t.lo <= covered ? std::max(covered, t.hi) : covered;
+            farthest = std::max(farthest, gap);
+          }
+        });
+        if (covered >= s.hi) {
+          reach = std::min(reach, middles + farthest);
+        }
+      }
+    };
+    const auto middle = plane.lines.lower_bound(s.cross);
+    outwards(middle, plane.lines.end());
+    outwards(std::make_reverse_iterator(middle), plane.lines.rend());
   }
 
   void charge(Snapshot& out, const Metal& a, const Rules::Layer& layer, double dbu) {
@@ -325,6 +367,9 @@ struct Sweep {
       moment += x * ff;
     };
     auto nearest = [&](Face f) -> const Exposure* { return active[f].empty() ? nullptr : &exposures[std::get<2>(*active[f].begin())]; };
+    // The nearest layers with metal below and above, 0 for none, and the table made under such layers.
+    int bot = 0, top = 0;
+    const auto* table = &layer.substrate;
     double last = s.lo;
     const auto interval = [&](double end) {
       if (last >= end) {
@@ -333,44 +378,64 @@ struct Sweep {
       const auto x = (last + end) / 2;
       const auto length = (end - last) / dbu;
       last = end;
-      const auto* bot = nearest(below);
-      const auto* top = nearest(above);
-      const auto ctx = layer.contexts.find({bot ? bot->metal : 0, top ? top->metal : 0});
-      const auto& table = ctx == layer.contexts.end() ? layer.substrate : ctx->second;
       double ground = 0;
       for (auto side : {left, right}) {
         const auto* peer = nearest(side);
         if (!peer) {
-          ground += table.back().ground;
+          ground += table->back().ground;
         } else {
-          const auto row = Rules::sample(table, peer->gap);
+          const auto row = Rules::sample(*table, peer->gap);
           ground += row.ground;
           // Each side supplies half the shared value so an asymmetric
           // vertical context cannot make the capacitance matrix asymmetric.
-          accumulate(*peer, x, length * row.mutual * .5);
+          // The supply is no victim: nothing gives the other half.
+          accumulate(*peer, x, length * row.mutual * (peer->wire->net == Metal::supply ? 1 : .5));
         }
       }
-      distribute(out, a, nullptr, x, length * ground * s.width / (dbu * layer.width));
-      if (const auto* diag = nearest(diagonal); diag && (!top || top->metal >= diag->metal)) {
+      // Extra width adds area but no side walls. The ground part that is left beside the closest neighbor is
+      // mostly area: one side of it is about what a nominal width adds.
+      const double extra = s.width / (dbu * layer.width) - 1;
+      distribute(out, a, nullptr, x, length * (ground + extra * table->front().ground));
+      if (const auto* diag = nearest(diagonal); diag && (!top || top >= diag->metal)) {
         const auto row = Rules::sample(layer.diagonal.at(diag->metal), diag->gap);
+        // The table knows no other metal. Close neighbors on the own layer screen this pair as they screen the ground.
+        const double isolated = 2 * table->back().ground;
+        const double open = isolated > 0 ? ground / isolated : 1;
         // Equal-distance neighbors must be invariant under reflection
         // and DEF ordering. Split the calibrated pair budget between them.
         const auto& candidates = active[diagonal];
         const auto last_tie = candidates.upper_bound({diag->metal - layer.metal, diag->gap, exposures.size()});
         const auto count = std::distance(candidates.begin(), last_tie);
         for (auto it = candidates.begin(); it != last_tie; ++it) {
-          accumulate(exposures[std::get<2>(*it)], x, length * row.mutual / count);
+          accumulate(exposures[std::get<2>(*it)], x, length * open * row.mutual / count);
         }
       }
     };
     for (const auto& e : events) {
+      if (e.layer) {
+        over[e.layer] += e.end ? -1 : 1;
+        // The nearest layer on that side with metal here. Only a change of it changes the table.
+        const int step = e.layer < layer.metal ? -1 : 1, none = step < 0 ? 0 : int(over.size());
+        int near = layer.metal + step;
+        while (near != none && !over[near]) {
+          near += step;
+        }
+        near = near == none ? 0 : near;
+        if (auto& now = step < 0 ? bot : top; near != now) {
+          interval(e.x);
+          now = near;
+          const auto ctx = layer.contexts.find({bot, top});
+          table = ctx == layer.contexts.end() ? &layer.substrate : &ctx->second;
+        }
+        continue;
+      }
       interval(e.x);
       const auto& c = exposures[e.exposure];
       const auto key = std::tuple{std::abs(layer.metal - c.metal), c.gap, e.exposure};
-      if (e.start) {
-        active[c.face].insert(key);
-      } else {
+      if (e.end) {
         active[c.face].erase(key);
+      } else {
+        active[c.face].insert(key);
       }
     }
     interval(s.hi);
@@ -387,27 +452,35 @@ struct Sweep {
 }  // namespace
 
 void extract_metal(Snapshot& out, const Rules& rules, std::vector<Metal>& metal, int64_t dbu) {
-  std::map<std::pair<int, bool>, Plane> planes;
+  metal.shrink_to_fit();  // the couplings need the room
+  std::map<std::tuple<int, bool, bool>, Plane> planes;
   for (const auto& wire : metal) {
     const auto& s = wire.span;
     const auto& layer = rules.layers.at(s.layer);
-    auto& plane = planes[{layer.metal, s.horizontal}];
+    auto& plane = planes[{layer.metal, s.horizontal, wire.net == Metal::supply}];
     plane.layer = &layer;
     plane.half_width = std::max(plane.half_width, s.width / 2);
     auto& track = plane.lines[s.cross];
-    track.wires.push_back(&wire);
-    track.longest = std::max(track.longest, s.hi - s.lo);
+    track.wires.push_back({s.hi, s.lo, &wire});
   }
   for (auto& [key, plane] : planes) {
     for (auto& [cross, track] : plane.lines) {
-      std::ranges::sort(track.wires, {}, [](auto w) { return w->span.lo; });
+      track.wires.shrink_to_fit();
+      std::ranges::sort(track.wires, {}, &Track::Entry::lo);
+      for (size_t i = 1; i < track.wires.size(); ++i) {
+        track.wires[i].reach = std::max(track.wires[i].reach, track.wires[i - 1].reach);
+      }
     }
   }
   Sweep sweep;
+  sweep.over.resize(planes.empty() ? 0 : std::get<0>(planes.rbegin()->first) + 1);
   for (const auto& wire : metal) {
+    if (wire.net == Metal::supply) {
+      continue;
+    }
     const auto& layer = rules.layers.at(wire.span.layer);
     for (const auto& [key, plane] : planes) {
-      sweep.candidates(wire, layer, plane, key.second == wire.span.horizontal, dbu);
+      sweep.candidates(wire, layer, plane, std::get<1>(key) == wire.span.horizontal, dbu);
     }
     sweep.charge(out, wire, layer, dbu);
   }

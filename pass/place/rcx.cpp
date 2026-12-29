@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "core/hash_util.hpp"
+#include "inou/lefdef/routing_geometry.hpp"
 #include "steiner_net.hpp"
 
 namespace livehd::rcx {
@@ -556,6 +557,23 @@ Snapshot detailed_route(const ph::Floorplan& fp, const ph::Technology& tech, con
     out.nets.push_back({n.name.str(), *tree});
   }
   if (rules) {
+    // The power and ground wires are neighbors of the signals, and metal above and below them.
+    for (const auto& n : fp.special_nets) {
+      ph::visit_route_geometry(
+          tech, fp, n,
+          [&](const ph::Shape& s) {
+            if (rules->layers.contains(s.layer)) {
+              const auto& r = s.rect;
+              const bool h = r.xh - r.xl >= r.yh - r.yl;
+              const auto cross = std::llround(h ? (r.yl + r.yh) / 2 : (r.xl + r.xh) / 2);
+              const auto lo = std::llround(h ? r.xl : r.yl), hi = std::llround(h ? r.xh : r.yh);
+              metal.push_back({
+                  Metal::supply, {s.layer, h, cross, lo, hi, 0, 0, h ? r.yh - r.yl : r.xh - r.xl}
+              });
+            }
+          },
+          true);
+    }
     extract_metal(out, *rules, metal, fp.dbu);
     return out;
   }

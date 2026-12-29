@@ -74,6 +74,98 @@ std::vector<ph::Rect> endpoint_rects(const ph::Technology& tech, const ph::Floor
   }
   return out;
 }
+struct Via {
+  Point a, b;
+  double resistance;
+  std::vector<ph::Shape> pads;
+};
+// The metal that a net draws: its wires and patches, and each via once. The vias have no resistance without an `rc`.
+struct Drawn {
+  std::vector<Segment> segments;
+  std::vector<Via> vias;
+  bool variable_width = false;
+};
+Drawn draw(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Net& net, const Route_technology_rc* rc) {
+  Drawn out;
+  auto& [segments, vias, variable_width] = out;
+  variable_width = fp.snapshot_ndr.net_rules.contains(net.name.str());
+  std::set<std::tuple<std::string, int64_t, int64_t, ph::Orientation>> seen_vias;
+  for (const auto& wire : net.wires) {
+    for (const auto& path : wire.paths) {
+      variable_width |= !path.taper_rule.empty();
+      std::optional<ph::Route_point> previous;
+      auto layer = path.layer;
+      for (const auto& step : path.steps) {
+        const auto* p = std::get_if<ph::Route_point>(&step);
+        if (!previous) {
+          previous = *p;
+          continue;
+        }
+        if (p) {
+          ph::Net piece;
+          piece.name = net.name;
+          piece.wires.push_back({wire.type, {path.with_steps(layer, {*previous, *p})}});
+          const auto shapes = ph::route_geometry(tech, fp, piece);
+          const auto& r = shapes.at(0).rect;
+          const bool h = previous->y == p->y;
+          segments.push_back({layer, h, h ? p->y : p->x, std::llround(h ? r.xl : r.yl), std::llround(h ? r.xh : r.yh), h ? r.yh - r.yl : r.xh - r.xl});
+          previous = *p;
+        } else if (std::holds_alternative<ph::Route_rect>(step)) {
+          variable_width = true;
+          ph::Net piece;
+          piece.name = net.name;
+          piece.wires.push_back({wire.type, {{layer, {}, {}, {*previous, step}}}});
+          const auto shapes = ph::route_geometry(tech, fp, piece);
+          const auto& r = shapes.at(0).rect;
+          const auto& direction = tech.layers.at(layer).direction;
+          if (direction != "HORIZONTAL" && direction != "VERTICAL") {
+            throw std::invalid_argument("routed RC patch requires a preferred layer direction");
+          }
+          const bool h = direction == "HORIZONTAL";
+          const double center = h ? (r.yl + r.yh) / 2 : (r.xl + r.xh) / 2;
+          segments.push_back({layer, h, std::llround(center), std::llround(h ? r.xl : r.yl), std::llround(h ? r.xh : r.yh), h ? r.yh - r.yl : r.xh - r.xl});
+        } else {
+          const auto& v = std::get<ph::Route_via>(step);
+          const auto shapes = ph::via_geometry(tech, fp, v);
+          std::set<std::string> metals;
+          std::string cut;
+          for (const auto& s : shapes) {
+            if (tech.layers.contains(s.layer)) {
+              metals.insert(s.layer);
+            } else {
+              if (!cut.empty()) {
+                throw std::invalid_argument("multi-cut routed RC unsupported");
+              }
+              cut = s.layer;
+            }
+          }
+          if (shapes.size() != 3 || cut.empty() || metals.size() != 2 || !metals.erase(layer)) {
+            throw std::invalid_argument("unsupported routed RC via");
+          }
+          const auto other = *metals.begin();
+          const double resistance = rc ? rc->via_resistance(tech, cut, v.name).value_or(-1) : 0;
+          if (!std::isfinite(resistance) || resistance < 0) {
+            throw std::invalid_argument("missing routed via resistance: " + v.name);
+          }
+          if (seen_vias.emplace(v.name, previous->x, previous->y, v.orientation).second) {
+            vias.push_back({
+                {layer, previous->x, previous->y},
+                {other, previous->x, previous->y},
+                resistance, {}
+            });
+            for (const auto& pad : shapes) {
+              if (tech.layers.contains(pad.layer)) {
+                vias.back().pads.push_back({pad.layer, pad.rect.translated(previous->x, previous->y)});
+              }
+            }
+          }
+          layer = other;
+        }
+      }
+    }
+  }
+  return out;
+}
 // The covered length of [lo, hi] by the spans of other nets on one line.
 int64_t covered(const Route_tracks::Line& line, int64_t lo, int64_t hi, uint32_t own) {
   auto it = std::lower_bound(line.spans.begin(), line.spans.end(), lo - line.longest, [](const auto& s, int64_t v) { return std::get<0>(s) < v; });
@@ -268,8 +360,17 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       throw std::invalid_argument("duplicate routed endpoint");
     }
   }
+  auto [segments, vias, variable_width] = draw(tech, fp, net, &rc);
+  // Whether the drawn metal at an access reaches the pin. The point itself may be beside it.
+  const auto reaches = [&](const Point& at, const ph::Rect& r) {
+    return std::ranges::any_of(segments, [&](const Segment& s) { return on(at, s) && metal(s).touches(r); }) || std::ranges::any_of(vias, [&](const Via& v) {
+             return (v.a == at || v.b == at)
+                    && std::ranges::any_of(v.pads, [&](const ph::Shape& p) { return p.layer == std::get<0>(at) && p.rect.touches(r); });
+           });
+  };
   std::set<std::string> labels;
   std::vector<std::pair<Point, ph::Rect>> terminals;
+  std::vector<ph::Shape> cell_metal;  // of the pins, on their access layers
   for (const auto& p : pins) {
     const auto e = endpoints.find(p.pin);
     if (e == endpoints.end() || !labels.insert(p.pin).second) {
@@ -277,7 +378,10 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     }
     bool contains = false;
     for (const auto& r : endpoint_rects(tech, fp, *components, *e->second, p.layer)) {
-      if (p.x > r.xl && p.x < r.xh && p.y > r.yl && p.y < r.yh) {
+      if (e->second->instance != "PIN") {
+        cell_metal.push_back({p.layer, r});
+      }
+      if ((p.x > r.xl && p.x < r.xh && p.y > r.yl && p.y < r.yh) || reaches({p.layer, p.x, p.y}, r)) {
         contains = true;
         if (e->second->instance == "PIN") {
           terminals.emplace_back(Point{p.layer, p.x, p.y}, r);
@@ -290,100 +394,6 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
   }
   if (!labels.contains(driver)) {
     throw std::invalid_argument("routed RC driver is not an endpoint");
-  }
-  std::vector<Segment> segments;
-  bool variable_width = fp.snapshot_ndr.net_rules.contains(net.name.str());
-  struct Via {
-    Point a, b;
-    double resistance;
-    std::vector<ph::Shape> pads;
-  };
-  std::vector<Via> vias;
-  std::set<std::tuple<std::string, int64_t, int64_t, ph::Orientation>> seen_vias;
-  for (const auto& wire : net.wires) {
-    for (const auto& path : wire.paths) {
-      variable_width |= !path.taper_rule.empty();
-      std::optional<ph::Route_point> previous;
-      auto layer = path.layer;
-      for (const auto& step : path.steps) {
-        const auto* p = std::get_if<ph::Route_point>(&step);
-        if (!previous) {
-          previous = *p;
-          continue;
-        }
-        if (p) {
-          ph::Net piece;
-          piece.name = net.name;
-          piece.wires.push_back({wire.type, {path.with_steps(layer, {*previous, *p})}});
-          const auto shapes = ph::route_geometry(tech, fp, piece);
-          const auto& r = shapes.at(0).rect;
-          const bool h = previous->y == p->y;
-          segments.push_back({layer, h, h ? p->y : p->x, std::llround(h ? r.xl : r.yl), std::llround(h ? r.xh : r.yh), h ? r.yh - r.yl : r.xh - r.xl});
-          previous = *p;
-        } else if (std::holds_alternative<ph::Route_rect>(step)) {
-          variable_width = true;
-          ph::Net piece;
-          piece.name = net.name;
-          piece.wires.push_back({wire.type, {{layer, {}, {}, {*previous, step}}}});
-          const auto shapes = ph::route_geometry(tech, fp, piece);
-          const auto& r = shapes.at(0).rect;
-          const auto& direction = tech.layers.at(layer).direction;
-          if (direction != "HORIZONTAL" && direction != "VERTICAL") {
-            throw std::invalid_argument("routed RC patch requires a preferred layer direction");
-          }
-          const bool h = direction == "HORIZONTAL";
-          const double center = h ? (r.yl + r.yh) / 2 : (r.xl + r.xh) / 2;
-          if (center != (h ? previous->y : previous->x)) {
-            throw std::invalid_argument("non-centerline patch in routed RC");
-          }
-          const double width = h ? r.yh - r.yl : r.xh - r.xl;
-          const double nominal = tech.layers.at(layer).width * fp.dbu;
-          if (!std::isfinite(nominal) || nominal <= 0 || width < nominal) {
-            throw std::invalid_argument("routed RC patch is narrower than nominal metal");
-          }
-          segments.push_back({layer, h, std::llround(center), std::llround(h ? r.xl : r.yl), std::llround(h ? r.xh : r.yh), width});
-        } else {
-          const auto& v = std::get<ph::Route_via>(step);
-          if (std::any_of(fp.vias.begin(), fp.vias.end(), [&](const auto& d) { return d.name == v.name; })) {
-            throw std::invalid_argument("routed RC supports characterized LEF vias only");
-          }
-          const auto shapes = ph::via_geometry(tech, fp, v);
-          std::set<std::string> metals;
-          std::string cut;
-          for (const auto& s : shapes) {
-            if (tech.layers.contains(s.layer)) {
-              metals.insert(s.layer);
-            } else {
-              if (!cut.empty()) {
-                throw std::invalid_argument("multi-cut routed RC unsupported");
-              }
-              cut = s.layer;
-            }
-          }
-          if (shapes.size() != 3 || cut.empty() || metals.size() != 2 || !metals.erase(layer)) {
-            throw std::invalid_argument("unsupported routed RC via");
-          }
-          const auto other = *metals.begin();
-          const double resistance = rc.via_resistance(tech, cut, v.name).value_or(-1);
-          if (!std::isfinite(resistance) || resistance < 0) {
-            throw std::invalid_argument("missing routed via resistance: " + v.name);
-          }
-          if (seen_vias.emplace(v.name, previous->x, previous->y, v.orientation).second) {
-            vias.push_back({
-                {layer, previous->x, previous->y},
-                {other, previous->x, previous->y},
-                resistance, {}
-            });
-            for (const auto& pad : shapes) {
-              if (tech.layers.contains(pad.layer)) {
-                vias.back().pads.push_back({pad.layer, pad.rect.translated(previous->x, previous->y)});
-              }
-            }
-          }
-          layer = other;
-        }
-      }
-    }
   }
   std::vector<Segment> merged;
   if (!variable_width) {
@@ -483,6 +493,12 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       throw std::invalid_argument("routed RC terminal access is off the routed metal");
     }
   }
+  // Wires that touch, but not on their centerlines: metal of the distance between the two nearest points joins them.
+  struct Contact {
+    Point a, b;
+    double length_um;
+  };
+  std::vector<Contact> side_contacts;
   for (size_t i = 0; i < merged.size(); ++i) {
     for (size_t j = 0; j < i; ++j) {
       const auto& a = merged[i];
@@ -491,17 +507,18 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
         continue;
       }
       const bool contact = metal(a).touches(metal(b));
-      if (a.horizontal == b.horizontal) {
-        if (contact && a.cross != b.cross) {
-          throw std::invalid_argument("non-centerline parallel metal contact in routed RC");
-        }
-        continue;
-      }
       Point cross{a.layer, a.horizontal ? b.cross : a.cross, a.horizontal ? a.cross : b.cross};
-      if (on(cross, a) && on(cross, b)) {
+      if (a.horizontal != b.horizontal && on(cross, a) && on(cross, b)) {
         points.emplace(cross, 0);
-      } else if (contact) {
-        throw std::invalid_argument("non-centerline wire junction in routed RC");
+      } else if (contact && (a.horizontal != b.horizontal || a.cross != b.cross)) {
+        // The middle of the common length of two parallel wires.
+        const auto middle = (std::max(a.lo, b.lo) + std::min(a.hi, b.hi)) / 2;
+        const bool parallel = a.horizontal == b.horizontal;
+        const auto on_a = std::clamp(parallel ? middle : b.cross, a.lo, a.hi), on_b = std::clamp(parallel ? middle : a.cross, b.lo, b.hi);
+        const auto length = parallel ? std::abs(a.cross - b.cross) : std::abs(on_a - b.cross) + std::abs(on_b - a.cross);
+        side_contacts.push_back({at(a, on_a), at(b, on_b), double(length) / fp.dbu});
+        points.emplace(side_contacts.back().a, 0);
+        points.emplace(side_contacts.back().b, 0);
       }
     }
   }
@@ -532,11 +549,7 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     }
     return false;
   };
-  struct Pad_contact {
-    Point via, wire;
-    double length_um;
-  };
-  std::vector<Pad_contact> pad_contacts;
+  std::vector<Contact> pad_contacts;  // a via and a wire
   for (const auto& v : vias) {
     for (const auto& pad : v.pads) {
       for (const auto& s : merged) {
@@ -553,7 +566,7 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
             const auto dist = std::abs((s.horizontal ? std::get<2>(origin) : std::get<1>(origin)) - s.cross)
                               + std::abs(along - (s.horizontal ? std::get<1>(origin) : std::get<2>(origin)));
             points.emplace(proj, 0);
-            if (std::none_of(pad_contacts.begin(), pad_contacts.end(), [&](const auto& c) { return c.via == origin && c.wire == proj; })) {
+            if (std::none_of(pad_contacts.begin(), pad_contacts.end(), [&](const auto& c) { return c.a == origin && c.b == proj; })) {
               pad_contacts.push_back({origin, proj, double(dist) / fp.dbu});
             }
           }
@@ -634,6 +647,9 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       // A via enclosure often lies entirely inside a wire. Only the
       // protruding length adds exposed sidewall to the calibrated model.
       for (const auto& pad : v.pads) {
+        if (std::ranges::any_of(cell_metal, [&](const ph::Shape& s) { return s.layer == pad.layer && s.rect.overlaps(pad.rect); })) {
+          continue;  // a landing on a pin, whose metal the characterized pin capacitance already covers
+        }
         const auto& tap = pad.layer == std::get<0>(v.a) ? v.a : v.b;
         const bool h = tech.layers.at(pad.layer).direction == "HORIZONTAL";
         const auto& r = pad.rect;
@@ -657,13 +673,13 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     }
   }
   for (const auto& c : pad_contacts) {
-    const auto& layer = std::get<0>(c.via);
+    const auto& layer = std::get<0>(c.a);
     const auto found = rc.layers.find(layer);
     if (found == rc.layers.end()) {
       throw std::invalid_argument("missing routed layer RC: " + layer);
     }
-    if (c.via != c.wire) {
-      out.edges.push_back({points.at(c.via), points.at(c.wire), c.length_um * found->second.r});
+    if (c.a != c.b) {
+      out.edges.push_back({points.at(c.a), points.at(c.b), c.length_um * found->second.r});
     }
   }
   for (const auto& p : pins) {
@@ -697,16 +713,45 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
   for (const auto& e : out.edges) {
     parts -= forest.merge(e.from, e.to) ? 1 : 0;
   }
+  const auto join = [&](const Point& a, const Point& b, double ohm) {
+    const auto id = points.at(a), other = points.at(b);
+    if (forest.merge(id, other)) {
+      out.edges.push_back({id, other, ohm});
+      --parts;
+    }
+  };
   // Treat a single terminal shape as one electrical node. Only bridge
   // distinct trees on that layer, never a gap between terminal shapes.
   for (const auto& [access, tap] : terminal_contacts) {
-    const auto id = points.at(access), other = points.at(tap);
-    if (forest.merge(id, other)) {
-      out.edges.push_back({id, other, 0});
-      --parts;
-    }
+    join(access, tap, 0);
+  }
+  for (const auto& c : side_contacts) {
+    join(c.a, c.b, c.length_um * rc.layers.at(std::get<0>(c.a)).r);
   }
   if (parts > 1) {
+    // Gives a wire a node at a place where it has none. The piece there becomes two, and its capacitance stays at the ends.
+    const auto split = [&](const Segment& s, int64_t along) {
+      std::pair below{s.lo, points.at(at(s, s.lo))}, above{s.hi, points.at(at(s, s.hi))};
+      for (const auto& [p, node] : points) {
+        if (on(p, s)) {
+          const std::pair here{s.horizontal ? std::get<1>(p) : std::get<2>(p), node};
+          below = here.first <= along ? std::max(below, here) : below;
+          above = here.first >= along ? std::min(above, here) : above;
+        }
+      }
+      if (below.first < along && along < above.first) {
+        const auto piece = std::ranges::find_if(out.edges, [&](const auto& e) { return e.from == below.second && e.to == above.second; });
+        const auto rest = piece->resistance_ohm * double(above.first - along) / double(above.first - below.first);
+        const auto node = unsigned(forest.add());
+        out.nodes.push_back({{}, 0});
+        points.emplace(at(s, along), node);
+        piece->to = node;
+        piece->resistance_ohm -= rest;
+        forest.merge(below.second, node);
+        out.edges.push_back({node, above.second, rest});
+      }
+      return at(s, along);
+    };
     for (const auto& pin : pins) {
       const auto& endpoint = *endpoints.at(pin.pin);
       if (endpoint.instance == "PIN") {
@@ -718,34 +763,21 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       if (port.access_count() != 1) {
         continue;
       }
-      const auto id = points.at({pin.layer, pin.x, pin.y});
-      const auto join = [&](const Point& tap) {
-        const auto other = points.at(tap);
-        if (forest.merge(id, other)) {
-          out.edges.push_back({id, other, 0});
-        }
-      };
+      const Point access{pin.layer, pin.x, pin.y};
       for (const auto& shape : port.shapes) {
         const auto r = ph::placed_rect(macro, cell.place, fp.dbu, shape.rect);
         for (const auto& via : vias) {
-          for (const auto* tap : {&via.a, &via.b}) {
-            const auto& [layer, x, y] = *tap;
-            if (layer == shape.layer && x > r.xl && x < r.xh && y > r.yl && y < r.yh) {
-              join(*tap);
+          for (const auto& pad : via.pads) {
+            if (pad.layer == shape.layer && pad.rect.touches(r)) {
+              join(access, pad.layer == std::get<0>(via.a) ? via.a : via.b, 0);
             }
           }
         }
-        // The via may be outside a pin strap and reach it by a wire ending at
-        // the opposite edge. Require positive centerline overlap inside the pin.
+        // The via may be outside a pin strap and reach it by a wire. It meets the strap at its middle, or ends before that.
         for (const auto& s : merged) {
-          const double lo = s.horizontal ? r.xl : r.yl, hi = s.horizontal ? r.xh : r.yh;
-          if (s.layer != shape.layer || s.cross <= (s.horizontal ? r.yl : r.xl) || s.cross >= (s.horizontal ? r.yh : r.xh) || s.lo >= hi || s.hi <= lo) {
-            continue;
-          }
-          if (s.lo >= lo) {
-            join(at(s, s.lo));
-          } else if (s.hi <= hi) {
-            join(at(s, s.hi));
+          if (s.layer == shape.layer && metal(s).touches(r) && forest.find(points.at(access)) != forest.find(points.at(at(s, s.lo)))) {
+            const auto middle = std::llround(s.horizontal ? (r.xl + r.xh) / 2 : (r.yl + r.yh) / 2);
+            join(access, split(s, std::clamp<int64_t>(middle, s.lo, s.hi)), 0);
           }
         }
       }
@@ -836,6 +868,7 @@ std::vector<Route_rc_pin> derive_route_pins(const ph::Technology& tech, const ph
     }
   }
   std::vector<Route_rc_pin> out;
+  std::optional<Drawn> drawn;
   for (const auto& c : net.connections) {
     std::optional<Route_rc_pin> found;
     const auto label = ph::connection_label(c);
@@ -869,7 +902,28 @@ std::vector<Route_rc_pin> derive_route_pins(const ph::Technology& tech, const ph
       }
     }
     if (!found) {
-      throw std::invalid_argument("no routed metal lands inside the pin");
+      // Other routers also stop beside a pin, where the pad of a via or the side of a wire reaches it.
+      if (!drawn) {
+        drawn = draw(tech, fp, net, nullptr);
+      }
+      for (const auto& v : drawn->vias) {
+        for (const auto& pad : v.pads) {
+          if (!found && std::ranges::any_of(endpoint_rects(tech, fp, *components, c, pad.layer), [&](const ph::Rect& r) { return pad.rect.touches(r); })) {
+            found = Route_rc_pin{label, pad.layer, std::get<1>(v.a), std::get<2>(v.a)};
+          }
+        }
+      }
+      for (const auto& s : drawn->segments) {
+        for (const auto& r : found ? std::vector<ph::Rect>{} : endpoint_rects(tech, fp, *components, c, s.layer)) {
+          if (!found && metal(s).touches(r)) {
+            const auto [layer, x, y] = at(s, std::clamp<int64_t>(std::llround(s.horizontal ? (r.xl + r.xh) / 2 : (r.yl + r.yh) / 2), s.lo, s.hi));
+            found = Route_rc_pin{label, layer, x, y};
+          }
+        }
+      }
+    }
+    if (!found) {
+      throw std::invalid_argument("no routed metal reaches the pin");
     }
     out.push_back(*found);
   }

@@ -190,7 +190,8 @@ geometry and supplied parasitics for the fixed-placement comparison.</li>
 <a href="https://github.com/lab-emi/RustEDA/tree/main/modules/RustRCX">RustRCX</a> informed the treatment of parallel overlaps,
 explicit coupling nodes and distributed SPEF output in <code>pass/place/rcx.cpp</code>.
 Their calibration readers and strip extraction informed the OpenRCX table reader,
-spacing interpolation and shielding checks in <code>pass/place/rcx_rules.cpp</code>.</li>
+spacing interpolation and shielding checks in <code>pass/place/rcx_rules.cpp</code>. The pattern
+generator of OpenRCX shows what each calibration table was made of, which decides how it is applied there.</li>
 <li><a href="https://github.com/The-OpenROAD-Project/OpenSTA">OpenSTA</a> — reference timing in the synthesis harness.</li>
 <li><a href="https://lean-lang.org">Lean 4</a> with <a href="https://github.com/leanprover-community/mathlib4">Mathlib</a> and <a href="https://isabelle.in.tum.de">Isabelle/HOL</a> — formal semantics and translation validation.</li>
 <li>clang++ / g++ and Ninja — compile the generated simulators.</li>

@@ -437,6 +437,8 @@ and per-neighbor capacitance per micron. For a layer without a profile,
 half its effective C goes to ground and one quarter per occupied neighbor.
 The detailed extractor unions overlapping wires, splits at contacts,
 scales resistance by width and retains parallel resistors in SPEF.
+Wires, via landings and pins that touch beside their centerlines are joined
+through the metal between them, so it also reads layouts of other routers.
 It also applies the profile's via capacitance.
 This profile covers parallel overlap one track pitch away on the
 same layer. It omits cross-layer and distant fringe coupling. A failed or
@@ -498,10 +500,24 @@ DR splits exposed lengths at wire and via enclosure boundaries. On each
 interval, the nearest conductor on either side screens more distant
 neighbors. Perpendicular crossings select OVER and UNDER contexts for
 the ground and lateral terms. Their vertical contribution is folded into
-the context, while DIAGUNDER supplies explicit coupling for parallel
-conductors on different layers. This approximation omits cell interiors
-and power-grid shielding. The split between ground and mutual C remains
-uncertain. See the [calibration study](../../synth/bsyn/rcpred_rocket.md#checking-the-extraction-deck).
+the context. A context was calibrated with a whole grid of wires at the
+smallest pitch, so one crossing counts for its width and half a space on
+both sides.
+
+A DIAGUNDER row is half of the coupling of two parallel wires on different
+layers with nothing around them. That half is what the pair adds to each
+wire, because the partner also takes field away from the ground rows. Close
+neighbors screen it as much as they screen the ground. The sum per wire is
+right this way, but about half of what such a pair shares is counted as
+ground.
+
+Power and ground wires are neighbors and layers like other metal, and what a
+signal shares with them is ground. A wire of more than the nominal width has
+more area, but no more side walls. A via landing counts as wire where no wire
+covers it, except on a cell pin, whose capacitance in the library includes it.
+The interior and the obstructions of the cells are not seen. The split between
+ground and mutual C remains uncertain. See the
+[calibration study](../../synth/bsyn/rcpred_rocket.md#checking-the-extraction-deck).
 
 ## Source layout
 
