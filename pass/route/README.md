@@ -132,7 +132,7 @@ Whole runs of sha3 from the source, where LiveHD also picks the core:
 
 All four route completely and meet the clock. At 450 ps a core of 57.7% also
 closes (1544 µm², +3.6 ps) when that utilization is set. The search comes to it
-last, with another netlist, and leaves nets open there.
+last, with another netlist, and leaves one net open there.
 
 The last run ends with a larger die because of the core search. With the option
 on, a core of 66% routes for the first time, but it misses the clock by 106 ps.
@@ -150,6 +150,12 @@ What was tried and dropped, on the same cores:
 - **Four times the price to cut one of the tightest 10% of the nets.** WNS moved
   by −2.3 to +10.5 ps on the sha3 seeds and by 1.1 ps or less on the other
   blocks, but cnn kept an open net and its repairs took 181 s.
+- **Twice the search for repairs.** With `synth.dr.recover_expansion_ratio=4`
+  two sha3 cores at 450 ps, 59% and 61% full, kept 5 and 54 open nets instead of
+  8 and 60, for 37% and 56% more search. The global route's gate refuses both.
+- **Repeating the last step until the search is spent.** It closed the one open
+  net of the 57.7% core above, but none of the 5 at 59% with twice the search.
+  With the default, that core and both at 61% had no search left for it.
 
 The repairs do not look at timing, except that nets with negative slack are the
 last to move. A repaired net on a tight path can end with a poorer tree or on
