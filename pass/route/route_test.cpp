@@ -2549,6 +2549,17 @@ TEST(RouteRepair, AMovedNetRoutesAlongItsNewPath) {
       }
     }
     const auto metal = metal_of(r);
+    for (const int64_t most : {1, 100000}) {  // to look for new paths is search too, counted by the time it takes
+      const auto before = r.expansions;
+      r.stat["plan_tiles_visited"] = 0;
+      r.txn_begin();
+      EXPECT_EQ(r.replan(0, r.packed_edges(0), 2, before + most).empty(), most == 1);
+      r.txn_undo();
+      EXPECT_GE(r.stat["plan_tiles_visited"], Router::plan_tiles);
+      EXPECT_EQ(r.expansions - before, r.stat["plan_tiles_visited"] / Router::plan_tiles);
+      EXPECT_EQ(r.route_ledger->path(1), now);
+      EXPECT_EQ(metal_of(r), metal);
+    }
     EXPECT_EQ(r.repair_by_plan(0), !full);
     EXPECT_EQ(r.nets[0].routed, !full) << r.nets[0].fail_why;
     EXPECT_TRUE(r.nets[1].routed) << r.nets[1].fail_why;

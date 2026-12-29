@@ -447,6 +447,7 @@ struct Router {
   static constexpr float part_cross = 8;            // pitches a stop on another net's wire costs
   static constexpr double part_greed = 1.5;         // the bound of a search through others, which knows nothing of that cost
   static constexpr int64_t part_budget = 8000000;   // expansions one repair in parts may spend at most (part_end)
+  static constexpr int64_t plan_tiles = 6;          // tiles visited in the plan that cost the time of one expansion
   std::unordered_map<int64_t, float> part_history;  // per state: how often a repair in parts took it from its net
   const char* search_failure = "";
   double time_ok = 0, time_fail = 0, anchor_slack = -1e30;
@@ -12010,7 +12011,7 @@ struct Router {
     return packed;
   }
   // Moves nets off the packed edges in the plan, net ni onto them, and rips the nets that moved. Empty: there is no room
-  // `reach` tiles around, or nobody has to move, or it took too long. A tile visited counts as an expansion, up to `end`.
+  // `reach` tiles around, or nobody has to move, or it took too long. The tiles visited count as expansions, up to `end`.
   std::vector<int> replan(int ni, const std::vector<int>& packed, int reach, int64_t end) {
     const int cols = hints->cols, rows = hints->rows;
     livehd::gcell::Route_ledger::Window window{cols - 1, rows - 1, 0, 0, hints->tile_w, hints->tile_h};
@@ -12046,10 +12047,11 @@ struct Router {
       before.push_back(route_ledger->path(n));
     }
     std::vector<int> moved;
-    int64_t work = end - expansions;
+    const int64_t most = plan_tiles * (end - expansions);
+    int64_t work = most;
     const bool fits = route_ledger->spread(all, window, packed, txn->global_routes, work);
-    stat["plan_tiles_visited"] += end - expansions - work;
-    expansions = end - work;
+    stat["plan_tiles_visited"] += most - work;
+    expansions += (most - work) / plan_tiles;
     if (fits) {
       for (size_t i = 1; i < movers.size(); ++i) {
         if (route_ledger->path(movers[i]) != before[i]) {

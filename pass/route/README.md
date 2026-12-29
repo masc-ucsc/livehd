@@ -97,47 +97,47 @@ repairs, `plan_tried`, `plan_kept` and `plan_nets_moved` those in the global
 route, and `partial_over_plan` the nets of the last step.
 
 Detailed routing was restarted from the same state with the option off and on
-(2026-12-28, HighTide blocks, `sized` library of lhdfake2n). Setup WNS comes
-from the final report, without the hold repair after routing. The search counts
-the tiles visited in the global route too.
+(2026-12-29, HighTide blocks, `sized` library of lhdfake2n). Setup WNS comes
+from the final report, without the hold repair after routing. Six tiles visited
+in the global route count as one expansion, which takes about as long.
 
 | Block | Open nets, off / on | Search, off / on (million expansions) | Setup WNS, off / on (ps) |
 |---|---:|---:|---:|
 | sha3, 60% full, seed 1000 | 1 / 0 | 266 / 191 | −13.2 / −13.7 |
-| sha3, 60% full, seed 1001 | 33 / 0 | 534 / 267 | +20.3 / +9.2 |
-| sha3, 60% full, seed 1002 | 2 / 0 | 396 / 232 | −20.4 / −9.6 |
-| sha3, 66% full | 78 / 0 | 664 / 428 | −106.2 / −106.6 |
-| sha3, 68% full, seed 1000 | 115 / 0 | 728 / 682 | −160.8 / −160.7 |
-| sha3, 68% full, seed 1001 | 149 / 1 | 745 / 743 | −171.5 / −144.4 |
-| sha3, 68% full, seed 1002 | 131 / 0 | 682 / 536 | −15.6 / −15.6 |
+| sha3, 60% full, seed 1001 | 33 / 0 | 534 / 254 | +20.3 / +9.2 |
+| sha3, 60% full, seed 1002 | 2 / 0 | 396 / 231 | −20.4 / −9.6 |
+| sha3, 66% full | 78 / 0 | 664 / 377 | −106.2 / −106.6 |
+| sha3, 68% full, seed 1000 | 115 / 0 | 728 / 588 | −160.8 / −160.8 |
+| sha3, 68% full, seed 1001 | 149 / 0 | 745 / 558 | −171.5 / −144.4 |
+| sha3, 68% full, seed 1002 | 131 / 0 | 682 / 424 | −15.6 / −15.6 |
+| sha3, 70% full, seed 1000 | 593 / 200 | 871 / 1187 | +31.8 / −42.4 |
+| sha3, 70% full, seed 1001 | 655 / 235 | 810 / 1366 | +3.8 / −20.6 |
 | litepci | 3 / 0 | 1423 / 1272 | −1651.1 / −1651.1 |
 | cnn | 12 / 0 | 1824 / 1394 | −1121.0 / −1121.0 |
 
-The 68% cores were forced past the global route's gate, which refuses them. An
-open net also stops the hold repair after routing, so closing the last nets lets
-that step run.
+liteeth, litedram and nvdla_m close either way, with the same search. The 68%
+and 70% cores were forced past the global route's gate, which refuses them.
+OpenROAD's `check_drc` found no violation in any of these layouts with the
+option on. An open net also stops the hold repair after routing, so closing the
+last nets lets that step run.
 
-The rest was measured before the repairs got their present bounds on search and
-routed along the new paths. sha3 at 70% full kept 222 and 232 open nets, against
-593 and 655 with the option off. liteeth, litedram and nvdla_m closed either
-way. OpenROAD's `check_drc` found no violation in the layouts with the option
-on. Whole runs of sha3 from the source, where LiveHD also picks the core:
+Whole runs of sha3 from the source, where LiveHD also picks the core:
 
 | Clock | Option | Core filled | Die (µm²) | Setup WNS (ps) |
 |---|---|---:|---:|---:|
 | 450 ps | off | 45.6% | 1949 | +141.0 |
-| 450 ps | on | 57.7% | 1544 | +61.7 |
+| 450 ps | on | 52.5% | 1706 | +83.1 |
 | 330 ps | off | 55.9% | 1967 | +4.5 |
 | 330 ps | on | 52.5% | 2148 | +18.9 |
 
-All four route completely and meet the clock. The last one ends with a larger
-die because of the core search. With the option on, a core of 66% routes for
-the first time, but it misses the clock by 106 ps. Only routability moves the
-bounds of the search, so it goes on with denser cores and never tries the one
-at 56%. Making such a core the upper bound was tried on both clocks. It brought
-back the core of 55.9% at 330 ps, but ended at 54.2% (1655 µm²) at 450 ps,
-where timing is not monotonic: the core of 55.9% misses the clock and the one
-of 57.7% meets it. The search is unchanged.
+All four route completely and meet the clock. At 450 ps a core of 57.7% also
+closes (1544 µm², +3.6 ps) when that utilization is set. The search comes to it
+last, with another netlist, and leaves nets open there.
+
+The last run ends with a larger die because of the core search. With the option
+on, a core of 66% routes for the first time, but it misses the clock by 106 ps.
+Only routability moves the bounds of the search, so it goes on with denser cores
+and never tries the one at 56%.
 
 What was tried and dropped, on the same cores:
 
