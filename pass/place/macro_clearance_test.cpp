@@ -59,6 +59,17 @@ public:
     d.pin_timing->driver[2 * net + 1] = int(2 * net);
     d.pin_timing->weight[2 * net + 1] = weight;
   }
+  // A placement blockage at the right side of the macro, up to x.
+  void block(double x, DreamPlace::native::PlacementMask kind) {
+    d.node_placement_mask.assign(d.node_x.size(), DreamPlace::native::PlacementMask::none);
+    d.node_placement_mask.push_back(kind);
+    d.node_x.push_back(64);
+    d.node_y.push_back(32);
+    d.node_size_x.push_back(x - 64);
+    d.node_size_y.push_back(32);
+    d.node_macro.push_back(1);
+    d.flat_node2pin_start.push_back(d.flat_node2pin_start.back());
+  }
   bool on_macro(size_t cell, double halo = 0) const {
     return d.node_x[cell] < 64 + halo && d.node_x[cell] + 2 > 32 - halo && d.node_y[cell] < 64 + halo && d.node_y[cell] + 2 > 32 - halo;
   }
@@ -183,6 +194,40 @@ TEST(MacroClearance, TheSlowestPathChoosesFirst) {
   for (size_t i = 0; i < 24; ++i) {
     EXPECT_FALSE(timed.on_macro(i));
     EXPECT_LE(way(timed, 23), way(timed, i));
+  }
+}
+
+// A soft blockage covers the channel beside the macro. The clock tree that was planned there keeps its place, logic does not. A hard
+// blockage has no sites for either.
+TEST(MacroClearance, OnlyTheInitialPlacementLeavesASoftBlockage) {
+  using Mask = DreamPlace::native::PlacementMask;
+  const std::vector<std::pair<double, double>> cells{
+      {70, 47}, // logic
+      {70, 40}, // a clock buffer beside the macro
+      {60, 50}, // one on the macro
+      {90, 50}
+  };
+  const std::vector<std::pair<int, int>> nets{
+      {2, 3}
+  };
+  const std::vector<bool> late{false, true, true, false};
+  Floor soft(cells, nets);
+  soft.block(80, Mask::soft);
+  EXPECT_EQ(clear_macros(soft.d, .7, late), 2u);
+  EXPECT_TRUE(soft.d.node_x[0] >= 80 || soft.d.node_y[0] + 2 <= 32 || soft.d.node_y[0] >= 64) << soft.d.node_x[0] << ' ' << soft.d.node_y[0];
+  EXPECT_EQ(soft.d.node_x[1], 70);
+  EXPECT_EQ(soft.d.node_y[1], 40);
+  EXPECT_FALSE(soft.on_macro(2));
+  EXPECT_EQ(clear_macros(soft.d, .7, late), 0u);
+  Floor all(cells, nets);
+  all.block(80, Mask::soft);
+  EXPECT_EQ(clear_macros(all.d, .7), 3u);
+  Floor hard(cells, nets);
+  hard.block(80, Mask::hard);
+  EXPECT_EQ(clear_macros(hard.d, .7, late), 3u);
+  for (size_t i = 0; i < 3; ++i) {
+    const double x = hard.d.node_x[i], y = hard.d.node_y[i];
+    EXPECT_TRUE(x + 2 <= 32 || x >= 80 || y + 2 <= 32 || y >= 64) << i << ": " << x << ' ' << y;
   }
 }
 

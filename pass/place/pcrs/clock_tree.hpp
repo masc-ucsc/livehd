@@ -96,9 +96,10 @@ struct Clock_obstacle {
 // The nearest place to (x, y) that is in none of them; (x, y) itself when they leave no place around it.
 std::pair<double, double> clear_site(std::span<const Clock_obstacle> obstacles, double x, double y);
 // Places at the given distances from (x, y), all on one shortest way to (to_x, to_y) and none in an obstacle: of the ways that have them
-// the one nearest to the straight line, seen from the end. Every such way has the same length. Nothing when there is none.
+// the one nearest to the straight line, seen from the end. Every such way has the same length. Nothing when there is none. The places are
+// for buffers of the given Clock_driver::side_um.
 std::vector<std::pair<double, double>> way_sites(std::span<const Clock_obstacle> obstacles, double x, double y, double to_x, double to_y,
-                                                 std::span<const double> distances);
+                                                 std::span<const double> distances, double side_um = 0);
 
 struct Clock_limits {
   size_t fanout = 8;

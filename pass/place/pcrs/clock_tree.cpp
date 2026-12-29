@@ -55,7 +55,7 @@ std::pair<double, double> clear_site(std::span<const Clock_obstacle> obstacles, 
 }
 
 std::vector<std::pair<double, double>> way_sites(std::span<const Clock_obstacle> obstacles, double x, double y, double to_x, double to_y,
-                                                 std::span<const double> distances) {
+                                                 std::span<const double> distances, double side_um) {
   // The places at one distance along a shortest way differ in how much of the distance is horizontal. From one stage to the next this
   // part grows by at most the distance between them. So the parts that stages can take form intervals, stage after stage.
   using Part = std::pair<double, double>;
@@ -70,7 +70,7 @@ std::vector<std::pair<double, double>> way_sites(std::span<const Clock_obstacle>
     const double before = at.empty() ? 0 : at.back(), distance = std::clamp(wanted, std::min(before, length), length);
     std::vector<Part> covered;
     for (const auto& o : obstacles) {
-      const auto [left, end] = std::minmax({(o.xl - x) * right, (o.xh - x) * right});
+      const auto [left, end] = std::minmax({(o.xl - side_um - x) * right, (o.xh + side_um - x) * right});
       const auto [low, high] = std::minmax({(o.yl - y) * up, (o.yh - y) * up});
       if (const double from = std::max(left, distance - high) + touch, to = std::min(end, distance - low) - touch; from < to) {
         covered.emplace_back(from, to);
@@ -659,6 +659,7 @@ public:
   std::vector<std::pair<double, double>> delay_sites(const Load& leaf, double delay_ps, const std::optional<Clock_source>& source) const {
     const double half = limits.delay_pitch_um / 2;
     size_t count = 0;  // the stages that will be chosen, each one pitch away from the one that it drives
+    double side = 0;   // Clock_driver::side_um of the widest one
     Load next{leaf.id, leaf.first, leaf.x + limits.delay_pitch_um, leaf.y, leaf.cap, leaf.max_slew};
     while (half > 0 && delay_ps > 1e-6 && count < limits.repeater_sites) {
       const auto stage = delay_stage(std::span(&next, 1), leaf.x, leaf.y, leaf.cap, delay_ps);
@@ -666,6 +667,7 @@ public:
         break;
       }
       ++count;
+      side = std::max(side, drivers[stage->driver].side_um);
       delay_ps -= stage->delay_ps;
       next.cap = drivers[stage->driver].input_ff;
       next.max_slew = drivers[stage->driver].input_max_slew_ps;
@@ -691,9 +693,11 @@ public:
       }
     }
     std::vector<std::pair<double, double>> way;
-    for (const auto& [x, y] : ends) {
-      if (way = way_sites(limits.obstacles.empty() ? limits.outside : limits.obstacles, leaf.x, leaf.y, leaf.x + x, leaf.y + y, distances); !way.empty()) {
-        break;
+    for (const double keep : {side, 0.}) {
+      for (const auto& [x, y] : ends) {
+        if (way.empty()) {
+          way = way_sites(limits.obstacles.empty() ? limits.outside : limits.obstacles, leaf.x, leaf.y, leaf.x + x, leaf.y + y, distances, keep);
+        }
       }
     }
     if (way.empty()) {

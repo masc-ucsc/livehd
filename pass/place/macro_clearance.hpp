@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 #include <cstddef>
+#include <vector>
 
 #include "dreamplace/native/placement.hpp"
 
@@ -9,5 +10,7 @@ namespace livehd::placement {
 // logic of a slow path through a macro with pins on several sides, and neither a route nor the timing of that pose is worth much.
 // The nearest edge can be the wrong side for such a cell. The cells with the strongest pulls choose first, and each takes the place
 // that keeps its nets and pulled pin pairs shortest, among those in reach where the cells stay below the target density.
-size_t clear_macros(DreamPlace::native::Design& d, double target_density);
+// A soft placement blockage only keeps the initial placement out. The cells marked `late`, clock and timing buffers that a later step
+// has placed, may stand on one: it often covers the whole channel between two macros, where the clock has to pass.
+size_t clear_macros(DreamPlace::native::Design& d, double target_density, const std::vector<bool>& late = {});
 }  // namespace livehd::placement

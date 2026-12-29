@@ -2973,6 +2973,8 @@ that leaves overflow or open nets no cut makes unavoidable, because a needless r
 Placements whose cells keep wished positions clear the macros after every solve and edit as well. The next steps size
 the design and plan its clock tree for these positions, and a clock tree planned for registers on a memory is lost
 when they leave it.
+A soft placement blockage counts like a macro here for the cells of the initial placement. The clock tree and the buffers
+of later steps may stand on one, as DEF defines it: many floorplans cover the whole channel between two macros with one.
 
 All tries of a verdict plan the same nets with the same times. They differ in whether the repeaters have to fit the free
 sites and pins around their tiles, and in which nets come first. They share their routes (`route_memo`): a net whose pins

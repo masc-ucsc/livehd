@@ -8967,7 +8967,16 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   unsigned fp_checkpoints = 0, fp_sta_calls = 0, fp_resized = 0, fp_repairs = 0;
   // Global placement and the edits leave some cells on a macro, where none of them can stay. The steps that follow size the design and
   // plan its clock tree for the positions returned here, so these cells go beside the macro now and not only before the first route.
-  const auto leave_macros = [&] { return provisional_cells && !defer_macro_cells && clear_macros(v.design, control.target_density) > 0; };
+  // The clock tree and the buffers of later steps stay on a soft blockage.
+  const auto off_macros = [&](dp::Design& design) {
+    std::vector<bool> late(size_t(design.num_movable));
+    for (size_t i = 0; i < std::min(late.size(), v.cells.size()); ++i) {
+      const auto name = pcrs::instance_leaf(v.cells[i].name);
+      late[i] = name.starts_with("__pcrs_") || name.starts_with(gcell::kRepeater_prefix);
+    }
+    return clear_macros(design, control.target_density, late);
+  };
+  const auto leave_macros = [&] { return provisional_cells && !defer_macro_cells && off_macros(v.design) > 0; };
 
   const double initial_hpwl = [&] {
     auto d = v.design;
@@ -11433,7 +11442,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         // very congestion the timed global pass will encounter.
         refresh_weights(design);
       }
-      const size_t cleared = clear_macros(design, control.target_density);
+      const size_t cleared = off_macros(design);
       if (cleared) {
         std::fprintf(stderr, "legroute plan %u: %zu cells moved clear of macros and placement reserves before the route\n", round, cleared);
       }

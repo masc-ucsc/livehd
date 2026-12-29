@@ -174,7 +174,7 @@ TEST(PcrsClock, DelayStagesOfALeafStandInALine) {
   std::vector<Clock_sink> pins{
       {"a:CK", 50, 20, 1.}
   };
-  const std::vector<Clock_driver> drivers{
+  std::vector<Clock_driver> drivers{
       {"buf", "A", "Y", 1, 50, 1, 0, 0, 0, 15}
   };
   Clock_limits limits{8, .01, 1.};
@@ -183,10 +183,11 @@ TEST(PcrsClock, DelayStagesOfALeafStandInALine) {
   source.y_um = 20;
   source.driver = {.max_load_ff = 50};
   for (const bool macro : {false, true}) {
-    if (macro) {  // in the way, 3 um from the leaf
+    if (macro) {  // in the way, 3 um from the leaf, and half a micron less for a buffer of this width
       limits.obstacles = {
           {40, 0, 47, 40}
       };
+      drivers[0].side_um = .5;
     }
     pins[0].leaf_delay_ps = 0;
     const auto plain = plan_clock_tree(pins, drivers, limits, source);
@@ -207,7 +208,7 @@ TEST(PcrsClock, DelayStagesOfALeafStandInALine) {
     for (size_t i = 0; i < chain.size(); ++i) {
       const auto& b = *chain[i];
       EXPECT_TRUE(sites.emplace(b.x_um, b.y_um).second) << "two stages at " << b.x_um << ' ' << b.y_um;
-      EXPECT_FALSE(macro && b.x_um > 40 + 1e-3 && b.x_um < 47 - 1e-3) << b.x_um << ' ' << b.y_um;
+      EXPECT_FALSE(macro && b.x_um > 39.5 + 1e-3 && b.x_um < 47.5 - 1e-3) << b.x_um << ' ' << b.y_um;
       if (i) {
         const auto& up = *chain[i - 1];
         EXPECT_LE(std::abs(up.x_um - b.x_um) + std::abs(up.y_um - b.y_um), limits.delay_pitch_um + 1e-6) << i;

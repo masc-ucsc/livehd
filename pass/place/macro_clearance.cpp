@@ -2,6 +2,7 @@
 #include "macro_clearance.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -13,6 +14,7 @@ constexpr double none = std::numeric_limits<double>::infinity();
 
 struct Block {
   double xl, yl, xh, yh;
+  bool soft;
   bool overlaps(double x, double y, double w, double h) const { return x < xh && x + w > xl && y < yh && y + h > yl; }
 };
 
@@ -79,22 +81,27 @@ private:
 };
 }  // namespace
 
-size_t clear_macros(dp::Design& d, double target_density) {
+size_t clear_macros(dp::Design& d, double target_density, const std::vector<bool>& late) {
   std::vector<Block> blocks;
   for (size_t i = size_t(d.num_movable); i < d.node_x.size(); ++i) {
     if (i < d.node_macro.size() && d.node_macro[i] && d.node_size_x[i] > 0 && d.node_size_y[i] > 0) {
       const auto hx = d.node_halo_x.empty() ? 0. : d.node_halo_x[i];
       const auto hy = d.node_halo_y.empty() ? 0. : d.node_halo_y[i];
-      blocks.push_back({d.node_x[i] - hx, d.node_y[i] - hy, d.node_x[i] + d.node_size_x[i] + hx, d.node_y[i] + d.node_size_y[i] + hy});
+      blocks.push_back({d.node_x[i] - hx, d.node_y[i] - hy, d.node_x[i] + d.node_size_x[i] + hx, d.node_y[i] + d.node_size_y[i] + hy,
+                        d.placement_mask(i) == dp::PlacementMask::soft});
     }
   }
   const auto standard = [&](int i) { return d.node_macro.empty() || !d.node_macro[size_t(i)]; };
-  const auto on_block
-      = [&](double x, double y, double w, double h) { return std::ranges::find_if(blocks, [&](const Block& b) { return b.overlaps(x, y, w, h); }); };
+  const auto placed_late = [&](size_t i) { return i < late.size() && late[i]; };
+  const auto on_block = [&](int i, double x, double y) {  // what is in the way of cell i there
+    const double w = d.node_size_x[size_t(i)], h = d.node_size_y[size_t(i)];
+    const bool any = !placed_late(size_t(i));
+    return std::ranges::find_if(blocks, [&](const Block& b) { return (any || !b.soft) && b.overlaps(x, y, w, h); });
+  };
   std::vector<int> cells;
   std::vector<int> slot(size_t(d.num_movable), -1);  // of the cell in cells
   for (int i = 0; i < d.num_movable; ++i) {
-    if (standard(i) && on_block(d.node_x[size_t(i)], d.node_y[size_t(i)], d.node_size_x[size_t(i)], d.node_size_y[size_t(i)]) != blocks.end()) {
+    if (standard(i) && on_block(i, d.node_x[size_t(i)], d.node_y[size_t(i)]) != blocks.end()) {
       slot[size_t(i)] = int(cells.size());
       cells.push_back(i);
     }
@@ -114,7 +121,9 @@ size_t clear_macros(dp::Design& d, double target_density) {
   const auto col = [&](double x) { return std::clamp(int((x - l.xl) / bin), 0, cols - 1); };
   const auto row = [&](double y) { return std::clamp(int((y - l.yl) / bin), 0, rows - 1); };
   const auto at = [&](int c, int r) { return size_t(r) * size_t(cols) + size_t(c); };
-  std::vector<double> used(size_t(cols) * size_t(rows), 0), room(used.size(), bin * bin);
+  std::vector<double> used(size_t(cols) * size_t(rows), 0);
+  std::array<std::vector<double>, 2> rooms;  // for the cells of the initial placement, and for those placed late
+  rooms.fill(std::vector<double>(used.size(), bin * bin));
   std::vector<char> beside(used.size(), 0);  // a macro covers a part of the bin
   for (const auto& b : blocks) {
     for (int r = row(b.yl); r <= row(b.yh); ++r) {
@@ -124,7 +133,10 @@ size_t clear_macros(dp::Design& d, double target_density) {
     }
     for (double y = b.yl + bin / 2; y < b.yh; y += bin) {
       for (double x = b.xl + bin / 2; x < b.xh; x += bin) {
-        room[at(col(x), row(y))] = 0;
+        rooms[0][at(col(x), row(y))] = 0;
+        if (!b.soft) {
+          rooms[1][at(col(x), row(y))] = 0;
+        }
       }
     }
   }
@@ -169,6 +181,7 @@ size_t clear_macros(dp::Design& d, double target_density) {
     const auto n = size_t(cell);
     const double x0 = d.node_x[n], y0 = d.node_y[n], w = d.node_size_x[n], h = d.node_size_y[n], area = w * h;
     const Cell_cost cost(d, cell, pulls[size_t(slot[n])]);
+    const auto& room = rooms[placed_late(n)];
     const auto allowed = [&](double x, double y) {
       if (x < l.xl || y < l.yl || x + w > l.xh || y + h > l.yh) {
         return false;
@@ -179,7 +192,7 @@ size_t clear_macros(dp::Design& d, double target_density) {
     double best_x = x0, best_y = y0;
     // The four ways out, each a bin at a time up to the first one with room. The nearest tells how far to look around. It is only
     // taken when there is nothing better: right at the edge the cells of a macro end up on top of each other.
-    const Block out = *on_block(x0, y0, w, h);
+    const Block out = *on_block(cell, x0, y0);
     double nearest = none;
     for (const auto& [dx, dy] : {
              std::pair{-1,  0},
@@ -191,7 +204,7 @@ size_t clear_macros(dp::Design& d, double target_density) {
       double y = dy < 0 ? out.yl - h : dy > 0 ? out.yh : y0;
       for (int step = 0; step < 64 && allowed(x, y); ++step, x += dx * bin, y += dy * bin) {
         const auto k = at(col(x + w / 2), row(y + h / 2));
-        if (used[k] + area <= target_density * room[k] && on_block(x, y, w, h) == blocks.end()) {
+        if (used[k] + area <= target_density * room[k] && on_block(cell, x, y) == blocks.end()) {
           if (const double way = std::abs(x - x0) + std::abs(y - y0); way < nearest) {
             nearest = way;
             best_x = x;
@@ -211,7 +224,7 @@ size_t clear_macros(dp::Design& d, double target_density) {
         }
         const double x = std::clamp(x0, l.xl + c * bin, l.xl + std::max(c * bin, (c + 1) * bin - w));
         const double y = std::clamp(y0, l.yl + r * bin, l.yl + std::max(r * bin, (r + 1) * bin - h));
-        if (!allowed(x, y) || ((beside[k] || w > bin || h > bin) && on_block(x, y, w, h) != blocks.end())) {
+        if (!allowed(x, y) || ((beside[k] || w > bin || h > bin) && on_block(cell, x, y) != blocks.end())) {
           continue;
         }
         if (const std::pair price{cost.at(x, y), std::abs(x - x0) + std::abs(y - y0)}; price < best) {
