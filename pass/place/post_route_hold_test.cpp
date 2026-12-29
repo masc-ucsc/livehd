@@ -156,6 +156,26 @@ TEST(PostRouteHold, OnlyWhatFailedGoesBack) {
   EXPECT_EQ(f.trial.moved, (std::set<std::string>{"n1", "h1_net", "both"}));
 }
 
+TEST(PostRouteHold, IncompleteExtractionRetriesOnlyActiveFixesOnRestoredNets) {
+  Hold_trial trial;
+  trial.fixes.resize(5);
+  std::vector<Hold_fix> fixes(5);
+  for (size_t i = 0; i < fixes.size(); ++i) {
+    trial.fixes[i].active = i != 1;
+    fixes[i].net = 4 - i;
+    fixes[i].chain = {i};
+  }
+  const std::vector<size_t> frame_net{9, 21, 13, 12, 38};
+  const auto batch = smaller_hold_batch(fixes, trial, frame_net);
+  ASSERT_EQ(batch.size(), 2u);
+  EXPECT_EQ(batch[0].net, 38u);
+  EXPECT_EQ(batch[0].chain, fixes[0].chain);
+  EXPECT_EQ(batch[1].net, 13u);
+  EXPECT_EQ(batch[1].chain, fixes[2].chain);
+  trial.fixes[2].active = trial.fixes[3].active = trial.fixes[4].active = false;
+  EXPECT_TRUE(smaller_hold_batch(fixes, trial, frame_net).empty());
+}
+
 TEST(PostRouteHold, AFailedNetTakesEveryFixThatMovedIt) {
   Hold_trial_frame f;
   EXPECT_EQ(f.back_out({"both"}), std::set<std::string>{});

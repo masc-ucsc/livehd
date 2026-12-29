@@ -444,6 +444,18 @@ bool hold_deficit_unfixable(double hold_wns_ps, double target_ps, unsigned max_c
   return delay_ps > 0 && target_ps - hold_wns_ps > double(std::max(1u, max_chain)) * delay_ps;
 }
 
+std::vector<Hold_fix> smaller_hold_batch(const std::vector<Hold_fix>& fixes, const Hold_trial& trial, const std::vector<size_t>& frame_net) {
+  const auto count = static_cast<size_t>(std::ranges::count(trial.fixes, true, &Hold_trial_fix::active)) / 2;
+  std::vector<Hold_fix> batch;
+  for (size_t i = 0; i < fixes.size() && batch.size() < count; ++i) {
+    if (trial.fixes[i].active) {
+      batch.push_back(fixes[i]);
+      batch.back().net = frame_net.at(fixes[i].net);
+    }
+  }
+  return batch;
+}
+
 bool hold_round_stalled(double wns_before_ps, double wns_after_ps, size_t failing_before, size_t failing_after, double min_gain_ps, double min_gain_frac) {
   if (!(min_gain_ps > 0) && !(min_gain_frac > 0)) {
     return false;
@@ -1249,6 +1261,18 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         }
       }
       placed.parasitics = saved_rc;
+      // A single unextractable change can discard the whole batch. Retry a smaller
+      // one only if the original extraction was complete, sharing the setup retry
+      // budget. Every retry still has to route, extract and pass both timing checks.
+      if (io.extract_rcx && !extract_error.empty() && !saved_rc->approximate && retries_left > 0) {
+        retry_fixes = smaller_hold_batch(fixes, trial, frame_net);
+        if (!retry_fixes.empty()) {
+          report += std::format(R"(,{{"retry_after_rcx":{}}})", retry_fixes.size());
+          --retries_left;
+          --round;
+          continue;
+        }
+      }
       // Removing one set of fixes can expose a different limiting path. Each retry must
       // remove at least one active fix and spend one of the run's remaining retry slots.
       if (hold_up && !setup_ok && after.wns && retries_left > 0) {

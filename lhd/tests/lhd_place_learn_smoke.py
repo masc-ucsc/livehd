@@ -389,6 +389,9 @@ for attempt in range(2):
     assert contacts(current) == expected
     check_chunk_def(path / "out.def", current)
     check_chunk_def(path.parent / "out.def", current)
+    # The next operation can be a separate route chunk command.
+    frame = (path.parent / "out.def").read_text()
+    assert {line.split()[1] for line in frame.splitlines() if line.startswith("TRACKS ")} == {"X", "Y"}
 
 ordinary = root / "chunks-off"
 run(ordinary, *multi, "synth.place.learn=off", source=pairbus, until=True)

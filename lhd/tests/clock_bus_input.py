@@ -79,7 +79,7 @@ for warm in (False, True):
         assert forecast["late"] == late and forecast["late_loads"] == short["late_loads"]
     for trial in (keep, short):
         assert trial["proof"] == "proven-full" and trial["physical_hit"] == warm
-        assert trial["route_verify"] == {"complete": True, "unrouted": 0, "violations": {}}
+        assert trial["route_verify"] == {"complete": True, "open_nets": 0, "unrouted": 0, "violations": {}}
 
     # Follow the other bus lane in the routed implementation. Its only
     # endpoint is the gate serving the other call, even after cache reuse.

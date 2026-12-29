@@ -86,6 +86,16 @@ def check_chunk_stages():
                     '--set', 'lhd.ram_budget_gb=0.0000390625', '--set', 'synth.place.snapshots=true', *options], check=True, timeout=25)
     directory = work / 'synth/place'
     frame = (directory / 'chunk-plan.def').read_text()
+    assert set(re.findall(r'^TRACKS ([XY]) ', frame, re.M)) == {'X', 'Y'}, 'chunk assembly needs both routing axes'
+    tracks = {}
+    for axis, start, count, pitch, layer in re.findall(r'^TRACKS ([XY]) (-?\d+) DO (\d+) STEP (\d+) LAYER (\S+)', frame, re.M):
+        tracks.setdefault((layer, axis), []).append(range(int(start), int(start) + int(count)*int(pitch), int(pitch)))
+    die = list(map(int, re.search(r'DIEAREA \( (\d+) (\d+) \) \( (\d+) (\d+) \)', frame).groups()))
+    pins = re.findall(r'\+ LAYER (\S+) .*?\+ PLACED \( (\d+) (\d+) \)', frame.split('\nPINS ', 1)[1].split('END PINS', 1)[0])
+    assert pins
+    for layer, x, y in pins:
+        axis, coord = ('Y', int(y)) if int(x) in die[::2] else ('X', int(x))
+        assert any(coord in grid for grid in tracks[layer, axis]), (layer, axis, coord)
     assert len(re.findall(r'^- \S+ test_sram ', frame, re.M)) == 4
     assert re.search(r'^NETS [1-9]\d* ;', frame, re.M) and '( PIN clk )' in frame
 

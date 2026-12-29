@@ -3645,7 +3645,7 @@ static bool routing_failed(const rapidjson::Value& place, bool require_dr = fals
   }
   if (place.HasMember("route") && place["route"].IsObject()) {
     const auto& route = place["route"];
-    for (const auto* key : {"unrouted", "findings"}) {
+    for (const auto* key : {"open_nets", "unrouted", "findings"}) {
       if (route.HasMember(key) && route[key].IsNumber() && route[key].GetDouble() != 0) {
         return true;
       }
@@ -16367,17 +16367,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             result.verify_findings = std::move(checked.verify_findings);
             res.recipe_steps.emplace_back(std::format("pass.route.recheck.findings={}", result.verify_findings.size()));
           } catch (const std::exception& e) {
-            if (clock_audit) {
-              throw Lhd_error{"internal", "clock audit requires verification of the repaired DEF", e.what()};
-            }
-            livehd::diag::warn("pass.route", "route-recheck-skipped", "internal").msg("check of the repaired routed DEF skipped: {}", e.what()).emit();
+            // The previous verdict belongs to a different DEF.
+            throw Lhd_error{"internal", "could not verify the repaired routed DEF", e.what()};
           }
         }
-        int64_t open = 0, findings = 0;
+        int64_t bare = 0, disconnected = 0, findings = 0;
         for (const auto& [name, count] : result.findings) {
           findings += count;
           if (name == "verify_nets_without_wires") {
-            open = count;
+            bare = count;
+          } else if (name == "verify_open_nets") {
+            disconnected = count;
           }
         }
         rapidjson::Document q;
@@ -16385,9 +16385,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (!legal_stop && !q.HasParseError() && q.IsObject()) {
           rapidjson::Value r(rapidjson::kObjectType);
           auto& a = q.GetAllocator();
-          r.AddMember("unrouted", open, a);
+          r.AddMember("unrouted", bare, a);
+          r.AddMember("open_nets", bare + disconnected, a);
           r.AddMember("findings", findings, a);
-          r.AddMember("complete", open == 0 && findings == 0, a);
+          r.AddMember("complete", findings == 0, a);
           r.AddMember("routed_def", rapidjson::Value(request.output_def.c_str(), a), a);
           r.AddMember("ties", tie_count, a);
           r.AddMember("ties_far", tie_far_count, a);
@@ -16500,7 +16501,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           res.outputs.push_back((route_dir / "findings.tsv").string());
           if (gui_session) {
             publish_routed_gui(place_options, livehd::physical::read_def(routed_def), request.lefs);
-            gui_session->set_note(std::format("Routing finished with {} open nets and {} verification findings", open, findings));
+            gui_session->set_note(std::format("Routing finished with {} open nets and {} verification findings", bare + disconnected, findings));
           }
         }
       }
@@ -16923,6 +16924,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
   }
   if (flow_steps) {
+    // A rejected gate skips the detailed router. Its error normally waits for
+    // the final outputs, but --until would bypass it via a successful Stop_after.
+    // The placement and gate reports are already on disk at this boundary.
+    if (unroutable_stop && !flow_steps->plan().until.empty()) {
+      fail_physical(opts, *unroutable_stop);
+    }
     flow_steps->stop_after("detail_router.hold_repair");  // --until any step up to here stops at this boundary
   }
 

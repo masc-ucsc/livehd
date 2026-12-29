@@ -233,11 +233,13 @@ bool Route_ledger::spread(const std::vector<Mover>& movers, const Window& window
     }
     std::vector<int> reached = tree.groups.empty() ? std::vector<int>{} : tree.groups[0];
     for (size_t left = tree.groups.size(); left > 1; --left) {
-      if (work <= 0) {
+      const auto clear_cost = int64_t(cost.size() / 16);
+      if (work <= clear_cost) {
+        work = 0;
         return false;
       }
       std::ranges::fill(cost, std::numeric_limits<double>::infinity());
-      work -= int64_t(cost.size() / 16);  // to clear a tile is that much cheaper than to visit it
+      work -= clear_cost;
       std::priority_queue<std::pair<double, int>, std::vector<std::pair<double, int>>, std::greater<>> front;
       for (int at : reached) {
         group_of[at] = 0;
@@ -246,7 +248,7 @@ bool Route_ledger::spread(const std::vector<Mover>& movers, const Window& window
         front.push({0, at});
       }
       int end = -1;
-      while (!front.empty() && end < 0) {
+      while (work > 0 && !front.empty() && end < 0) {
         const auto [so_far, at] = front.top();
         front.pop();
         --work;

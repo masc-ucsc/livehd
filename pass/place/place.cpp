@@ -5029,8 +5029,8 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
                            per_chunk.empty() ? "" : ",", id, x.action, x.stored, x.shape_same, x.ports_same, x.trials, x.selected, x.macro_seeds, x.flop_seeds);
       }
       if (!(out << std::format(
-                R"({{"solved":{},"reused":{},"refined":{},"deferred":{},"detailed":{},"persisted":{},"seed_cache":"{}","learned_ports_restored":{},"chunks":[{}]}})",
-                detail.solved, detail.reused, detail.refined, detail.deferred, false, detail.persisted, seeds.enabled() ? options.chunk_seed_cache : "off",
+                R"({{"solved":{},"reused":{},"refined":{},"deferred":{},"peak_batch":{},"detailed":{},"persisted":{},"seed_cache":"{}","learned_ports_restored":{},"chunks":[{}]}})",
+                detail.solved, detail.reused, detail.refined, detail.deferred, detail.peak_batch, false, detail.persisted, seeds.enabled() ? options.chunk_seed_cache : "off",
                 plan.learned_ports_restored, per_chunk)
                 << '\n')) {
         throw std::runtime_error("cannot write chunk refinement report");
@@ -6870,11 +6870,16 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     cached_reference = false;
   }
   const auto banks = io_banks(tech, options);
+  const bool chunk_export = !options.chunk_manifest.empty() && options.snapshots;
+  // Both the managed export and a completed multi-home placement may feed
+  // independent route workers without an integrated route handoff.
+  const bool chunk_handoff = chunk_export || (options.fp_chunks && options.chunk_target > 1);
   const auto install_tracks = [&](ph::Floorplan& frame) {
     if (!options.tracks_file.empty()) {
       apply_routing_tracks(tech, frame, file_text(options.tracks_file));
     } else {
-      for (const auto& layer : apply_default_routing_tracks(tech, frame, options.route_handoff || options.probe_lef_tracks || !options.io_layers.empty())) {
+      const bool need_grid = options.route_handoff || options.probe_lef_tracks || !options.io_layers.empty() || chunk_handoff;
+      for (const auto& layer : apply_default_routing_tracks(tech, frame, need_grid)) {
         const auto& rule = tech.layers.at(layer);
         livehd::diag::warn("pass.place", "row-tracks", "unsupported")
             .msg(
@@ -8262,7 +8267,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   // already assigned its own pins.
   const bool resized_seed = options.restart_seed && !macro_solved && !options.restart_seed->die.empty() && v.fp.die != options.restart_seed->die;
   if (resized_seed || (!options.io_layers.empty() && options.restart_seed)
-      || (chunk_stage && (options.io_spread || !options.io_layers.empty()) && !options.previous && !options.restart_seed && !cache.reused)) {
+      || (chunk_stage && (chunk_export || options.io_spread || !options.io_layers.empty()) && !options.previous && !options.restart_seed && !cache.reused)) {
     std::vector<Status> original;
     for (auto& terminal : v.fp.terminals) {
       original.push_back(terminal.status);
@@ -8286,7 +8291,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         pin_frame.components.push_back({c.name, c.macro, c.place});
       }
     }
-    if (prepare_handoff_pins(tech, pin_frame, options)) {
+    const bool prepared = prepare_handoff_pins(tech, pin_frame, options);
+    if (chunk_export) {
+      // Export stops before the ordinary final placement shapes perimeter metal.
+      shape_io_perimeter_pins(pin_frame, &tech);
+    }
+    if (prepared || chunk_export) {
       v.fp.terminals = std::move(pin_frame.terminals);
       make_arrays(v, tech);
     }
@@ -8900,7 +8910,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   const auto adjust_pins = [&](dp::Design& d, int iteration, bool initialize, bool macro) {
     // The next stage can freeze these IOs. Keep automatic pins on routing
     // tracks and switch their metal when they move to a perpendicular edge.
-    const bool use_tracks = options.route_handoff || options.probe_lef_tracks || !options.io_layers.empty();
+    const bool use_tracks = options.route_handoff || options.probe_lef_tracks || !options.io_layers.empty() || chunk_handoff;
     const auto stats = adjust_fp_pins(d, v.fp, v.io_buses, v.io_bits, io_pitch, macro ? options.macro_pin_step : options.fp_pin_step,
                                       macro ? options.macro_pin_improvement : options.fp_pin_improvement, initialize,
                                       options.io_macro_detour ? std::optional{lef_track_capacity(tech)} : std::nullopt,

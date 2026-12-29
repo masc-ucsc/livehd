@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <numeric>
 
+#include "core/job_manager.hpp"
 #include "gtest/gtest.h"
 
 namespace livehd::placement {
@@ -54,6 +55,33 @@ struct Homes {
     return refine_chunk_seeds(d, model, plan, owners, names, 4, 1, {}, {}, store, {}, {.trials = trials, .flops = flops, .quadratic_rounds = quadratic});
   }
 };
+
+TEST(ChunkRefine, ParallelHomesMatchSerialLearningAndRefinement) {
+  auto& jobs = Job_manager::global();
+  const auto saved = jobs.ceiling();
+  auto probe = jobs.exchange_probe([] {
+    return Host_resources{.cpus = 8, .ram = 32ull << 30, .available = 24ull << 30, .rss = 1ull << 20};
+  });
+  for (unsigned trials : {0u, 3u}) {
+    Homes serial, parallel;
+    for (auto& c : parallel.plan.chunks) {
+      c.bytes = 1ull << 20;
+    }
+    serial.plan = parallel.plan;
+    jobs.configure(1);
+    const auto one = serial.run(trials);
+    jobs.configure(3);
+    const auto many = parallel.run(trials);
+    EXPECT_EQ(one.peak_batch, 1u);
+    EXPECT_EQ(many.peak_batch, 3u);
+    EXPECT_EQ(one.learned, many.learned);
+    EXPECT_EQ(one.solved, many.solved);
+    EXPECT_EQ(serial.d.node_x, parallel.d.node_x);
+    EXPECT_EQ(serial.d.node_y, parallel.d.node_y);
+  }
+  jobs.configure(saved);
+  jobs.exchange_probe(std::move(probe));
+}
 
 TEST(ChunkRefine, LearnOnlyFlopsAndGroupedMemories) {
   Homes h;

@@ -1962,7 +1962,9 @@ struct Router {
       if (l + 1 < L.size()) {
         st.insert(L[l + 1].tc.begin(), L[l + 1].tc.end());
       }
-      if (opt.gcell_repair) {
+      // The partial workers and the final pin-access repair must see the
+      // same terminal landings, including on a DEF without global hints.
+      if (opt.gcell_repair || !opt.only.empty() || opt.reserve) {
         // A boundary pin can overlap its layer's track beyond the last crossing track.
         // Add a place to stop a wire inside that pin. Vias still require a real crossing below.
         const auto& layer = L[l];
@@ -2077,6 +2079,17 @@ struct Router {
       spaced_rules.insert(rule);
     }
     const ph::Route_components route_cells(fp);
+    std::set<std::string> only;  // a partial run routes the listed nets alone
+    if (!opt.only.empty()) {
+      std::ifstream f(opt.only);
+      if (!f) {
+        throw std::runtime_error("cannot open net list: " + opt.only);
+      }
+      std::string name;
+      while (f >> name) {
+        only.insert(name);
+      }
+    }
     const auto named_clocks = livehd::routing::resolve_clock_list(fp, opt.clock_nets);
     cinfo.resize(fp.components.size());
     for (size_t i = 0; i < fp.components.size(); ++i) {
@@ -2086,6 +2099,7 @@ struct Router {
     for (size_t ni = 0; ni < fp.nets.size(); ++ni) {
       const auto& n = fp.nets[ni];
       const bool clock = n.use == "CLOCK" || named_clocks.contains(n.name.str());
+      const bool in_cohort = opt.only.empty() || only.contains(n.name.str());
       nets.emplace_back().clock = clock;
       nets.back().spaced = fp.snapshot_ndr.net_rules.contains(n.name.str());
       stat["ndr_spaced_nets"] += nets.back().spaced;
@@ -2103,7 +2117,11 @@ struct Router {
           cinfo[ci].fixed_wire = true;
           cinfo[ci].movable = false;  // its existing conductor stays at this pin
         } else if (route_cells.needs_route(tech, n)) {
-          pin_net.emplace(c.instance.str() + "/" + c.pin.str(), int(ni));
+          // Only pins that the route pass will install may bypass comp_obstacles.
+          // A worker still has to avoid the metal of other homes and crossing nets.
+          if (in_cohort || !n.wires.empty()) {
+            pin_net.emplace(c.instance.str() + "/" + c.pin.str(), int(ni));
+          }
           if (clock) {
             const auto& m = tech.macros.at(fp.components[ci].macro.str());
             if (m.pins.at(c.pin.str()).direction == "OUTPUT") {
@@ -2259,17 +2277,6 @@ struct Router {
       terms.emplace(t.name, &t);
     }
     // nets
-    std::set<std::string> only;  // a debugging run routes the listed nets alone
-    if (!opt.only.empty()) {
-      std::ifstream f(opt.only);
-      if (!f) {
-        throw std::runtime_error("cannot open net list: " + opt.only);
-      }
-      std::string name;
-      while (f >> name) {
-        only.insert(name);
-      }
-    }
     for (size_t ni = 0; ni < fp.nets.size(); ++ni) {
       const auto& n = fp.nets[ni];
       auto& net = nets[ni];
@@ -10685,6 +10692,11 @@ struct Router {
   }
   std::vector<int> shift_repair(int ni, const Pin& pin) {
     const int c = pin.comp;
+    // An imported pose can be between rows. There are no planned neighbours
+    // to bound a shift there. Keep the pose for the normal off-site check.
+    if (c >= 0 && plan_pos[c] < 0) {
+      return {};
+    }
     if (c < 0 || !cinfo[c].movable || cinfo[c].moves >= opt.shift || pinned.count(c) || (cinfo[c].clock_sink && opt.flop_reach == 0) || anchored(c, ni)) {
       stat["moves_refused_anchored"] += c >= 0 && anchored(c, ni);
       return {};
@@ -11974,6 +11986,9 @@ struct Router {
     }
     const int64_t end = part_end();
     for (int reach : {2, 4, 8}) {
+      if (expansions >= end) {
+        break;
+      }
       txn_begin();
       rip_reason = "plan";
       if (const auto moved = replan(ni, packed, reach, end); !moved.empty()) {

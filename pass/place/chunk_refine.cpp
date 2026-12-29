@@ -12,6 +12,8 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "core/job_manager.hpp"
+#include "core/worker_pool.hpp"
 #include "fnv1a.hpp"
 #include "quadratic_seed.hpp"
 
@@ -293,6 +295,7 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
   // With reverse pin incidence, build and release one owner's net fragments at a time.
   // Older physical views without the reverse index retain the single linear traversal.
   const bool indexed = d.flat_node2pin_start.size() == d.node_x.size() + 1 && d.pin2net.size() == d.pin2node.size();
+  std::function<void()> flush;
   auto partition_nets = [&](std::optional<size_t> owner) {
     std::vector<int> incident;
 
@@ -318,6 +321,11 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
         int pin = d.flat_net2pin[j], i = d.pin2node[pin];
         if (i < int(home.size()) && home[i] >= 0 && (!owner || size_t(home[i]) == *owner)) {
           split[home[i]].push_back(pin);
+        }
+        // An unplanned cut in an indexed, non-learning pass uses the updated
+        // exterior, as in a one-worker solve. Finish an earlier owner first.
+        if (owner && indexed && !learn && i < int(home.size()) && home[i] >= 0 && size_t(home[i]) < *owner && !planned_ports[*owner].contains(n)) {
+          flush();
         }
         sum[0] += d.node_x[i] + d.pin_offset_x[pin];
         sum[1] += d.node_y[i] + d.pin_offset_y[pin];
@@ -357,7 +365,142 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     uint64_t context;
     std::vector<Point> xy;
   };
-  std::map<std::tuple<std::string, std::string, uint64_t>, Seed> representatives;
+  using Family = std::tuple<std::string, std::string, uint64_t>;
+  std::map<Family, Seed> representatives;
+  struct Solve {
+    size_t j;
+    dp::Design local;
+    Chunk_refine_decision decision;
+    Family family;
+    uint64_t context, port_context;
+    bool have_seed, seed_fits;
+  };
+  // Keep cache access, callbacks and updates to the parent in plan order.
+  // Only the self-contained local designs go to workers. A serial solver
+  // build can still place independent homes concurrently.
+  std::vector<Job_slot> slots;
+  if (!only && !progress && !export_job) {
+    auto& jobs = Job_manager::global();
+    const auto count = std::min<size_t>(plan.chunks.size(), jobs.ceiling());
+    uint64_t bytes = 0;
+    for (const auto& chunk : plan.chunks) {
+      bytes = std::max(bytes, chunk.bytes);
+    }
+    slots = jobs.try_batch(Job_class::place_explore, count, 1, bytes, 0);
+  }
+  std::vector<Solve> batch;
+  batch.reserve(std::max<size_t>(1, slots.size()));
+  flush = [&] {
+    if (batch.empty()) {
+      return;
+    }
+    const auto solve = [&](size_t k) {
+      auto& [j, local, decision, family, context, port_context, have_seed, seed_fits] = batch[k];
+      if (seed_fits) {
+        decision.action = "reused";
+        return;
+      }
+      const auto& c = plan.chunks[j];
+      local.build_maps();
+      dp::Options opts;
+      opts.max_iterations = std::min(!have_seed ? 24 : 8, iterations);
+      opts.min_iterations = std::min(opts.min_iterations, opts.max_iterations);
+      opts.target_density = c.density;
+      opts.num_threads = batch.size() == 1 ? threads : 1;
+      opts.bins_x = opts.bins_y = 8;
+      opts.legalize = opts.detailed_place = false;
+      if (progress) {
+        opts.interact_interval = 4;
+        opts.interact = [&](const dp::InteractView& view) {
+          progress(c.id, view.iteration);
+          return dp::InteractUpdate{};
+        };
+      }
+      try {
+        if (!decision.macro_seeds && !decision.flop_seeds) {
+          dp::place(local, opts);
+        } else if (!learn_home(local, opts, learning, decision)) {
+          decision.action = "deferred";
+          return;
+        }
+      } catch (const std::runtime_error& error) {
+        auto why = std::string_view(error.what());
+        if (why.find("fit") == why.npos) {
+          throw;
+        }
+        decision.action = "deferred";
+        return;
+      }
+      decision.action = have_seed ? "refined" : "solved";
+    };
+    stats.peak_batch = std::max(stats.peak_batch, batch.size());
+    if (batch.size() == 1) {
+      solve(0);
+    } else {
+      run_workers(batch.size(), [&](size_t k) {
+        slots[k].attach();
+        solve(k);
+        slots[k].detach();
+      });
+    }
+    for (auto& [j, local, decision, family, context, port_context, have_seed, seed_fits] : batch) {
+      const auto& c = plan.chunks[j];
+      const auto b = c.worker_box();
+      const double w = b[2] - b[0], h = b[3] - b[1];
+      const auto& ids = nodes[j];
+      const auto key = std::get<2>(family);
+      const auto full_context = number(context, port_context);
+      if (decision.action == "deferred") {
+        ++stats.deferred;
+        stats.decisions.push_back(decision);
+        continue;
+      }
+      if (!seed_fits) {
+        if (decision.action == "solved") {
+          ++stats.solved;
+          if (!model.objects[owners[ids.front()]].module.empty()) {
+            Seed seed{full_context, {}};
+            for (int i = 0; i < local.num_movable; ++i) {
+              seed.xy.push_back({local.node_x[i] / w, local.node_y[i] / h});
+            }
+            representatives.emplace(family, std::move(seed));
+          }
+        } else {
+          ++stats.refined;
+          stats.persisted += decision.stored;
+        }
+        if (store && store->enabled()) {
+          Chunk_seed_store::Entry entry;
+          entry.shape = context;
+          entry.ports = port_context;
+          entry.w = w;
+          entry.h = h;
+          for (int i = 0; i < local.num_movable; ++i) {
+            entry.xy.push_back({local.node_x[i] / w, local.node_y[i] / h});
+          }
+          store->put(c.partition, c.implementation, key, std::move(entry));
+        }
+      } else {
+        ++stats.reused;
+        stats.persisted += decision.stored;
+        decision.action = "reused";
+      }
+      stats.decisions.push_back(decision);
+      for (int i = 0; i < local.num_movable; ++i) {
+        if (decision.macro_seeds || decision.flop_seeds) {
+          if (!local.node_macro[i] && !flop(ids[i])) {
+            continue;
+          }
+          stats.learned.push_back(ids[i]);
+          learned_xy.push_back({local.node_x[i] + b[0], local.node_y[i] + b[1]});
+          continue;
+        }
+        d.node_x[ids[i]] = local.node_x[i] + b[0];
+        d.node_y[ids[i]] = local.node_y[i] + b[1];
+      }
+    }
+    batch.clear();
+  };
   for (size_t j = 0; j < plan.chunks.size(); ++j) {
     if (only && j != *only) {
       continue;
@@ -531,6 +674,10 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       }
     }
     auto family = std::tuple{c.partition, c.implementation, key};
+    // A sibling may consume a seed written by an earlier solve in this batch.
+    if (std::ranges::any_of(batch, [&](const Solve& pending) { return pending.family == family; })) {
+      flush();
+    }
     auto cached = representatives.find(family);
     // A repeated module finds its sibling's placement in this run; otherwise the persistent store may hold this very
     // chunk's last placement, whatever the plan was when it was made.
@@ -564,85 +711,12 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     const bool seed_fits = cached != representatives.end()
                                ? cached->second.context == full_context
                                : stored && stored->shape == context && (stored->ports == port_context || store->mode() == Chunk_seed_store::Mode::translate);
-    if (!have_seed || !seed_fits) {
-      local.build_maps();
-      dp::Options opts;
-      opts.max_iterations = std::min(!have_seed ? 24 : 8, iterations);
-      opts.min_iterations = std::min(opts.min_iterations, opts.max_iterations);
-      opts.target_density = c.density;
-      opts.num_threads = threads;
-      opts.bins_x = opts.bins_y = 8;
-      opts.legalize = opts.detailed_place = false;
-      if (progress) {
-        opts.interact_interval = 4;
-        opts.interact = [&](const dp::InteractView& view) {
-          progress(c.id, view.iteration);
-          return dp::InteractUpdate{};
-        };
-      }
-      try {
-        if (!compare) {
-          dp::place(local, opts);
-        } else if (!learn_home(local, opts, learning, decision)) {
-          ++stats.deferred;
-          decision.action = "deferred";
-          stats.decisions.push_back(decision);
-          continue;
-        }
-      } catch (const std::runtime_error& error) {
-        auto why = std::string_view(error.what());
-        if (why.find("fit") == why.npos) {
-          throw;
-        }
-        ++stats.deferred;
-        decision.action = "deferred";
-        stats.decisions.push_back(decision);
-        continue;
-      }
-      decision.action = have_seed ? "refined" : "solved";
-      if (!have_seed) {
-        ++stats.solved;
-        if (!model.objects[owners[ids.front()]].module.empty()) {
-          Seed seed{full_context, {}};
-          for (int i = 0; i < local.num_movable; ++i) {
-            seed.xy.push_back({local.node_x[i] / w, local.node_y[i] / h});
-          }
-          representatives.emplace(family, std::move(seed));
-        }
-      } else {
-        ++stats.refined;
-        stats.persisted += stored != nullptr;
-      }
-      if (store && store->enabled()) {
-        Chunk_seed_store::Entry entry;
-        entry.shape = context;
-        entry.ports = port_context;
-        entry.w = w;
-        entry.h = h;
-        for (int i = 0; i < local.num_movable; ++i) {
-          entry.xy.push_back({local.node_x[i] / w, local.node_y[i] / h});
-        }
-        store->put(c.partition, c.implementation, key, std::move(entry));
-      }
-    } else {
-      ++stats.reused;
-      stats.persisted += stored != nullptr;
-      decision.action = "reused";
-    }
-    stats.decisions.push_back(decision);
-    for (int i = 0; i < local.num_movable; ++i) {
-      if (compare) {
-        if (!local.node_macro[i] && !flop(ids[i])) {
-          continue;
-        }
-        stats.learned.push_back(ids[i]);
-        learned_xy.push_back({local.node_x[i] + b[0], local.node_y[i] + b[1]});
-        continue;
-      }
-      d.node_x[ids[i]] = local.node_x[i] + b[0];
-      d.node_y[ids[i]] = local.node_y[i] + b[1];
+    batch.push_back({j, std::move(local), std::move(decision), std::move(family), context, port_context, have_seed, seed_fits});
+    if (batch.size() >= slots.size()) {
+      flush();
     }
   }
+  flush();
   // A cut without an explicit port projects the exterior pin centroid onto
   // the home boundary. Freeze that exterior, and any intersecting obstacles,
   // until all independently solved homes have chosen their seeds.

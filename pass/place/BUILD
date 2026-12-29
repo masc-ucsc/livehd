@@ -1484,6 +1484,12 @@ cc_test(
     deps = [":gcell_hints", "@googletest//:gtest_main"],
 )
 
+filegroup(
+    name = "gcell_hint_srcs",
+    srcs = ["gcell_hints.hpp", "gcell_ledger.cpp", "gcell_ledger.hpp"],
+    visibility = ["//pass/route:__pkg__"],
+)
+
 cc_library(
     name = "gcell_hints",
     srcs = ["gcell_ledger.cpp"],

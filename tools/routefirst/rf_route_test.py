@@ -610,6 +610,7 @@ END STRAP
 
         partial = invoke("route", "def:placed", "--workdir", "flat", "--set", "route.limit=0")
         self.assertEqual(partial["qor"]["unrouted"], 1)
+        self.assertEqual(partial["qor"]["open_nets"], 1)
         self.assertFalse(partial["qor"]["complete"])
         fixed = invoke("route", "repair", "def:placed", "route:flat/route", "--workdir", "fixed")
         self.assertEqual(fixed["qor"]["violations"], {})
@@ -623,6 +624,7 @@ END STRAP
         self.assertEqual(json.loads((self.root / "result/lefs.json").read_text()), ["tech.lef", "cells.lef"])
         reread = invoke("route", "verify", "def:result", "--workdir", "chunk")
         self.assertTrue(reread["qor"]["complete"])
+        self.assertEqual(reread["qor"]["open_nets"], 0)
         self.assertEqual(reread["command"], "route verify")
         self.assertEqual(reread["qor"]["violations"], {})
         reused = invoke("route", "chunk", "def:placed", "reuse:chunk/route", "--set", "grid=2x1", "--workdir", "reuse")
@@ -639,6 +641,13 @@ END STRAP
         self.assertEqual(bounded["qor"]["reused_workers"], 0)
         self.assertEqual(bounded["qor"]["violations"], {})
         self.assertEqual(json.loads((self.root / "chunk/route/inputs.json").read_text())["layers"], "M2:M4")
+
+        (bundle / "out.def").write_text(self.two_cells("+ ROUTED M2 ( 586 414 0 ) ( 650 * 0 ) "))
+        broken = invoke("route", "verify", "def:placed", "--workdir", "broken")["qor"]
+        self.assertFalse(broken["complete"])
+        self.assertEqual(broken["unrouted"], 0)
+        self.assertEqual(broken["open_nets"], 1)
+        self.assertEqual(broken["violations"]["verify_open_nets"], 1)
 
 
     def test_frame_step_uses_def_grid_then_compatible_lef_dimensions(self):

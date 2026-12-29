@@ -242,6 +242,8 @@ assert hint not in (root / 'calibrated_fail.log').read_text()
 single = feedback + ['--set', 'synth.place.utilization=0.79', '--set', f'synth.place.density={math.nextafter(0.8, 0.0)}']
 incomplete = run('dr_open', single)
 assert not incomplete['qor']['place']['route']['complete']
+stats = json.loads((root / 'dr_open/synth/route/stats.json').read_text())
+assert incomplete['qor']['place']['route']['open_nets'] == stats['verify_nets_without_wires'] + stats['verify_open_nets'] > 0
 assert (root / 'dr_open.log').read_text().count(hint) == 1
 run('dr_checkpoint', single + ['--until', 'detail_router.route'])
 assert (root / 'dr_checkpoint.log').read_text().count(hint) == 1

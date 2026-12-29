@@ -454,6 +454,18 @@ void route_command(Options& opts, Result& res) {
   if (!qor.IsObject() || !qor.HasMember("unrouted") || !qor["unrouted"].IsInt64() || !qor.HasMember("violations") || !qor["violations"].IsObject()) {
     throw Lhd_error{"internal", "missing native route verification summary", ""};
   }
+  // A partially wired net is disjoint from the verifier's no-wires count.
+  int64_t open_nets = 0;
+  for (const auto* key : {"verify_nets_without_wires", "verify_open_nets"}) {
+    const auto& violations = qor["violations"];
+    if (violations.HasMember(key)) {
+      if (!violations[key].IsInt64()) {
+        throw Lhd_error{"internal", "invalid native route connectivity count", key};
+      }
+      open_nets += violations[key].GetInt64();
+    }
+  }
+  qor.AddMember("open_nets", open_nets, qor.GetAllocator());
   qor.AddMember("complete", qor["unrouted"].GetInt64() == 0 && qor["violations"].ObjectEmpty(), qor.GetAllocator());
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);

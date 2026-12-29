@@ -835,6 +835,34 @@ TEST(RouteRepair, LegalizationStartsAdoptedWiresAtTheirExistingPins) {
   }
 }
 
+TEST(RouteRules, PartialRouteProtectsCellPinsOutsideTheCohort) {
+  auto libraries = lefs();
+  libraries.push_back(write("outside.lef", R"(VERSION 5.8 ;
+MACRO outside
+  CLASS CORE ; ORIGIN 0 0 ; SIZE 1.38 BY 2.72 ; SYMMETRY X Y ; SITE unithd ;
+  PIN A
+    DIRECTION INPUT ; USE SIGNAL ;
+    PORT
+      LAYER met1 ; RECT 0.07 2.14 1.31 2.34 ;
+    END
+  END A
+END outside
+END LIBRARY
+)"));
+  const auto def = write("outside.def", frame("COMPONENTS 2 ;\n- a outside + PLACED ( 4600 0 ) N ;\n- b outside + PLACED ( 9200 0 ) N ;\nEND COMPONENTS\n",
+                                               "NETS 1 ;\n- crossing ( a A ) ( b A ) ;\nEND NETS\n"));
+  Router r;
+  r.opt.only = write("empty-cohort.txt", "");
+  r.setup(libraries, def);
+  ASSERT_TRUE(r.nets.at(0).skip);
+  const int l = layer_index(r, "met1");
+  ASSERT_GE(l, 0);
+  const int t = r.find(r.L[l].tc, 2210);
+  ASSERT_GE(t, 0);
+  int lo, hi;
+  EXPECT_FALSE(r.free_range(l, t, 0, 5200, lo, hi));
+}
+
 TEST(RouteRules, InteriorSupplyStrapBelongsToTheCellAndDoesNotBlockTheRow) {
   auto libraries = lefs();
   libraries.push_back(write("island.lef", R"(VERSION 5.8 ;
@@ -1072,6 +1100,24 @@ TEST(RouteRules, CoordinatedRouteReachesAPinBetweenCrossingTracks) {
       EXPECT_TRUE(pin.cands.empty());
       continue;
     }
+    ASSERT_FALSE(pin.cands.empty());
+    for (const auto& c : pin.cands) {
+      EXPECT_GE(c.x, 30300);
+      EXPECT_LE(c.x, 30360);
+      EXPECT_EQ(r.L[c.L].stop_up[c.s], -1);
+      EXPECT_EQ(r.L[c.L].stop_dn[c.s], -1);
+    }
+  }
+  // A partial worker and its final repair do not load global routing hints.
+  for (bool worker : {true, false}) {
+    Router r;
+    if (worker) {
+      r.opt.only = write("terminal-cohort.txt", "n\n");
+    } else {
+      r.opt.reserve = true;
+    }
+    r.setup(lefs(), def);
+    const auto& pin = r.nets.at(net_index(r, "n")).pins.at(1);
     ASSERT_FALSE(pin.cands.empty());
     for (const auto& c : pin.cands) {
       EXPECT_GE(c.x, 30300);
@@ -1589,6 +1635,22 @@ TEST(RouteSites, RowGapWalkMatchesEveryFittingOrigin) {
       }
     }
   }
+}
+
+TEST(RouteSites, ShiftCannotUseAnImportedPoseBetweenRows) {
+  Router r;
+  r.opt.shift = 3;
+  r.cinfo.resize(1);
+  r.cinfo[0].movable = r.cinfo[0].settled = true;
+  r.fp.components.resize(1);
+  r.fp.components[0].place.y = 15;
+  r.plan_pos = {-1};
+  r.plan_y = {0};
+  Pin pin;
+  pin.comp = 0;
+  EXPECT_TRUE(r.shift_repair(0, pin).empty());
+  EXPECT_EQ(r.cinfo[0].moves, 0);
+  EXPECT_FALSE(r.probing);
 }
 
 // The aims of a row's floating cells are not in the row's order: a cell may be planned past a placed neighbour that
@@ -2556,6 +2618,7 @@ TEST(RouteRepair, AMovedNetRoutesAlongItsNewPath) {
       EXPECT_EQ(r.replan(0, r.packed_edges(0), 2, before + most).empty(), most == 1);
       r.txn_undo();
       EXPECT_GE(r.stat["plan_tiles_visited"], Router::plan_tiles);
+      EXPECT_LE(r.stat["plan_tiles_visited"], most * Router::plan_tiles);
       EXPECT_EQ(r.expansions - before, r.stat["plan_tiles_visited"] / Router::plan_tiles);
       EXPECT_EQ(r.route_ledger->path(1), now);
       EXPECT_EQ(metal_of(r), metal);

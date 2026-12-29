@@ -195,7 +195,7 @@ def check_renamed():
     assert report["selected"] == "buffered" and trial["proof"] == "proven-full"
     assert trial["physical_aliases"] == {f"renamed[{i}]": f"payload[{i}]" for i in range(16)}
     assert trial["fixed_frame_sha256"] == report["fixed_flops"]["sha256"]
-    assert trial["route_verify"] == {"complete": True, "unrouted": 0, "violations": {}}
+    assert trial["route_verify"] == {"complete": True, "open_nets": 0, "unrouted": 0, "violations": {}}
 
     # A changed output in the seed audit cannot override the routed DEF.
     audit = seed / "route/clock_audit.json"

@@ -89,7 +89,7 @@ def compare(expect, *args, bits=8, iterations=100):
             assert trial["reject"] == ["rc_estimated_nets"], trial
         else:
             assert len(trial.get("data", [])) == bits, trial
-            assert trial["route_verify"] == {"complete": True, "unrouted": 0, "violations": {}}
+            assert trial["route_verify"] == {"complete": True, "open_nets": 0, "unrouted": 0, "violations": {}}
             assert "verify.json" in trial["sha256"]
     if expect:
         assert selected.resolve() == path.parent / expect

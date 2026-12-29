@@ -74,7 +74,7 @@ def search(rtl, work, limit, *args, success=True):
         assert set(result["proof_graphs"]) == {"models", "ref_off"}
     for trial in result["trials"]:
         assert trial["proof"] == "proven-full" and len(trial["data"]) == 66 and len(trial["outputs"]) == 33
-        assert trial["route_verify"] == {"complete": True, "unrouted": 0, "violations": {}}
+        assert trial["route_verify"] == {"complete": True, "open_nets": 0, "unrouted": 0, "violations": {}}
     return result
 
 

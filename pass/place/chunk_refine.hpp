@@ -25,6 +25,7 @@ struct Chunk_refine_decision {
 };
 struct Chunk_refine_stats {
   size_t solved = 0, reused = 0, refined = 0, deferred = 0;
+  size_t peak_batch = 0;  // most independent homes submitted together
   size_t persisted = 0;  // chunks whose seed came from the persistent store (reused or refined from it)
   std::vector<Chunk_refine_decision> decisions;
   std::vector<int> learned;  // Parent node indices. Anchor these only during the initial quadratic relaxation.
@@ -71,7 +72,7 @@ private:
   bool dirty_ = false;
   std::map<Key, Entry> entries_;
 };
-// Seed the downstream placer one chunk at a time. Physical inputs and cut pins are fixed context.
+// Solve independent chunk seeds in bounded batches. Physical inputs and cut pins are fixed context.
 // Learning releases the macro proposals only in homes with multiple movable hard macros.
 // Identical local problems reuse a GP seed; a changed boundary starts from that seed and refines.
 Chunk_refine_stats refine_chunk_seeds(DreamPlace::native::Design&, const Chunk_model&, const Chunk_plan&, std::span<const int> owners,

@@ -105,6 +105,14 @@ place_qor = json.loads((work / 'place/qor.json').read_text())
 assert place_qor['route']['stopped'] == 'unroutable' and not place_qor['route']['complete'], place_qor['route']
 assert 'legroute gate: global route FAILED' in (log + ''.join(p.read_text(errors='replace') for p in (root / 'stopped/logs').glob('*place*'))), 'the one log line'
 
+# A partial run may stop successfully at the global-route probe. Once it
+# requests a detailed route, a failed gate must survive the --until boundary.
+for step in ('detail_router.route', 'signoff.timing'):
+    partial, _ = run(step, IMPOSSIBLE + ['--until', step], code=13)
+    assert partial['status'] == 'fail' and partial['error']['class'] == 'unroutable', partial
+    assert (root / step / 'synth/route/unroutable.json').is_file()
+    assert not (root / step / 'synth/route/routed.def').exists()
+
 retried, _ = run('stopped', ['--set', 'synth.place.legroute.real_share=0.8'])
 assert 'detail_router.route' in retried['recipe']
 assert not (work / 'route/unroutable.json').exists()

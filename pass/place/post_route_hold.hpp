@@ -84,6 +84,9 @@ struct Hold_trial {
   std::vector<Hold_trial_fix> fixes;
   std::set<std::string> moved;  // nets whose metal is not that of the frame the batch went into, the new nets included
 };
+// After an incomplete extraction, retry the first half of the surviving fixes in planner order.
+// The next trial starts from the restored floorplan, whose net indices differ from the planner's.
+std::vector<Hold_fix> smaller_hold_batch(const std::vector<Hold_fix>& fixes, const Hold_trial& trial, const std::vector<size_t>& frame_net);
 // Takes back what failed in a routed trial and leaves the rest where it was routed. `failed` are moved nets that found no way or
 // broke a rule. Each gets its metal of `before` back, and the fixes that moved it go, with the metal of the nets they cut; metal
 // routed since where these wires run goes too. Returns the nets left without metal, to be routed.

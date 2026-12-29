@@ -78,7 +78,7 @@ TEST(RouteLedger, SpreadSharesOutTheTracksOfAWindowAndKeepsEveryTreeJoined) {
   Route_ledger::Journal changes;
   int64_t work = 20;  // too little to look at more than two rows
   EXPECT_FALSE(ledger.spread(movers, {0, 0, 3, 2, 10, 10}, {10}, changes, work));
-  EXPECT_LE(work, 0);
+  EXPECT_EQ(work, 0);
   EXPECT_TRUE(changes.empty());
   work = 100000;
   ASSERT_TRUE(ledger.spread(movers, {0, 0, 3, 2, 10, 10}, {10}, changes, work));
@@ -106,6 +106,31 @@ TEST(RouteLedger, SpreadSharesOutTheTracksOfAWindowAndKeepsEveryTreeJoined) {
     EXPECT_EQ(ledger.path(n), paths[n]);
   }
   EXPECT_EQ(ledger.usage(10), 6);
+}
+TEST(RouteLedger, SpreadMustHaveEnoughWorkForTheLastTile) {
+  Route_ledger ledger(2, 1, {1, 0, 0, 0}, {{}});
+  Route_ledger::Journal changes;
+  const Route_ledger::Window both{0, 0, 1, 0, 1, 1};
+  const std::vector<Route_ledger::Mover> movers{{0, {0, 1}}};
+  // Two visits for the shortest path, two more to price congestion.
+  int64_t work = 3;
+  EXPECT_FALSE(ledger.spread(movers, both, {}, changes, work));
+  EXPECT_EQ(work, 0);
+  EXPECT_TRUE(changes.empty());
+  EXPECT_TRUE(ledger.path(0).empty());
+  EXPECT_EQ(ledger.usage(0), 0);
+  work = 4;
+  EXPECT_TRUE(ledger.spread(movers, both, {}, changes, work));
+  EXPECT_EQ(work, 0);
+  EXPECT_EQ(ledger.usage(0), 1);
+
+  // Even clearing a large window can exhaust the search.
+  Route_ledger large(8, 8, std::vector<int>(128, 1), {{}});
+  changes.clear();
+  work = 1;
+  EXPECT_FALSE(large.spread(movers, {0, 0, 7, 7, 1, 1}, {}, changes, work));
+  EXPECT_EQ(work, 0);
+  EXPECT_TRUE(changes.empty());
 }
 TEST(RouteLedger, SpreadSendsNoNetTheLongWayRound) {
   // Two columns of eight rows. Only the bottom and the top row join them, with one track each. The net at the bottom needs the
