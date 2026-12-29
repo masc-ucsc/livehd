@@ -218,6 +218,11 @@ assert seed["fixed_macros"] == 1 and seed["movable_macros"] == 0, seed
 assert seed["flops"] > 0 and seed["quadratic_rounds"] == 5 and len(single_lesson["outcome"]["macros"]) == 1
 assert not (direct / "macro").exists()
 assert seed["fixed_ios"] == single_lesson["fixed_ios"]
+# Its trials move the pins together with the memory. The router must reach those pins as well.
+routed = run(root / "single_routed", *memory[:3], "synth.route=true", "synth.place.legalize=false", "synth.place.learn.trials=2",
+             f"synth.lef={tech}/tech.lef,{tech}/cells.lef", source=single)
+assert "pass.place.learn" in routed["recipe"], routed["recipe"]
+assert routed["qor"]["place"]["route"]["unrouted"] == 0, routed["qor"]["place"]["route"]
 # No named workdir or explicit budget is necessary to activate learning.
 fresh = run(None, *memory, source=bank)
 assert "pass.place.learn" in fresh["recipe"] and fresh["qor"]["place"]["cells_legalized"]

@@ -8894,7 +8894,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   const auto adjust_pins = [&](dp::Design& d, int iteration, bool initialize, bool macro) {
     // The next stage can freeze these IOs. Keep automatic pins on routing
     // tracks and switch their metal when they move to a perpendicular edge.
-    const bool use_tracks = options.route_handoff || !options.io_layers.empty();
+    const bool use_tracks = options.route_handoff || options.probe_lef_tracks || !options.io_layers.empty();
     const auto stats = adjust_fp_pins(d, v.fp, v.io_buses, v.io_bits, io_pitch, macro ? options.macro_pin_step : options.fp_pin_step,
                                       macro ? options.macro_pin_improvement : options.fp_pin_improvement, initialize,
                                       options.io_macro_detour ? std::optional{lef_track_capacity(tech)} : std::nullopt,
