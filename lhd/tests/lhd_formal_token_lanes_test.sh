@@ -37,8 +37,9 @@ row() {
 }
 # bad <good> <new name> <sed edit>
 bad() {
-  sed -e "s/\b$1\b/$2/g; $3" "$W/$1.prp" >"$W/$2.prp"
-  cmp -s <(sed "s/\b$1\b/$2/g" "$W/$1.prp") "$W/$2.prp" && fail "$2: the edit changes nothing"
+  perl -pe "s/\b$1\b/$2/g" "$W/$1.prp" >"$W/$2.same" # not sed: the one of macOS has no \b
+  sed -e "$3" "$W/$2.same" >"$W/$2.prp"
+  cmp -s "$W/$2.same" "$W/$2.prp" && fail "$2: the edit changes nothing"
   return 0
 }
 
@@ -145,7 +146,7 @@ EOF
 verify load3 0 load3.prp
 for g in token.ld.join.resp token.tlb.stage.hit ensures.translate ensures.load; do row $g PROVEN; done
 # the child takes one more cycle, and the parent does not wait for it
-sed -e 's/\bload3\b/early3/g; s/look=(pair=stage), hit=/look=(pair=stage), look2=(pair=stage), hit=/; s/^  tv = s2$/  tv = s3/; s/^  pa = x2$/  pa = x3/; s/^  reg s2:Bool = false$/  reg s2:Bool = false\n  reg s3:Bool = false\n  reg x3:U4 = 0/; s/^  s2 = s1$/  s3 = s2\n  x3 = x2\n  s2 = s1/' "$W/load3.prp" >"$W/early3.prp"
+perl -pe 's/\bload3\b/early3/g' "$W/load3.prp" | sed -e 's/look=(pair=stage), hit=/look=(pair=stage), look2=(pair=stage), hit=/; s/^  tv = s2$/  tv = s3/; s/^  pa = x2$/  pa = x3/; s/^  reg s2:Bool = false$/  reg s2:Bool = false\n  reg s3:Bool = false\n  reg x3:U4 = 0/; s/^  s2 = s1$/  s3 = s2\n  x3 = x2\n  s2 = s1/' >"$W/early3.prp"
 verify early3 10 early3.prp
 row token.ld.join.resp REFUTED-cex
 row ensures.translate PROVEN
@@ -174,7 +175,7 @@ EOF
 verify wload 0 wload.prp
 for g in token.ld.join.resp token.tlb.stage.hit ensures.translate ensures.load; do row $g PROVEN; done
 # the translations take one more cycle, and the loads do not wait for them
-sed -e 's/\bwload\b/wearly/g; s/req=(fork=ld.req), hit=/req=(fork=ld.req), look=(lanes=2), hit=/; s/^  tv = s1$/  tv = s2/; s/^  pa = x1$/  pa = x2/; s/^  reg x1:\[2\]U4 = 0$/  reg x1:[2]U4 = 0\n  reg s2:[2]Bool = false\n  reg x2:[2]U4 = 0/; s/^    s1\[j\] = rv\[j\]$/    s2[j] = s1[j]\n    x2[j] = x1[j]\n    s1[j] = rv[j]/' "$W/wload.prp" >"$W/wearly.prp"
+perl -pe 's/\bwload\b/wearly/g' "$W/wload.prp" | sed -e 's/req=(fork=ld.req), hit=/req=(fork=ld.req), look=(lanes=2), hit=/; s/^  tv = s1$/  tv = s2/; s/^  pa = x1$/  pa = x2/; s/^  reg x1:\[2\]U4 = 0$/  reg x1:[2]U4 = 0\n  reg s2:[2]Bool = false\n  reg x2:[2]U4 = 0/; s/^    s1\[j\] = rv\[j\]$/    s2[j] = s1[j]\n    x2[j] = x1[j]\n    s1[j] = rv[j]/' >"$W/wearly.prp"
 verify wearly 10 wearly.prp
 row token.ld.join.resp REFUTED-cex
 

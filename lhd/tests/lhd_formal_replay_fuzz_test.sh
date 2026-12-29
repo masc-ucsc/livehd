@@ -109,11 +109,11 @@ PYEOF
 verify() {
   local unit="$1" tag="$2"
   shift 2
-  OUT="$W/$tag.out"
+  OUT="$W/$tag.out" # the rows alone: a diagnostic can land in the middle of one
   (cd "$W" && "$LHD" formal verify "$unit.prp" --top "$unit" --set formal.bound=6 --set formal.replay=true --set formal.replay_routes="$ROUTES" \
-    --set formal.replay_lean="$LEAN_BIN" --workdir "w_$tag" "$@") >"$OUT" 2>&1
+    --set formal.replay_lean="$LEAN_BIN" --workdir "w_$tag" "$@") >"$OUT" 2>"$OUT.err"
   local rc=$?
-  [ "$rc" -eq 0 ] || [ "$rc" -eq 10 ] || fail "$tag: rc=$rc: $(tail -20 "$OUT")"
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 10 ] || fail "$tag: rc=$rc: $(tail -n 20 "$OUT" "$OUT.err")"
   REFUTED=$(grep -cE '^  assert .*REFUTED-cex' "$OUT")
   AGREE=$(grep -c '^    replay: agree' "$OUT")
   DISAGREE=$(grep -c '^    replay: DISAGREE' "$OUT")

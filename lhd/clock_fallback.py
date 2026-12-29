@@ -1207,6 +1207,7 @@ class Search:
             "synth.backsynth.predict_clock": "true",
             "synth.place": "true",
             "synth.place.legalize": "true",
+            "synth.place.learn": "off",  # the alternatives start from the same placement
             "synth.route": "true",
         }
         self.common = {}

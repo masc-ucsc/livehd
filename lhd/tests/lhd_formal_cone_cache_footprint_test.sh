@@ -40,7 +40,7 @@ run() {
   OUT="$W/$name.out"
   local side=()
   [ -f "$W/$d/$d.verify.prp" ] && side=("$d.verify.prp")
-  (cd "$W/$d" && "$LHD" formal verify "$d.prp" "${side[@]}" --top "$d" --set formal.bound=4 --set lhd.jobs=1 --workdir "$W/$wd" "$@") >"$OUT" 2>&1
+  (cd "$W/$d" && "$LHD" formal verify "$d.prp" ${side[@]+"${side[@]}"} --top "$d" --set formal.bound=4 --set lhd.jobs=1 --workdir "$W/$wd" "$@") >"$OUT" 2>&1
   RC=$?
 }
 # words <out>: "<goal> <verdict>" per assert/checked assume row, sorted. The

@@ -527,7 +527,8 @@ def capacity():
             f"synth.place.legroute.{k}={share}"
             for k in ("capacity_share", "real_share")
         ]
-        options += ["synth.place.utilization=0.30", "synth.place.legroute.plan.dense=false"]
+        # Another start moves the overfull edges and the nets that need a tree.
+        options += ["synth.place.utilization=0.30", "synth.place.legroute.plan.dense=false", "synth.place.learn=off"]
         if fan:
             options += ["synth.fanout.max=4", "synth.place.growth=1"]
         else:  # one edge is over only while the cells spread as they do with these

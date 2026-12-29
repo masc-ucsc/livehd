@@ -39,8 +39,9 @@ row() {
 }
 # bad <good> <new name> <sed edit>
 bad() {
-  sed -e "s/\b$1\b/$2/g; $3" "$W/$1.prp" >"$W/$2.prp"
-  cmp -s <(sed "s/\b$1\b/$2/g" "$W/$1.prp") "$W/$2.prp" && fail "$2: the edit changes nothing"
+  perl -pe "s/\b$1\b/$2/g" "$W/$1.prp" >"$W/$2.same" # not sed: the one of macOS has no \b
+  sed -e "$3" "$W/$2.same" >"$W/$2.prp"
+  cmp -s "$W/$2.same" "$W/$2.prp" && fail "$2: the edit changes nothing"
   return 0
 }
 

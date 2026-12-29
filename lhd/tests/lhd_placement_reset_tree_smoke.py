@@ -34,6 +34,8 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '--set', f'synth.libert
         '--set', 'synth.rcx_rules=',
         '--set', f'synth.lef={libdir}/sky130hd.tlef,{root}/arst.lef', '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true',
         '--set', 'synth.place.iterations=80', '--set', 'synth.place.grid.density=8', '--set', 'synth.place.timing_driven=false',
+        # Where the buffers land is a check of one global placement, not of the start that learning picks for it.
+        '--set', 'synth.place.learn=off',
         '--set', 'synth.place.pcrs=false', '--set', f'synth.mapper={os.environ.get("MAPPER", "abc")}', '-q']
 
 
