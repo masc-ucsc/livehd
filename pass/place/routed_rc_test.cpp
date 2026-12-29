@@ -44,6 +44,18 @@ struct Fixture {
           {"M2", {}, {}, {Route_point{100, 100, 0}, Route_point{1100, 100, 0}}}}
     });
   }
+  // A layer above M2, and a via to it with a wider M2 landing.
+  void add_m3() {
+    tech.routing_layers.emplace_back("M3");
+    tech.layers["M3"].width = .02;
+    tech.layers["M3"].direction = "HORIZONTAL";
+    tech.cut_layers["V2"].width = .01;
+    tech.vias["upper"].shapes = {
+        {"M2",     {-.03, -.02, .03, .02}},
+        {"V2", {-.005, -.005, .005, .005}},
+        {"M3",     {-.01, -.01, .01, .01}}
+    };
+  }
 };
 Route_technology_rc model() {
   Route_technology_rc rc;
@@ -126,6 +138,64 @@ TEST(RoutedRc, OnlyExposedViaLengthAddsMetal) {
       EXPECT_EQ(pad.layer == "M1", pad.cross == 600);
     }
   }
+  // No library has the metal at a port of the design.
+  f.fp.terminals.push_back({.name = "q", .x = 1100, .y = 100, .status = Status::PLACED, .shapes = {{"M1", {-10, -10, 10, 10}}}});
+  f.net.connections[1] = {"PIN", "q"};
+  auto access = pins();
+  access[1].pin = "q";
+  routed_rc(f.tech, f.fp, f.net, "a:A", access, model(), nullptr, nullptr, nullptr, &geometry);
+  EXPECT_EQ(geometry.exposed_pads.size(), 4);
+  EXPECT_EQ(std::ranges::count(geometry.exposed_pads, 1100, &Route_geometry::Span::cross), 1);
+}
+// The landings of two vias on top of each other are one piece of metal, as wide as the wider one where both are.
+TEST(RoutedRc, ALandingOfTwoViasCountsOnce) {
+  Fixture f;
+  f.add_m3();
+  f.net.wires[0].paths[2] = {
+      "M3", {},
+       {},
+       {Route_point{100, 100, 0}, Route_point{1100, 100, 0}}
+  };
+  f.net.wires[0].paths[0].steps.emplace_back(Route_via{"upper"});
+  f.net.wires[0].paths[1].steps.emplace_back(Route_via{"upper"});
+  auto rc = model();
+  rc.layers["M3"] = {2, 3};
+  rc.cut_resistance_ohm["V2"] = 7;
+  Route_geometry geometry;
+  geometry.include_pads = true;
+  const auto landings = [&] {
+    routed_rc(f.tech, f.fp, f.net, "a:A", pins(), rc, nullptr, nullptr, nullptr, &geometry);
+    std::vector<std::tuple<int64_t, int64_t, double>> out;
+    for (const auto& pad : geometry.exposed_pads) {
+      if (pad.layer == "M2" && pad.lo < 600) {
+        out.emplace_back(pad.lo, pad.hi, pad.width);
+      }
+    }
+    std::ranges::sort(out);
+    return out;
+  };
+  using Landings = decltype(landings());
+  EXPECT_EQ(landings(), (Landings{
+                            {70, 130, 40}
+  }));
+  // The other landing is the longer one now: it adds only what is left at both ends.
+  f.tech.vias["via"].shapes.back().rect = {-.05, -.01, .05, .01};
+  EXPECT_EQ(landings(), (Landings{
+                            { 50,  70, 20},
+                            { 70, 130, 40},
+                            {130, 150, 20}
+  }));
+  // A wire of the net covers a part of all of them.
+  f.net.wires[0].paths.push_back({
+      "M2", {},
+       {},
+       {Route_point{100, 100, 0}, Route_point{140, 100, 0}}
+  });
+  EXPECT_EQ(landings(), (Landings{
+                            { 50,  70, 20},
+                            { 70, 100, 40},
+                            {140, 150, 20}
+  }));
 }
 TEST(RoutedRc, RealWireLengthAndViaResistance) {
   Fixture f;
@@ -191,6 +261,15 @@ TEST(RoutedRc, ViaLandingMayTouchAdjacentWidthSection) {
   EXPECT_NO_THROW(physical::validate_rc_tree(short_end));
   EXPECT_NEAR(resistance(short_end), 14 + .995 * 2 + .005 * 2, 1e-9);
   EXPECT_NEAR(capacitance(short_end), .995 * 3, 1e-9);
+  // The landing of another via at the same place makes no second contact.
+  f.add_m3();
+  f.net.wires[0].paths[1].steps.emplace_back(Route_via{"upper"});
+  auto layers = model();
+  layers.cut_resistance_ohm["V2"] = 7;
+  size_t dropped = 0;
+  const auto stack = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), layers, nullptr, &dropped);
+  EXPECT_EQ(dropped, 0U);
+  EXPECT_NEAR(resistance(stack), resistance(short_end) + 7, 1e-9);
 }
 TEST(RoutedRc, JogOnTheSameWireAsTheViaIsNotASecondResistor) {
   Fixture f;
@@ -356,6 +435,13 @@ TEST(RoutedRc, WireBesideThePinStrapMeetsItAtItsMiddle) {
   for (const double part : {.06 * 2, .19 * 2}) {
     EXPECT_EQ(std::ranges::count_if(rc.edges, [&](const Rc_edge& e) { return std::abs(e.resistance_ohm - part) < 1e-9; }), 1) << part;
   }
+  // The pin is one node. A second strap at the same wire makes no loop.
+  f.tech.macros.at("cell").pins.at("A").shapes.push_back({
+      "M2", {.2, .15, .24, .17}
+  });
+  size_t dropped = 0;
+  EXPECT_EQ(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model(), nullptr, &dropped), rc);
+  EXPECT_EQ(dropped, 0U);
 }
 TEST(RoutedRc, BranchLeavesThroughAnotherLandingOnTheSamePin) {
   Fixture f;
@@ -420,6 +506,8 @@ TEST(RoutedRc, NonCenterlineContactIsNotSilentlyOmitted) {
   EXPECT_EQ(dropped, 0U);
   EXPECT_NEAR(capacitance(side), 1.5 * 3, 1e-9);
   EXPECT_NEAR(resistance(side), 16 + .02 * 2 + .5 * 2, 1e-9);
+  // In the middle of what they have in common, at x 550.
+  EXPECT_EQ(std::ranges::count_if(side.edges, [](const Rc_edge& e) { return std::abs(e.resistance_ohm - .25 * 2) < 1e-9; }), 2);
   // A wire across the end of the other one, and beyond its centerline.
   f.net.wires[0].paths.back().steps = {
       Route_point{1315, 100, 0},
@@ -437,6 +525,34 @@ TEST(RoutedRc, NonCenterlineContactIsNotSilentlyOmitted) {
       Route_point{1330, 300, 0}
   };
   EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), std::invalid_argument);
+}
+// Patches that some router left behind touch only each other and conduct nothing. The net without them is whole.
+TEST(RoutedRc, AScrapOfMetalIsNotAnOpen) {
+  Fixture f;
+  auto& paths = f.net.wires[0].paths;
+  const auto whole = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
+  paths.push_back({
+      "M2", {},
+       {},
+       {Route_point{600, 100, 0}, Route_rect{-4, 28, 5, 46}}
+  });
+  EXPECT_EQ(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), whole);
+  paths[2].steps.emplace_back(Route_rect{-495, 28, -480, 46});
+  EXPECT_EQ(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), whole);
+  // A piece of wire away from the net is an open, and so is a gap that only a patch closes.
+  const auto open = [&] { EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), std::invalid_argument); };
+  paths.push_back({
+      "M2", {},
+       {},
+       {Route_point{600, 300, 0}, Route_point{700, 300, 0}}
+  });
+  open();
+  paths.back().steps = {
+      Route_point{1100, 100, 0},
+      Route_point{ 800, 100, 0}
+  };
+  paths[2].steps[1] = Route_point{700, 100, 0};
+  open();
 }
 // Other routers end a wire or a via beside a pin when its metal reaches the pin.
 TEST(RoutedRc, MetalBesideThePinReachesIt) {

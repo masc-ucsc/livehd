@@ -501,7 +501,7 @@ interval, the nearest conductor on either side screens more distant
 neighbors. Perpendicular crossings select OVER and UNDER contexts for
 the ground and lateral terms. Their vertical contribution is folded into
 the context. A context was calibrated with a whole grid of wires at the
-smallest pitch, so one crossing counts for its width and half a space on
+routing pitch, so one crossing counts for its width and half a space on
 both sides.
 
 A DIAGUNDER row is half of the coupling of two parallel wires on different
@@ -511,12 +511,14 @@ neighbors screen it as much as they screen the ground. The sum per wire is
 right this way, but about half of what such a pair shares is counted as
 ground.
 
-Power and ground wires are neighbors and layers like other metal, and what a
-signal shares with them is ground. A wire of more than the nominal width has
-more area, but no more side walls. A via landing counts as wire where no wire
-covers it, except on a cell pin, whose capacitance in the library includes it.
-The interior and the obstructions of the cells are not seen. The split between
-ground and mutual C remains uncertain. See the
+Power and ground wires are neighbors like other metal, on the layer of a
+signal and on those above and below, and what it shares with them is ground.
+A strap far wider than a wire is a layer to it wherever the strap covers the
+middle of the wire. A wire of more than the nominal width has more area, but
+no more side walls. A via landing counts as wire where neither a wire nor a
+wider landing covers it, except on a cell pin, whose capacitance in the
+library includes it. The interior and the obstructions of the cells are not
+seen. The split between ground and mutual C remains uncertain. See the
 [calibration study](../../synth/bsyn/rcpred_rocket.md#checking-the-extraction-deck).
 
 ## Source layout

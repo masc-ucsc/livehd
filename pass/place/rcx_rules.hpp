@@ -15,7 +15,7 @@ struct Snapshot;
 // OpenRCX nominal-width tables. Distances in um, R in ohm/um and C in fF/um.
 // A row describes one exposed side of the wire. A pair shares one mutual C.
 // `contexts` holds the same rows for a wire between a layer below and one above
-// (metal numbers, 0 for none). Each of those is a grid of wires at the smallest pitch
+// (metal numbers, 0 for none). Each of those is a grid of wires at the routing pitch
 // across it. `diagonal` holds what each of two parallel wires on different layers adds.
 struct Rules {
   struct Row {

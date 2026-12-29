@@ -347,7 +347,19 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
   if (!components->matches(fp)) {
     throw std::invalid_argument("component index does not match RC floorplan");
   }
-  const auto connected = ph::check_route_connectivity(tech, fp, net, components);
+  auto connected = ph::check_route_connectivity(tech, fp, net, components);
+  std::optional<ph::Net> bare;
+  if (connected.components > 1) {
+    // Some routers leave patches that touch no other metal of their net. A net that is whole without any patch is not open,
+    // and the patches of the others hardly count.
+    bare.emplace(net);
+    for (auto& wire : bare->wires) {
+      for (auto& path : wire.paths) {
+        std::erase_if(path.steps, [](const auto& step) { return std::holds_alternative<ph::Route_rect>(step); });
+      }
+    }
+    connected = ph::check_route_connectivity(tech, fp, *bare, components);
+  }
   if (!connected.connected) {
     throw std::invalid_argument("routed RC connectivity: " + connected.reason);
   }
@@ -360,7 +372,7 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       throw std::invalid_argument("duplicate routed endpoint");
     }
   }
-  auto [segments, vias, variable_width] = draw(tech, fp, net, &rc);
+  auto [segments, vias, variable_width] = draw(tech, fp, bare ? *bare : net, &rc);
   // Whether the drawn metal at an access reaches the pin. The point itself may be beside it.
   const auto reaches = [&](const Point& at, const ph::Rect& r) {
     return std::ranges::any_of(segments, [&](const Segment& s) { return on(at, s) && metal(s).touches(r); }) || std::ranges::any_of(vias, [&](const Via& v) {
@@ -638,14 +650,14 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       out.wire_length_um += length;
     }
   }
+  // The via landings on one line of a layer. Those of a stack of vias overlap.
+  std::map<std::tuple<std::string, bool, int64_t>, std::vector<Route_geometry::Span>> landings;
   for (const auto& v : vias) {
     out.edges.push_back({points.at(v.a), points.at(v.b), v.resistance});
     if (coupled || geometry) {
       out.nodes[points.at(v.a)].capacitance_ff += rc.via_ff;
     }
     if (geometry && geometry->include_pads) {
-      // A via enclosure often lies entirely inside a wire. Only the
-      // protruding length adds exposed sidewall to the calibrated model.
       for (const auto& pad : v.pads) {
         if (std::ranges::any_of(cell_metal, [&](const ph::Shape& s) { return s.layer == pad.layer && s.rect.overlaps(pad.rect); })) {
           continue;  // a landing on a pin, whose metal the characterized pin capacitance already covers
@@ -656,20 +668,38 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
         const int64_t cross = h ? std::get<2>(tap) : std::get<1>(tap);
         const int64_t lo = std::llround(h ? r.xl : r.yl), hi = std::llround(h ? r.xh : r.yh);
         const auto node = points.at(tap);
-        int64_t start = lo;
-        const auto emit = [&](int64_t end) {
-          if (end > start) {
-            geometry->exposed_pads.push_back({pad.layer, h, cross, start, end, node, node, h ? r.yh - r.yl : r.xh - r.xl});
-          }
-        };
-        for (const auto& s : merged) {
-          if (s.layer == pad.layer && s.horizontal == h && s.cross == cross && s.hi > start && s.lo < hi) {
-            emit(s.lo);
-            start = std::max(start, s.hi);
-          }
-        }
-        emit(hi);
+        landings[{pad.layer, h, cross}].push_back({pad.layer, h, cross, lo, hi, node, node, h ? r.yh - r.yl : r.xh - r.xl});
       }
+    }
+  }
+  // A landing often lies entirely inside a wire or a wider landing. Only the length that no other metal of the net covers adds
+  // side walls.
+  for (auto& [line, pads] : landings) {
+    std::vector<std::pair<int64_t, int64_t>> metal;
+    for (const auto& s : merged) {
+      if (std::tie(s.layer, s.horizontal, s.cross) == line) {
+        metal.emplace_back(s.lo, s.hi);
+      }
+    }
+    std::ranges::stable_sort(pads, std::greater{}, &Route_geometry::Span::width);
+    for (auto pad : pads) {
+      std::ranges::sort(metal);
+      const auto end = pad.hi;
+      const auto emit = [&](int64_t hi) {
+        if (hi > pad.lo) {
+          pad.hi = hi;
+          geometry->exposed_pads.push_back(pad);
+        }
+      };
+      const std::pair whole{pad.lo, end};
+      for (const auto& [lo, hi] : metal) {
+        if (hi > pad.lo && lo < end) {
+          emit(lo);
+          pad.lo = std::max(pad.lo, hi);
+        }
+      }
+      emit(end);
+      metal.push_back(whole);
     }
   }
   for (const auto& c : pad_contacts) {

@@ -518,30 +518,73 @@ TEST(Rcx, ReflectedDiagonalAndCrossing) {
   }
 }
 
-// The tables with metal above a wire were made under a whole grid at the smallest pitch.
+namespace {
+// The extraction of a few wires, one piece per wire.
+Snapshot extract(const Rules& rules, std::vector<Metal> metal) {
+  Snapshot out;
+  for (const auto& wire : metal) {
+    out.nets.resize(wire.net == Metal::supply ? out.nets.size() : std::max(out.nets.size(), wire.net + 1));
+  }
+  for (auto& net : out.nets) {
+    net.tree.nodes.resize(2);
+  }
+  extract_metal(out, rules, metal, 1000);
+  return out;
+}
+double coupling(const Snapshot& out, size_t net, size_t other) {
+  double total = 0;
+  for (const auto& c : out.nets[net].coupling) {
+    total += c.other_net == other ? c.ff : 0;
+  }
+  return total;
+}
+}  // namespace
+
+// The tables with metal above a wire were made under a whole grid at the routing pitch, which can be more than the smallest one.
 TEST(Rcx, CrossingWiresAddUpToTheCalibratedGrid) {
   Rules rules;
   rules.layers["bottom"] = {.metal = 1, .width = .02, .substrate = {{.08, 0, 1}}, .contexts = {{{0, 2}, {{.08, 0, 3}}}}};
-  rules.layers["top"] = {.metal = 2, .width = .02, .substrate = {{.08, 0, 1}}};
-  const auto ground = [&](int step) {
+  rules.layers["top"] = {.metal = 2, .width = .02, .substrate = {{.08, 0, 0}}};
+  const auto ground = [&](int step, size_t net = 1) {
     std::vector<Metal> metal{
         {0, {"bottom", true, 0, 0, 1000, 0, 1, 20}}
     };
-    for (int x = 50; x < 1000; x += step) {
+    for (int x = step / 2; x < 1000; x += step) {
       metal.push_back({
-          1, {"top", false, x, -200, 200, 0, 1, 20}
+          net, {"top", false, x, -200, 200, 0, 1, 20}
       });
     }
-    Snapshot out;
-    out.nets.resize(2);
-    for (auto& net : out.nets) {
-      net.tree.nodes.resize(2);
-    }
-    extract_metal(out, rules, metal, 1000);
-    return capacitance(out.nets[0].tree);
+    return capacitance(extract(rules, metal).nets[0].tree);
   };
   EXPECT_NEAR(ground(100), 6, 1e-12);
   EXPECT_NEAR(ground(200), (6. + 2.) / 2, 1e-12);
+  EXPECT_NEAR(ground(200, Metal::supply), (6. + 2.) / 2, 1e-12);
+  EXPECT_NEAR(ground(200, 0), (6. + 2.) / 2, 1e-12);  // the own net is metal above as well
+  rules.layers["top"].pitch = .1;
+  EXPECT_NEAR(ground(100), 6, 1e-12);
+  rules.layers["top"].pitch = .16;
+  EXPECT_NEAR(ground(200), .8 * 6 + .2 * 2, 1e-12);
+}
+
+// A strap counts as a whole layer as far as it is over the middle of the wire. A wire of a usual width never does.
+TEST(Rcx, AWideStrapIsALayerUpToItsEdge) {
+  Rules rules;
+  rules.layers["low"] = {.metal = 1, .width = .02, .pitch = .1, .substrate = {{.08, 0, 1}}, .contexts = {{{0, 3}, {{.08, 0, 3}}}}};
+  rules.layers["high"] = {.metal = 3, .width = .02, .pitch = .1, .substrate = {{.08, 0, 1}}};
+  const auto ground = [&](int width, int off) {
+    return capacitance(extract(rules,
+                               {
+                                   {            0,               {"low", true, 0, 0, 1000, 0, 1, 20}},
+                                   {Metal::supply, {"high", true, off, 0, 1000, 0, 0, double(width)}}
+    })
+                           .nets[0]
+                           .tree);
+  };
+  for (const int off : {-100, -90, 0, 90, 100}) {
+    EXPECT_NEAR(ground(200, off), 6, 1e-12) << off;
+  }
+  EXPECT_NEAR(ground(200, 102), 2, 1e-12);
+  EXPECT_NEAR(ground(100, 0), 2, 1e-12);
 }
 
 // A wider wire has a larger area but the same side walls.
@@ -562,6 +605,138 @@ TEST(Rcx, ExtraWidthAddsAreaOnly) {
   extract_metal(out, rules, metal, 1000);
   EXPECT_NEAR(capacitance(out.nets[0].tree), .5 * (3 + 3 + 1) + .5 * (3 + 1 + 1), 1e-12);
   EXPECT_NEAR(capacitance(out.nets[1].tree), .5 * (3 + 1), 1e-12);
+  // A table may have the side walls in the first ground value too. The area is no more than the ground of a wire alone.
+  rules.layers["low"].substrate = {
+      {.08, 0, 5},
+      {.28, 0, 1}
+  };
+  const auto alone = [&](double width) {
+    return capacitance(extract(rules,
+                               {
+                                   {0, {"low", true, 0, 0, 1000, 0, 1, width}}
+    })
+                           .nets[0]
+                           .tree);
+  };
+  EXPECT_NEAR(alone(20), 2, 1e-12);
+  EXPECT_NEAR(alone(60), 4, 1e-12);
+  EXPECT_NEAR(alone(10), 1.5, 1e-12);
+}
+
+// Neighbors on the own layer can only screen what a wire shares with one above, and nothing beyond the last distance of a table
+// counts, however wide some other wire of that layer is.
+TEST(Rcx, APairOnTwoLayersDependsOnlyOnWhatIsNear) {
+  Rules rules;
+  rules.layers["low"] = {
+      .metal = 1, .width = .02, .substrate = {                {.08, 0, 1.5},      {.28, 0, 1}},
+              .diagonal = {{2, {{0, 2, 0}, {.08, 1, 0}}}, {3, {{0, 4, 0}}}}
+  };
+  rules.layers["mid"] = {.metal = 2, .width = .02, .substrate = {{.08, 0, 1}}};
+  rules.layers["high"] = {.metal = 3, .width = .02, .substrate = {{.08, 0, 1}}};
+  std::vector<Metal> metal{
+      {0,  {"low", true, 0, 0, 1000, 0, 1, 20}},
+      {1, {"high", true, 0, 0, 1000, 0, 1, 20}}
+  };
+  EXPECT_NEAR(coupling(extract(rules, metal), 0, 1), 4, 1e-12);
+  metal.push_back({
+      2, {"low", true, 100, 0, 1000, 0, 1, 20}
+  });
+  EXPECT_NEAR(coupling(extract(rules, metal), 0, 1), 4, 1e-12);  // more ground beside a neighbor does not add to the pair
+  metal.back() = {
+      2, {"mid", true, 130, 0, 1000, 0, 1, 20}
+  };
+  for (const double width : {20., 400.}) {
+    // Wide or not, a wire far away on the middle layer changes nothing.
+    metal.push_back({
+        3, {"mid", true, 5000, 0, 1000, 0, 1, width}
+    });
+    const auto out = extract(rules, metal);
+    EXPECT_NEAR(coupling(out, 0, 1), 4, 1e-12) << width;
+    EXPECT_EQ(coupling(out, 0, 2), 0) << width;
+    metal.pop_back();
+  }
+  // Metal across them on the layer between the two hides one from the other. Above both it does not.
+  rules.layers["top"] = {.metal = 4, .width = .02, .substrate = {{.08, 0, 1}}};
+  metal.back() = {
+      2, {"mid", false, 250, -200, 200, 0, 1, 420}
+  };
+  EXPECT_NEAR(coupling(extract(rules, metal), 0, 1), 2, 1e-12);
+  metal.back().span.layer = "top";
+  EXPECT_NEAR(coupling(extract(rules, metal), 0, 1), 4, 1e-12);
+}
+
+// A signal shares as much with a supply wire below it as with one above it. The metal of the supply can be drawn in pieces
+// that overlap.
+TEST(Rcx, SupplyWiresAboveAndBelowAddTheSame) {
+  Rules rules;
+  rules.layers["low"] = {.metal = 1, .width = .02, .substrate = {{.08, 0, 1}}, .diagonal = {{3, {{0, 4, 0}, {.2, 0, 0}}}}};
+  rules.layers["mid"] = {.metal = 2, .width = .02, .substrate = {{.08, 0, 1}}};
+  rules.layers["high"] = {.metal = 3, .width = .02, .substrate = {{.08, 0, 1}}};
+  for (const auto& [signal, supply] : {
+           std::pair{ "low", "high"},
+           {"high",  "low"}
+  }) {
+    const auto ground = [&](int64_t off, std::vector<Metal> metal = {}) {
+      metal.push_back({
+          0, {signal, true, 0, 0, 1000, 0, 1, 20}
+      });
+      metal.push_back({
+          Metal::supply, {supply, true, off, 0, 1000, 0, 0, 20}
+      });
+      const auto out = extract(rules, metal);
+      EXPECT_TRUE(out.nets[0].coupling.empty());
+      return capacitance(out.nets[0].tree);
+    };
+    EXPECT_NEAR(ground(0), 2 + 4, 1e-12) << signal;
+    EXPECT_NEAR(ground(120), 2 + 2, 1e-12) << signal;
+    EXPECT_NEAR(ground(400), 2, 1e-12) << signal;
+    EXPECT_NEAR(ground(0,
+                       {
+                           {Metal::supply, {supply, true, 0, 0, 1000, 0, 0, 20}}
+    }),
+                2 + 4, 1e-12)
+        << signal;
+    // Metal between the two hides one from the other.
+    EXPECT_NEAR(ground(0,
+                       {
+                           {Metal::supply, {"mid", false, 250, -200, 200, 0, 0, 420}}
+    }),
+                2 + .5 * 4, 1e-12)
+        << signal;
+  }
+}
+
+// Neither of two wires over a wide one is closer than the other, wherever their middles are.
+TEST(Rcx, WiresOverAWideOneShareItsPairEvenly) {
+  Rules rules;
+  rules.layers["low"] = {.metal = 1, .width = .02, .substrate = {{.08, 0, 1}}, .diagonal = {{2, {{0, 2, 0}, {.08, 1, 0}}}}};
+  rules.layers["high"] = {.metal = 2, .width = .02, .substrate = {{.08, 0, 1}}};
+  const auto out
+      = extract(rules, {
+                           {0,    {"low", true, 0, 0, 1000, 0, 1, 80}},
+                           {1, {"high", true, -40, 0, 1000, 0, 1, 20}},
+                           {2,  {"high", true, 10, 0, 1000, 0, 1, 20}}
+  });
+  EXPECT_NEAR(coupling(out, 0, 1), 1, 1e-12);
+  EXPECT_NEAR(coupling(out, 0, 2), 1, 1e-12);
+}
+
+// Wires of one line can overlap, as straps and their patches do. A long one is found wherever shorter ones start after it.
+TEST(Rcx, ALongWireIsFoundBehindShorterOnesOnItsLine) {
+  Rules rules;
+  rules.layers["low"] = {
+      .metal = 1, .width = .02, .substrate = {{.08, 4, 1}, {.28, 0, 3}}
+  };
+  std::vector<Metal> metal{
+      {            0, {"low", true, 0, 500, 1000, 0, 1, 20}},
+      {Metal::supply, {"low", true, 100, 0, 1000, 0, 0, 20}}
+  };
+  for (int x = 100; x < 400; x += 100) {
+    metal.push_back({
+        Metal::supply, {"low", true, 100, x, x + 10, 0, 0, 20}
+    });
+  }
+  EXPECT_NEAR(capacitance(extract(rules, metal).nets[0].tree), .5 * (1 + 4 + 3), 1e-12);
 }
 
 // A wire that covers the whole side hides what is behind it, but not a wide wire whose edge is closer.

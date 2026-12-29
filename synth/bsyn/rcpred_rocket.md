@@ -343,11 +343,12 @@ that total C alone cannot validate a crosstalk model.
 
 ### Comparison on other routed layouts
 
-The replays above were made before four corrections of the deck model. A
+The replays above were made before these corrections of the deck model. A
 crossing wire now stands for its width and half a space on both sides, and
-not for its metal alone, because the tables were made under a full grid. A
-pair on two layers is charged as described above. The power wires are
-neighbors and layers. A via landing on a cell pin adds nothing.
+not for its metal alone, because the tables were made under a full grid at
+the routing pitch. A pair on two layers is charged as described above. The
+power wires are neighbors and layers, below a signal as well as above it. A
+via landing on a cell pin adds nothing, and those of stacked vias count once.
 
 The table compares the corrected model with OpenRCX at its default options
 (a pair below .1 fF is ground). It has one row per router and technology.
@@ -355,31 +356,46 @@ The ranges are over the layouts of a row.
 
 | Router, technology | Layouts | Nets | Total wire C ratio | Median C ratio above 1 fF | 10 to 90% of these nets | Sinks with R within 5% |
 |---|---|---:|---:|---:|---:|---:|
-| LiveHD, ASAP7 | SHA3, NVDLA M and P, BlackParrot | 254,664 | .995–1.000 | .987–1.000 | .965–1.019 | 98.4–100% |
-| LiveHD, Nangate45 | SHA3, NVDLA M | 43,480 | .997–1.001 | .998 | .987–1.011 | 99.8–99.9% |
-| OpenROAD, ASAP7 | SHA3, NVDLA A and P, TPU | 174,872 | 1.008–1.024 | 1.003–1.023 | .972–1.043 | 99.4–100% |
-| OpenROAD, Nangate45 | SHA3, NVDLA A and P, TPU, Eyeriss | 508,890 | 1.005–1.026 | 1.005–1.020 | .979–1.059 | 96.4–99.5% |
+| LiveHD, ASAP7 | SHA3, NVDLA M and P, BlackParrot | 254,664 | 1.009–1.020 | 1.006–1.010 | .979–1.043 | 98.4–100% |
+| LiveHD, Nangate45 | SHA3, NVDLA M | 43,480 | .999–1.005 | 1.001 | .992–1.015 | 99.8–99.9% |
+| OpenROAD, ASAP7 | SHA3, NVDLA A and P, TPU | 174,872 | 1.030–1.040 | 1.023–1.035 | .986–1.067 | 99.4–100% |
+| OpenROAD, Nangate45 | SHA3, NVDLA A and P, TPU, Eyeriss | 508,890 | 1.006–1.024 | 1.004–1.019 | .981–1.052 | 96.4–99.5% |
+| OpenROAD, Sky130 HD | gcd, AES, Ibex | 33,387 | 1.024–1.043 | 1.055–1.080 | 1.009–1.157 | 99.9–100% |
 
 Before the corrections the totals of the LiveHD layouts were .951 to 1.028,
 and the middle 80% of their nets above 1 fF reached from .88 to 1.11.
 Between 5 and 100% of the nets of an OpenROAD layout were refused, for
-landings and pins that touch beside a centerline. The summed R is .976 to
-.990 of OpenRCX, which adds half a width at the ends of each wire piece.
+landings and pins that touch beside a centerline. Now only open nets are. The
+summed R is .976 to .990 of OpenRCX, which adds half a width at the ends of
+each wire piece.
 
-On the OpenROAD layouts the nets of .2 to .5 fF are 3 to 12% above OpenRCX.
-That extractor sees no metal of a via. The router leaves the landings of
-stacked vias uncovered, and LiveHD counts these as wire. A three-dimensional
-field calculation of a 140 nm landing gives the C of 90 nm of wire when it
-is alone and of 160 nm between two neighbors, so they stay counted.
+Two things that OpenRCX leaves out explain most of what LiveHD has more:
 
-The same calculation for 449 ASAP7 nets, on an invented homogeneous stack
-and with a deck made from that stack, gave 6 to 9% more than the extractor.
-Most of it is on wires with few crossings: a lone wire across collects the
-field of more than half a space on each side. No table of a deck has that
-case, so the model has no term for it.
+- *Via landings.* That extractor sees no metal of a via. OpenROAD's router
+  leaves the landings of stacked vias uncovered, and LiveHD counts these as
+  wire. On its ASAP7 and Nangate45 layouts the median net of .2 to .5 fF is 5
+  to 10% above OpenRCX. Without landings it is between 3% below and 3% above
+  (Eyeriss not measured). In Sky130 the landings are wider than the wires.
+  Without them its totals are .997 to 1.009, and 80% of the nets above 1 fF
+  are between .986 and 1.038. A three-dimensional field calculation of a
+  140 nm landing gives the C of 90 nm of wire when it is alone and of 160 nm
+  between two neighbors, so they stay counted.
+- *Power wires on other layers.* OpenRCX counts one only where it is within a
+  track of the signal. LiveHD takes the table of a signal pair at any distance.
+  The power wires below the signals alone are .9 to 2.6% of the total on
+  ASAP7. A two-dimensional field calculation gives a wire about as much from a
+  grounded one two layers below as from one two layers above, and still four
+  fifths of it with two tracks between their centers. The Nangate45 deck has
+  no such tables.
+
+The field of 449 ASAP7 nets with their surroundings, calculated on an invented
+homogeneous stack, gave 6 to 8% more than the extractor with a deck made from
+that stack. Most of it is on wires with few crossings: a lone wire across
+collects the field of more than half a space on each side. No table of a deck
+has that case, so the model has no term for it.
 
 For four of the layouts the clock period that OpenSTA finds with either
-set of wires agrees within .5%. Read each SPEF in a process of its own.
+set of wires agrees within .6%. Read each SPEF in a process of its own.
 A second `read_spef` keeps the coupling capacitors of the first one.
 
 ## Predicting the deck extraction
