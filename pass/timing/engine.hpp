@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -278,6 +279,10 @@ struct Options {
   // Threads of the levelized walks of rank() and evaluate(). The result is the
   // same for every count. Edit sessions use one.
   unsigned threads = 1;
+  // The part of every slew and load limit of the library that has to stay free,
+  // below 1. A pin exceeds its limit from there on. Another extraction gives the
+  // same nets other wires.
+  float limit_margin = 0;
 };
 
 struct Clock_report {
@@ -295,6 +300,7 @@ struct Report {
   std::vector<Corner_report> corners;
   float wns_ps = 0, tns_ps = 0;
   size_t endpoints = 0, unclocked_endpoints = 0, unclocked_flops = 0;
+  size_t stopped_flops = 0;  // a constant clock, or one behind a gate that never opens: no check, and none is missing
   size_t slew_violations = 0, capacitance_violations = 0, fanout_violations = 0;
   size_t groups = 1;
   bool unsupported_clock_phase = false;
@@ -315,6 +321,16 @@ struct Path_point {
   uint32_t pin = 0;
   unsigned transition = 0;
   float arrival_ps = 0;
+};
+
+// The clock of `pin` has no arrival: the last pin its clock path reaches is
+// `end`. what() names both by index; the owner of the netlist knows the names.
+class Uncharacterized_clock : public std::runtime_error {
+public:
+  Uncharacterized_clock(uint32_t untimed, uint32_t reached,
+                        const std::string &text)
+      : std::runtime_error(text), pin(untimed), end(reached) {}
+  uint32_t pin, end;
 };
 
 class Ramp_curve; // engine.cpp: a precomputed ramp_through_pole
@@ -457,10 +473,12 @@ public:
   // limits is left out.
   // `paths` takes the paths that touch a primary data port apart from those
   // between registers. The later of the two gives the period of the clock.
+  // `full_cycles` leaves out what has less than one cycle, such as a path
+  // from a rising to a falling edge.
   struct Path_periods {
     float registers = 0, ports = 0;
   };
-  [[nodiscard]] std::vector<float> needed_periods(std::vector<Path_periods>* paths = nullptr) const;
+  [[nodiscard]] std::vector<float> needed_periods(std::vector<Path_periods>* paths = nullptr, bool full_cycles = false) const;
   [[nodiscard]] std::span<const uint8_t> timed_combinational() const {
     return timed_combinational_;
   }
@@ -743,6 +761,9 @@ public:
   [[nodiscard]] std::optional<Setup_window> setup_window(double window_percent) const;
   // The endpoint pins, in pin order.
   [[nodiscard]] std::vector<uint32_t> endpoint_pins() const;
+  // The clock pins whose edges check an endpoint: of its register, or of the
+  // gate it controls. None for an output port.
+  [[nodiscard]] std::vector<uint32_t> capture_pins(uint32_t endpoint) const;
   // The delay of a cell arc in a corner for an (input, output) transition pair;
   // NaN when the pair is not an arc.
   [[nodiscard]] float arc_delay(uint32_t cell, uint32_t arc, size_t corner,
@@ -789,6 +810,10 @@ private:
         no_index; // output min delay may refer to a different clock
     float output_min_ps = 0;
     bool external_output = false;
+    // A data input of a gate in the clock network, checked against the clock
+    // input of that gate instead of by library arcs.
+    uint32_t gate_clock = no_index;
+    uint8_t opens = 0; // the transition of gate_clock that opens the gate
   };
   // The state of a pin is kept per slot: a Liberty corner in a launch group
   // (slot = group * corners + corner).
@@ -837,7 +862,9 @@ private:
   std::vector<int8_t> case_value_;
   std::vector<uint64_t> case_rows_;
   bool cases_dirty_ = false;
-  void mark_clock_network();
+  std::vector<uint8_t> mark_clock_network();
+  [[nodiscard]] bool passes_clock(uint32_t input, uint32_t output) const;
+  [[nodiscard]] bool closed_gate(uint32_t cell) const;
   void predict_gate_insertion();
   std::unordered_map<size_t, float> gate_insertion_;
   void trace_generated_clock_logic();
@@ -883,6 +910,11 @@ private:
   [[nodiscard]] float
   endpoint_requirement(size_t endpoint, size_t corner, unsigned transition,
                        std::vector<Path_point> *path = nullptr) const;
+  void refresh_requirement(size_t endpoint);
+  void find_gate_controls();
+  [[nodiscard]] uint32_t last_clocked_pin(uint32_t pin) const;
+  [[nodiscard]] float gate_hold_relation(const Endpoint &endpoint,
+                                         size_t group) const;
   void backward();
   void measure_endpoints();
   struct Setup_families;
@@ -1025,6 +1057,9 @@ private:
                                          // Endpoint_relation; NaN without one
   std::vector<float> before_;            // scratch of settle()
   std::vector<float> clock_wns_;         // [clock * corners + corner]
+  // Why no path goes through a pin, zero when paths may: a constraint says so,
+  // or it is a clock pin or gate output that no clock reaches.
+  static constexpr uint8_t by_constraint = 1, no_clock = 2;
   std::vector<uint8_t> cut_, excluded_;
   bool required_rebased_ = false;
   bool rebased_ = false; // the requirements the endpoints were last seeded with

@@ -10,6 +10,7 @@
 
 #include "core/json_util.hpp"
 #include "graph/graph_library_singleton.hpp"
+#include "pass/place/placement_technology.hpp"
 #include "pass/place/resize_engine.hpp"
 #include "pass/timing/window.hpp"
 
@@ -18,6 +19,11 @@ namespace livehd {
 namespace {
 // A later round has to gain this share of the period in the worst slack, or of the total slack, to be followed by another one.
 constexpr double kPeriodGain = .002, kTotalGain = .02;
+// What new strengths for cells that stay where they are may lose in the worst setup and hold slack, as a share of the period. The delays
+// of a placement are not known better than that.
+constexpr double kResizeSlip = .002, kResizeHoldSlip = .01;
+// How often they are judged. After each refusal the cells that spoiled those pins get their strength back.
+constexpr unsigned kResizeTrials = 4;
 
 std::shared_ptr<physical::Places> places_of(const physical::Floorplan& floorplan) {
   auto places = std::make_shared<physical::Places>();
@@ -39,6 +45,45 @@ bool accepts(const placement::Timing_feedback& before, placement::Timing_feedbac
     after.wns = std::max(*before.wns, *after.wns);
   }
   return placement::resize_accepts(before, after);
+}
+
+// The least setup and hold slack that they may leave.
+struct Slack_floor {
+  double setup, hold;
+};
+Slack_floor resize_floor(const placement::Timing_feedback& before) {
+  return {std::min(0., before.wns.value_or(0)) - kResizeSlip * before.clock_period,
+          std::min(0., before.hold_wns.value_or(0)) - kResizeHoldSlip * before.clock_period};
+}
+
+// Why the placement stays as it was. Empty: it takes the new strengths.
+std::string_view resize_refusal(const placement::Timing_feedback& before, const placement::Timing_feedback& after) {
+  const auto floor = resize_floor(before);
+  if (!before.wns || !after.wns || !(*after.wns >= floor.setup)) {
+    return "the worst setup slack gets worse";
+  }
+  if (before.hold_wns && after.hold_wns && !(*after.hold_wns >= floor.hold)) {
+    return "the worst hold slack gets worse";
+  }
+  if (after.violations > before.violations) {
+    return "more pins exceed an electrical limit";
+  }
+  return {};
+}
+
+// The pins that `after` shows worse than that.
+bool spoiled(const placement::Timing_feedback& before, const placement::Timing_feedback& after, const Slack_floor& floor, const Pin_label& label) {
+  const auto* now = after.find_label(label);
+  if (now == nullptr) {
+    return false;
+  }
+  const auto* was = before.find_label(label);
+  return now->violations > (was ? was->violations : 0) || (now->slack && *now->slack < floor.setup) || (now->hold_slack && *now->hold_slack < floor.hold);
+}
+// At the periods that it sized for.
+std::string given_back(const tmap::Design_size_stats& sized) {
+  return std::format("the sizer gave back its edits: {}, worst slack {} to {} ps, total {} to {} ps", sized.lost, sized.wns_before_ps, sized.refused_wns_ps,
+                     sized.tns_before_ps, sized.refused_tns_ps);
 }
 }  // namespace
 
@@ -113,7 +158,7 @@ Placed_sizing_result size_placed(placement::Result placed, std::optional<placeme
     const auto edits = sized.registers + sized.upsized + sized.downsized + sized.swapped + sized.hoisted + sized.removed + sized.dissolved;
     if (!edits && centers.empty()) {
       if (sized.reverted) {
-        note(wns, tns, false, std::format("the sizer gave back its edits: {}", sized.lost));
+        note(wns, tns, false, given_back(sized));
       }
       undo();
       break;
@@ -146,6 +191,154 @@ Placed_sizing_result size_placed(placement::Result placed, std::optional<placeme
   result.timing = std::move(timing);
   result.apart = std::move(apart);
   return result;
+}
+
+// Sizes a copy of the netlist where its cells are, and judges it with the wires it has there. `aim` completes the setup for that copy, and
+// `idle` says why nothing changed.
+static Placed_resize resize_in_place(const placement::Result& placed, const placement::Timing_feedback& before, const placement::Options& options,
+                                     const placement::Evaluate& evaluate, Placed_sizing setup, const std::function<void(hhds::Graph&, Placed_sizing&)>& aim,
+                                     std::string_view idle) {
+  Placed_resize result{.trial = {}, .timing = before, .report = {}};
+  auto library = std::make_shared<hhds::GraphLibrary>();
+  auto graph = copy_with_callees(*library, *placed.graph);
+  auto& timing = setup.timing;
+  timing.wire.places = places_of(placed.floorplan);
+  if (setup.virtual_trees) {
+    auto parasitics = std::make_shared<physical::Parasitics>(*placed.parasitics);
+    setup.virtual_trees(*parasitics);
+    timing.placed = std::move(parasitics);
+  } else {
+    timing.placed = placed.parasitics;
+  }
+  setup.sizing.max_fanout = 0;  // no input changes its net
+  // A cell that the placement holds in place keeps its master, and the others keep to their kind of row.
+  timing::fast::Design_part held;
+  auto& held_cells = held.cells[std::string(graph->get_name())];
+  for (const auto& c : placed.floorplan.components) {
+    if (c.place.status != Ann_place::Status::PLACED) {
+      held_cells.insert(c.name.str());
+    }
+  }
+  setup.sizing.settled = &held;
+  setup.sizing.row = [&macros = options.technology().lef.macros](std::string_view master) {
+    const auto at = macros.find(std::string(master));
+    return at == macros.end() ? std::string{} : std::format("{}:{}", at->second.site, at->second.height);
+  };
+  aim(*graph, setup);
+  const auto sized = tmap::size_design(*library, graph->get_name(), timing, setup.cells, setup.sizing);
+
+  const auto shown = [&](const std::optional<double>& slack) { return slack ? std::format("{}", *slack * before.time_unit_ps) : "null"; };
+  size_t returned = 0;
+  unsigned trials = 0;
+  const auto note = [&](const placement::Timing_feedback& after, std::string_view rejected) {
+    result.report = std::format(
+        R"([{{"step":"{}","registers":{},"upsized":{},"downsized":{},"returned":{},"trials":{},"wns_before_ps":{},"wns_after_ps":{},"tns_before_ps":{},)"
+        R"("tns_after_ps":{},"hold_wns_before_ps":{},"hold_wns_after_ps":{},"violations_before":{},"violations_after":{},"electrical_excess_before":{},)"
+        R"("electrical_excess_after":{},"area_before":{},"area_after":{},"accepted":{},"rejected":"{}"}}])",
+        setup.name, sized.registers, sized.upsized, sized.downsized, returned, trials, shown(before.wns), shown(after.wns), shown(before.tns), shown(after.tns),
+        shown(before.hold_wns), shown(after.hold_wns), before.violations, after.violations, before.electrical_excess, after.electrical_excess, before.area,
+        after.area, rejected.empty(), json_util::escape(rejected));
+  };
+  if (!sized.registers && !sized.upsized && !sized.downsized) {
+    note(before, sized.reverted ? given_back(sized) : idle);
+    return result;
+  }
+  bool confined = !setup.check_route;  // no cell gets wider than the free sites around it allow
+  const auto fund_and_fit = [&] {
+    for (size_t back = 1; back != 0; returned += back) {  // what goes back for one reason can be one too many for the other
+      back = placement::return_unfunded_masters(placed, *graph, options);
+      if (confined) {
+        back += placement::return_crowded_masters(placed, *graph, options);
+      }
+    }
+  };
+  fund_and_fit();
+  // One pin can spoil what all of the cells gain together.
+  placement::Timing_feedback after = before;
+  std::string_view refusal = "every cell got its strength back";
+  for (auto resized = placement::resized_cells(placed, *graph, options); resized.cells; resized = placement::resized_cells(placed, *graph, options)) {
+    const auto earlier = std::exchange(result.trial, placement::with_masters(placed, library, graph, options));  // the timer still refers to it
+    after = evaluate(*result.trial);
+    refusal = resize_refusal(before, after);
+    if (refusal.empty() && resized.wider && setup.check_route) {
+      const auto route = setup.check_route(*result.trial);
+      if (!route.passes) {
+        refusal = "the global route fails";
+        if (!std::exchange(confined, true)) {
+          fund_and_fit();
+          continue;
+        }
+      } else if (route.moved) {
+        after = evaluate(*result.trial);
+        refusal = resize_refusal(before, after);
+      }
+    }
+    if (++trials == kResizeTrials || refusal.empty()) {
+      break;
+    }
+    const auto floor = resize_floor(before);
+    // The last one leaves nothing in front of these pins that could spoil them again.
+    const auto back
+        = placement::return_masters(placed, *graph, [&](const Pin_label& pin) { return spoiled(before, after, floor, pin); }, trials + 1 == kResizeTrials);
+    if (!back) {
+      break;
+    }
+    returned += back;
+    refusal = "every cell got its strength back";
+    fund_and_fit();
+  }
+  note(after, refusal);
+  result.accepted = refusal.empty();
+  if (result.accepted) {
+    result.timing = std::move(after);
+  }
+  return result;
+}
+
+Placed_resize meet_placed_limits(const placement::Result& placed, const placement::Timing_feedback& before, const placement::Options& options,
+                                 const placement::Evaluate& evaluate, Placed_sizing setup) {
+  const auto aim = [](hhds::Graph&, Placed_sizing& limits) {
+    limits.sizing.delay_sweeps = limits.sizing.area_sweeps = 0;
+    limits.sizing.meet_limits = true;
+  };
+  return resize_in_place(placed, before, options, evaluate, std::move(setup), aim, "no driver gets closer to its limits");
+}
+
+Placed_resize recover_placed_area(const placement::Result& placed, const placement::Timing_feedback& before, const placement::Options& options,
+                                  const placement::Evaluate& evaluate, Placed_sizing setup, double margin_percent) {
+  const auto aim = [&](hhds::Graph& graph, Placed_sizing& recovery) {
+    auto& timing = recovery.timing;
+    if (timing.critical_targets) {
+      timing.critical_targets->window_percent = margin_percent;
+    }
+    // A path that fails is seen from the period its clock reaches: the one that the worst full cycle needs. What has less than a cycle
+    // may still fail there, and does not get worse. The paths of the ports have a period of their own, since how far they miss often
+    // says more about the constraints of the ports than about the design.
+    timing.setup_periods.clear();
+    {
+      timing::fast::Synth_timing session(graph, timing);
+      const auto& engine = session.engine();
+      const auto& clocks = engine.constraints().clocks;
+      const auto& falling = engine.constraints().falling_clocks;
+      std::vector<timing::fast::Engine::Path_periods> reached;
+      (void)engine.needed_periods(&reached, true);
+      for (size_t c = 0; c < clocks.size(); ++c) {
+        if (std::ranges::contains(falling, c)) {
+          continue;  // the same clock, seen from its other edge
+        }
+        auto registers = std::max(clocks[c].period_ps, reached[c].registers), ports = std::max(clocks[c].period_ps, reached[c].ports);
+        if (c < falling.size()) {
+          registers = std::max(registers, reached[falling[c]].registers);
+          ports = std::max(ports, reached[falling[c]].ports);
+        }
+        timing.setup_periods[clocks[c].name] = registers;
+        timing.setup_periods[timing::fast::port_period_key(clocks[c].name, clocks)] = ports;
+      }
+    }
+    recovery.sizing.recover_area();
+    recovery.sizing.register_ladders = {};
+  };
+  return resize_in_place(placed, before, options, evaluate, std::move(setup), aim, "no cell has slack to spare");
 }
 
 }  // namespace livehd

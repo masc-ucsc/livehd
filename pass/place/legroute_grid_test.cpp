@@ -1,10 +1,11 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "inou/lefdef/tests/policy.hpp"
 #include <algorithm>
+#include <map>
 #include <numeric>
 
 #include "gtest/gtest.h"
 #include "inou/lefdef/routing_geometry.hpp"
+#include "inou/lefdef/tests/policy.hpp"
 #include "legroute_test_frame.hpp"
 
 namespace livehd::placement {
@@ -514,6 +515,56 @@ TEST(LegrouteGrid, FixedMacroPinsUseTheirTransformedAccessAndRotatedFootprint) {
     EXPECT_DOUBLE_EQ(inside.x, (rect.xl + rect.xh) / 2);
     EXPECT_DOUBLE_EQ(inside.y, (rect.yl + rect.yh) / 2);
   }
+}
+
+// A macro layer with pins and no obstruction is open between the pins: a pin takes the tracks it covers, by its length.
+TEST(LegrouteGrid, MacroPinsTakeTheirOwnTracksOnALayerWithoutObstructions) {
+  Fixture f;
+  f.cell("dff", 0, 0);
+  auto& macro = f.tech.macros["ram"];
+  macro.width = 2;
+  macro.height = 1;
+  macro.klass = "BLOCK";
+  const auto hard = f.cell("ram", 4000, 1500);
+  f.fp.components[hard].place.status = ph::Status::FIXED;
+  Legroute_options options;
+  options.tile_rows = 2;  // the grid tests check 2-row tile geometry
+  const auto capacity = [&] {
+    std::map<std::string, std::vector<int16_t>> result;
+    const auto g = lr::build_grid(lr::build_design(f.tech, f.fp, f.timing, options), {});
+    for (size_t l = 0; l < g.layers.size(); ++l) {
+      result[g.layers[l].name] = g.cap[l];
+    }
+    return result;
+  };
+  const auto g = lr::build_grid(lr::build_design(f.tech, f.fp, f.timing, options), {});
+  const auto inside = size_t(g.tile_of(5000, 2000));
+  ASSERT_GT(g.left(g.col(int(inside))), 4000);
+  ASSERT_LT(g.left(g.col(int(inside))) + g.tile_w, 6000);
+  const auto open = capacity();
+  ASSERT_GT(open.at("M3")[inside], 0);
+  ASSERT_GT(open.at("M4")[inside], 2);
+
+  macro.blocked_layers = {"M1", "M2", "M3"};
+  EXPECT_EQ(capacity().at("M3")[inside], 0);
+  EXPECT_EQ(capacity().at("M4"), open.at("M4"));
+  // a supply strap across the body covers two M4 tracks
+  const double y = (double(g.bottom(g.row(int(inside)))) - 1500) / 1000 + .1;
+  macro.pins["VDD"] = {"INOUT", "POWER", {{"M4", {0, y, 2, y + .1}}}};
+  auto left = capacity();
+  EXPECT_EQ(left.at("M3")[inside], 0);
+  EXPECT_EQ(left.at("M4")[inside], open.at("M4")[inside] - 2);
+  EXPECT_EQ(left.at("M5"), open.at("M5"));
+  // a signal pin is too short to cost the gcell a track
+  macro.pins["D"] = {"INPUT", "SIGNAL", {{"M4", {1, y + .2, 1.02, y + .22}}}};
+  EXPECT_EQ(capacity(), left);
+  // an obstruction on the pins' layer closes it
+  macro.blocked_layers.insert("M4");
+  EXPECT_EQ(capacity().at("M4")[inside], 0);
+  // an abstract without obstructions does not describe its body: the pins' layers stay closed
+  macro.blocked_layers.clear();
+  EXPECT_EQ(capacity().at("M4")[inside], 0);
+  EXPECT_EQ(capacity().at("M3"), open.at("M3"));
 }
 
 TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {

@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 #include <array>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -20,6 +21,7 @@ struct Schedule_leaf {
   double period_ps = 0;
   Name parent;       // Immediate buffered clock parent. Empty at a source.
   size_t clock = 0;  // which clock of the constraints its pins get
+  bool together = false;  // the pin has to stay on one leaf with the others of its gate
 };
 // Additional leaf sizes for a capture upsize that missed hold floors on siblings.
 std::map<uint64_t, unsigned> sibling_hold_drives(const Schedule_leaf& target, const std::map<Pin_label, Schedule_leaf>& captures, const Endpoint_hold& before,
@@ -41,7 +43,8 @@ struct Leaf_slack_edge {
 std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, const std::vector<Leaf_slack_edge>& edges);
 // Delays that share the lacking setup slack among consecutive paths. A leaf that captures a failing path moves later until that path
 // meets its margin or the paths that the leaf launches are as late as the ones it captures; those then pass the rest on to the next
-// leaves. Nothing moves for a path that passes, no leaf moves beyond its budget, and no hold path gets worse than the worst one is now.
+// leaves. Nothing moves for a path that passes, no leaf moves beyond its budget, and no hold path gets worse than the worst one is now
+// or, when that is lower, than `lowest_hold_ps` beyond its margin.
 // A leaf below a clock gate moves with the leaf that drives the gate: `above` names that one, 0 when there is none. The delays are the
 // leaves' own, without the ones they inherit.
 // With `clocks` (one entry per vertex) and a `share` above zero only the paths that limit the period wait: those slower than this share
@@ -54,13 +57,44 @@ struct Leaf_clock {
   double period_ps = 0;
 };
 std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, const std::vector<size_t>& above, const std::vector<Leaf_slack_edge>& edges,
-                                        const std::vector<Leaf_clock>& clocks = {}, double share = 0);
+                                        const std::vector<Leaf_clock>& clocks = {}, double share = 0, double lowest_hold_ps = 0);
+// The slack from which on a setup path does not limit the period, when the paths have the slacks `slack_ps`.
+std::vector<double> setup_aims(const std::vector<Leaf_slack_edge>& edges, const std::vector<double>& slack_ps, const std::vector<Leaf_clock>& clocks,
+                               double share);
+// One clock pin on its leaf: the worst setup slack of the paths it captures, and of those it launches.
+struct Leaf_pin {
+  uint64_t pin, leaf;
+  double capture_ps = std::numeric_limits<double>::infinity(), launch_ps = std::numeric_limits<double>::infinity();
+  bool movable = true;  // false: it stays where its leaf stays
+};
+struct Leaf_wait {
+  double now_ps = 0;         // the padding that the slacks were measured with
+  double aim_ps = 0;         // the slack from which on a setup path asks for nothing
+  double least_gain_ps = 0;  // what a second leaf has to bring
+};
+// Leaves that do better as two. Waiting gives the paths that a leaf captures what it takes from the ones it launches, so the pins that launch
+// slow paths keep those that capture one from waiting. Apart they do not, and the launched paths can still gain at their other end. `part`
+// names for every pin the first pin of the leaf it belongs on: the pins of a leaf that is not in `leaves` or gains too little stay together,
+// and no pin changes to another leaf that exists.
+struct Leaf_parts {
+  std::map<uint64_t, uint64_t> part;
+  size_t splits = 0;
+};
+Leaf_parts split_leaves(const std::vector<Leaf_pin>& pins, const std::map<uint64_t, Leaf_wait>& leaves, double most_wait_ps);
+// The other way to help a path that limits the period: the pins of `leaves` that launch one get a leaf of their own. Without the load of the
+// others it gets the clock earlier, which counts where no wait helps, on the way to a port for example. The number is the slack from which
+// on a launched path does not limit the period. `part` is that of split_leaves.
+Leaf_parts split_launches(const std::vector<Leaf_pin>& pins, const std::map<uint64_t, double>& leaves);
 // Whether a tree with such delays is worth keeping. A built tree misses its plan by a few ps, on the hold side too: the worst setup slack
 // must gain more than the worst hold slack loses. When both stay, the sum over the setup endpoints decides. Only failing slack counts.
 struct Tree_slack {
   double setup, hold, setup_tns;
 };
 bool leaf_delays_pay(const Tree_slack& before, const Tree_slack& after);
+// What to ask for on top of a wait of `wait_ps` after a tree that kept back `missing_ps` of it: up to 15 ps, or up to `most_share` of the
+// wait. Each stage of a chain can lose some of the delay it was planned with, so that a long wait may lack more than a short one. What a
+// tree gave too much stays.
+double wait_correction_ps(double missing_ps, double wait_ps, double most_share);
 struct Clock_bound_violation {
   std::string pin;
   double reference_ps, trial_ps, limit_ps, excess_ps;

@@ -3,7 +3,9 @@
 // (options read before the step, file hashes, generations, binary), with no flow run.
 #include "flow_steps.hpp"
 
+#include <format>
 #include <fstream>
+#include <sstream>
 
 #include "gtest/gtest.h"
 
@@ -52,6 +54,9 @@ TEST(Flow_steps, OptionReaders) {
   EXPECT_EQ(option_reader("synth.dr.seed").first_reader, "detail_router.route");
   EXPECT_EQ(option_reader("synth.dr.hold_repair").first_reader, "detail_router.hold_repair");
   EXPECT_EQ(option_reader("synth.place.legroute.plan.learn").first_reader, "global_router");
+  EXPECT_EQ(option_reader("synth.place.meet_limits").first_reader, "global_router");
+  EXPECT_EQ(option_reader("synth.place.path_size").first_reader, "global_router");
+  EXPECT_EQ(option_reader("synth.place.recover_area").first_reader, "global_router");
   EXPECT_EQ(option_reader("synth.place.learn").first_reader, "pass.abc");
   EXPECT_EQ(option_reader("synth.place.tune").first_reader, "pass.abc");
   EXPECT_EQ(option_reader("synth.dr.hi_cost").first_reader, "global_router");
@@ -173,6 +178,36 @@ TEST(Flow_steps, EntryRoundTripAndValidation) {
   }
   // the list shows steps after the rerun one as stale
   EXPECT_NE(Workdir_steps::list(w).find("stale"), std::string::npos);
+}
+
+// Earlier builds recorded some options that the step reads itself. Those are no obstacle.
+TEST(Flow_steps, ARecordedOptionOfTheStepItselfMayChange) {
+  const auto w = fresh_dir("recorded");
+  Run_plan plan;
+  plan.from = "final_plan.clock_tree";
+  for (const auto& [option, accepted] : {
+           std::pair{"synth.clock.tree.window_split",  true},
+           std::pair{ "synth.clock.tree.leaf_fanout", false}
+  }) {
+    {
+      Workdir_steps s(w, Mode::light, {}, opts(), "salts");
+      s.save_entry("final_plan.clock_tree", {}, "{}");
+    }
+    const auto entry = w / "steps/170-final_plan.clock_tree/entry/entry.json";
+    std::stringstream text;
+    text << std::ifstream(entry).rdbuf();
+    const std::string list = "\"options\":[";
+    auto changed = text.str();
+    const auto at = changed.find(list);
+    ASSERT_NE(at, std::string::npos) << changed;
+    write(entry, changed.insert(at + list.size(), std::format(R"(["{}","7"],)", option)));
+    Workdir_steps s(w, Mode::light, plan, opts(), "salts");
+    if (accepted) {
+      EXPECT_NO_THROW((void)s.load_entry("final_plan.clock_tree"));
+    } else {
+      EXPECT_THROW((void)s.load_entry("final_plan.clock_tree"), Step_error);
+    }
+  }
 }
 
 TEST(Flow_steps, MissingEntryAndUnknownStep) {

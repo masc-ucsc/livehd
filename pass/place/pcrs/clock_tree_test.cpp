@@ -2,6 +2,7 @@
 #include "clock_tree.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <map>
@@ -126,6 +127,45 @@ TEST(PcrsClock, PaddingALeafKeepsTheArrivalsOfTheOthers) {
       EXPECT_GT(trial.arrival_ps[i], baseline.arrival_ps[i] + 10) << i;
     } else {
       EXPECT_NEAR(trial.arrival_ps[i], baseline.arrival_ps[i], 1e-9) << i;
+    }
+  }
+}
+
+TEST(PcrsClock, WhatAllLeavesWaitForStandsAheadOfTheTrunk) {
+  std::vector<Clock_sink> pins;
+  for (int i = 0; i < 64; ++i) {
+    pins.push_back({std::to_string(i), double(i % 16) * 4, double(i / 16) * 4, 1.});
+  }
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Y", 1, 50, 1, 0, 0, 0, 15}
+  };
+  Clock_source source;
+  source.y_um = 6;
+  source.driver = {.max_load_ff = 50};
+  for (const bool outward : {false, true}) {
+    Clock_limits limits{4, .02, 0};
+    limits.outward = outward;
+    for (auto& pin : pins) {
+      pin.leaf_delay_ps = 0;
+    }
+    const auto plain = plan_clock_tree(pins, drivers, limits, source);
+    const auto leaves = std::ranges::count_if(plain.branches, [](const auto& b) { return b.leaf; });
+    ASSERT_GT(leaves, 1);
+    for (auto& pin : pins) {
+      pin.leaf_delay_ps = 45;
+    }
+    const auto later = std::ranges::find_if(plain.branches, [](const auto& b) { return b.leaf; })->children;
+    for (auto i : later) {  // one leaf waits for two stages more
+      pins[i].leaf_delay_ps = 75;
+    }
+    const auto apart = plan_clock_tree(pins, drivers, limits, source);
+    EXPECT_EQ(apart.schedule_buffers, size_t(leaves) * 3 + 2);
+    limits.common_delay_at_root = true;
+    const auto joint = plan_clock_tree(pins, drivers, limits, source);
+    EXPECT_EQ(joint.schedule_buffers, joint.roots.size() * 3 + 2);
+    EXPECT_LT(joint.schedule_buffers, apart.schedule_buffers);
+    for (size_t i = 0; i < pins.size(); ++i) {
+      EXPECT_NEAR(joint.arrival_ps[i], plain.arrival_ps[i] + pins[i].leaf_delay_ps, 1e-6) << i;
     }
   }
 }
@@ -1850,6 +1890,52 @@ TEST(PcrsClock, LeafClassesNeverShareALeaf) {
     EXPECT_EQ(classes.size(), 1u);
   }
   EXPECT_EQ(seen, pins.size());
+}
+
+// The leaves of a tree as parts give the same leaves again. A leaf whose sinks have two parts becomes two.
+TEST(PcrsClock, LeafPartsRepeatTheLeavesOfATreeAndDivideSome) {
+  std::vector<Clock_sink> pins;
+  for (int i = 0; i < 40; ++i) {
+    pins.push_back({std::to_string(i), double(i * 7 % 40), double(i % 5), 1.0});
+  }
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Y", 1, 40, 1, 90}
+  };
+  const auto leaves = [&] {
+    std::set<std::vector<size_t>> groups;
+    size_t seen = 0;
+    for (const auto& branch : plan_clock_tree(pins, drivers, {8, .02, 5}).branches) {
+      if (branch.leaf) {
+        std::vector<size_t> group(branch.children.begin(), branch.children.end());
+        std::ranges::sort(group);
+        seen += group.size();
+        groups.insert(std::move(group));
+      }
+    }
+    EXPECT_EQ(seen, pins.size());
+    return groups;
+  };
+  auto expected = leaves();
+  uint64_t part = 0;
+  for (const auto& group : expected) {
+    ++part;
+    for (const auto pin : group) {
+      pins[pin].leaf_part = part;
+    }
+  }
+  EXPECT_EQ(leaves(), expected);
+  const auto divided = *std::ranges::max_element(expected, {}, &std::vector<size_t>::size);
+  ASSERT_GE(divided.size(), 4u);
+  std::array<std::vector<size_t>, 2> halves;
+  for (size_t i = 0; i < divided.size(); ++i) {
+    halves[i % 2].push_back(divided[i]);
+  }
+  for (const auto pin : halves[1]) {
+    pins[pin].leaf_part = part + 1;
+  }
+  expected.erase(divided);
+  expected.insert(halves.begin(), halves.end());
+  EXPECT_EQ(leaves(), expected);
 }
 
 // A leaf radius never refuses the one leaf a discrete gate fork must share.

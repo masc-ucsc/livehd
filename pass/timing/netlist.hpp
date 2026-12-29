@@ -114,6 +114,10 @@ public:
   [[nodiscard]] const auto& gate_enable_storage() const { return gate_enable_storage_; }
   [[nodiscard]] bool gating_storage(uint32_t cell) const { return gate_enable_storage_.contains(cell); }
   [[nodiscard]] bool gating_latch(uint32_t cell) const { return types_->type(type_of(cell)).latch && gating_storage(cell); }
+  // An enable latch without the arcs to time through it: only its two inputs are timed.
+  [[nodiscard]] bool opaque_gating_latch(uint32_t cell) const { return gating_latch(cell) && !types_->type(type_of(cell)).characterized_latch; }
+  // A gate input fed straight by an edge-triggered cell on the clock branch of that gate: both move with the branch.
+  [[nodiscard]] bool sampled_gate_control(uint32_t pin) const { return sampled_controls_.contains(pin); }
 
   // After finalize.
   [[nodiscard]] uint32_t net_of(uint32_t pin) const { return pin_net_[pin]; }
@@ -144,6 +148,7 @@ private:
   std::unordered_map<uint32_t, Discrete_clock_gate> discrete_gates_;  // output pin to gate
   bool unchecked_clock_gate_ = false;
   std::unordered_map<uint32_t, std::vector<uint32_t>> gate_enable_storage_;  // enable storage cell to gate clock inputs
+  std::unordered_set<uint32_t> sampled_controls_;
   std::unordered_set<uint32_t> published_clock_drivers_;
   std::map<uint32_t, bool> constants_;
   const Cell_types* types_;

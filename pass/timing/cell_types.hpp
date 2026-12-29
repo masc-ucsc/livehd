@@ -51,6 +51,7 @@ struct Pin_type {
   std::optional<std::vector<uint16_t>> support{};
   bool identity = false, inverting = false;
   bool negative_state = false;  // storage complement relative to the sampled data input
+  bool gate_control = false;    // enable or test input of an integrated clock gate: high opens it
 };
 
 struct Arc {

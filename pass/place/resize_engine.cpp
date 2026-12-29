@@ -20,6 +20,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "attrs.hpp"
 #include "debug_env.hpp"
@@ -2757,13 +2758,8 @@ static Resize_trial place_trial(const Result& state, const Options& options, hhd
   detail::write_eco_floorplan(state.floorplan, trial_options.floorplan);
   Resize_trial trial;
   if (!growth_admissible(graph, trial_options)) {
-    bool shrinks = false;
-    if (const auto* budget = options.growth_budget.get(); non_growing && budget) {
-      const auto now = physical_size(*state.graph, options.technology().lef, nullptr, {}, &budget->constants);
-      const auto then = physical_size(graph, options.technology().lef, nullptr, {}, &budget->constants);
-      shrinks = then.charged_cells() <= now.charged_cells() && budget->charged_area(then) <= budget->charged_area(now) + 1e-9;
-    }
-    if (!shrinks) {
+    const auto size = [&](hhds::Graph& netlist) { return physical_size(netlist, options.technology().lef, nullptr, {}, &options.growth_budget->constants); };
+    if (!non_growing || !options.growth_budget || options.growth_budget->charges_more(size(graph), size(*state.graph))) {
       trial.rejected = "physical cell/area growth budget exceeded";
       return trial;
     }
@@ -2804,6 +2800,223 @@ Resize_trial place_edited(const Result& state, const Options& options, hhds::Gra
   }
   // Only cells move here, whatever the options say about macros.
   return place_trial(state, final_cell_options(options), edited, state.net_weights, std::move(changed), evaluate, output_dir, floorplan, false);
+}
+
+physical::Component detail::with_master(physical::Component cell, const std::string& master, const physical::Technology& tech, bool legal) {
+  const auto width = std::llround(tech.macros.at(master).width * tech.dbu);
+  if (!legal && cell.place.status == Ann_place::Status::PLACED) {
+    cell.place.x += (cell.place.width - width) / 2;
+  }
+  cell.macro = master;
+  cell.place.width = width;
+  return cell;
+}
+
+Result with_masters(const Result& placed, std::shared_ptr<hhds::GraphLibrary> library, std::shared_ptr<hhds::Graph> edited, const Options& options) {
+  const auto& tech = options.technology().lef;
+  auto result = placed;
+  result.graph = std::move(edited);
+  result.fp_library = std::move(library);
+  std::unordered_map<std::string_view, physical::Component*> components;
+  for (auto& c : result.floorplan.components) {
+    components.emplace(c.name.view(), &c);
+  }
+  for (auto node : result.graph->body().nodes()) {
+    const auto at = gu::type_op_of(node) == Ntype_op::Sub ? components.find(node.get_name()) : components.end();
+    if (at == components.end() || at->second->macro == node.get_subnode_io()->get_name()) {
+      continue;
+    }
+    auto& c = *at->second;
+    c = with_master(std::move(c), std::string(node.get_subnode_io()->get_name()), tech, placed.cells_legal);
+    node.attr(attrs::place).set(c.place);
+  }
+  refresh_changed_parasitics(result, placed.floorplan, options);
+  return result;
+}
+
+namespace {
+// The cells of a placement by index, and in which of them an edited copy of the netlist has another master.
+class Changed_masters {
+public:
+  struct Cell {
+    Node node;  // in the copy. Invalid when it has none
+    bool changed = false;
+    bool gate = false;  // its inputs reach its output in the same cycle
+  };
+  Changed_masters(const Result& placed, hhds::Graph& edited)
+      : frame_(placed.floorplan), library_(*edited.get_io()->get_library()), cells_(frame_.components.size()) {
+    for (size_t c = 0; c < cells_.size(); ++c) {
+      index_.emplace(frame_.components[c].name.view(), c);
+    }
+    for (auto node : edited.body().nodes()) {
+      const auto at = gu::type_op_of(node) == Ntype_op::Sub ? index_.find(node.get_name()) : index_.end();
+      if (at != index_.end()) {
+        const auto io = node.get_subnode_io();
+        cells_[at->second] = {.node = node,
+                              .changed = frame_.components[at->second].macro != io->get_name(),
+                              .gate = std::ranges::none_of(io->get_output_pin_decls(), [](const auto& pin) { return pin.loop_break; })};
+      }
+    }
+  }
+  [[nodiscard]] const std::vector<Cell>& cells() const { return cells_; }
+  [[nodiscard]] std::optional<size_t> find(std::string_view name) const {
+    const auto at = index_.find(name);
+    return at == index_.end() ? std::nullopt : std::optional{at->second};
+  }
+  void give_back(size_t c) {
+    const auto& was = frame_.components[c];
+    auto& cell = cells_[c];
+    cell.node.set_subnode(library_.find_io(was.macro.view()));
+    cell.node.attr(attrs::place).set(was.place);  // with_masters gave it the footprint of the other one
+    cell.changed = false;
+  }
+
+private:
+  const physical::Floorplan& frame_;
+  hhds::GraphLibrary& library_;
+  std::vector<Cell> cells_;
+  std::unordered_map<std::string_view, size_t> index_;
+};
+}  // namespace
+
+size_t return_masters(const Result& placed, hhds::Graph& edited, const std::function<bool(const Pin_label&)>& spoiled, bool whole_cones) {
+  Changed_masters masters(placed, edited);
+  const auto& cells = masters.cells();
+  const auto& nets = placed.floorplan.nets;
+  std::vector<std::vector<std::optional<size_t>>> on(nets.size());  // the cells on each net, its driver first. None: a port
+  std::vector<std::vector<size_t>> reads(cells.size());             // the nets at the inputs of each cell
+  for (size_t n = 0; n < nets.size(); ++n) {
+    for (const auto& pin : nets[n].connections) {
+      const auto cell = masters.find(pin.instance.view());
+      if (cell && !on[n].empty()) {
+        reads[*cell].push_back(n);
+      }
+      on[n].push_back(cell);
+    }
+  }
+  std::set<size_t> back;
+  const auto take = [&](std::optional<size_t> cell) {  // whether this cell has another master
+    if (!cell || !cells[*cell].changed) {
+      return false;
+    }
+    back.insert(*cell);
+    return true;
+  };
+  std::vector<bool> seen(nets.size());  // nets that need no other walk: all cells above them are taken, or there are none to take
+  for (size_t n = 0; n < nets.size(); ++n) {
+    bool asked = false, found = false;
+    for (size_t k = 0; k < on[n].size(); ++k) {
+      const auto& pin = nets[n].connections[k];
+      if (spoiled(pin.instance == "PIN" ? Pin_label(pin.pin) : Pin_label(pin.instance, pin.pin))) {
+        asked = true;
+        found |= take(on[n][k]);
+      }
+    }
+    if (!asked) {
+      continue;
+    }
+    found |= take(on[n].front());
+    std::vector<size_t> stage, walked;
+    const auto walk = [&](size_t net) {
+      if (!seen[net]) {
+        seen[net] = true;
+        walked.push_back(net);
+        stage.push_back(net);
+      }
+    };
+    walk(n);
+    while ((whole_cones || !found) && !stage.empty()) {
+      for (const auto net : stage) {
+        for (const auto& load : on[net]) {
+          found |= take(load);
+        }
+      }
+      if (found && !whole_cones) {
+        break;
+      }
+      for (const auto net : std::exchange(stage, {})) {
+        if (const auto driver = on[net].front(); driver && cells[*driver].gate) {
+          for (const auto input : reads[*driver]) {
+            found |= take(on[input].front());
+            walk(input);
+          }
+        }
+      }
+    }
+    if (found && !whole_cones) {
+      for (const auto net : walked) {
+        seen[net] = false;
+      }
+    }
+  }
+  if (back.empty()) {
+    for (size_t c = 0, changed = 0; c < cells.size(); ++c) {
+      if (cells[c].changed && changed++ % 2 == 0) {
+        back.insert(c);
+      }
+    }
+  }
+  std::ranges::for_each(back, [&](size_t c) { masters.give_back(c); });
+  return back.size();
+}
+
+size_t return_crowded_masters(const Result& placed, hhds::Graph& edited, const Options& options) {
+  const auto with_memories = technology_of_memories(placed, options);
+  const auto& tech = with_memories ? *with_memories : options.technology().lef;
+  auto room = frame_site_room(placed.floorplan, options, tech);
+  if (!room) {
+    return 0;
+  }
+  Changed_masters masters(placed, edited);
+  size_t returned = 0;
+  for (const bool wider : {false, true}) {  // the wider cells can use what the others leave
+    for (size_t c = 0; c < masters.cells().size(); ++c) {
+      const auto& cell = masters.cells()[c];
+      if (!cell.changed) {
+        continue;
+      }
+      const auto& was = placed.floorplan.components[c];
+      const auto now = with_master(was, std::string(cell.node.get_subnode_io()->get_name()), tech, placed.cells_legal);
+      if ((now.place.width > was.place.width) != wider) {
+        continue;
+      }
+      if (room->fits(was, now)) {
+        room->change(was, now);
+      } else {
+        masters.give_back(c);
+        ++returned;
+      }
+    }
+  }
+  return returned;
+}
+
+size_t return_unfunded_masters(const Result& placed, hhds::Graph& edited, const Options& options) {
+  size_t returned = 0;
+  if (!options.growth_budget) {
+    return returned;
+  }
+  auto budget = *options.growth_budget;
+  budget.electrical = true;
+  const auto size = [&](hhds::Graph& netlist) { return physical_size(netlist, options.technology().lef, nullptr, {}, &budget.constants); };
+  const auto before = size(*placed.graph);
+  for (auto now = size(edited); budget.charges_more(now, before) && !budget.allows(now); now = size(edited)) {
+    returned += return_masters(placed, edited, [](const Pin_label&) { return false; });
+  }
+  return returned;
+}
+
+Resized_cells resized_cells(const Result& placed, hhds::Graph& edited, const Options& options) {
+  Resized_cells changes;
+  const Changed_masters masters(placed, edited);
+  const auto& macros = options.technology().lef.macros;
+  for (size_t c = 0; c < masters.cells().size(); ++c) {
+    if (const auto& cell = masters.cells()[c]; cell.changed) {
+      ++changes.cells;
+      changes.wider += macros.at(std::string(cell.node.get_subnode_io()->get_name())).width > macros.at(placed.floorplan.components[c].macro).width;
+    }
+  }
+  return changes;
 }
 
 // An ECO on the final solve: what that solve reported (its routing verdict too) stays with the placement.

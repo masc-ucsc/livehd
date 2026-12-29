@@ -292,6 +292,24 @@ TEST_F(Banks, RespectsFixedBanksAndSymmetry) {
   EXPECT_TRUE(groups[0].reason.starts_with("no legal inward write face on bank"));
 }
 
+// Another tool's floorplan may fix a macro beside the tracks (macro.fixed_access=any): the banks around it are planned all the same.
+TEST_F(Banks, FixedMacroBesideTheTracksIsAnObstacleOnRequest) {
+  auto& other = tech.lef.macros["other"];
+  other.klass = "BLOCK";
+  other.width = other.height = 4;
+  other.pins["A"] = {"INPUT", "SIGNAL", {{"V", {.5, 0, 1.5, 1}}}};
+  Ann_place p(391, 110, 4, 4);  // the tracks are at odd coordinates: they cross the pin from an even origin
+  p.status = ph::Status::FIXED;
+  frame.components.push_back({"other", "other", p});
+  const auto refused = plans();
+  ASSERT_EQ(refused.size(), 1);
+  EXPECT_TRUE(refused[0].poses.empty());
+  EXPECT_EQ(refused[0].reason, "fixed macro pin misses routing tracks: other:A");
+  const auto accepted = bank_plans(tech, frame, {2, 2}, std::pair{12., 4.}, {}, nullptr, {}, true);
+  ASSERT_EQ(accepted.size(), 1);
+  EXPECT_EQ(accepted[0].poses.size(), 8) << accepted[0].reason;
+}
+
 TEST_F(Banks, NoTrialForSparseOrAmbiguousMembership) {
   for (int i = 0; i < 3; ++i) {
     auto& data = frame.nets[i].connections;

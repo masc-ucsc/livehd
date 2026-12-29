@@ -61,6 +61,25 @@ Resize_trial run_resize_trial(const Result& state, const Options& options, const
 // except for what the legalization of the cells with another master moves.
 Resize_trial place_edited(const Result& state, const Options& options, hhds::Graph& edited, const Evaluate& evaluate, const std::string& output_dir,
                           const std::string& floorplan);
+// The placement with `edited`, a copy of its netlist that `library` owns, in which cells have other masters of the same height. Nothing
+// moves: a cell on its sites keeps its corner, so that a narrower one stays legal, and any other cell keeps its center. The wires of
+// these cells are estimated again. The global route is still the one of the masters before.
+Result with_masters(const Result& placed, std::shared_ptr<hhds::GraphLibrary> library, std::shared_ptr<hhds::Graph> edited, const Options& options);
+// In `edited`, such a copy, the cells that can have spoiled the pins that `spoiled` names get back the master that they have in `placed`.
+// These are the cell of the pin and the one that drives its net. If neither has another master, the search goes on up the gates in
+// front of them, with the other loads of their nets, and ends at the nearest ones that do. With `whole_cones` it takes all of them, up to
+// the registers. Without any on the way to these pins, every second cell of the netlist with another master gets its old one back.
+// Returns how many cells changed.
+size_t return_masters(const Result& placed, hhds::Graph& edited, const std::function<bool(const Pin_label&)>& spoiled, bool whole_cones = false);
+// The same for the cells of `edited` that got wider than the density limit of the global route allows where they are.
+size_t return_crowded_masters(const Result& placed, hhds::Graph& edited, const Options& options);
+// The same for every second changed cell, as long as the netlist grows beyond its budget with the allowance for electrical repairs.
+size_t return_unfunded_masters(const Result& placed, hhds::Graph& edited, const Options& options);
+// The cells of `edited` that have another master than in `placed`, and those of them that got wider.
+struct Resized_cells {
+  size_t cells = 0, wider = 0;
+};
+Resized_cells resized_cells(const Result& placed, hhds::Graph& edited, const Options& options);
 // For edits of a finished placement: write its frame, and keep what the final solve reported with it (`prior_qor`).
 void publish_edited(Result& placed, const std::string& prior_qor, const Options& options);
 // The engine's smallest repeater buffer (its inventory order); empty without one.

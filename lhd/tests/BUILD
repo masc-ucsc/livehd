@@ -2276,6 +2276,16 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_late_bypass",
+    size = "small",
+    srcs = ["clock_late_bypass.py"],
+    data = [
+        "//lhd",
+        "//tech/lhdfake2n:base",
+    ],
+)
+
+sh_test(
     name = "clock_data_input",
     size = "small",
     srcs = ["clock_data_input.py"],
@@ -3944,6 +3954,17 @@ sh_test(
     srcs = ["lhd_placed_sizing_smoke.py"],
     data = [
         "//tech/lhdfake2n:base",
+        "//lhd",
+    ],
+)
+
+# The sizing steps after the global route on dies with few free sites, with two-row registers and beside an estimated memory.
+sh_test(
+    name = "lhd_placed_sizing_room_smoke",
+    size = "small",
+    srcs = ["lhd_placed_sizing_room_smoke.py"],
+    data = [
+        "//tech/lhdfake2n:sized",
         "//lhd",
     ],
 )

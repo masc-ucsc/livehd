@@ -9,6 +9,7 @@
 
 #include "liberty_dff.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
@@ -164,6 +165,23 @@ TEST(LibertyDff, FunctionCellsKeepEveryOutputAndExcludeWhatHasNoCombinationalMod
   EXPECT_EQ(half.outputs[0], (std::pair<std::string, std::string>{"Z", "A^B"}));
   EXPECT_EQ(half.outputs[1], (std::pair<std::string, std::string>{"Y", "A*!B"}));
   EXPECT_EQ(cells[3].inputs.size(), 7U);  // no six-input limit
+}
+
+TEST(LibertyDff, ACombinationalCellIsDeclaredOnceAndNumbersItsPorts) {
+  hhds::GraphLibrary library;
+  const std::array<std::string, 2> inputs{"B", "A"};
+  const auto io = livehd::liberty::create_comb_io(library, "NAND2", inputs, "Y");
+  ASSERT_EQ(io->get_input_pin_decls().size(), 2u);
+  ASSERT_EQ(io->get_output_pin_decls().size(), 1u);
+  const auto check = [](const auto& port, std::string_view name, unsigned id) {
+    EXPECT_EQ(port.name, name);
+    EXPECT_EQ(port.port_id, id);
+    EXPECT_EQ(port.bits, 1u);
+  };
+  check(io->get_input_pin_decls()[0], "B", 1);
+  check(io->get_input_pin_decls()[1], "A", 2);
+  check(io->get_output_pin_decls()[0], "Y", 3);
+  EXPECT_EQ(livehd::liberty::create_comb_io(library, "NAND2", inputs, "Y"), io);
 }
 
 TEST(LibertyDff, Asap7ShapedQnFamilyIsPickedByArea) {

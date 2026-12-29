@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 #include <iterator>
 #include <set>
 
@@ -253,6 +255,31 @@ TEST(RoutingTracks, DefaultPlatformGridPreservesImportedTracksAndMakesSramPinsAc
   EXPECT_EQ((cells.front().place.x + 216 - 9) % 36, 0);
   cells.front().place.status = Ann_place::Status::FIXED;
   EXPECT_NO_THROW(legalize_macro_tracks(tech, fp, cells, 0, 0, true));
+}
+
+// The Y grids of a layer interleave and each comes with the same X grid. A DEF states that one once, and so does the floorplan.
+TEST(RoutingTracks, InterleavedPlatformGridsSurviveADefRoundtrip) {
+  physical::Technology tech;
+  tech.dbu = 1000;
+  tech.layers["M2"].width = .018;
+  tech.policy = physical::parse_tech_policy(physical::fixture::staggered);
+  physical::Floorplan fp;
+  fp.design = "top";
+  fp.dbu = 1000;
+  fp.die = {0, 0, 2700, 2700};
+  apply_default_routing_tracks(tech, fp);
+  EXPECT_EQ(std::ranges::count(fp.tracks, "X", &physical::Track::axis), 1);
+  EXPECT_EQ(std::ranges::count(fp.tracks, "Y", &physical::Track::axis), 7);
+  auto stated = fp;
+  apply_routing_tracks(tech, stated,
+                       "make_tracks M2 -x_offset .009 -x_pitch .036 -y_offset .045 -y_pitch .270\n"
+                       "make_tracks M2 -x_offset .009 -x_pitch .036 -y_offset .081 -y_pitch .270\n");
+  EXPECT_EQ(stated.tracks.size(), 3);
+  for (const auto& frame : {fp, stated}) {
+    const auto path = (std::filesystem::path(std::getenv("TEST_TMPDIR")) / "interleaved.def").string();
+    physical::write_def(frame, path);
+    EXPECT_NO_THROW(physical::verify_def_roundtrip(frame, physical::read_def(path)));
+  }
 }
 
 // LEF58_PITCH ... FIRSTLASTPITCH: every row has its first and last track 42 DBU from its edges and the others 28 apart.
@@ -510,5 +537,16 @@ TEST(RoutingTracks, IoSlotSpacingHonorsTracksCornersAndSpread) {
   EXPECT_LE(spread.size(), 41u);
 
   EXPECT_THROW(io_perimeter_slots(tech, fp, "M4", 54, "M5", {.min_tracks = 0}), std::invalid_argument);
+}
+
+TEST(RoutingTracks, ResolvedMacroHaloRemembersWhichAxisWasAutomatic) {
+  Options options;
+  options.halo_y = 3;
+  const auto resolved = place_impl::resolve_macro_halo(options, .5);
+  EXPECT_DOUBLE_EQ(resolved.halo_x, 5);  // ten rows
+  EXPECT_DOUBLE_EQ(resolved.halo_y, 3);
+  EXPECT_EQ(resolved.automatic_halo, std::pair(true, false));
+  // resolving again does not turn the automatic axis into a requested one
+  EXPECT_EQ(place_impl::resolve_macro_halo(resolved, .5).automatic_halo, std::pair(true, false));
 }
 }  // namespace livehd::placement

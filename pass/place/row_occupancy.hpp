@@ -72,6 +72,9 @@ Frame_role frame_role(const physical::Technology&, const physical::Component&);
 // non-CORE master that is not a placement mask.
 std::vector<physical::Rect> obstacle_rects(const physical::Technology&, const physical::Component&, int64_t halo_x_dbu, int64_t halo_y_dbu);
 physical::Rect obstacle_rect(const physical::Technology&, const physical::Component&, int64_t halo_x_dbu, int64_t halo_y_dbu);
+// Core area under the blockages and the rectangles, each spot counted once: the halos of neighbouring macros overlap, reach
+// past the core and lie on the blockages around them.
+double covered_area(const std::vector<physical::Placement_blockage>& blockages, const std::vector<physical::Rect>& rects, const physical::Rect& core);
 // Sites a fixed CORE cell reserves: its footprint widened on both sides by
 // padding sites of its master's SITE. Throws std::invalid_argument without one.
 physical::Rect padded_rect(const physical::Technology&, const physical::Component&, unsigned padding_sites);

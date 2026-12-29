@@ -629,10 +629,10 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   // once, including when the reservation already took that track.
   std::vector<std::unordered_map<int, std::set<int64_t>>> taken(g.layers.size());
   std::vector<std::unordered_map<int, std::map<int64_t, double>>> partial(g.layers.size());  // pg_partial_tracks
-  const auto take = [&](size_t l, const ph::Rect& r, bool all_directions = false) {
+  const auto take = [&](size_t l, const ph::Rect& r, bool all_directions = false, bool by_length = false) {
     const auto& L = g.layers[l];
     g.obstacles[l].push_back(r);
-    if (!all_directions && L.horizontal != (r.xh - r.xl >= r.yh - r.yl)) {
+    if (!all_directions && !by_length && L.horizontal != (r.xh - r.xl >= r.yh - r.yl)) {
       return;  // a via landing or a perpendicular strap: it blocks its span, not whole tracks
     }
     const double lo = (L.horizontal ? r.yl : r.xl) - L.pitch / 2.0, hi = (L.horizontal ? r.yh : r.xh) + L.pitch / 2.0;
@@ -640,9 +640,9 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     for (int rr = r0; rr <= r1; ++rr) {
       for (int cc = c0; cc <= c1; ++cc) {
         const auto [a, b] = g.tracks(int(l), L.horizontal ? rr : cc);
-        // Charge a short power-grid shape in proportion to the length it covers inside this tile.
+        // Charge a short power-grid shape or a macro pin in proportion to the length it covers inside this tile.
         double along = 1;
-        if (d.opt.pg_partial_tracks && !all_directions) {
+        if ((d.opt.pg_partial_tracks || by_length) && !all_directions) {
           const double t0 = L.horizontal ? double(g.x0) + double(cc) * double(g.tile_w) : double(g.y0) + double(rr) * double(g.tile_h);
           const double t1 = t0 + double(L.horizontal ? g.tile_w : g.tile_h);
           along = std::clamp(((L.horizontal ? std::min(r.xh, t1) - std::max(r.xl, t0) : std::min(r.yh, t1) - std::max(r.yl, t0))) / (t1 - t0), 0.0, 1.0);
@@ -692,8 +692,47 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   for (const auto& shape : power.obstacles) {
     take_metal(shape);
   }
-  // the partly covered tracks (pg_partial_tracks) lose the sum of their covered shares, rounded; a track a full shape
-  // already took counts once
+  const auto blocks_routing = [&](size_t i) { return frame_role(tech, fp.components[i]) == Frame_role::obstacle && !d.macro[i]->klass.starts_with("CORE"); };
+  // The layers a macro's obstructions close over its footprint. An abstract without an obstruction on a routing layer says
+  // nothing about the body: its pin layers count as closed.
+  std::unordered_map<const ph::Macro*, std::set<std::string>> closed_by_master;
+  const auto closed_layers = [&](const ph::Macro& macro) -> const std::set<std::string>& {
+    const auto [entry, added] = closed_by_master.try_emplace(&macro, macro.blocked_layers);
+    auto& closed = entry->second;
+    if (!added) {
+      return closed;
+    }
+    for (const auto& o : macro.obstructions) {
+      closed.insert(o.layer);
+    }
+    if (std::ranges::none_of(tech.routing_layers, [&](const auto& layer) { return closed.contains(layer); })) {
+      for (const auto& [_, p] : macro.pins) {
+        for (const auto& s : p.shapes) {
+          closed.insert(s.layer);
+        }
+      }
+    }
+    return closed;
+  };
+  std::vector<bool> macro_layer(g.layers.size());
+  // A layer with pins and no obstruction stays open between the pins: each takes the tracks it covers.
+  for (size_t i = 0; i < fp.components.size(); ++i) {
+    if (!blocks_routing(i)) {
+      continue;
+    }
+    const auto& closed = closed_layers(*d.macro[i]);
+    for (const auto& [_, p] : d.macro[i]->pins) {
+      for (const auto& s : p.shapes) {
+        const auto l = layer_index.find(s.layer);
+        if (l != layer_index.end() && !closed.contains(s.layer)) {
+          macro_layer[l->second] = true;
+          take(l->second, ph::placed_rect(*d.macro[i], fp.components[i].place, fp.dbu, s.rect), false, true);
+        }
+      }
+    }
+  }
+  // the partly covered tracks (pg_partial_tracks, macro pins) lose the sum of their covered shares, rounded; a track a
+  // full shape already took counts once
   for (size_t l = 0; l < partial.size(); ++l) {
     for (const auto& [tile, tracks] : partial[l]) {
       double lost = 0;
@@ -705,17 +744,14 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       cap = int16_t(std::max(0, int(cap) - int(std::lround(lost))));
     }
   }
-  std::vector<bool> macro_layer(g.layers.size());
-  // macros block the layers of their obstructions and pins over their footprint
+  // macros block the layers of their obstructions over their footprint
   for (size_t i = 0; i < fp.components.size(); ++i) {
     const auto& c = fp.components[i];
-    if (frame_role(tech, c) != Frame_role::obstacle || d.macro[i]->klass.starts_with("CORE")) {
+    if (!blocks_routing(i)) {
       continue;
     }
-    std::set<std::string> used = d.macro[i]->blocked_layers;
     std::map<std::string, ph::Rect> keepouts;
     for (const auto& o : d.macro[i]->obstructions) {
-      used.insert(o.layer);
       if (o.obstruction_rule.kind == ph::Obstruction_rule::spacing) {
         const auto rect = ph::placed_rect(*d.macro[i], c.place, fp.dbu, o.rect).expanded(ph::rule_dbu(o.obstruction_rule.microns, fp.dbu));
         const auto [it, inserted] = keepouts.try_emplace(o.layer, rect);
@@ -724,16 +760,11 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
         }
       }
     }
-    for (const auto& [_, p] : d.macro[i]->pins) {
-      for (const auto& s : p.shapes) {
-        used.insert(s.layer);
-      }
-    }
     const bool rotated = ph::swaps_axes(c.place.orientation);
     const ph::Rect footprint{double(c.place.x), double(c.place.y),
                              double(c.place.x + std::llround((rotated ? d.macro[i]->height : d.macro[i]->width) * fp.dbu)),
                              double(c.place.y + std::llround((rotated ? d.macro[i]->width : d.macro[i]->height) * fp.dbu))};
-    for (const auto& name : used) {
+    for (const auto& name : closed_layers(*d.macro[i])) {
       const auto l = layer_index.find(name);
       if (l == layer_index.end()) {
         continue;

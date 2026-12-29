@@ -45,16 +45,7 @@ std::optional<liberty::Comb_cell> smallest_buffer(const std::vector<liberty::Com
 }
 
 std::shared_ptr<hhds::GraphIO> buffer_io(hhds::Graph& graph, const liberty::Comb_cell& b) {
-  auto* lib = graph.get_io()->get_library();
-  if (const auto io = lib->find_io(b.name)) {
-    return io;
-  }
-  auto io = lib->create_io(b.name);
-  io->add_input(b.inputs.front(), 0);
-  io->set_bits(b.inputs.front(), 1);
-  io->add_output(b.output, 0);
-  io->set_bits(b.output, 1);
-  return io;
+  return liberty::create_comb_io(*graph.get_io()->get_library(), b.name, b.inputs, b.output);
 }
 
 // A placeable library cell: a Sub with a LEF master of the CORE class.

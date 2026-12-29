@@ -101,6 +101,9 @@ bool Growth_budget::allows(const Physical_size& candidate, double share) const {
   return candidate.charged_cells() <= std::floor(baseline.charged_cells() * (1 + allowance) + 1e-9) && std::isfinite(area)
          && area <= (baseline.area_um2 - baseline.constant_um2) * (1 + allowance) + 1e-9;
 }
+bool Growth_budget::charges_more(const Physical_size& candidate, const Physical_size& other) const {
+  return candidate.charged_cells() > other.charged_cells() || charged_area(candidate) > charged_area(other) + 1e-9;
+}
 void initialize_growth_budget(hhds::Graph& source, Options& options) {
   options.growth_budget = std::make_shared<Growth_budget>();
   options.growth_budget->constants = constant_masters(options);

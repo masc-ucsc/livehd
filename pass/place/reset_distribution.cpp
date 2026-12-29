@@ -364,11 +364,11 @@ void place_impl::budget_planned_grid(const ph::Technology& tech, const ph::Floor
   }
 }
 
-Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const Options& options) {
-  const auto& tech = options.technology().lef;
-  auto frame = placed;
+// The frame and the options of the verdict.
+static std::pair<ph::Floorplan, Legroute_options> verdict_input(const ph::Floorplan& placed, const Options& options, const ph::Technology& tech) {
+  std::pair input{placed, options.legroute_options};
+  auto& [frame, lopt] = input;
   reserve_multirow_anchors(tech, frame, frame.components.size());
-  auto lopt = options.legroute_options;
   lopt.capacity_share = legroute_capacity_share(options);
   if (options.channel_refine) {
     lopt.rescue_pops = std::max(lopt.rescue_pops, size_t(options.legroute_rescue_pops));
@@ -381,6 +381,16 @@ Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const
     lopt.macro_halo_x_dbu = macro_halo(hx, tech.dbu, rows.front().step);
     lopt.macro_halo_y_dbu = macro_halo(hy, tech.dbu, rows.front().height);
   }
+  lopt = real_capacity_options(lopt);
+  return input;
+}
+
+Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const Options& options) {
+  return frame_verdict_plan(placed, options, options.technology().lef);
+}
+
+Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const Options& options, const physical::Technology& tech) {
+  auto [frame, lopt] = verdict_input(placed, options, tech);
   Legroute_power power;
   const physical::Tech_profile* profile = nullptr;
   try {
@@ -392,6 +402,14 @@ Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const
   if (!profile || !profile->provides(physical::Tech_policy::route)) {
     profile = physical::detect_tech_profile(tech);
   }
-  return legroute_plan(tech, frame, timing::Feedback{}, real_capacity_options(lopt), power, profile, options.legroute_plan.net_pops);
+  return legroute_plan(tech, frame, timing::Feedback{}, lopt, power, profile, options.legroute_plan.net_pops);
+}
+
+std::optional<Site_room> frame_site_room(const physical::Floorplan& placed, const Options& options, const physical::Technology& tech) {
+  if (placed.rows.empty()) {
+    return {};
+  }
+  auto [frame, lopt] = verdict_input(placed, options, tech);
+  return Site_room(tech, frame, lopt);
 }
 }  // namespace livehd::placement

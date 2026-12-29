@@ -26,7 +26,9 @@ namespace place_impl {
 int route_grid_bins(int auxiliary_bins, int density_bins) { return auxiliary_bins ? auxiliary_bins : density_bins; }
 }  // namespace place_impl
 namespace {
-void check_geometry(const ph::Technology&, const ph::Floorplan&, double, double, double, double);
+// Microns {x, y}: the halo of a macro, the clear channel between two macros, and the halo two fixed macros keep from each other.
+void check_geometry(const ph::Technology&, const ph::Floorplan&, std::pair<double, double> halo, std::pair<double, double> channel,
+                    std::pair<double, double> fixed_halo);
 void check_geometry(const ph::Technology&, const ph::Floorplan&, const Options&);
 }  // namespace
 namespace place_impl {
@@ -387,7 +389,12 @@ std::pair<double, double> resolved_macro_halo(const Options& options, double row
   validate_cell_halo(options.cell_halo, halo.first, halo.second);
   return halo;
 }
-void resolve_macro_halo_in_place(Options& options, double row_height) { std::tie(options.halo_x, options.halo_y) = resolved_macro_halo(options, row_height); }
+void resolve_macro_halo_in_place(Options& options, double row_height) {
+  const auto halo = resolved_macro_halo(options, row_height);
+  options.automatic_halo.first |= options.halo_x == -1;
+  options.automatic_halo.second |= options.halo_y == -1;
+  std::tie(options.halo_x, options.halo_y) = halo;
+}
 Options resolve_macro_halo(const Options& options, double row_height) {
   auto resolved = options;
   resolve_macro_halo_in_place(resolved, row_height);
@@ -395,6 +402,10 @@ Options resolve_macro_halo(const Options& options, double row_height) {
 }
 }  // namespace place_impl
 namespace {
+// The part of a halo that two fixed macros keep from each other: see Options::automatic_halo.
+std::pair<double, double> requested_halo(const Options& options, std::pair<double, double> halo) {
+  return {options.automatic_halo.first || options.halo_x == -1 ? 0 : halo.first, options.automatic_halo.second || options.halo_y == -1 ? 0 : halo.second};
+}
 // halo: the resolved macro halo {x, y} of options.
 void check_macro_halo(const ph::Technology& tech, const ph::Floorplan& fp, const Options& options, std::pair<double, double> halo) {
   if (!options.cell_stage || !options.cell_halo || options.timing_seed || options.retain_placement) {
@@ -415,7 +426,7 @@ void check_macro_halo(const ph::Technology& tech, const ph::Floorplan& fp, const
     }
   }
   const auto [cx, cy] = macro_legality_channel(tech, component_masters(macros), options);
-  check_geometry(tech, macros, halo.first, halo.second, double(cx) / tech.dbu, double(cy) / tech.dbu);
+  check_geometry(tech, macros, halo, {double(cx) / tech.dbu, double(cy) / tech.dbu}, requested_halo(options, halo));
 }
 void check_macro_halo(const ph::Technology& tech, const ph::Floorplan& fp, const Options& options) {
   check_macro_halo(tech, fp, options, {options.halo_x, options.halo_y});
@@ -549,6 +560,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   if (o.macro_slivers) {
     h = hash_text("macro-slivers:v1", h);
   }
+  if (o.fixed_macro_off_track) {
+    h = hash_text("macro-fixed-access:any", h);
+  }
   h = hash_text(std::format("macro-row-strip:v2:{}", o.macro_row_strip), h);
   if (o.macro_refine_rounds) {
     h = hash_text(std::format("macro-refine:{}:{}", o.macro_refine_rounds, o.macro_refine_iterations), h);
@@ -598,6 +612,11 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
 
   h = hash_text("prects-controls:" + o.control_ports, h);
+  for (const auto& [master, pins] : o.macro_clock_pins) {  // none without macros
+    for (const auto& pin : pins) {
+      h = hash_text(std::format("macro-clock-pin:{}:{}:{}:{}", master.size(), master, pin.size(), pin), h);
+    }
+  }
   if (o.reset_fanout) {
     // v2: every reset net (Liberty clear/preset pins, synthesis reset roles).
     h = hash_text(std::format("reset-fanout-v2:{}", o.reset_fanout), h);
@@ -665,6 +684,15 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     }
     if (o.clock_windows) {
       h = hash_text("clock-leaf-slacks-v1", h);
+      if (o.clock_window_split) {  // absent at the default
+        h = hash_text("clock-window-split-v1", h);
+      }
+      if (o.clock_window_hold_loss > 0) {  // absent at the default
+        h = hash_text(std::format("clock-window-hold-loss:{}{}", o.clock_window_hold_loss, o.clock_window_hold_auto ? "+" : ""), h);
+      }
+    }
+    if (o.clock_bypass_buffers) {  // absent at the default
+      h = hash_text("clock-bypass-buffers-v1", h);
     }
     if (o.clock_source_fork) {
       h = hash_text("sized-clock-source-root-v1", h);
@@ -2692,7 +2720,14 @@ void make_arrays(View& v, const ph::Technology& tech) {
       return links != v.prects.links.end() && !v.prects.clocks.contains(master)
              && std::ranges::any_of(links->second, [&](const auto& link) { return link.second == driver.pin.view(); });
     };
-    const bool tree = mapped_clock_leaf() || is_reset_tree_buffer(driver.instance) || clock_buffer(driver)
+    // A gate that clocks only hard macros has no flops to be grouped with (plan_gate_groups). Its net keeps its edge, so the
+    // gate stays at the macros.
+    const auto macro_clock = [&] {
+      return v.ignored.clock_nets[net_id] && driver.instance != "PIN" && !v.undirected_edges.contains(driver) && std::ranges::all_of(sinks, [&](const auto& s) {
+               return s.instance != "PIN" && ph::hard_macro(tech.macros.at(v.cells[v.cell.at(s.instance)].macro));
+             });
+    };
+    const bool tree = mapped_clock_leaf() || macro_clock() || is_reset_tree_buffer(driver.instance) || clock_buffer(driver)
                       || std::any_of(sinks.begin(), sinks.end(), [&](const auto& s) { return is_reset_tree_buffer(s.instance) || clock_buffer(s); });
     d.net_mask.push_back((tree || !v.ignored.ignored[net_id]) && !sinks.empty());
     rc_layout_hash = hash_util::combine64(rc_layout_hash, v.pins.size());
@@ -3413,9 +3448,9 @@ static bool align_chunk_macros(const View& v, const ph::Technology& tech, std::v
     }
     bool on_grid = false;
     if (rigid) {
-      legalize_rigid_macro_tracks(tech, layout, placed, ids, hx, hy, true, v.channel_x, v.channel_y, pdn, &on_grid);
+      legalize_rigid_macro_tracks(tech, layout, placed, ids, hx, hy, true, v.channel_x, v.channel_y, pdn, &on_grid, &v.off_track_macros);
     } else {
-      legalize_macro_tracks(tech, layout, placed, hx, hy, true, v.channel_x, v.channel_y, pdn, &on_grid);
+      legalize_macro_tracks(tech, layout, placed, hx, hy, true, v.channel_x, v.channel_y, pdn, &on_grid, true, &v.off_track_macros);
     }
     aligned &= on_grid;
     for (size_t j = 0; j < members.size(); ++j) {
@@ -3467,9 +3502,9 @@ bool align_macro_geometry(const View& v, const ph::Technology& tech, dp::Design&
   bool aligned = false;
   if (!move || !v.partitioned() || !align_chunk_macros(v, tech, frame, indexes, rigid_ids, hx, hy, pdn ? &*pdn : nullptr, aligned)) {
     if (std::any_of(rigid_ids.begin(), rigid_ids.end(), [](auto id) { return id != 0; })) {
-      legalize_rigid_macro_tracks(tech, v.fp, frame, rigid_ids, hx, hy, move, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned);
+      legalize_rigid_macro_tracks(tech, v.fp, frame, rigid_ids, hx, hy, move, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, &v.off_track_macros);
     } else {
-      legalize_macro_tracks(tech, v.fp, frame, hx, hy, move, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned);
+      legalize_macro_tracks(tech, v.fp, frame, hx, hy, move, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, true, &v.off_track_macros);
     }
   }
   if (pdn) {
@@ -5127,7 +5162,7 @@ std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& 
     frame.push_back(component(self, slot->first, slot->second, Status::PLACED));
     const auto pdn = macro_pdn_alignment(v, tech);
     bool aligned = false;
-    legalize_macro_tracks(tech, v.fp, frame, hx, hy, true, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, complete);
+    legalize_macro_tracks(tech, v.fp, frame, hx, hy, true, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, complete, &v.off_track_macros);
     if (!admitted(frame.back().place.x, frame.back().place.y)) {
       // The nearest routing phase can be just across a chunk edge. Give the native track
       // legalizer the same bounding region as the site search for this body.
@@ -5158,7 +5193,7 @@ std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& 
         }
       }
       frame.back() = component(self, x, y, Status::PLACED);
-      legalize_macro_tracks(tech, layout, frame, hx, hy, true, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, complete);
+      legalize_macro_tracks(tech, layout, frame, hx, hy, true, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, complete, &v.off_track_macros);
       if (!admitted(frame.back().place.x, frame.back().place.y)) {
         why = "no legal routing track inside the accepted chunk";
         return std::nullopt;
@@ -5457,12 +5492,15 @@ std::vector<Macro_keepout> placed_keepouts(const View& v, size_t self) {
 }
 }  // namespace place_impl
 void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, double halo_x, double halo_y, double channel_x, double channel_y) {
-  check_geometry(tech, fp, halo_x, halo_y, channel_x, channel_y);
+  check_geometry(tech, fp, {halo_x, halo_y}, {channel_x, channel_y}, {halo_x, halo_y});
   ph::check_implant_rules(tech, fp);
   ph::Cell_edge_rules(tech, fp.dbu).check(fp);
 }
 namespace {
-void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double halo_x, double halo_y, double channel_x, double channel_y) {
+void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, std::pair<double, double> halo, std::pair<double, double> channel,
+                    std::pair<double, double> fixed_halo) {
+  const auto [halo_x, halo_y] = halo;
+  const auto [channel_x, channel_y] = channel;
   if (!std::isfinite(halo_x) || !std::isfinite(halo_y) || halo_x < 0 || halo_y < 0) {
     throw std::invalid_argument("invalid macro halo");
   }
@@ -5496,7 +5534,7 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
         c.place.height = height;
       }
     }
-    check_geometry(tech, sized, halo_x, halo_y, channel_x, channel_y);
+    check_geometry(tech, sized, halo, channel, fixed_halo);
     return;
   }
   const bool has_die = fp.die.xh > fp.die.xl && fp.die.yh > fp.die.yl;
@@ -5549,7 +5587,7 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
       }
       return true;
     });
-    check_geometry(tech, hard, halo_x, halo_y, channel_x, channel_y);
+    check_geometry(tech, hard, halo, channel, fixed_halo);
     return;
   }
   if (channel_x > 0 || channel_y > 0) {
@@ -5584,10 +5622,16 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
     }
   }
   const auto hx = macro_halo(halo_x, tech.dbu, sw), hy = macro_halo(halo_y, tech.dbu, rh);
+  const auto fixed_hx = macro_halo(fixed_halo.first, tech.dbu, sw), fixed_hy = macro_halo(fixed_halo.second, tech.dbu, rh);
   const ph::Rect core{double(xl), double(yl), double(xh), double(yh)};
   struct Occupied_piece {
     size_t owner;
-    ph::Rect box;
+    ph::Rect box;        // with the halo of a macro
+    ph::Rect fixed_box;  // with the halo two fixed macros keep from each other
+  };
+  const auto fixed_macro = [&](size_t i) {
+    const auto& c = fp.components[i];
+    return (c.place.status == Status::FIXED || c.place.status == Status::LOCKED) && !tech.macros.at(c.macro).klass.starts_with("CORE");
   };
   std::vector<Occupied_piece> occupied;
   occupied.reserve(fp.components.size());
@@ -5672,6 +5716,7 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
     }
     const bool ordinary = mask == ph::Placement_mask::none;
     const auto add_piece = [&](ph::Rect r) {
+      const auto fixed_box = ordinary && !standard ? ph::Rect{r.xl - fixed_hx, r.yl - fixed_hy, r.xh + fixed_hx, r.yh + fixed_hy}.intersection(core) : r;
       if (ordinary && !standard && (hx || hy)) {
         r = {r.xl - hx, r.yl - hy, r.xh + hx, r.yh + hy};
         if (a.place.status == Status::FIXED || a.place.status == Status::LOCKED) {
@@ -5681,7 +5726,7 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
         }
       }
       const size_t id = occupied.size();
-      occupied.push_back({i, r});
+      occupied.push_back({i, r, fixed_box});
       for (size_t row = size_t((r.yl - yl) / rh); row < by_row.size() && yl + int64_t(row) * rh < r.yh; ++row) {
         if (a.place.status != Status::FIXED && a.place.status != Status::LOCKED) {
           const auto& intervals = hard_by_row[row];
@@ -5713,7 +5758,8 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
       const auto& a = occupied[members[i]];
       for (size_t j = i + 1; j < members.size() && occupied[members[j]].box.xl < a.box.xh; ++j) {
         const auto& b = occupied[members[j]];
-        if (a.owner != b.owner && a.box.overlaps(b.box)) {
+        const bool both_fixed = fixed_macro(a.owner) && fixed_macro(b.owner);
+        if (a.owner != b.owner && (both_fixed ? a.fixed_box.overlaps(b.fixed_box) : a.box.overlaps(b.box))) {
           throw std::runtime_error("overlapping cells: " + fp.components[a.owner].name + ", " + fp.components[b.owner].name);
         }
       }
@@ -5764,9 +5810,9 @@ namespace {
 void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, const Options& requested) {
   const auto halo = resolved_macro_halo(requested, fp.rows.empty() ? 0 : tech.sites.at(fp.rows.front().site).height);
   check_macro_halo(tech, fp, requested, halo);
-  const auto [x, y] = effective_halo(requested, halo);
+  const auto cell_halo = effective_halo(requested, halo);
   const auto [cx, cy] = macro_legality_channel(tech, component_masters(fp), requested);
-  const auto channel_x = double(cx) / tech.dbu, channel_y = double(cy) / tech.dbu;
+  const std::pair channel{double(cx) / tech.dbu, double(cy) / tech.dbu};
   const auto tap_master = requested.handoff_taps ? placement_tech_profile(tech, requested).tap_master : std::string{};
   const auto physical_only_fixed = [&](const auto& c) {
     const auto& kind = tech.macros.at(c.macro).klass;
@@ -5779,10 +5825,10 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, const O
     // body (including taps/spacers) must remain nonoverlapping.
     auto logical = fp;
     std::erase_if(logical.components, physical_only_fixed);
-    check_geometry(tech, logical, x, y, channel_x, channel_y);
-    check_geometry(tech, fp, 0, 0, 0, 0);
+    check_geometry(tech, logical, cell_halo, channel, requested_halo(requested, cell_halo));
+    check_geometry(tech, fp, {0, 0}, {0, 0}, {0, 0});
   } else {
-    check_geometry(tech, fp, x, y, channel_x, channel_y);
+    check_geometry(tech, fp, cell_halo, channel, requested_halo(requested, cell_halo));
   }
 }
 }  // namespace
@@ -6182,7 +6228,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   }
   View v;
   v.set_chunk_plan(options.accepted_chunk_plan);
-  auto weight_roles = prects_library(options.technology().cells, options.control_ports);
+  auto weight_roles = options.library_roles();
   if ((options.clock_leaf_pull > 0 || options.clock_gate_pull > 0) && !options.fp_place) {
     v.anchor_technology = options.technology_cache;  // the discrete gate forks (v.discrete_gate_nets) of the leaf and gate pulls
   }
@@ -6349,8 +6395,15 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   if (!options.floorplan.empty()) {
     imported_frame = ph::read_def(options.floorplan);
     Def_name_binding cells, ports;
+    const auto is_block = [&](const std::string& master) {
+      const auto m = tech.macros.find(master);
+      return m != tech.macros.end() && m->second.klass.starts_with("BLOCK");
+    };
     for (const auto& cell : v.cells) {
       cells.add(cell.name);
+      if (is_block(cell.macro)) {
+        cells.add_folded(cell.name);
+      }
     }
     const auto io = graph.get_io();
     const auto add_ports = [&](const auto& declarations) {
@@ -6362,18 +6415,21 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     };
     add_ports(io->get_input_pin_decls());
     add_ports(io->get_output_pin_decls());
+    std::unordered_map<Name, Name> bound;  // component by its spelling in the file, which the nets use too
     for (auto& component : imported_frame->components) {
-      const auto name = cells.resolve(component.name);
-      if (const auto m = tech.macros.find(component.macro); m != tech.macros.end() && m->second.klass.starts_with("BLOCK")) {
+      const bool block = is_block(component.macro);
+      const auto name = block ? cells.resolve_folded(component.name) : cells.resolve(component.name);
+      if (block) {
         if (!v.external_macro_names.emplace(name, component.name).second) {
           throw std::invalid_argument("multiple imported macro components bind to " + name);
         }
       }
+      bound.emplace(component.name, name);
       component.name = name;
     }
     for (auto& blockage : imported_frame->blockages) {  // a halo names its macro: follow the component's new spelling
       if (!blockage.component.empty()) {
-        blockage.component = cells.resolve(blockage.component);
+        blockage.component = cells.resolve_folded(blockage.component);
       }
     }
     for (auto& terminal : imported_frame->terminals) {
@@ -6384,7 +6440,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         if (connection.instance == "PIN") {
           connection.pin = ports.resolve(connection.pin);
         } else {
-          connection.instance = cells.resolve(connection.instance);
+          const auto found = bound.find(connection.instance);
+          connection.instance = found != bound.end() ? found->second : Name(cells.resolve(connection.instance));
         }
       }
     }
@@ -7034,6 +7091,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         p.width = c.place.width;
         p.height = c.place.height;
         c.place = p;
+        if (options.fixed_macro_off_track && !options.own_frame && ph::hard_macro(tech.macros.at(c.macro))) {
+          v.off_track_macros.insert(c.name);
+        }
       }
     }
   }
@@ -7049,7 +7109,22 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     for (const auto& row : v.fp.rows) {
       row_area += double(row.count) * sw * rh;
     }
-    const double free_area = row_area - (occupancy_area - area + macro_area);
+    std::vector<ph::Rect> given;
+    double movable_macros = 0;
+    for (const auto& c : v.cells) {
+      if (!ph::hard_macro(tech.macros.at(c.macro))) {
+        continue;
+      }
+      const auto& p = c.place;
+      if (c.place.status == Status::FIXED || c.place.status == Status::LOCKED) {
+        given.push_back({double(p.x - v.halo_x), double(p.y - v.halo_y), double(p.x + p.width + v.halo_x), double(p.y + p.height + v.halo_y)});
+      } else {
+        movable_macros += double(p.width + 2 * pad_x) * double(p.height + 2 * pad_y);
+      }
+    }
+    const auto& bottom = v.fp.rows.front();  // prepare_rows left one rectangle
+    const ph::Rect core{double(bottom.x), double(bottom.y), double(bottom.x + bottom.count * bottom.step), double(v.fp.rows.back().y + rh)};
+    const double free_area = row_area - covered_area(v.fp.blockages, given, core) - movable_macros;
     if (free_area > 0) {
       const double held = std::min(1., (area - macro_area) / free_area);
       if (options.density < 1.15 * held) {
@@ -7329,9 +7404,13 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   }
   install_tracks(v.fp);
   // Once for a netlist: timing seeds, later stages and edits place the same cells again.
-  if (options.route_handoff && !options.timing_seed && !options.retain_placement && !options.previous
-      && (!options.restart_seed || !options.seed_file.empty())) {
-    warn_pins_off_tracks(v, tech, options.legroute_options.route_layers);
+  if (!options.timing_seed && !options.retain_placement && !options.previous && (!options.restart_seed || !options.seed_file.empty())) {
+    if (options.route_handoff) {
+      warn_pins_off_tracks(v, tech, options.legroute_options.route_layers);
+    }
+    if (options.fixed_macro_off_track) {
+      warn_macros_off_tracks(v, tech);
+    }
   }
   align_memory_proxy_pins(tech, v.fp);
   // Pin alignment determines the generated LEF contents. Use those exact
@@ -8031,7 +8110,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     // routing phase before they become obstacles for standard-cell packing.
     const auto pdn = macro_pdn_alignment(v, tech);
     bool aligned = false;
-    legalize_macro_tracks(tech, v.fp, frame, v.halo_x, v.halo_y, true, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, complete_macro_frame);
+    legalize_macro_tracks(tech, v.fp, frame, v.halo_x, v.halo_y, true, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, complete_macro_frame,
+                          &v.off_track_macros);
     if (pdn) {
       ++v.pdn_alignments;
       v.pdn_fallbacks += !aligned;

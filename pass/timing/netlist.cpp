@@ -222,6 +222,7 @@ void Netlist::find_discrete_clock_gates() {
   using Kind = liberty::Clock_cell_kind;
   discrete_gates_.clear();
   gate_enable_storage_.clear();
+  sampled_controls_.clear();
   const auto shape = [&](uint32_t cell) -> const Clock_shape& { return types_->type(type_of(cell)).clock_shape; };
   bool storage = false, combinational_gate = false;
   for (auto id : cell_type_) {
@@ -273,6 +274,9 @@ void Netlist::find_discrete_clock_gates() {
                                     pin(en.driver, latch.inputs[1]), gate.polarity != gate.levels[ck],
                                     gate.levels[ctl] != (en.steps.back().inverted != latch.inverted_data));
         gate_enable_storage_[en.driver].push_back(pin(c, gate.inputs[ck]));
+        if (latch.kind == Kind::flip_flop) {
+          sampled_controls_.insert(pin(c, gate.inputs[ctl]));
+        }
       });
 }
 
@@ -334,7 +338,7 @@ void Netlist::finalize() {
   untimed_cells_ = 0;
   for (uint32_t cell = 0; cell < cells(); ++cell) {
     const auto& type = types_->type(cell_type_[cell]);
-    if (type.untimed() || gating_latch(cell)) {
+    if (type.untimed() || opaque_gating_latch(cell)) {
       if (!gating_latch(cell)) {
         ++untimed_cells_;
       }
@@ -343,7 +347,7 @@ void Netlist::finalize() {
       }
     }
   }
-  // Only the two inputs acquire timing. Transparent data propagation through latch Q remains cut.
+  // The two inputs acquire timing. Data propagation through a latch Q without its arcs remains cut.
   unchecked_clock_gate_ = false;
   // One gate can have multiple independently sampled enables. Check each storage
   // element even when the output-to-clock association is already known.
@@ -381,8 +385,15 @@ void Netlist::levelize() {
   // Levelization (Kahn): the edges are net edges (driver -> sink) and the delay arcs inside a cell. The arcs of a cell
   // the engine does not time (above) are no edges: the engine never propagates through it (its pins keep their seed),
   // so a latch-based register file is no combinational loop, and no cut through it can move with the cell order.
+  // Only the clock goes through a recognized clock gate, its enable ends there. An enable that depends on the registers
+  // behind the gate is no loop either.
   const auto timed_arc = [](const Arc& arc) { return arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch; };
-  const auto timed_cell = [&](uint32_t cell) { return !types_->type(type_of(cell)).untimed() && !gating_latch(cell); };
+  const auto timed_cell = [&](uint32_t cell) { return !types_->type(type_of(cell)).untimed() && !opaque_gating_latch(cell); };
+  std::vector<uint32_t> gate_clock(discrete_gates_.empty() ? 0 : pin_count, no_index);  // of the output of such a gate
+  for (const auto& [output, gate] : discrete_gates_) {
+    gate_clock[output] = gate.clock;
+  }
+  const auto passes = [&](uint32_t from, uint32_t to) { return gate_clock.empty() || gate_clock[to] == no_index || gate_clock[to] == from; };
   std::vector<uint32_t> waiting(pin_count, 0);
   for (uint32_t p = 0; p < pin_count; ++p) {
     if (pin_net_[p] != no_index && net_driver_[pin_net_[p]] != p) {
@@ -408,6 +419,16 @@ void Netlist::levelize() {
     }
     for (uint32_t local = 0; local < count; ++local) {
       waiting[first_pin_[cell] + local] += into[local];
+    }
+  }
+  for (const auto& [output, gate] : discrete_gates_) {
+    const uint32_t cell = pin_cell_[output];
+    if (timed_cell(cell)) {
+      for (const auto& link : types_->links_into(cell_type_[cell], output - first_pin_[cell])) {
+        if (first_pin_[cell] + link.pin != gate.clock) {
+          waiting[output] -= link.timed;
+        }
+      }
     }
   }
   order_.clear();
@@ -436,7 +457,7 @@ void Netlist::levelize() {
     const uint32_t cell = pin_cell_[p];
     if (timed_cell(cell)) {
       for (const auto& arc : types_->arcs_into(cell_type_[cell], p - first_pin_[cell])) {
-        if (timed_arc(arc) && !queued[first_pin_[cell] + arc.from]) {
+        if (timed_arc(arc) && passes(first_pin_[cell] + arc.from, p) && !queued[first_pin_[cell] + arc.from]) {
           return first_pin_[cell] + arc.from;
         }
       }
@@ -446,7 +467,7 @@ void Netlist::levelize() {
   const auto entered = [&](uint32_t p) {
     const uint32_t cell = pin_cell_[p];
     return timed_cell(cell) && std::ranges::any_of(types_->arcs_into(cell_type_[cell], p - first_pin_[cell]), [&](const Arc& arc) {
-             return timed_arc(arc) && queued[first_pin_[cell] + arc.from];
+             return timed_arc(arc) && passes(first_pin_[cell] + arc.from, p) && queued[first_pin_[cell] + arc.from];
            });
   };
   std::vector<uint32_t> trail, place;  // the walk back, and one past the place of each pin in it
@@ -499,7 +520,7 @@ void Netlist::levelize() {
     }
     for (const auto& link : types_->links_from(cell_type_[cell], local)) {
       const uint32_t out = first_pin_[cell] + link.pin;
-      if (link.timed != 0 && !queued[out] && (waiting[out] -= link.timed) == 0) {
+      if (link.timed != 0 && passes(p, out) && !queued[out] && (waiting[out] -= link.timed) == 0) {
         order_.push_back(out);
         queued[out] = 1;
       }

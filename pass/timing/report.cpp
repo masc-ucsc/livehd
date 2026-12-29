@@ -868,6 +868,7 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
   w.EndArray();
   count("unclocked_flops", report.unclocked_flops);
   count("unclocked_endpoints", report.unclocked_endpoints);
+  count("stopped_flops", report.stopped_flops);
   count("untimed_cells", net.untimed_cells());
   count("unmapped_nodes", bound.unmapped_nodes);
   count("opaque_cells", bound.opaque_cells);
@@ -1539,6 +1540,7 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   s.unsupported.insert(s.unsupported.end(), s.bound.unsupported.begin(), s.bound.unsupported.end());
   s.options.setup_corners = 1;
   s.options.threads = std::max(1u, inputs.threads);
+  s.options.limit_margin = inputs.limit_margin;
   s.clock_plan = inputs.clock_plan;
   if (s.clock_plan) {
     s.clock_plan->bind(s.bound, s.constraints);
@@ -2030,6 +2032,8 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   w.Uint64(bound.unmapped_nodes + bound.memory_nodes);
   w.Key("unclocked_flops");
   w.Uint64(engine.report().unclocked_flops);
+  w.Key("stopped_flops");  // behind a gate that never opens, or on a constant clock
+  w.Uint64(engine.report().stopped_flops);
   w.Key("constraints_complete");
   w.Bool(engine.constraints().unsupported.empty());
   const auto& unsupported = timed.unsupported;

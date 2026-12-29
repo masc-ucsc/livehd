@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <set>
 
@@ -415,6 +416,24 @@ void Physical_ranker::build_engine(const std::set<std::string>& cuts, const phys
   engine_cuts_ = std::move(all);
 }
 
+void Physical_ranker::run_engine(void (Engine::*step)()) {
+  try {
+    (engine_.get()->*step)();
+  } catch (const Uncharacterized_clock& e) {
+    const auto& netlist = *bound_->netlist;
+    const auto name = [&](uint32_t pin) {
+      const auto cell = netlist.cell_of(pin);
+      for (const auto& port : netlist.ports()) {
+        if (port.cell == cell) {
+          return "port " + port.name;
+        }
+      }
+      return std::format("{}:{} ({})", bound_->name(cell), netlist.pin_type(pin).name, netlist.types().type(netlist.type_of(cell)).name);
+    };
+    throw std::runtime_error(std::format("the clock of {} has no characterized path: it ends at {}", name(e.pin), name(e.end)));
+  }
+}
+
 bool Physical_ranker::mapping_valid(const physical::Parasitics& rc) const {
   if (!mapping_bound_ || mapping_.source != nullptr || mapping_.net_driver.size() != rc.nets.size()) {
     return false;
@@ -688,7 +707,7 @@ livehd::timing::Feedback Physical_ranker::rank_trees(const std::shared_ptr<hhds:
   }
   engine_->set_wire(wire_model_trees(trees));
   const auto engine_start = Steady::now();
-  engine_->rank();
+  run_engine(&Engine::rank);
   stats_.engine_seconds += since(engine_start);
   return ranking_feedback(skeleton);
 }
@@ -727,7 +746,7 @@ livehd::timing::Feedback Physical_ranker::rank(const std::shared_ptr<hhds::Graph
                                                const std::set<std::string>& cuts) {
   prepare(graph, rc, cuts);
   const auto engine_start = Steady::now();
-  engine_->rank();
+  run_engine(&Engine::rank);
   stats_.engine_seconds += since(engine_start);
   return ranking_feedback(rc);
 }
@@ -776,7 +795,7 @@ livehd::timing::Feedback Physical_ranker::evaluate(const std::shared_ptr<hhds::G
                                                    const std::set<std::string>& cuts) {
   prepare(graph, rc, cuts);
   const auto engine_start = Steady::now();
-  engine_->evaluate();
+  run_engine(&Engine::evaluate);
   stats_.engine_seconds += since(engine_start);
   if (si_active()) {
     iterate_si();
@@ -882,7 +901,7 @@ void Physical_ranker::iterate_si() {
       break;
     }
     engine_->set_si_caps(std::move(late), std::move(early));
-    engine_->evaluate();
+    run_engine(&Engine::evaluate);
     ++rounds;
   }
   const auto& w = engine_->wire();
@@ -1316,6 +1335,17 @@ public:
       out.emplace_back(label_of(pin), slack);
     }
     return out;
+  }
+  double tns_below(double limit_ps) override { return engine().tns_below(static_cast<float>(limit_ps)); }
+  std::vector<std::string> setup_path(const std::string& endpoint) override {
+    std::vector<std::string> path;
+    if (const auto end = o_.resolve_label(Pin_label(endpoint)); end != no_index) {
+      engine().settle();
+      for (const auto& point : engine().worst_path(end)) {
+        path.push_back(label_of(point.pin));
+      }
+    }
+    return path;
   }
   Setup_analysis setup_analysis() override {
     Setup_analysis out;

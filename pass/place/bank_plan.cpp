@@ -644,7 +644,7 @@ std::optional<Orientation> inward(const Bank_plan& group, const ph::Component& b
 }
 
 void arrange(Bank_plan& group, const ph::Technology& tech, const ph::Floorplan& frame, const std::vector<ph::Component>& obstacles,
-             std::pair<double, double> halo, std::pair<double, double> channel) {
+             std::pair<double, double> halo, std::pair<double, double> channel, const Off_track_macros& off_track) {
   const auto& grid = frame.rows.front();
   const int64_t rh = std::llround(tech.sites.at(grid.site).height * frame.dbu);
   if (rh <= 0 || grid.step <= 0) {
@@ -705,7 +705,7 @@ void arrange(Bank_plan& group, const ph::Technology& tech, const ph::Floorplan& 
     c.place.x = x + (i % 2) * (width + gap);
     c.place.y = y + (i / 2) * (height + cy);
   }
-  legalize_macro_tracks(tech, frame, local, hx, hy, true, cx, cy, nullptr, nullptr, false);
+  legalize_macro_tracks(tech, frame, local, hx, hy, true, cx, cy, nullptr, nullptr, false, &off_track);
   Cells index;
   for (const auto& c : local) {
     index.emplace(c.name, &c);
@@ -764,7 +764,7 @@ Bank_metrics Bank_plan::measure(const ph::Technology& tech, const ph::Floorplan&
 
 std::vector<Bank_plan> bank_plans(const Technology& technology, const ph::Floorplan& frame, std::pair<double, double> halo,
                                   std::optional<std::pair<double, double>> channel, std::string_view route_layers, std::vector<Macro_pose>* movable_seed,
-                                  const std::map<std::string, std::string>& homes) {
+                                  const std::map<std::string, std::string>& homes, bool fixed_off_track) {
   if (movable_seed) {
     movable_seed->clear();
   }
@@ -774,6 +774,7 @@ std::vector<Bank_plan> bank_plans(const Technology& technology, const ph::Floorp
   }
   std::vector<ph::Component> obstacles;
   std::map<Name, size_t> counts;
+  Off_track_macros off_track;
   unsigned movable = 0;
   for (const auto& c : frame.components) {
     const auto m = tech.macros.find(c.macro);
@@ -786,6 +787,9 @@ std::vector<Bank_plan> bank_plans(const Technology& technology, const ph::Floorp
       }
       ++counts[c.macro];
       movable += !held(c);
+      if (fixed_off_track && held(c)) {
+        off_track.insert(c.name);
+      }
     } else if (!held(c)) {
       continue;
     }
@@ -819,7 +823,7 @@ std::vector<Bank_plan> bank_plans(const Technology& technology, const ph::Floorp
     try {
       const auto control = measure_group(g, tech, frame, cells);
       opportunity[g.key] = control.span_um;
-      arrange(g, tech, frame, obstacles, halo, channel.value_or(std::pair{0., 0.}));
+      arrange(g, tech, frame, obstacles, halo, channel.value_or(std::pair{0., 0.}), off_track);
     } catch (const std::runtime_error& error) {
       g.reason = error.what();
     } catch (const std::invalid_argument& error) {

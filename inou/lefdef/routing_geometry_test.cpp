@@ -171,6 +171,25 @@ TEST(RoutingGeometry, GeneratedArrayUsesDefPitchOriginAndOffsets) {
                         "M2", {-41, -29, 56, 27}
   }));
 }
+TEST(RoutingGeometry, GeneratedMetalMayBeNarrowerThanItsCut) {
+  // A narrow strap clips a power via: the DEF writes a negative enclosure across the strap, and the metal keeps an area.
+  auto fp = generated();
+  auto& via = *fp.vias[0].generated;
+  via.row_col.reset();
+  via.origin.reset();
+  via.offset.reset();
+  via.enclosure = {4, -5, 4, 0};
+  EXPECT_EQ(via_geometry(technology(), fp, {"array12"}), (std::vector<Shape>{
+                                                             {"V1",   {-9, -9, 9, 9}},
+                                                             {"M2", {-13, -9, 13, 9}},
+                                                             {"M1", {-13, -4, 13, 4}}
+  }));
+  // Metal without an area is no landing.
+  via.enclosure = {4, -9, 4, 0};
+  EXPECT_THROW(via_geometry(technology(), fp, {"array12"}), std::runtime_error);
+  via.enclosure = {4, 0, -10, 0};
+  EXPECT_THROW(via_geometry(technology(), fp, {"array12"}), std::runtime_error);
+}
 TEST(RoutingGeometry, ViaUsesFloorplanUnitsAndOriginRotation) {
   auto fp = Floorplan{};
   fp.dbu = 2000;  // independent of the LEF technology's default 1000

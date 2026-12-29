@@ -1056,6 +1056,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "minimum clear spacing between two macro bodies: auto = largest minimum metal spacing of the layers macros "
      "obstruct (at least one manufacturing grid), or X / X,Y microns rounded up only to the manufacturing grid; "
      "macro pairs keep max(channel, both halos); macro.pdn may raise it"},
+    {"place.macro.fixed_access", "tracks", Synth_set_option::Kind::file,
+     "pins of a macro that the floorplan fixes: tracks = a signal pin that no routing track crosses is an error, "
+     "any = the macro keeps its place and a warning counts such pins (the router must reach a pin beside the tracks)"},
     {"place.macro.pdn", "auto", Synth_set_option::Kind::file,
      "power-grid aware macro spacing from the technology profile's PDN strategy: gap = channel at least the "
      "any-phase strap requirement, align = the aligned requirement with macro edges snapped onto the strap lattice "
@@ -1243,7 +1246,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.tree.trunk_drive_steps", "all", Synth_set_option::Kind::file,
      "faster legal drivers for each native clock stage above the leaves: all (as many as help), or 0 to 64 (0 keeps the smallest)"},
     {"clock.tree.cells", "", Synth_set_option::Kind::file,
-     "comma-separated allowed Liberty buffer or inverter masters for CTS (empty discovers all eligible cells)"},
+     "comma-separated Liberty buffer or inverter masters that the clock tree may use (empty: the buffers that the libraries mark for "
+     "clocks, or every eligible buffer when they mark none)"},
     {"clock.tree.layers", "auto", Synth_set_option::Kind::file,
      "routing layers whose RC, averaged by direction, is the native clock wire RC: auto (the two highest layers the wire_rc file characterizes), a range like M6-M7, a list like M4,M6, or empty for the platform's set_wire_rc -clock"},
     {"clock.tree.max_slew_ps", "400", Synth_set_option::Kind::file,
@@ -1252,6 +1256,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.tree.source_upsize", "true", Synth_set_option::Kind::boolean,
      "a plain buffer at the root of a gated clock subtree of 64 or more sinks takes the library's strongest buffer with the "
      "same pins"},
+    {"clock.tree.bypass_buffers", "false", Synth_set_option::Kind::boolean,
+     "plain buffers that synthesis left between a clock source and its sinks go before the native tree is planned, and their "
+     "loads join the net that drove them. A buffer the design instantiated, one a constraint names and one in front of a port "
+     "stay; false: each keeps its cell and roots a tree of its own"},
     {"clock.tree.source_buffer", "true", Synth_set_option::Kind::boolean,
      "a weak existing clock source (a discrete or integrated gate, a small synthesized buffer) gets a native buffer beside "
      "it when that reaches the domain's root sooner than the source driving the wire itself (an ideal port keeps its wire), and "
@@ -1288,6 +1296,17 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "failing path (where the clock is out of reach, one slower than 90% of the period in reach) is padded until this path is as "
      "late as the ones the leaf launches, in a few timed rounds. A round is kept "
      "when setup improves, and none plans padding that makes a hold path worse than the worst one of the tree without it"},
+    {"clock.tree.window_split", "false", Synth_set_option::Kind::boolean,
+     "with synth.clock.tree.windows, divide a leaf that limits the period into two: pins that capture slow paths can then wait without the "
+     "others, and where that does not help, pins that launch such paths, and the clock gates in front of them, get the clock earlier "
+     "without the load of the others. The slack is shared again on the divided tree, as long as that pays, up to twelve times. All of this "
+     "runs twice, with waits up to the spread of the clock arrivals and with waits up to the period that the slowest path needs, and the "
+     "tree with the better setup slack is kept"},
+    {"clock.tree.window_hold_loss", "0", Synth_set_option::Kind::file,
+     "with synth.clock.tree.windows, how much worse than the worst hold path of the tree without padding the padding may make a hold path, "
+     "as a share of the shortest clock period (0 to 1): the hold repair after the route pays for the setup that this gains. Above 0 a leaf "
+     "may also wait longer than the arrivals differ, up to the period that the slowest path needs (0: hold stays). auto starts with 0.2 "
+     "and doubles it as long as that lowers the area with the estimated hold repair times the square of the period"},
     {"clock.tree.pad_limit_ps", "off", Synth_set_option::Kind::file,
      "most delay clock balancing adds to one arm, in ps: off pads each early arm up to the latest one, auto is "
      "synth.clock.tree.skew_period_fraction of the shortest clock period"},
@@ -2249,6 +2268,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "Rounds that realize the late buffers, time them and plan them again: up to this many for the nets that miss their setup time, then "
      "as many in which nets with slack give some of it for fewer and smaller buffers. All other nets keep their trees. A plan stays when "
      "its realized setup timing is better, or about the same with less area. 0: realize the gate's plan."},
+    {"place.path_size", "0", Synth_set_option::Kind::integer,
+     "Most trials that size the worst setup paths once more after the clock tree and the late buffers. Each one gives a gate or a register "
+     "of a path within 5% of the worst one the next strength up or down in the incremental timer. It stays when the worst slack rises, or "
+     "when it does not fall and these paths together gain. A wider cell needs free sites in the gcells around it, and the full timing "
+     "confirms the whole. 0: off."},
     {"place.virtual_buffers.planned_strengths", "true", Synth_set_option::Kind::boolean,
      "With repeaters and gcell_plan, time each estimated tree with the buffer strength and source shielding the global-route plan will choose."},
     {"place.virtual_buffers.repeaters", "auto", Synth_set_option::Kind::auto_boolean,
@@ -2300,6 +2324,19 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "after the final legalization (global_router.resize_polish): down-size gates with setup slack above 10% of the clock "
      "period in every corner, at most four sinks on a short net and no more leakage; kept only when setup WNS/TNS, "
      "electrical checks and hold are not worse. Refunds growth allowance"},
+    {"place.meet_limits", "off", Synth_set_option::Kind::file,
+     "off|PERCENT: after the late buffers and before the area recovery (global_router.meet_limits), give every gate or register that "
+     "exceeds a slew or load limit of the library, at its output or at one of its loads, the smallest strength that ends it. PERCENT (0 to "
+     "50) is the part of each limit that stays free, because another extraction sees other wires. The area recovery keeps it free too. "
+     "The worst setup and hold slack stay, and the cells of the clock tree keep their strengths. The wider cells have to pass the "
+     "capacity check of the global route, which may move cells out of gcells that they overfill. If they do not, only those with "
+     "enough free sites around them stay. All of them keep within the allowance of place.growth.electrical"},
+    {"place.recover_area", "off", Synth_set_option::Kind::file,
+     "off|PERCENT: after the last edit of the netlist before the route (global_router.recover_area), give every gate the smallest "
+     "strength that leaves its paths this percentage of the clock period in setup slack, or the slack they have if that is less. The "
+     "period is the one the placement reaches when it misses the requested one: the worst slack stays, and other failing paths may get "
+     "slower up to there. Paths between registers and paths of ports reach a period each. No cell moves. Clock tree cells and registers "
+     "keep their strengths"},
     {"adder", "auto", Synth_set_option::Kind::file,
      "shared default: auto|rca|cska|cla|prefix|brent|sklansky (auto: rca untimed, brent with a delay budget in pass.abc); source pins override it"},
     {"multiplier", "auto", Synth_set_option::Kind::file, "shared default: auto|array|tree|csa|tdm|dadda"},

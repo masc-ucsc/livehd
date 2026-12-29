@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -334,6 +335,12 @@ std::string dff_selection_descriptor(const Dff_selection& sel, std::string_view 
 // cell reset0_pin=4 / reset1_pin=5 when present (a fixed convention so the
 // pass.abc netlist Sub and the gensim model agree). Idempotent (find-or-create).
 std::shared_ptr<hhds::GraphIO> create_dff_io(hhds::GraphLibrary& outlib, const Dff_cell& dff);
+
+// Create-or-find the 1-bit blackbox IO decl of a combinational cell with one output. Port ids: the inputs count from 1 in the
+// order given (that of the Liberty), and the output follows them. Every stage declares a gate or a buffer here: a node keeps its
+// port ids when it takes another strength, so two masters can replace each other only when their ids agree.
+std::shared_ptr<hhds::GraphIO> create_comb_io(hhds::GraphLibrary& outlib, const std::string& name, std::span<const std::string> inputs,
+                                              const std::string& output);
 
 // Emit a behavioral model graph for `dff` into `outlib`: `q = Flop(clock_pin=clk,
 // din=d)`, wrapped in a Not when the cell's output is QN (q_inverted). An

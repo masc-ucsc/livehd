@@ -456,6 +456,17 @@ set_output_delay -min 5 -clock c [get_ports z]
   EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
 }
 
+// The timer infers the check of a clock gate. A zero margin asks for nothing more, so the constraints stay complete.
+TEST(Sdc, ZeroClockGatingMarginIsTheInferredCheck) {
+  Ports ports;
+  const std::string clock = "create_clock -name c -period 100 [get_ports clk]\n";
+  const auto zero = ports.read(clock + "set_clock_gating_check -rise -setup 0\nset_clock_gating_check -fall -setup 0 -hold 0.0\n");
+  EXPECT_TRUE(zero.unsupported.empty()) << all(zero.unsupported);
+  for (const auto* margin : {"-setup 5", "-setup 0 -hold 2", "-high -setup 0"}) {
+    EXPECT_TRUE(listed(ports.read(clock + "set_clock_gating_check " + margin + "\n").unsupported, "set_clock_gating_check")) << margin;
+  }
+}
+
 TEST(Sdc, WhatIsNotModelledIsListedOnceAndTheScriptGoesOn) {
   Ports ports;
   const auto c = ports.read(R"(
@@ -1168,6 +1179,36 @@ TEST(Sdc, PortAimSeparatesInputAndOutputPathsFromState) {
   EXPECT_NEAR(aimed.needed_periods(&measured).at(0), before[0], 1e-3);
   EXPECT_NEAR(measured.at(0).registers, paths[0].registers, 1e-3);
   EXPECT_NEAR(measured.at(0).ports, paths[0].ports, 1e-3);
+}
+
+TEST(Sdc, ThePeriodOfTheFullCyclesLeavesOutHalfOnes) {
+  const std::string full = "create_clock -name clk -period 1000 [get_ports clk]\nset_output_delay 100 -clock clk [get_ports out]\n";
+  const std::string half = full + "set_input_delay 150 -clock clk -clock_fall [get_ports in]\n";
+  const auto reached = [](const std::string& sdc, bool full_cycles, bool apart) {
+    Feedthrough d;
+    auto constraints = d.read(sdc);
+    EXPECT_TRUE(constraints.unsupported.empty()) << all(constraints.unsupported);
+    if (apart) {
+      fast::separate_port_paths(constraints, *d.netlist);
+    }
+    fast::Engine engine(*d.netlist, constraints);
+    engine.evaluate();
+    std::vector<fast::Engine::Path_periods> paths;
+    const auto both = engine.needed_periods(&paths, full_cycles);
+    fast::Engine::Path_periods longest;
+    for (size_t c = 0; c < paths.size(); ++c) {
+      EXPECT_FLOAT_EQ(both.at(c), std::max(paths[c].registers, paths[c].ports));
+      longest = {std::max(longest.registers, paths[c].registers), std::max(longest.ports, paths[c].ports)};
+    }
+    return longest;
+  };
+  for (const bool apart : {false, true}) {
+    const auto none = reached(full, false, apart), all = reached(half, false, apart), whole = reached(half, true, apart);
+    ASSERT_GT(none.registers, 0);
+    EXPECT_GT(all.ports, none.ports);  // the input launches at the falling edge
+    EXPECT_FLOAT_EQ(whole.ports, none.ports);
+    EXPECT_FLOAT_EQ(whole.registers, none.registers);
+  }
 }
 
 TEST(Sdc, MaxDelayFromAPortToAPortIsForThatPathOnly) {

@@ -235,6 +235,10 @@ struct Options {
   mutable std::shared_ptr<const Technology> technology_cache;
   mutable std::shared_ptr<const detail::Resize_library> resize_library_cache;
   const Technology& technology() const;
+  // Clock inputs of the hard macros, by master (Technology::macro_clock_pins).
+  std::map<std::string, std::set<std::string>> macro_clock_pins;
+  // The signal roles of the library pins: the standard cells, control_ports and macro_clock_pins.
+  Prects_library library_roles() const;
   // Resolve an explicit IO range within the active signal stack. Empty leaves the stage's default intact.
   std::vector<std::string> io_layer_names(const physical::Technology& tech) const;
   rcx::Early_rc placement_rcx(const Wire_rc& signal) const;
@@ -539,6 +543,7 @@ struct Options {
   // clock_skew_period_fraction. false: they are ordinary sinks of their clock net.
   bool clock_reset_follow_sinks = false;
   bool clock_source_upsize = true;  // the strongest buffer for a plain-buffer source of a large gated subtree
+  bool clock_bypass_buffers = false;  // synth.clock.tree.bypass_buffers: the mapped netlist's own clock buffers go before the tree is planned
   bool clock_source_buffer = true;  // a buffer beside a weak existing source when it drives the root wire faster
   // A clock source (port or driving cell) farther than this from its tree's root (um) drives a new root buffer, placed on
   // the closest free legal site to the source, and repeaters carry the trunk to the old root. 0: off.
@@ -555,6 +560,9 @@ struct Options {
   bool clock_score_half_cycle = false;   // score clock trials without the endpoints an inverted clock branch reaches
   bool clock_time_inverted_capture = false;
   bool clock_windows = false;  // leaves that capture slow paths wait and so share the slack with their neighbours (Clock_schedule::windows)
+  bool clock_window_split = false;      // and leaves whose pins want to wait and to go first become two (Clock_schedule::split_windows)
+  double clock_window_hold_loss = 0;    // synth.clock.tree.window_hold_loss (Clock_schedule::window_hold_loss)
+  bool clock_window_hold_auto = false;  // auto: that share is only the first one (Clock_schedule::hold_area_per_ps)
   // Most balance padding per arm, ps. -2 (auto): clock_skew_period_fraction of the shortest clock period; -1: no limit.
   double clock_pad_limit_ps = -1;
   unsigned clock_leaf_drive_steps = 0, clock_skew_rounds = 0, clock_gate_merge_trials = 0, clock_gate_leaf_trials = 0, clock_gate_clone_trials = 0,
@@ -603,6 +611,7 @@ struct Options {
   bool critical_buffer_sinks = true;
   bool timed_buffer_trees = true;         // critical nets: buffers placed and sized by sink slack on the routed tree
   unsigned buffer_replans = 0;            // rounds that plan the late buffers again with the timing of the realized ones
+  unsigned path_size_trials = 0;          // trials that size the worst paths behind the late buffers; 0: none
   bool virtual_planned_strengths = true;  // estimate the trees with the strengths and source shielding of the global plan
   bool clock_after_gr = false;
   bool reset_after_gr = false;
@@ -765,6 +774,9 @@ struct Options {
   bool quadratic_seed_handoff = false;
   // -1 resolves to ten placement-row heights; nonnegative values are explicit microns per side.
   double halo_x = -1, halo_y = -1;
+  // Internal: the axes whose halo was automatic before it became a number. That halo keeps cells and movable macros away
+  // from a macro; two macros that a floorplan fixes may stand closer. A requested halo holds between them too.
+  std::pair<bool, bool> automatic_halo{false, false};
   // Unset preserves the macro halo for cells. Applied only after the macro frame is fixed.
   std::optional<std::pair<double, double>> cell_halo;
   bool channel_refine = true;  // Adaptive clearance applies only when the user did not set cell_halo.
@@ -784,6 +796,9 @@ struct Options {
   // macro.pdn_origin: strap grid origin {x, y} microns for the lattice; unset: the row core's lower-left corner
   // (where pdngen and the native generator start the core grid).
   std::optional<std::pair<double, double>> macro_pdn_origin;
+  // macro.fixed_access: a FIXED macro whose signal pins miss every routing track is an error ("tracks"), or keeps its
+  // place with a warning ("any"), for a router that can reach a pin beside the tracks.
+  bool fixed_macro_off_track = false;
   // macro.edge_snap: after native macro legalization, slide a movable macro toward its nearest core edge when the
   // clear sliver between it and that edge (or an edge-anchored macro) is at most {x, y} microns. Unset (`off`)
   // disables it; a negative axis is `auto`: one tenth of the core extent on that axis (OpenROAD mpl's notch threshold)
@@ -990,6 +1005,10 @@ gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options
 // frame, e.g. the router's legalization of the handed-over frame (synth.place.legroute.verdict_frame=legal). The frame
 // carries its power grid; nets are ordered without timing. The frame is not changed.
 Legroute_plan_report frame_verdict_plan(const physical::Floorplan& frame, const Options& options);
+// The same with the masters of native memories (technology_of_memories) in the technology.
+Legroute_plan_report frame_verdict_plan(const physical::Floorplan& frame, const Options& options, const physical::Technology& tech);
+// The sites that this verdict finds free. `tech` has to outlive them. Empty: the frame has no rows.
+std::optional<Site_room> frame_site_room(const physical::Floorplan& frame, const Options& options, const physical::Technology& tech);
 // A host owning a temporary input may retire it after the final independent
 // copy. The callback runs once, before that stage's placement work, and only
 // with distinct source/destination libraries. It may destroy source's library.

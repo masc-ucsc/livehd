@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -52,6 +53,11 @@ Special_pins scan_special_pins(const liberty::Cell_library& library, bool protec
 std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cells, const Special_pins& special, bool protect_reset,
                                         const std::string& control_ports = {}, const Timing_feedback* timing = nullptr);
 void write_eco_floorplan(const physical::Floorplan& floorplan, const std::string& path);
+// The technology with the masters that the frame has for native memories. Empty when it knows every master of the frame without them.
+std::optional<physical::Technology> technology_of_memories(const Result& placed, const Options& options);
+// The cell with another master of the same height. On its sites it keeps its corner, so that a narrower one stays legal. Before that it
+// keeps its center.
+physical::Component with_master(physical::Component cell, const std::string& master, const physical::Technology& tech, bool legal);
 std::string physical_label(Pin p);
 struct Fanout_networks {
   std::vector<bool> clock, reset;

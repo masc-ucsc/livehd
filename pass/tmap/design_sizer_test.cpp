@@ -1760,6 +1760,105 @@ TEST(DesignSizer, ADesignWithTimeToSpareRecoversArea) {
   }
 }
 
+TEST(DesignSizer, RecoveredAreaCostsNoEndpointItsPeriod) {
+  // The weaker gate takes 3 fF off the net of y1 and adds 1 fF to the net of y0. Both endpoints are in the guard band of 10 ps, and
+  // together they gain. y0 pays 4 ps for that, which it can do only while it still meets the period afterwards.
+  const auto gate = [](std::string_view name, int area, int a, int b) {
+    std::string timing;
+    for (const char pin : {'A', 'B'}) {
+      timing += std::format("timing() {{ related_pin : \"{}\";", pin);
+      for (const auto* table : {"cell_rise", "cell_fall", "rise_transition", "fall_transition"}) {
+        timing += std::format(" {}(scalar) {{ values(\"10\"); }}", table);
+      }
+      timing += " }\n";
+    }
+    return std::format(
+        "cell({}) {{ area : {};\npin(A) {{ direction : input; capacitance : {}; }}\npin(B) {{ direction : input; capacitance : {}; }}\n"
+        "pin(Y) {{ direction : output; function : \"!(A|B)\";\n{} }} }}\n",
+        name, area, a, b, timing);
+  };
+  for (const auto& [spare, kept] : {
+           std::pair{-14,  true},
+           std::pair{  2,  true},
+           std::pair{  6, false}
+  }) {
+    Design d(100, true, gate("NOR2x1", 2, 2, 1) + gate("NOR2x2", 4, 1, 4));
+    d.inputs.io_load_ff = 10;
+    d.inputs.sdc_text += std::format(
+        "set_output_delay -clock v {} [get_ports y0]\nset_output_delay -clock v 30 [get_ports y1]\n"
+        "set_output_delay -clock v -200 [get_ports {{y2 y3}}]\n",
+        46 - spare);
+    auto top = d.library.create_io("top");
+    for (int i = 0; i < 3; ++i) {
+      top->add_input(std::format("a{}", i), 1 + i);
+    }
+    for (int i = 0; i < 4; ++i) {
+      top->add_output(std::format("y{}", i), 4 + i);
+    }
+    const auto graph = top->create_graph();
+    std::vector<decltype(graph->get_input_pin("a0"))> nets;
+    for (int i = 0; i < 3; ++i) {
+      const auto first = d.cell(*graph, "INVx1", std::format("first{}", i));
+      graph->get_input_pin(std::format("a{}", i)).connect_sink(first.create_sink_pin("A"));
+      nets.push_back(first.create_driver_pin("Y"));
+    }
+    const auto pair = d.cell(*graph, "NOR2x2", "pair"), other = d.cell(*graph, "INVx4", "other");
+    nets[0].connect_sink(graph->get_output_pin("y0"));
+    nets[0].connect_sink(pair.create_sink_pin("A"));
+    nets[1].connect_sink(graph->get_output_pin("y1"));
+    nets[1].connect_sink(pair.create_sink_pin("B"));
+    nets[2].connect_sink(other.create_sink_pin("A"));
+    pair.create_driver_pin("Y").connect_sink(graph->get_output_pin("y2"));
+    other.create_driver_pin("Y").connect_sink(graph->get_output_pin("y3"));
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 2, .area_priority = true});
+    EXPECT_NEAR(sized.wns_before_ps, std::min(spare, 4), 0.01);
+    EXPECT_FALSE(sized.reverted) << spare;
+    EXPECT_NEAR(sized.tns_after_ps, sized.tns_before_ps, 0.01) << spare;
+    EXPECT_EQ(cell_of(*graph, "pair"), kept ? "NOR2x2" : "NOR2x1") << spare;
+    EXPECT_EQ(cell_of(*graph, "other"), "INVx1") << spare;
+  }
+}
+
+TEST(DesignSizer, TheCellsOfAPlacedClockTreeKeepTheirStrengths) {
+  // clk -> tree -> register -> gate -> y. A propagated clock gives the tree the slack of the path that the register launches, so an
+  // area sweep would take a weaker cell there as well as in the path.
+  Design d(2000, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
+  d.inputs.io_load_ff = 4;
+  d.inputs.sdc_text = "create_clock -name clk -period 2000 [get_ports clk]\nset_output_delay -clock clk 0 [get_ports y]\n";
+  d.inputs.physical_clock_tree = true;
+  d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), R"(
+    cell(FF) { area : 4; ff(IQ,IQN) { next_state : "D"; clocked_on : "CLK"; }
+      pin(CLK) { direction : input; clock : true; capacitance : 1; }
+      pin(D) { direction : input; capacitance : 1; }
+      pin(Q) { direction : output; function : "IQ";
+        timing() { related_pin : "CLK"; timing_type : rising_edge;
+          cell_rise(scalar) { values("20"); } cell_fall(scalar) { values("20"); }
+          rise_transition(scalar) { values("5"); } fall_transition(scalar) { values("5"); } } } }
+  )");
+  const auto ff = d.library.create_io("FF");
+  ff->add_input("CLK", 1);
+  ff->add_input("D", 2);
+  ff->add_output("Q", 3);
+  const auto io = d.library.create_io("top");
+  io->add_input("clk", 1);
+  io->add_input("a", 2);
+  io->add_output("y", 3);
+  const auto graph = io->create_graph();
+  auto state = gu::create_typed_node(*graph, Ntype_op::Sub);
+  state.set_subnode(ff);
+  state.attr(hhds::attrs::name).set("state");
+  const auto tree = d.cell(*graph, "BUFx4", "tree"), gate = d.cell(*graph, "BUFx4", "gate");
+  graph->get_input_pin("clk").connect_sink(tree.create_sink_pin("A"));
+  tree.create_driver_pin("Y").connect_sink(state.create_sink_pin("CLK"));
+  graph->get_input_pin("a").connect_sink(state.create_sink_pin("D"));
+  state.create_driver_pin("Q").connect_sink(gate.create_sink_pin("A"));
+  gate.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+  const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 2, .area_priority = true});
+  EXPECT_EQ(sized.downsized, 1u);
+  EXPECT_EQ(cell_of(*graph, "gate"), "BUFx1");
+  EXPECT_EQ(cell_of(*graph, "tree"), "BUFx4");
+}
+
 TEST(DesignSizer, ReportsTheReachOfTheClocks) {
   // Asked for 1 ps, and sized for a period it either meets or misses.
   using Reach = tmap::Design_size_options::Reach;
@@ -2083,6 +2182,144 @@ TEST(DesignSizer, AGateOverItsLimitGetsABufferOrAStrongerDriver) {
     EXPECT_EQ(cell_of(*graph, "g0_"), scenario == "stronger" ? "INVx2" : "INVx1");
     EXPECT_EQ(has(*graph, "xf"), scenario != "legal" && scenario != "stronger");
   }
+}
+
+// Lets the output of `cell` drive no more than that, in fF.
+void limit_load(std::string& liberty, std::string_view cell, double most) {
+  liberty.insert(liberty.find('{', liberty.find("pin(Y)", liberty.find(std::format("cell({})", cell)))) + 1, std::format(" max_capacitance : {}; ", most));
+}
+
+TEST(DesignSizer, ADriverOverItsLimitTakesTheSmallestStrengthThatEndsIt) {
+  struct Scenario {
+    double load;
+    float margin;
+    std::string first, second;
+    bool met;
+  };
+  for (const auto& [load, margin, first, second, met] : {
+           Scenario{  3,    0, "INVx1", "INVx1",  true}, // at the limit
+           Scenario{  3, .25f, "INVx1", "INVx2",  true}, // which leaves no room
+           Scenario{  4,    0, "INVx1", "INVx2",  true},
+           Scenario{  8,    0, "INVx2", "INVx4",  true}, // the input of the stronger one is more than the weak one in front of it can drive
+           Scenario{100,    0, "INVx2", "INVx4", false}, // none is enough, and the strongest comes closest
+  }) {
+    SCOPED_TRACE(std::format("{} fF, margin {}", load, margin));
+    Design d(1000);
+    limit_load(d.inputs.liberty_text, "INVx1", 3);
+    limit_load(d.inputs.liberty_text, "INVx2", 5);
+    limit_load(d.inputs.liberty_text, "INVx4", 20);
+    d.inputs.io_load_ff = static_cast<float>(load);
+    d.inputs.limit_margin = margin;
+    const auto graph = d.chain("INVx1", "INVx1");
+    tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 0});
+    EXPECT_EQ(cell_of(*graph, "g1_"), "INVx1");  // only when it is asked for
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 0, .meet_limits = true});
+    EXPECT_EQ(cell_of(*graph, "g0_"), first);
+    EXPECT_EQ(cell_of(*graph, "g1_"), second);
+    EXPECT_EQ(sized.upsized, (first == "INVx1" ? 0u : 1u) + (second == "INVx1" ? 0u : 1u));
+    d.inputs.limit_margin = 0;
+    timing::fast::Synth_timing timed(*graph, d.inputs);
+    EXPECT_EQ(timed.engine().report().capacitance_violations == 0, met);
+  }
+}
+
+TEST(DesignSizer, ACellInPlaceKeepsItsKindOfRow) {
+  for (const bool in_place : {false, true}) {
+    Design d(1000);
+    limit_load(d.inputs.liberty_text, "INVx1", 4);
+    d.inputs.io_load_ff = 5;
+    const auto graph = d.chain("INVx1", "INVx1");
+    tmap::Design_size_options options{.delay_sweeps = 0, .area_sweeps = 0, .meet_limits = true};
+    if (in_place) {
+      options.row = [](std::string_view master) { return std::string(master == "INVx2" ? "tall" : "base"); };
+    }
+    tmap::size_design(d.library, "top", d.inputs, d.cells, options);
+    EXPECT_EQ(cell_of(*graph, "g0_"), "INVx1");
+    EXPECT_EQ(cell_of(*graph, "g1_"), in_place ? "INVx4" : "INVx2");
+  }
+}
+
+TEST(DesignSizer, TheWorstPathDoesNotPayForALimit) {
+  // Behind `root`, `late` drives the port and `weak` four gates, one more than it may. A stronger one is more load for `root`.
+  for (const int period : {1000, 50}) {
+    SCOPED_TRACE(period);
+    Design d(period);
+    limit_load(d.inputs.liberty_text, "INVx1", 3);
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_output("y", 2);
+    const auto graph = io->create_graph();
+    const auto root = d.cell(*graph, "INVx4", "root"), late = d.cell(*graph, "INVx4", "late"), weak = d.cell(*graph, "INVx1", "weak");
+    graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+    root.create_driver_pin("Y").connect_sink(late.create_sink_pin("A"));
+    root.create_driver_pin("Y").connect_sink(weak.create_sink_pin("A"));
+    late.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+    for (int i = 0; i < 4; ++i) {
+      weak.create_driver_pin("Y").connect_sink(d.cell(*graph, "INVx1", std::format("reader{}", i)).create_sink_pin("A"));
+    }
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 0, .meet_limits = true});
+    EXPECT_EQ(cell_of(*graph, "weak"), period == 50 ? "INVx1" : "INVx2");
+    EXPECT_EQ(sized.wns_after_ps < sized.wns_before_ps, period != 50);  // it has some to spare
+    EXPECT_GE(std::min(0.f, sized.wns_after_ps), std::min(0.f, sized.wns_before_ps));
+  }
+}
+
+TEST(DesignSizer, ARegisterOverItsLimitGetsAStrongerCellAndTheClockTreeDoesNot) {
+  // clk -> tree -> register -> gate -> y. The buffer of the tree, the register and the gate are all over their limits.
+  Design d(2000, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
+  limit_load(d.inputs.liberty_text, "BUFx1", .5);
+  d.inputs.io_load_ff = 4;
+  d.inputs.sdc_text = "create_clock -name clk -period 2000 [get_ports clk]\nset_output_delay -clock clk 0 [get_ports y]\n";
+  d.inputs.physical_clock_tree = true;
+  std::vector<liberty::Dff_cell> ladder;
+  for (const auto& [name, area, most] : {
+           std::tuple{"FF1", 4,  .5},
+           std::tuple{"FF4", 6, 4.0},
+           std::tuple{"FF2", 5, 2.0}
+  }) {
+    liberty::Dff_cell cell;
+    cell.name = name;
+    cell.d_pin = "D";
+    cell.clk_pin = "CLK";
+    cell.q_pin = "Q";
+    ladder.push_back(cell);
+    d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), std::format(R"(
+      cell({}) {{ area : {}; ff(IQ,IQN) {{ next_state : "D"; clocked_on : "CLK"; }}
+        pin(CLK) {{ direction : input; clock : true; capacitance : 1; }}
+        pin(D) {{ direction : input; capacitance : 1; }}
+        pin(Q) {{ direction : output; function : "IQ"; max_capacitance : {}; timing() {{ related_pin : "CLK"; timing_type : rising_edge;
+          cell_rise(scalar) {{ values("20"); }} cell_fall(scalar) {{ values("20"); }}
+          rise_transition(scalar) {{ values("5"); }} fall_transition(scalar) {{ values("5"); }} }} }} }}
+    )",
+                                                                               name, area, most));
+  }
+  const auto io = d.library.create_io("top");
+  io->add_input("clk", 1);
+  io->add_input("a", 2);
+  io->add_output("y", 3);
+  const auto graph = io->create_graph();
+  auto state = gu::create_typed_node(*graph, Ntype_op::Sub);
+  state.set_subnode(liberty::create_dff_io(d.library, ladder.front()));
+  state.attr(hhds::attrs::name).set("state");
+  const auto tree = d.cell(*graph, "BUFx1", "tree"), gate = d.cell(*graph, "BUFx1", "gate");
+  graph->get_input_pin("clk").connect_sink(tree.create_sink_pin("A"));
+  tree.create_driver_pin("Y").connect_sink(state.create_sink_pin("CLK"));
+  graph->get_input_pin("a").connect_sink(state.create_sink_pin("D"));
+  state.create_driver_pin("Q").connect_sink(gate.create_sink_pin("A"));
+  gate.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+  const std::array ladders{ladder};
+  const auto sized
+      = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 0, .register_ladders = ladders, .meet_limits = true});
+  EXPECT_EQ(sized.registers, 1u);
+  EXPECT_EQ(cell_of(*graph, "state"), "FF2");
+  EXPECT_EQ(cell_of(*graph, "gate"), "BUFx4");
+  EXPECT_EQ(cell_of(*graph, "tree"), "BUFx1");
+  // Without a move it can only take a register that fits its row.
+  state.set_subnode(liberty::create_dff_io(d.library, ladder.front()));
+  tmap::Design_size_options in_place{.delay_sweeps = 0, .area_sweeps = 0, .register_ladders = ladders, .meet_limits = true};
+  in_place.row = [](std::string_view master) { return std::string(master == "FF2" ? "tall" : "base"); };
+  tmap::size_design(d.library, "top", d.inputs, d.cells, in_place);
+  EXPECT_EQ(cell_of(*graph, "state"), "FF4");
 }
 
 TEST(DesignSizer, RegisterCanDriveRemoteLogicButKeepsTreeIsolation) {

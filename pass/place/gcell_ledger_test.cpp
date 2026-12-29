@@ -451,6 +451,43 @@ TEST(TimedBuffers, ALongWireIsRepeatedWhereSitesAllowAndTheSlackIsTheChainsDelay
   EXPECT_NEAR(sited->slack_ps, -chain(*sited), 1e-9);
   EXPECT_LE(sited->slack_ps, tree->slack_ps + 1e-9);
 }
+TEST(TimedBuffers, ASinkThatIsNeverCriticalGetsNoRepeaterButTheOneThatHidesItsWire) {
+  using namespace livehd::gcell;
+  // A critical sink beside a weak source, and a sink at the end of 40 more tiles that is never critical.
+  std::vector<std::pair<int, int>> edges;
+  for (int t = 0; t < 40; ++t) {
+    edges.emplace_back(t, t + 1);
+  }
+  const std::vector<int> pins{0, 1, 40};
+  const Timed_wire wire{0.02, 0.0002};
+  constexpr double never = std::numeric_limits<double>::infinity();
+  const auto plan = [&](double cost, double max_cap_ff) {
+    const std::vector<Timed_sink> sinks{
+        {1,     0, 0},
+        {1, never, 0}
+    };
+    const std::vector<Timed_strength> strengths{
+        {0.6, 12, 6000, max_cap_ff, 16},
+        {1.2, 12, 3000, max_cap_ff, 16}
+    };
+    return timed_buffer_tree(edges, pins, sinks, strengths, 5000, 16, 0, wire, 41, 1000, 1000, cost);
+  };
+  // One buffer takes the 8 fF of wire off the source. More of them would only make the late sink earlier.
+  for (double cost : {0., 2.}) {
+    const auto tree = plan(cost, 0);
+    ASSERT_TRUE(tree);
+    ASSERT_EQ(tree->topology.branches.size(), 1u) << cost;
+    EXPECT_LE(tree->topology.branches[0].tile, 1) << cost;
+    EXPECT_EQ(tree->topology.branches[0].loads, std::vector<int>{1}) << cost;
+    EXPECT_GT(tree->slack_ps, plan(1e3, 0)->slack_ps + 30) << cost;
+  }
+  // None, when it costs more than it takes off.
+  EXPECT_TRUE(plan(1e3, 0)->topology.branches.empty());
+  // A stage may drive 4 fF: three of them for 9 fF of wire and sink, and no stage per tile.
+  const auto limited = plan(2, 4);
+  ASSERT_TRUE(limited);
+  EXPECT_EQ(limited->topology.branches.size(), 3u);
+}
 TEST(TimedBuffers, AStageNeverDrivesMoreLoadsThanItsStrengthAllows) {
   using namespace livehd::gcell;
   // Forty equal sinks in one tile behind a weak source: stages of at most four, and four on the source.

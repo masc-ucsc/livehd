@@ -239,6 +239,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
                                  return truth == 0xaaaaaaaaaaaaaaaaULL || truth == 0x5555555555555555ULL;
                                });
       types.pins_.push_back({pin_name, direction_of(pin.direction), pin.clock || state_clock});
+      types.pins_.back().gate_control = pin.gate_enable || pin.gate_test;
       types.pin_first_arc_.push_back(0);  // set with the arcs below
       types.pin_arc_count_.push_back(0);
       for (size_t k = 0; k < count; ++k) {

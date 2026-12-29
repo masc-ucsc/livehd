@@ -63,6 +63,8 @@ struct Growth_budget {
   // `share` scales the allowance: gate sizing is admitted against sizing_growth_share of it, so it cannot spend the
   // whole budget before buffer trees reach the high-fanout nets (eyeriss: 0.07 um2 left for a 271-load net).
   bool allows(const Physical_size& candidate, double share = 1.0) const;
+  // Whether it is charged more cells or more area than `other`.
+  bool charges_more(const Physical_size& candidate, const Physical_size& other) const;
 };
 // The default part of the growth allowance gate sizing may use (Growth_budget::sizing_share, synth.place.growth.sizing_share);
 // buffer insertion may use all of it.

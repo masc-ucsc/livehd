@@ -20,6 +20,7 @@ std::vector<Gate_merge> gate_merges(const physical::Floorplan&, const liberty::C
 struct Discrete_clock_gate {
   std::string instance, output, clock_pin, control_pin, latch, latch_clock, latch_data;
   size_t upstream_net, output_net;
+  size_t latch_net;  // drives latch_fork_pin: upstream_net, or the output of a copy of the gate that drives it
   std::string clock_fork_pin, latch_fork_pin;
   bool inverted_output = false;
   bool edge_triggered_enable = false;
@@ -33,6 +34,9 @@ struct Gate_clock_paths {
   std::map<std::string, std::string> leaf_group;
   // Keep these existing edges between a fork and its gate/latch inputs.
   std::map<size_t, std::set<std::string>> direct_sinks;
+  // The nets on the way from the fork, or from two copies of the gate above, to the clock pins of a gate and its latch. The clock runs
+  // through them, also where no clock pin of the library tells.
+  std::set<size_t> arm_nets;
 };
 Gate_clock_paths discrete_gate_paths(const physical::Floorplan&, const liberty::Cell_library&, const std::vector<bool>& clock_nets);
 }  // namespace livehd::pcrs

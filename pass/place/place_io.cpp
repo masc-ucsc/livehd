@@ -235,6 +235,35 @@ void warn_pins_off_tracks(const View& v, const ph::Technology& tech, std::string
       .emit();
 }
 
+// macro.fixed_access=any keeps a macro where the floorplan fixed it. Its pins beside the tracks need a jog or a wider via.
+void warn_macros_off_tracks(const View& v, const ph::Technology& tech) {
+  std::vector<ph::Component> fixed;
+  for (const auto& cell : v.cells) {
+    if ((cell.place.status == Status::FIXED || cell.place.status == Status::LOCKED) && ph::hard_macro(tech.macros.at(cell.macro))) {
+      fixed.push_back({cell.name, cell.macro, cell.place});
+    }
+  }
+  auto missed = fixed_macros_off_track(tech, v.fp, fixed);
+  if (missed.empty()) {
+    return;
+  }
+  std::ranges::sort(missed, [](const auto& a, const auto& b) { return std::tie(b.second, a.first) < std::tie(a.second, b.first); });
+  size_t pins = 0;
+  for (const auto& entry : missed) {
+    pins += entry.second;
+  }
+  constexpr size_t shown = 3;
+  std::string list;
+  for (const auto& [name, count] : missed | std::views::take(shown)) {
+    list += std::format("{}{} ({} pins)", list.empty() ? "" : ", ", name, count);
+  }
+  livehd::diag::warn("pass.place", "macro-pin-off-tracks", "unsupported")
+      .msg("{} signal pins on {} of {} fixed macros miss every routing track: {}{}", pins, missed.size(), fixed.size(), list,
+           missed.size() > shown ? std::format(" and {} more", missed.size() - shown) : "")
+      .hint("a router that lands only on tracks leaves these pins open; route with one that can reach a pin beside them")
+      .emit();
+}
+
 std::vector<Io_slot> available_io_slots(const View& v, const ph::Technology& tech, const Options& options) {
   const auto& l = v.design.layout;
   const double pitch = std::min(l.site_width, l.row_height);

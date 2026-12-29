@@ -3,6 +3,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -33,8 +34,12 @@ std::optional<Macro_track_lattice> macro_track_lattice(const physical::Technolog
 // obstacles. Every original member keeps its standalone supported-pin profile.
 // The technology and floorplan must outlive the serially invoked checker.
 std::function<bool(const std::vector<physical::Component>&)> make_rigid_macro_track_checker(const physical::Technology&, const physical::Floorplan&);
+// The macros that the given floorplan fixed at origins where signal pins may miss the routing tracks
+// (macro.fixed_access=any). A macro that this flow placed and froze is not one of them.
+using Off_track_macros = std::set<Name>;
 // Adjust movable BLOCK origins before row packing. Only a complete macro frame may spend spare space on perimeter IO channels.
-// Explicit FIXED/LOCKED objects are immutable and diagnosed when their signal pins miss known routing tracks. A trapped corner with
+// Explicit FIXED/LOCKED objects are immutable and diagnosed when their signal pins miss known routing tracks, unless `off_track`
+// names them: those are left to a router that can reach a pin beside the tracks. A trapped corner with
 // signal pins on both outward faces may open a buffer channel by shifting movable neighbors on a common track/site period. A dense
 // signal bank on a top/bottom face can similarly reserve complete rows for downstream repair. Halos keep CORE cells out; two
 // non-CORE bodies keep max(channel, 2 * halo) of clear spacing per axis (DBU). Moved origins never land closer than that to another
@@ -43,11 +48,16 @@ std::function<bool(const std::vector<physical::Component>&)> make_rigid_macro_tr
 // reports false; fixed macros are never checked against it.
 void legalize_macro_tracks(const physical::Technology& tech, const physical::Floorplan& layout, std::vector<physical::Component>& cells, int64_t halo_x,
                            int64_t halo_y, bool move_macros, int64_t channel_x = 0, int64_t channel_y = 0, const Pg_macro_alignment* pdn = nullptr,
-                           bool* pdn_aligned = nullptr, bool complete_macro_frame = true);
+                           bool* pdn_aligned = nullptr, bool complete_macro_frame = true, const Off_track_macros* off_track = nullptr);
+// The FIXED macros with signal pins that no routing track crosses, and how many: also the pins that no origin serves together
+// with the others, which legalize_macro_tracks does not require.
+std::vector<std::pair<std::string, size_t>> fixed_macros_off_track(const physical::Technology&, const physical::Floorplan&,
+                                                                   const std::vector<physical::Component>&);
 // Diagnostic group ids describe rigid translations only during macro_plan.
 // Each group is profiled/placed as one union rectangle with all member pins; with `pdn` a group position is
 // lattice-aligned only when every member macro's edges are admitted (not just the union rectangle's).
 void legalize_rigid_macro_tracks(const physical::Technology&, const physical::Floorplan&, std::vector<physical::Component>&,
                                  const std::vector<uint64_t>& group_ids, int64_t halo_x, int64_t halo_y, bool move_macros, int64_t channel_x = 0,
-                                 int64_t channel_y = 0, const Pg_macro_alignment* pdn = nullptr, bool* pdn_aligned = nullptr);
+                                 int64_t channel_y = 0, const Pg_macro_alignment* pdn = nullptr, bool* pdn_aligned = nullptr,
+                                 const Off_track_macros* off_track = nullptr);
 }  // namespace livehd::placement

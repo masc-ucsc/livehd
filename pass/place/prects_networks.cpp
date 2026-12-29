@@ -74,6 +74,13 @@ Prects_library prects_library(const liberty::Cell_library& library, const std::s
   return result;
 }
 
+void add_clock_pins(Prects_library& roles, const std::map<std::string, std::set<std::string>>& pins) {
+  for (const auto& [master, names] : pins) {
+    roles.controls[master].insert(names.begin(), names.end());
+    roles.clocks[master].insert(names.begin(), names.end());
+  }
+}
+
 Prects_networks prects_networks(const physical::Technology& tech, const physical::Floorplan& fp, const Prects_library& roles, const timing::Feedback& timing) {
   Prects_networks result;
   result.ignored.resize(fp.nets.size());

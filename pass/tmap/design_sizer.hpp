@@ -81,6 +81,8 @@ struct Design_size_options {
   // Registers of one function and pin interface, at least two strengths each. With them a register on a slow path takes the
   // strength it needs, and one can grow to take over the loads of a buffer behind it.
   std::span<const std::vector<liberty::Dff_cell>> register_ladders{};
+  // The kind of row that a master fits, for cells that stay where they are: each takes only masters of the kind it has. Empty: any.
+  std::function<std::string(std::string_view)> row;
   // Cells that are finished: they keep their sizes, pins and buffers.
   const timing::fast::Design_part* settled = nullptr;
   bool area_priority = false;  // recover area inside the critical window too, subject to the same slack guard
@@ -94,6 +96,10 @@ struct Design_size_options {
     delay_sweeps = 0;
     area_sweeps = 2;
   }
+  // Before any sweep, and also with none: a gate or a register that exceeds an electrical limit of the library, or that gives one of its
+  // loads an edge that does, takes the smallest strength that ends it. Where no strength does, it takes the one that comes closest. The
+  // worst slack stays, and no check that passes starts to fail. Report_inputs::limit_margin can ask for more than the limits.
+  bool meet_limits = false;
   // Report how fast each clock can be when the sized design still misses a requested one. `met`: only if it meets the
   // periods it was sized for (Report_inputs::setup_periods).
   enum class Reach : uint8_t { none, met, always } measure_clocks = Reach::none;
@@ -130,6 +136,7 @@ struct Design_size_stats {
   bool stopped = false;                // the admission refused
   bool reverted = false;               // the final evaluation was worse than the first: every cell is back to its start
   std::string_view lost;  // what was worse then: setup, hold or electrical
+  float refused_wns_ps = 0, refused_tns_ps = 0;  // the setup slack with these edits
 };
 
 // Size the mapped design `top` of `library` in place. `inputs` are the synthesis report's (Liberty text, constraints,

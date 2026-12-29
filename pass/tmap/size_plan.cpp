@@ -32,6 +32,8 @@ uint64_t timing_key(const Report_inputs& in, const Design_size_options& options)
   key = combine64(key, in.physical_clock_tree);
   key = combine64(key, t.size_explicit_cells);
   key = combine64(key, options.size_output_buffers);
+  key = combine64(key, options.meet_limits);
+  key = fnv1a64(std::format(" {}", in.limit_margin), key);
   key = combine64(key, options.work.per_pin);
   key = combine64(key, options.work.minimum);
   key = combine64(key, bool(in.virtual_data_limits));

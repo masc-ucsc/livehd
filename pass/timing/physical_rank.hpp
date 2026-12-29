@@ -207,6 +207,8 @@ private:
   void bind(const std::shared_ptr<hhds::Graph>& graph);
   uint64_t binding_epoch(const hhds::Graph& graph) const;
   void build_engine(const std::set<std::string>& cuts, const physical::Parasitics& rc);
+  // engine_->evaluate() or rank(), with the names of the design in what they report about a clock that has no arrival.
+  void run_engine(void (Engine::*step)());
   bool mapping_valid(const physical::Parasitics& rc) const;
   void remap(const physical::Parasitics& rc);
   uint32_t resolve_label(const Pin_label& label) const;

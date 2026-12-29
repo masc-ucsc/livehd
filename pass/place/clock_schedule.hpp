@@ -32,6 +32,15 @@ struct Clock_schedule {
   unsigned port_source_stages = 0;
   // Unless timing accepts the balanced tree, pad the leaves that share the slack of slow paths with their neighbours.
   bool windows = false;
+  // How much worse than the worst hold path of the tree without them these pads may make a hold path, as a share of the shortest period.
+  double window_hold_loss = 0;
+  // Above zero: twice that share, and so on, as long as a tree costs less by it. Its cost is (the area of the cells + this much for each ps
+  // that an endpoint fails hold by, for the buffers that repair it) x the square of the period that it reaches.
+  double hold_area_per_ps = 0, cell_area_um2 = 0;
+  // Then divide the leaves that hold pins with opposite wishes, and share the slack again: pins with the same part keep a leaf.
+  bool split_windows = false;
+  // With either of the two a second search lets a leaf wait longer than the arrivals differ.
+  std::map<uint64_t, uint64_t> leaf_part;
   // synth.place.pcrs.reset_follow_sinks: reset-pipeline flops take their own leaves (Clock_sink::leaf_class).
   bool split_reset = false;
   auto operator<=>(const Clock_schedule&) const = default;
@@ -40,6 +49,9 @@ struct Clock_trial_layout {
   physical::Floorplan floorplan;
   std::map<Pin_label, Schedule_leaf> sinks;
   std::map<uint64_t, uint64_t> leaf_above;    // for windows: a leaf behind a clock gate -> the leaf that drives the gate's clock pin
+  std::map<uint64_t, uint64_t> gate_above;    // the same leaf -> that clock pin
+  bool split_windows = false;                 // measure what every pin captures and launches
+  bool active_edges = false;                  // a leaf arrives when the edges that clock its registers do, not at the mean of both edges
   std::map<Pin_label, Pin_label> carried_by;  // for windows: a clock pin on its gate, without a buffer -> the gate's clock pin
   // Resolved Tcl commands when the SDC queries internal design objects.
   std::vector<std::string> internal_sdc;
@@ -177,6 +189,8 @@ struct Clock_schedule_result {
   std::optional<Clock_score> window_score;
   size_t window_leaves = 0, window_edges = 0, window_rounds = 0;  // padded leaves, the leaf pairs they were solved for, timed trees
   double window_max_ps = 0;
+  size_t window_splits = 0;      // leaves divided for them (Clock_schedule::split_windows)
+  double window_hold_share = 0;  // the share of the period that they could take from hold
   std::optional<Clock_score> unbalanced_score, balanced_score;
   std::string reset_follow_decision;  // empty: not requested (Reset_follow)
   std::optional<Clock_score> reset_follow_score;

@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -169,9 +170,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       if (seen[gate]) {
         continue;
       }
-      std::map<std::pair<std::vector<std::string>, std::string>,
-               std::vector<Size>>
-          by_pins;
+      std::map<std::tuple<std::vector<std::string>, std::string, std::string>, std::vector<Size>> by_pins;
       for (const auto id : cells.sizes(gate)) {
         seen[id] = true;
         if (!matching_ports[id]) {
@@ -179,8 +178,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         }
         if (const auto type = types.find(cells.gate(id).name); type != kNone) {
           const auto &cell = cells.cells().type(id);
-          by_pins[{cell.inputs, cell.output}].push_back(
-              {type, id, types.type(type).area});
+          by_pins[{cell.inputs, cell.output, options.row ? options.row(cell.name) : std::string{}}].push_back({type, id, types.type(type).area});
         }
       }
       seen[gate] = true;
@@ -203,7 +201,17 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   // Register strengths share Liberty pin names, but an existing GraphIO
   // may number them differently. Replacing a subnode preserves port IDs.
   std::vector<const std::vector<liberty::Dff_cell>*> registers_of(types.types(), nullptr);
-  for (const auto& ladder : options.register_ladders) {
+  std::vector<std::vector<liberty::Dff_cell>> by_row;
+  if (options.row) {
+    for (const auto& ladder : options.register_ladders) {
+      std::map<std::string, std::vector<liberty::Dff_cell>> rows;
+      for (const auto& cell : ladder) {
+        rows[options.row(cell.name)].push_back(cell);
+      }
+      std::ranges::move(rows | std::views::values, std::back_inserter(by_row));
+    }
+  }
+  for (const auto& ladder : options.row ? std::span<const std::vector<liberty::Dff_cell>>(by_row) : options.register_ladders) {
     for (const auto& cell : ladder) {
       const auto decl = library.find_io(cell.name);
       if (decl && !has_dff_ports(*decl, cell)) {
@@ -1549,6 +1557,137 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     engine.accept_edits();
     engine.defer_required(false);
   }
+
+  // ---- Limits (Design_size_options::meet_limits). A pass goes from the inputs on, so that a driver sees the edges it gets from a stronger
+  // one in front of it. What it adds to the load of that one waits for the next pass.
+  float tns_floor = stats.tns_before_ps;
+  if (options.meet_limits && stats.searched) {
+    constexpr unsigned kLimitPasses = 4;
+    constexpr float kCloser = 0.95f;  // a strength that cannot end an excess has to take at least the rest of it away
+    auto& engine = session.engine();
+    engine.defer_required(true);
+    const float worst = std::min(0.f, engine.wns());
+    struct Driver {
+      std::span<const uint32_t> cells;                // the occurrences of one definition cell
+      std::vector<std::pair<float, uint32_t>> sizes;  // the area and the type of each strength it can take, the smallest first
+    };
+    const auto driver_at = [&](uint32_t c) {
+      Driver driver;
+      const auto old = netlist.type_of(c);
+      const auto add = [&](uint32_t type) {
+        if (type != old && types.type(type).area >= types.type(old).area) {
+          driver.sizes.emplace_back(types.type(type).area, type);
+        }
+      };
+      if (const auto group = group_of(c); group != kNone) {
+        if (plan.active(group) && !dissolved[group] && ladder_of[old] != kNone) {
+          driver.cells = groups[group];
+          for (const auto& size : sizes(group, old)) {
+            add(size.type);
+          }
+        }
+      } else if (const auto* ladder = registers_of[old]; ladder && bound.cell_node[c].is_valid()) {
+        const auto key = bound.cell_node[c].get_definition_index();
+        if (const auto found = register_cells.find({key.gid, key.value}); found != register_cells.end()) {
+          driver.cells = found->second;
+          for (const auto& cell : *ladder) {
+            if (const auto type = types.find(cell.name); type != kNone && registers_of[type] == ladder) {
+              add(type);
+            }
+          }
+          std::ranges::stable_sort(driver.sizes, {}, [](const auto& size) { return size.first; });
+        }
+      }
+      return driver;
+    };
+    const auto retype = [&](const Driver& driver, uint32_t type) {
+      const auto edits = batch_edit(engine);
+      for (const auto c : driver.cells) {
+        engine.resize_cell(c, type);
+      }
+    };
+    bool changed = true;
+    for (unsigned pass = 0; pass < kLimitPasses && changed && !stats.stopped; ++pass) {
+      changed = false;
+      std::vector<uint32_t> over;  // a cell of each driver
+      std::unordered_set<uint32_t> roots, listed;
+      for (const auto pin : netlist.order()) {
+        const auto net = netlist.net_of(pin);
+        const auto root = net == kNone ? kNone : netlist.driver_of(net);
+        // The builder of a clock tree chose its strengths together with the arrivals at the registers.
+        if (root == kNone || clock_net(net) || engine.clock_network(root) || !engine.trial_electrical(pin).count || !roots.insert(root).second) {
+          continue;
+        }
+        if (const auto driver = driver_at(netlist.cell_of(root)); !driver.sizes.empty() && listed.insert(driver.cells.front()).second) {
+          over.push_back(driver.cells.front());
+        }
+      }
+      for (const auto cell : over) {
+        if (!admitted()) {
+          break;
+        }
+        engine.accept_edits();
+        const auto old = netlist.type_of(cell);
+        const auto driver = driver_at(cell);
+        std::set<uint32_t> nets;
+        for (const auto c : driver.cells) {
+          for (uint32_t local = 0; local < types.type(old).pin_count; ++local) {
+            if (const auto pin = netlist.pin(c, local); pin != kNone && netlist.net_of(pin) != kNone) {
+              nets.insert(netlist.net_of(pin));
+            }
+          }
+        }
+        const auto excess = [&] {
+          float sum = 0;
+          for (const auto net : nets) {
+            if (const auto root = netlist.driver_of(net); root != kNone) {
+              sum += engine.trial_electrical(root).excess;
+            }
+            for (const auto sink : netlist.sinks_of(net)) {
+              sum += engine.trial_electrical(sink).excess;
+            }
+          }
+          return sum;
+        };
+        float least = excess();
+        uint32_t best = kNone;
+        const auto mark = engine.mark();
+        for (const auto type : driver.sizes | std::views::values) {
+          if (!(least > 0)) {
+            break;  // also when the stronger driver in front of it was enough
+          }
+          if (refused.contains({old, type})) {
+            continue;
+          }
+          try {
+            retype(driver, type);
+          } catch (const std::exception&) {
+            engine.rollback(mark);
+            refused.emplace(old, type);
+            continue;
+          }
+          ++stats.trials;
+          if (const float left = excess(); left < kCloser * least && engine.preserves_setup(mark, 0, worst)) {
+            least = left;
+            best = type;
+          }
+          engine.rollback(mark);
+        }
+        if (best == kNone) {
+          continue;
+        }
+        retype(driver, best);
+        changed = true;
+        if (registers_of[old]) {
+          const auto key = bound.cell_node[cell].get_definition_index();
+          register_start.try_emplace({key.gid, key.value}, old);
+        }
+      }
+      engine.accept_edits();
+    }
+    tns_floor = std::min(tns_floor, engine.tns());
+    engine.defer_required(false);
+  }
   float period = 0;
   for (const auto& clock : session.engine().constraints().clocks) {
     if (std::isfinite(clock.period_ps)) {
@@ -2073,13 +2212,21 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       if (recovery) {
         return engine.wns() >= worst_slack - kTie && engine.preserves_setup(mark, 0);
       }
+      // The guard band trades the endpoints in it against each other. One that fails has nothing to give.
+      if (options.area_priority && !engine.preserves_setup(mark, 0)) {
+        return false;
+      }
       return !relative || (engine.wns() >= worst_slack - kTie && engine.tns() >= stats.tns_before_ps - kTie
                            && engine.preserves_setup(mark, 0, area_guard));
     };
     const auto can_shrink = [&](uint32_t c) {
       const auto slack = slack_of(engine, c);
+      const auto out = netlist.pin(c, cells.cells().type(gate_of[netlist.type_of(c)]).output);
+      // The builder of a clock tree chose its strengths together with the arrivals at the registers.
+      if (inputs.physical_clock_tree && out != kNone && engine.clock_network(out)) {
+        return false;
+      }
       if (recovery) {
-        const auto out = netlist.pin(c, cells.cells().type(gate_of[netlist.type_of(c)]).output);
         if (out == kNone || !std::isfinite(room[out]) || room[out] <= kTie || !std::isfinite(slack) || slack <= area_guard) {
           return false;
         }
@@ -2503,8 +2650,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   }
   // Share the final full evaluation with the regular sweeps. It rebuilds
   // the wire loads and checks hold once for all the accepted local edits.
-  if (std::min(0.f, stats.wns_after_ps) < std::min(0.f, stats.wns_before_ps) - 1
-      || stats.tns_after_ps < stats.tns_before_ps - std::max(1.f, -stats.tns_before_ps / 1000)) {
+  if (std::min(0.f, stats.wns_after_ps) < std::min(0.f, stats.wns_before_ps) - 1 || stats.tns_after_ps < tns_floor - std::max(1.f, -tns_floor / 1000)) {
     stats.lost = "setup";
   }
   if (before_realization) {
@@ -2553,6 +2699,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     }
     stats.reverted = true;
     stats.clocks.clear();
+    stats.refused_wns_ps = stats.wns_after_ps;
+    stats.refused_tns_ps = stats.tns_after_ps;
     stats.wns_after_ps = stats.wns_before_ps;
     stats.tns_after_ps = stats.tns_before_ps;
     return stats;

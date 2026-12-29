@@ -51,6 +51,7 @@ struct Clock_sink {
   // Sinks of different classes never share a leaf (synth.place.pcrs.reset_follow_sinks: the reset-pipeline flops). Empty:
   // the ordinary class.
   Name leaf_class{};
+  uint64_t leaf_part = 0;  // the same for sinks of different parts: it repeats the leaves of an earlier tree, and divides some
   [[nodiscard]] bool valid_downstream() const {
     return std::isfinite(downstream_ps) && (!downstream_min_ps || (std::isfinite(*downstream_min_ps) && *downstream_min_ps <= downstream_ps));
   }
@@ -145,6 +146,8 @@ struct Clock_limits {
   // Without balancing, let the trunk grow from the source outward (clock_ways.hpp) instead of joining neighbours in their middle: every
   // leaf then gets the clock about as early as its distance from the source allows, and neighbours get it at about the same time.
   bool outward = false;
+  // The delay that all leaves ask for goes ahead of the trunk, once, and each leaf gets the rest. False: every leaf has its own chain.
+  bool common_delay_at_root = false;
   // A stage planned inside one of these stands beside it, and its wires are measured from there. Left where it is, the
   // legalizer would put each stage of a chain at either side, and the clock would cross the macro at every stage.
   std::vector<Clock_obstacle> obstacles{};

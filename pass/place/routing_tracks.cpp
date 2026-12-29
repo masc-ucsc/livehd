@@ -221,7 +221,10 @@ void append_axis(const physical::Technology& tech, const physical::Floorplan& fp
       || std::abs(first) > double(std::numeric_limits<int64_t>::max() / 4)) {
     throw std::invalid_argument("track grid does not fit the die or DBU range on layer " + layer);
   }
-  tracks.push_back({x ? "X" : "Y", layer, std::llround(first), std::llround(count), pitch});
+  physical::Track track{x ? "X" : "Y", layer, std::llround(first), std::llround(count), pitch};
+  if (std::ranges::find(tracks, track) == tracks.end()) {  // grids that interleave on one axis repeat the other
+    tracks.push_back(std::move(track));
+  }
 }
 void append_grid(const physical::Technology& tech, const physical::Floorplan& fp, const std::string& layer, int64_t x_offset, int64_t x_pitch, int64_t y_offset,
                  int64_t y_pitch, std::vector<physical::Track>& tracks) {

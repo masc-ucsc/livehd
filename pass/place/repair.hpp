@@ -149,6 +149,8 @@ struct Floorplan_resize {
   unsigned larger_footprints = 0, smaller_footprints = 0;
   double accepted_footprint_delta_um2 = 0;
   unsigned batches = 0;  // Nonempty near-GR proposals, including a smaller retry.
+  unsigned trials = 0;   // size_worst_paths: cells resized in the timer
+  unsigned crowded = 0;  // size_worst_paths: strengths left out because there are no free sites for them
 };
 // Physical pins of the freely repipelineable reset distribution, before or after PCRS realization.
 std::set<std::string> reset_timing_cuts(const Result&);
@@ -156,6 +158,10 @@ std::set<std::string> reset_timing_cuts(const Result&);
 std::map<std::string, double> gcell_resize_widths(const physical::Floorplan&, const Options&, const gcell::Hints&);
 // Try real gates on the converged placement. Commit the frame only after timing and the updated GR both pass.
 Floorplan_resize resize_at_global_route(Result&, const Options&, const Timing_feedback&, const Evaluate&);
+// The gates and registers of the worst setup paths, one strength up or down at a time, on the clock and the wires of the delivered
+// frame. Each change is tried on Options::whatif, so evaluate(placed) has to be the last evaluation and `before` its result.
+// Options::path_size_trials bounds the work, and the full timing confirms the whole.
+Floorplan_resize size_worst_paths(Result& placed, const Options&, const Timing_feedback& before, const Evaluate&);
 // Load-ranked size-only sweep at overlapping GP coordinates. refresh rebuilds physical
 // geometry/RC; no legalization, topology edits or macro movement are permitted.
 Floorplan_resize resize_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,

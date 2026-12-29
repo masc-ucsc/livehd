@@ -5,7 +5,9 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <span>
 #include <stdexcept>
+#include <tuple>
 
 namespace livehd::placement {
 namespace {
@@ -175,13 +177,36 @@ std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, cons
   return result;
 }
 
+std::vector<double> setup_aims(const std::vector<Leaf_slack_edge>& edges, const std::vector<double>& slack_ps, const std::vector<Leaf_clock>& clocks,
+                               double share) {
+  const auto clock = [&](const Leaf_slack_edge& e) -> const Leaf_clock& { return clocks.at(e.to ? e.to : e.from); };
+  const auto group = [&](const Leaf_slack_edge& e) { return std::pair{clock(e).id, !e.from || !e.to}; };
+  std::map<std::pair<size_t, bool>, double> worst;
+  for (size_t i = 0; i < edges.size(); ++i) {
+    if (!edges[i].hold) {
+      auto& slack = worst[group(edges[i])];
+      slack = std::min(slack, slack_ps.at(i));
+    }
+  }
+  std::vector<double> aim(edges.size(), 0);
+  for (size_t i = 0; i < edges.size(); ++i) {
+    if (const auto& e = edges[i]; !e.hold) {
+      aim[i] = std::min(0., clock(e).period_ps - share * (clock(e).period_ps - worst.at(group(e))));
+    }
+  }
+  return aim;
+}
+
 std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, const std::vector<size_t>& above, const std::vector<Leaf_slack_edge>& edges,
-                                        const std::vector<Leaf_clock>& clocks, double share) {
+                                        const std::vector<Leaf_clock>& clocks, double share, double lowest_hold_ps) {
   if (budgets.empty() || budgets[0] != 0 || above.size() != budgets.size() || above[0] != 0) {
     throw std::invalid_argument("missing fixed clock vertex");
   }
   if (!clocks.empty() && clocks.size() != budgets.size()) {
     throw std::invalid_argument("missing clock of a leaf");
+  }
+  if (!std::isfinite(lowest_hold_ps) || lowest_hold_ps > 0) {
+    throw std::invalid_argument("invalid hold floor");
   }
   struct Leaf {
     std::vector<uint32_t> captures, launches, early;  // setup into and out of the leaf, hold that a later arrival makes worse
@@ -189,7 +214,7 @@ std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, cons
     double own = 0, shift = 0;  // its padding; its arrival, with what it inherits
   };
   std::vector<Leaf> leaves(budgets.size());
-  double worst_hold = 0;
+  double worst_hold = lowest_hold_ps;
   for (uint32_t i = 0; i < edges.size(); ++i) {
     const auto& e = edges[i];
     if (e.from >= budgets.size() || e.to >= budgets.size() || !std::isfinite(e.slack_ps) || !std::isfinite(e.margin_ps)) {
@@ -288,23 +313,12 @@ std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, cons
   };
   settle();
   if (share > 0 && !clocks.empty()) {
-    std::map<std::pair<size_t, bool>, double> worst;
-    const auto group = [&](const Leaf_slack_edge& e) { return std::pair{clocks[e.to ? e.to : e.from].id, !e.from || !e.to}; };
+    std::vector<double> reached;
     for (uint32_t i = 0; i < edges.size(); ++i) {
-      if (!edges[i].hold) {
-        auto& w = worst[group(edges[i])];
-        w = std::min(w, slack_of(i));
-      }
+      reached.push_back(slack_of(i));
     }
-    bool relaxed = false;
-    for (uint32_t i = 0; i < edges.size(); ++i) {
-      if (const auto& e = edges[i]; !e.hold) {
-        const double period = clocks[e.to ? e.to : e.from].period_ps;
-        aim[i] = std::min(0., period - share * (period - worst.at(group(e))));
-        relaxed |= aim[i] < 0;
-      }
-    }
-    if (relaxed) {
+    aim = setup_aims(edges, reached, clocks, share);
+    if (std::ranges::any_of(aim, [](double slack) { return slack < 0; })) {
       // Again from the start, with the earliest arrivals that keep what this reached: a path slower than its aim stays as slow as it is now,
       // and any other one may come down to the aim. The arrivals so far meet all of that, so no leaf ends up later.
       std::vector<double> behind(edges.size());  // how much later than `from` the leaf `to` has to be
@@ -345,6 +359,89 @@ std::vector<double> balance_leaf_slacks(const std::vector<double>& budgets, cons
   return delay;
 }
 
+Leaf_parts split_leaves(const std::vector<Leaf_pin>& pins, const std::map<uint64_t, Leaf_wait>& leaves, double most_wait_ps) {
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  std::map<uint64_t, std::vector<const Leaf_pin*>> members;
+  for (const auto& pin : pins) {
+    members[pin.leaf].push_back(&pin);
+  }
+  // How much a pin asks for a later clock. -inf: it captures nothing, or has to stay.
+  const auto need = [](const Leaf_pin* pin) { return pin->movable ? -pin->capture_ps : -inf; };
+  Leaf_parts result;
+  const auto keep_together = [&](std::span<const Leaf_pin* const> group) {
+    const auto first = std::ranges::min(group, {}, &Leaf_pin::pin)->pin;
+    for (const auto* pin : group) {
+      result.part.emplace(pin->pin, first);
+    }
+  };
+  for (auto& [leaf, group] : members) {
+    size_t cut = 0;
+    if (const auto state = leaves.find(leaf); state != leaves.end()) {
+      const auto& wait = state->second;
+      // The slack that pins get for the paths they capture, at the arrival within reach where the ones they launch are as late.
+      const auto captured = [&](double capture, double launch) {
+        const double earliest = -wait.now_ps, latest = std::max(earliest, most_wait_ps - wait.now_ps);
+        return capture == inf ? inf : capture + std::clamp((launch - capture) / 2, earliest, latest);
+      };
+      // When some pins wait and the others do not, those with the slowest paths wait. So only the cuts in this order count.
+      std::ranges::sort(group, {}, [&](const Leaf_pin* pin) { return std::tuple{need(pin), pin->pin}; });
+      std::vector<double> stay(group.size() + 1);  // of the first i pins
+      double capture = inf, launch = inf;
+      const auto add = [&](const Leaf_pin* pin) {
+        capture = std::min(capture, pin->capture_ps);
+        launch = std::min(launch, pin->launch_ps);
+        return captured(capture, launch);
+      };
+      stay[0] = inf;
+      for (size_t i = 0; i < group.size(); ++i) {
+        stay[i + 1] = add(group[i]);
+      }
+      const double whole = stay.back();
+      capture = launch = inf;
+      std::pair<double, double> chosen{-inf, -inf};  // the slack, and the difference between the pins on both sides of the cut
+      for (size_t i = group.size(); i-- > 1 && need(group[i]) != -inf;) {
+        const double before = need(group[i - 1]);
+        const std::pair value{std::min(stay[i], add(group[i])), before == -inf ? 0. : need(group[i]) - before};
+        if (value > chosen) {
+          chosen = value;
+          cut = i;
+        }
+      }
+      if (std::min(chosen.first, wait.aim_ps) < whole + wait.least_gain_ps) {
+        cut = 0;
+      }
+    }
+    if (cut) {
+      ++result.splits;
+      keep_together(std::span(group).first(cut));
+      keep_together(std::span(group).subspan(cut));
+    } else {
+      keep_together(group);
+    }
+  }
+  return result;
+}
+
+Leaf_parts split_launches(const std::vector<Leaf_pin>& pins, const std::map<uint64_t, double>& leaves) {
+  const auto part = [&](const Leaf_pin& pin) {
+    const auto aim = leaves.find(pin.leaf);
+    return std::pair{pin.leaf, aim != leaves.end() && pin.movable && pin.launch_ps < aim->second};
+  };
+  std::map<std::pair<uint64_t, bool>, uint64_t> first;
+  for (const auto& pin : pins) {
+    auto& least = first.try_emplace(part(pin), pin.pin).first->second;
+    least = std::min(least, pin.pin);
+  }
+  Leaf_parts result;
+  for (const auto& pin : pins) {
+    result.part.emplace(pin.pin, first.at(part(pin)));
+  }
+  for (const auto& [key, pin] : first) {
+    result.splits += key.second && first.contains({key.first, false});
+  }
+  return result;
+}
+
 bool leaf_delays_pay(const Tree_slack& before, const Tree_slack& after) {
   constexpr double alike_ps = .5;
   const double gain = std::min(0., after.setup) - std::min(0., before.setup), loss = std::min(0., before.hold) - std::min(0., after.hold);
@@ -352,6 +449,11 @@ bool leaf_delays_pay(const Tree_slack& before, const Tree_slack& after) {
     return true;
   }
   return gain > -alike_ps && loss < alike_ps && after.setup_tns > before.setup_tns + slack_epsilon_ps;
+}
+
+double wait_correction_ps(double missing_ps, double wait_ps, double most_share) {
+  constexpr double most_ps = 15;
+  return std::clamp(missing_ps, 0., std::max(most_ps, most_share * wait_ps));
 }
 
 std::map<uint64_t, unsigned> sibling_hold_drives(const Schedule_leaf& target, const std::map<Pin_label, Schedule_leaf>& captures, const Endpoint_hold& before,

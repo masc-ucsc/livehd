@@ -33,8 +33,10 @@ std::vector<Shape> generated_via_geometry(const Generated_via& g, const Technolo
   }
   const auto count = g.row_col.value_or(std::array<int64_t, 2>{1, 1});
   constexpr int64_t max_cuts = 1000000;
+  // A negative enclosure is metal narrower than its cuts: power grids place such a via where a narrow strap clips a wide
+  // one. scaled() below still refuses metal that has no area left.
   if (count[0] <= 0 || count[1] <= 0 || count[0] > max_cuts || count[1] > max_cuts / count[0] || g.cut_size[0] <= 0 || g.cut_size[1] <= 0
-      || g.cut_spacing[0] < 0 || g.cut_spacing[1] < 0 || std::any_of(g.enclosure.begin(), g.enclosure.end(), [](auto n) { return n < 0; })) {
+      || g.cut_spacing[0] < 0 || g.cut_spacing[1] < 0) {
     throw std::runtime_error("invalid or oversized generated via array");
   }
   const auto width = coordinate(double(count[1]) * g.cut_size[0] + double(count[1] - 1) * g.cut_spacing[0]);

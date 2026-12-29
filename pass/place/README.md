@@ -1393,6 +1393,16 @@ what the placement adds itself is virtual until the global route.
   a gcell is not realized. It is made again, and the changed trees in those
   places keep their old form. With `--stats` the log shows each round (`late
   buffer plan: revision ...`).
+- **Sizing of the worst paths.** `synth.place.path_size` (0, off) is the most
+  trials of a last sizing step on the delivered frame, with the built clock and
+  the realized buffers (`global_router.path_size`, `size_worst_paths`). It
+  takes the worst endpoint and tries each gate and register of its path one
+  strength up and down in the incremental timer. It applies the changes that
+  help, best first, each measured again on top of the others and refused when
+  it adds a slew, load or fanout violation. It goes on with the endpoint that
+  is worst then, and ends when no path within 5% of the worst one gains any
+  more. The full timing confirms the whole, also for hold, or drops the later
+  half until it does. `place/path_size.json` has the counts.
 - **Sizing at global-route realization.** With placement sizing enabled,
   the real split nets supply the load for each new stage and its driver.
   A leaf can be bypassed together with a change in parent drive strength

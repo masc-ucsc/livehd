@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -83,7 +84,7 @@ struct Grid {
   std::string escape_layer;
   std::vector<Layer> layers;
   std::vector<std::vector<int16_t>> cap;
-  std::vector<std::vector<physical::Rect>> obstacles;  // per layer: power metal and macro bodies (DBU)
+  std::vector<std::vector<physical::Rect>> obstacles;  // per layer: power metal, macro bodies and macro pins (DBU)
   // On layers with macro pins, obstacles are ordered across the tracks. Prefix maxima of their far
   // edges bound the range that can intersect a pin escape, including obstacles spanning many tracks.
   std::vector<std::vector<double>> obstacle_prefix_hi;
@@ -130,6 +131,44 @@ struct Clock_charge {
   std::vector<int> h, v, buffers;
 };
 Clock_charge clock_tree_charge(const Design&, const Grid&, unsigned rib_tiles);
+// The same with the spacing of Legroute_options::rib_tiles. Nothing without Legroute_options::clock_charge.
+Clock_charge planned_clock_charge(const Design&, const Grid&);
+unsigned rib_spacing(const Legroute_options&, const Grid&);
+
+// ---------------------------------------------------------------- the sites that cells take
+struct Body {  // DBU
+  double x, y, w, h;
+};
+Body cell_body(const physical::Macro&, const Ann_place&, double dbu);
+// Calls visit(tile, sites) for every tile that the body overlaps.
+template <class Visit>
+void split_sites(const Grid& g, const Body& b, Visit&& visit) {
+  for (int c = g.col_of(b.x); c <= g.col_of(b.x + b.w - 1); ++c) {
+    const double ox = std::min(b.x + b.w, double(g.left(c) + g.tile_w)) - std::max(b.x, double(g.left(c)));
+    for (int r = g.row_of(b.y); r <= g.row_of(b.y + b.h - 1); ++r) {
+      const double oy = std::min(b.y + b.h, double(g.bottom(r) + g.tile_h)) - std::max(b.y, double(g.bottom(r)));
+      if (ox > 0 && oy > 0) {
+        visit(g.tile(c, r), ox * (oy / double(g.row_h)) / double(g.site));
+      }
+    }
+  }
+}
+// Whether the density limits count this cell. What is FIXED has taken its sites from the supply.
+bool takes_sites(const Design&, size_t component);
+// Repeaters may also take the open part of the macro margins, other cells may not. So the other cells must fit in the free sites, and
+// all of them in both. Returns how full the fuller of the two is.
+double site_fill(double all, double repeaters, double free, double margin);
+struct Site_use {
+  std::vector<bool> repeater;            // per component
+  std::vector<double> margin;            // per tile: the sites that only repeaters may take
+  std::vector<double> cells, repeaters;  // per tile: every cell split over the tiles that it overlaps, and the repeaters among them
+  // How full the tiles within `reach` of this one are together. None where no cell can be.
+  std::optional<double> density(const Grid&, int tile, int reach) const;
+};
+// The legalizer moves the cells of a tile into the ones around it. So the sites of 5 x 5 tiles have to hold their cells.
+inline constexpr int kDensityReach = 2;
+Site_use site_use(const Design&, const Grid&, const Clock_charge&);
+double clock_buffer_sites(const Design&, const Grid&);  // of one buffer of the clock charge
 
 // ---------------------------------------------------------------- the global router
 // A net routed over the tile grid: a tree of tile edges joining its endpoint tiles by shortest paths on the edges

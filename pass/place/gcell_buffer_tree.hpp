@@ -273,8 +273,8 @@ struct Timed_tree {
 // The buffered tree with the best worst sink on a routed tree (van Ginneken's dynamic program with several drive
 // strengths). Every tile keeps the options of its subtree that no other option beats in both load and required time;
 // a buffer may stand at any tile `site` allows (empty: all), two in a row for a ramp. `buffer_cost_ps` is what a buffer
-// must gain on the worst sink to be used. `keep` bounds the options a tile hands up. Nothing: the tree is disconnected, or no sink has a
-// required time.
+// must gain on the worst sink to be used. Sinks that are never critical get the fewest buffers that keep their load off the others.
+// `keep` bounds the options a tile hands up. Nothing: the tree is disconnected, or no sink has a required time.
 inline std::optional<Timed_tree> timed_buffer_tree(std::span<const std::pair<int, int>> edges, std::span<const int> pins, std::span<const Timed_sink> sinks,
                                                    std::span<const Timed_strength> strengths, double source_ohm, unsigned source_fanout, double source_stub,
                                                    Timed_wire wire, int columns, int64_t width, int64_t height, double buffer_cost_ps,
@@ -288,12 +288,16 @@ inline std::optional<Timed_tree> timed_buffer_tree(std::span<const std::pair<int
   };
   // What a subtree asks of its driver. `cost` is buffer_cost_ps for every buffer inside: an option is worth its
   // required time less its cost, so a buffer is used only where it gains more than that on the worst sink.
+  // Without a sink that can be critical the required time is infinite, and so is the worth, whatever the cost: `buffers` tells
+  // such options apart. All options of a list serve the same sinks, so all of them are of this kind or none is.
   struct Option {
     double cap, required;
     unsigned count;
     int shape;
     double cost = 0;
+    unsigned buffers = 0;
     double worth() const { return required - cost; }
+    bool idle() const { return required == std::numeric_limits<double>::infinity(); }  // never critical
   };
   struct Vertex {
     std::vector<int> adjacent, loads;
@@ -331,10 +335,12 @@ inline std::optional<Timed_tree> timed_buffer_tree(std::span<const std::pair<int
     most = std::max(most, s.fanout);
   }
   const auto prune = [&](std::vector<Option>& list) {
-    std::ranges::sort(list, [](const Option& a, const Option& b) { return std::tuple{a.cap, -a.worth(), a.count} < std::tuple{b.cap, -b.worth(), b.count}; });
+    std::ranges::sort(list, [](const Option& a, const Option& b) {
+      return std::tuple{a.cap, -a.worth(), a.idle() ? a.buffers : 0, a.count} < std::tuple{b.cap, -b.worth(), b.idle() ? b.buffers : 0, b.count};
+    });
     size_t kept = 0;
     for (const auto& option : list) {
-      if (!kept || option.worth() > list[kept - 1].worth() + 1e-9) {
+      if (!kept || (option.idle() ? option.buffers < list[kept - 1].buffers : option.worth() > list[kept - 1].worth() + 1e-9)) {
         list[kept++] = option;
       }
     }
@@ -351,14 +357,26 @@ inline std::optional<Timed_tree> timed_buffer_tree(std::span<const std::pair<int
   // Two subtrees on one point: the loads add and the earlier required time rules. Both lists rise in load and in
   // worth, so one walk meets the pairs worth keeping. The empty frontier (shape -1) adds nothing.
   const auto join = [&](const std::vector<Option>& left, const std::vector<Option>& right, bool bounded, std::vector<Option>& out) {
-    for (size_t i = 0, j = 0; i < left.size() && j < right.size();) {
-      const auto &a = left[i], &b = right[j];
+    const auto pair = [&](const Option& a, const Option& b) {
       if (a.shape < 0 || b.shape < 0) {
         out.push_back(a.shape < 0 ? b : a);
       } else if (!bounded || a.count + b.count <= most) {
         shapes.push_back({a.shape, b.shape, -1, -1});
-        out.push_back({a.cap + b.cap, std::min(a.required, b.required), a.count + b.count, int(shapes.size() - 1), a.cost + b.cost});
+        out.push_back({a.cap + b.cap, std::min(a.required, b.required), a.count + b.count, int(shapes.size() - 1), a.cost + b.cost, a.buffers + b.buffers});
       }
+    };
+    if (!left.empty() && !right.empty() && (left.front().idle() || right.front().idle())) {
+      // Options that are never critical fall in buffers as they rise in load. Any of them can be the best for one of the other side.
+      for (const auto& a : left) {
+        for (const auto& b : right) {
+          pair(a, b);
+        }
+      }
+      return;
+    }
+    for (size_t i = 0, j = 0; i < left.size() && j < right.size();) {
+      const auto &a = left[i], &b = right[j];
+      pair(a, b);
       if (a.worth() < b.worth()) {
         ++i;
       } else if (b.worth() < a.worth()) {
@@ -381,14 +399,14 @@ inline std::optional<Timed_tree> timed_buffer_tree(std::span<const std::pair<int
           continue;
         }
         const double through = option.required - s.intrinsic_ps - s.resistance_ohm * option.cap * 1e-3;
-        if (!best || through - option.cost > value - best->cost) {
+        if (!best || (option.idle() ? option.buffers < best->buffers : through - option.cost > value - best->cost)) {
           best = &option;
           value = through;
         }
       }
       if (best) {
         shapes.push_back({best->shape, -1, int(k), tile});
-        staged.push_back({s.input_ff, value, 1, int(shapes.size() - 1), best->cost + buffer_cost_ps});
+        staged.push_back({s.input_ff, value, 1, int(shapes.size() - 1), best->cost + buffer_cost_ps, best->buffers + 1});
       }
     }
     out.insert(out.end(), staged.begin(), staged.end());

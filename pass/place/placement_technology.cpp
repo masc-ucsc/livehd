@@ -56,6 +56,53 @@ std::shared_ptr<const liberty::timing::Library> Technology::clock_library(std::s
   return parsed;
 }
 
+namespace {
+// The input pins that clock a cell: a declared clock, the related pin of an edge arc or (for edge-triggered state) of a setup
+// or hold check, and the pins that its state clocks name.
+std::set<std::string> clock_inputs(const liberty::timing::Cell& cell) {
+  std::set<std::string> result;
+  for (const auto& [pin, port] : cell.pins) {
+    if (port.clock && port.direction == "input") {
+      result.insert(pin);
+    }
+    for (const auto& arc : port.arcs) {
+      // A macro can make the clock that times its other outputs. That output pin is a source.
+      if (const auto from = cell.pins.find(arc.related_pin); from != cell.pins.end() && from->second.direction == "output") {
+        continue;
+      }
+      const bool edge = arc.type == "rising_edge" || arc.type == "falling_edge";
+      const bool check = arc.type.starts_with("setup_") || arc.type.starts_with("hold_");
+      if (edge || (check && cell.sequential && !cell.latch)) {
+        result.insert(arc.related_pin);
+      }
+    }
+  }
+  for (const auto& expr : cell.state_clocks) {
+    const auto pin = expr.substr(expr.starts_with('!') ? 1 : 0);
+    if (cell.pins.contains(pin)) {
+      result.insert(pin);
+    }
+  }
+  return result;
+}
+}  // namespace
+
+std::map<std::string, std::set<std::string>> Technology::macro_clock_pins(std::string extra_liberty) const {
+  std::map<std::string, std::set<std::string>> result;
+  const auto lib = clock_library(std::move(extra_liberty));
+  for (const auto& [name, macro] : lef.macros) {
+    if (!physical::hard_macro(macro)) {
+      continue;
+    }
+    if (const auto model = lib->cells.find(name); model != lib->cells.end()) {
+      if (auto pins = clock_inputs(model->second); !pins.empty()) {
+        result.emplace(name, std::move(pins));
+      }
+    }
+  }
+  return result;
+}
+
 // One representative instance per used master. A clock attribute alone is
 // insufficient: the timer also needs a propagation arc or a sampling check.
 void Technology::check_clock_sinks(const std::map<std::string, std::string>& instances, std::string extra_liberty) const {
@@ -80,31 +127,16 @@ void Technology::check_clock_sinks(const std::map<std::string, std::string>& ins
     }
     if (model != lib->cells.end()) {
       const auto& cell = model->second;
+      clocks.merge(clock_inputs(cell));
       for (const auto& [pin, port] : cell.pins) {
-        if (port.clock && port.direction == "input") {
-          clocks.insert(pin);
-        }
         for (const auto& arc : port.arcs) {
-          // A macro can make the clock that times its other outputs. That output pin is a source.
-          if (const auto from = cell.pins.find(arc.related_pin); from != cell.pins.end() && from->second.direction == "output") {
-            continue;
-          }
           const bool edge = arc.type == "rising_edge" || arc.type == "falling_edge";
           const bool check = arc.type.starts_with("setup_") || arc.type.starts_with("hold_");
-          if (edge || (check && cell.sequential && !cell.latch)) {
-            clocks.insert(arc.related_pin);
-          }
           // A dedicated clock buffer can mark its input as a clock. Its propagation arc is combinational.
           const bool buffer = port.direction == "output" && arc.type.starts_with("combinational") && buffers.contains(name);
           if (((edge || cell.clock_gate || buffer) && (arc.delay[0] || arc.delay[1])) || (check && (arc.constraint[0] || arc.constraint[1]))) {
             characterized.insert(arc.related_pin);
           }
-        }
-      }
-      for (const auto& expr : cell.state_clocks) {
-        const auto pin = expr.substr(expr.starts_with('!') ? 1 : 0);
-        if (cell.pins.contains(pin)) {
-          clocks.insert(pin);
         }
       }
       if (clocks.empty() && cell.sequential && !cell.latch && !cell.memory) {
@@ -157,6 +189,12 @@ rcx::Early_rc Options::placement_rcx(const Wire_rc& signal) const {
     static_cast<Wire_coupling&>(model.layers) = *clock_coupling;
   }
   return model;
+}
+
+Prects_library Options::library_roles() const {
+  auto roles = prects_library(technology().cells, control_ports);
+  add_clock_pins(roles, macro_clock_pins);
+  return roles;
 }
 
 const Technology& Options::technology() const {

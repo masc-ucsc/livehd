@@ -1,6 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-#include "inou/lefdef/tests/policy.hpp"
 #include "place.hpp"
 
 #include <algorithm>
@@ -13,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <print>
 #include <random>
@@ -21,12 +21,14 @@
 #include <tuple>
 
 #include "attrs.hpp"
-#include "growth_budget.hpp"
+#include "core/diag.hpp"
 #include "graph/graph_library_singleton.hpp"
+#include "growth_budget.hpp"
 #include "gtest/gtest.h"
 #include "handoff_rows.hpp"
 #include "inou/lefdef/lef_writer.hpp"
 #include "inou/lefdef/mapped_graph.hpp"
+#include "inou/lefdef/tests/policy.hpp"
 #include "macro_tracks.hpp"
 #include "memory_proxy.hpp"
 #include "node_util.hpp"
@@ -661,6 +663,55 @@ TEST(Placement, OverlapFootprintLeavesMirroredMacroNotchAvailable) {
   EXPECT_NO_THROW(check_legality(tech, fp));
   fp.components.back().place.x = 100;
   EXPECT_THROW(check_legality(tech, fp), std::runtime_error);
+}
+// The automatic halo keeps cells and movable macros away from a macro. Two macros that a floorplan fixes may stand closer.
+TEST(Placement, FixedMacrosMayStandInsideEachOthersAutomaticHalo) {
+  physical::Technology tech;
+  tech.dbu = 100;
+  tech.manufacturing_grid = .01;
+  tech.sites["s"] = {1, 1, true};
+  auto& ram = tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = ram.height = 2;
+  auto& logic = tech.macros["logic"];
+  logic.klass = "CORE";
+  logic.site = "s";
+  logic.width = logic.height = 1;
+  physical::Floorplan fp;
+  fp.dbu = 100;
+  fp.die = {0, 0, 6000, 4000};
+  for (int row = 0; row < 40; ++row) {
+    fp.rows.push_back({"r" + std::to_string(row), "s", 0, row * 100, 60, 100});
+  }
+  const auto add = [&](const char* name, const char* master, int64_t x, int64_t size, physical::Status status) {
+    Ann_place at(x, 2000, size, size);
+    at.status = status;
+    fp.components.push_back({name, master, at});
+  };
+  add("left", "ram", 2500, 200, physical::Status::FIXED);
+  add("right", "ram", 2800, 200, physical::Status::FIXED);  // one site apart; the automatic halo is ten rows
+  Options options;
+  EXPECT_NO_THROW(check_legality(tech, fp, options));
+  for (const size_t movable : {0, 1}) {
+    fp.components[movable].place.status = physical::Status::PLACED;
+    EXPECT_THROW(check_legality(tech, fp, options), std::runtime_error);
+    fp.components[movable].place.status = physical::Status::FIXED;
+  }
+  // a requested halo holds between fixed macros too
+  options.halo_x = options.halo_y = 2;
+  EXPECT_THROW(check_legality(tech, fp, options), std::runtime_error);
+  options.halo_x = options.halo_y = 0;
+  EXPECT_NO_THROW(check_legality(tech, fp, options));
+  options.halo_x = options.halo_y = -1;
+  // the bodies may not overlap
+  fp.components[1].place.x = 2600;
+  EXPECT_THROW(check_legality(tech, fp, options), std::runtime_error);
+  fp.components[1].place.x = 2800;
+  // a cell stays out of the halo
+  add("gate", "logic", 3900, 100, physical::Status::PLACED);
+  EXPECT_THROW(check_legality(tech, fp, options), std::runtime_error);
+  fp.components.back().place.x = 4000;
+  EXPECT_NO_THROW(check_legality(tech, fp, options));
 }
 TEST(Placement, ResizeDetectsSpacingChangeAtAnUnchangedRectangle) {
   physical::Technology tech;
@@ -8155,10 +8206,18 @@ TEST(Placement, UnplacedImportedPinsInitializeAndMoveInFpAndMacroStages) {
 }  // namespace livehd::placement
 
 namespace livehd::placement {
-TEST(Placement, ActualMacroPlacementKeepsPinTrackPhaseAndWarmFrame) {
-  const auto dir = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "macro_track_actual";
-  std::filesystem::create_directories(dir);
-  std::ofstream(dir / "ram.lef") << R"(VERSION 5.8 ;
+namespace {
+// A fixed inverter drives both inputs of a macro whose pins ask for one phase of the met2 tracks and one of the met1 tracks.
+struct Track_ram {
+  std::filesystem::path dir;
+  hhds::GraphLibrary source;
+  std::shared_ptr<hhds::Graph> graph;
+  physical::Floorplan fp;
+  Options options = plain_options();
+
+  explicit Track_ram(const std::string& test, const std::string& instance = "ram") : dir(std::filesystem::path(std::getenv("TEST_TMPDIR")) / test) {
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "ram.lef") << R"(VERSION 5.8 ;
 MACRO track_ram
  CLASS BLOCK ; ORIGIN 0 0 ; SIZE 4 BY 5.1 ; SYMMETRY X Y ;
  PIN A
@@ -8176,69 +8235,129 @@ MACRO track_ram
 END track_ram
 END LIBRARY
 )";
-  hhds::GraphLibrary source, flat;
-  auto io = source.create_io("macro_track_actual");
-  io->add_input("a", 0);
-  io->set_bits("a", 1);
-  io->add_output("y", 0);
-  io->set_bits("y", 1);
-  auto graph = io->create_graph();
-  auto inv = source.create_io("sky130_fd_sc_hd__inv_1");
-  inv->add_input("A", 0);
-  inv->add_output("Y", 0);
-  auto fixed = gu::create_typed_node(*graph, Ntype_op::Sub);
-  fixed.set_subnode(inv);
-  fixed.set_name("fixed");
-  fixed.create_sink_pin("A").connect_driver(graph->get_input_pin("a"));
-  auto signal = fixed.create_driver_pin("Y");
-  gu::set_bits(signal, 1);
-  Ann_place anchor(0, 0, 1380, 2720);
-  anchor.status = Ann_place::Status::FIXED;
-  anchor.orientation = Ann_place::Orientation::FN;
-  fixed.attr(attrs::place).set(anchor);
-  auto ram = source.create_io("track_ram");
-  ram->add_input("A", 0);
-  ram->add_input("B", 1);
-  ram->add_output("Y", 0);
-  auto node = gu::create_typed_node(*graph, Ntype_op::Sub);
-  node.set_subnode(ram);
-  node.set_name("ram");
-  node.create_sink_pin("A").connect_driver(signal);
-  node.create_sink_pin("B").connect_driver(signal);
-  auto output = node.create_driver_pin("Y");
-  gu::set_bits(output, 1);
-  graph->get_output_pin("y").connect_driver(output);
-  physical::Floorplan fp;
-  fp.design = "macro_track_actual";
-  fp.dbu = 1000;
-  fp.die = {0, 0, 46000, 81600};
-  for (int row = 0; row < 30; ++row) {
-    fp.rows.push_back({"r" + std::to_string(row), "unithd", 0, row * 2720, 100, 460, row % 2 ? physical::Orientation::FS : physical::Orientation::N});
+    auto io = source.create_io("macro_track_actual");
+    io->add_input("a", 0);
+    io->set_bits("a", 1);
+    io->add_output("y", 0);
+    io->set_bits("y", 1);
+    graph = io->create_graph();
+    auto inv = source.create_io("sky130_fd_sc_hd__inv_1");
+    inv->add_input("A", 0);
+    inv->add_output("Y", 0);
+    auto fixed = gu::create_typed_node(*graph, Ntype_op::Sub);
+    fixed.set_subnode(inv);
+    fixed.set_name("fixed");
+    fixed.create_sink_pin("A").connect_driver(graph->get_input_pin("a"));
+    auto signal = fixed.create_driver_pin("Y");
+    gu::set_bits(signal, 1);
+    Ann_place anchor(0, 0, 1380, 2720);
+    anchor.status = Ann_place::Status::FIXED;
+    anchor.orientation = Ann_place::Orientation::FN;
+    fixed.attr(attrs::place).set(anchor);
+    auto ram = source.create_io("track_ram");
+    ram->add_input("A", 0);
+    ram->add_input("B", 1);
+    ram->add_output("Y", 0);
+    auto node = gu::create_typed_node(*graph, Ntype_op::Sub);
+    node.set_subnode(ram);
+    node.set_name(instance);
+    node.create_sink_pin("A").connect_driver(signal);
+    node.create_sink_pin("B").connect_driver(signal);
+    auto output = node.create_driver_pin("Y");
+    gu::set_bits(output, 1);
+    graph->get_output_pin("y").connect_driver(output);
+    fp.design = "macro_track_actual";
+    fp.dbu = 1000;
+    fp.die = {0, 0, 46000, 81600};
+    for (int row = 0; row < 30; ++row) {
+      fp.rows.push_back({"r" + std::to_string(row), "unithd", 0, row * 2720, 100, 460, row % 2 ? physical::Orientation::FS : physical::Orientation::N});
+    }
+    fp.tracks = {
+        {"X", "met2",  90, 100, 460},
+        {"Y", "met1", 120, 240, 340}
+    };
+    options.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef", (dir / "ram.lef").string()};
+    options.floorplan = (dir / "frame.def").string();
+    options.output_dir = (dir / "out").string();
+    options.iterations = 0;
+    options.bins = 8;
   }
-  fp.tracks = {
-      {"X", "met2",  90, 100, 460},
-      {"Y", "met1", 120, 240, 340}
-  };
-  physical::write_def(fp, (dir / "frame.def").string());
-  auto options = plain_options();
-  options.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef", (dir / "ram.lef").string()};
-  options.floorplan = (dir / "frame.def").string();
-  options.output_dir = (dir / "out").string();
-  options.cache_dir = (dir / "cache").string();
-  options.iterations = 0;
-  options.bins = 8;
-  const auto first = place(*graph, flat, options);
-  EXPECT_NO_THROW(check_legality(physical::read_lef(options.lefs), first.floorplan));
-  const auto macro = std::find_if(first.floorplan.components.begin(), first.floorplan.components.end(), [](const auto& c) { return c.name == "ram"; });
-  ASSERT_NE(macro, first.floorplan.components.end());
-  EXPECT_EQ((macro->place.x + 230 - 90) % 460, 0);
-  EXPECT_EQ((macro->place.y + 170 - 120) % 340, 0);
-  EXPECT_EQ(macro->place.x % 5, 0);
-  EXPECT_EQ(macro->place.y % 5, 0);
-  EXPECT_EQ(first.pin_locations.at("ram:A").first, macro->place.x + 230);
-  hhds::GraphLibrary warm_library;
-  const auto warm = place(*graph, warm_library, options);
+  Result run() {
+    physical::write_def(fp, options.floorplan);
+    libraries.push_back(std::make_unique<hhds::GraphLibrary>());
+    return place(*graph, *libraries.back(), options);
+  }
+  static physical::Component ram(const Result& placed) {
+    const auto found = std::ranges::find(placed.floorplan.components, "track_ram", &physical::Component::macro);
+    EXPECT_NE(found, placed.floorplan.components.end());
+    return found == placed.floorplan.components.end() ? physical::Component{} : *found;
+  }
+
+private:
+  std::vector<std::unique_ptr<hhds::GraphLibrary>> libraries;
+};
+}  // namespace
+TEST(Placement, ActualMacroPlacementKeepsPinTrackPhaseAndWarmFrame) {
+  Track_ram design("macro_track_actual");
+  design.options.cache_dir = (design.dir / "cache").string();
+  const auto first = design.run();
+  EXPECT_NO_THROW(check_legality(physical::read_lef(design.options.lefs), first.floorplan));
+  const auto macro = design.ram(first);
+  EXPECT_EQ((macro.place.x + 230 - 90) % 460, 0);
+  EXPECT_EQ((macro.place.y + 170 - 120) % 340, 0);
+  EXPECT_EQ(macro.place.x % 5, 0);
+  EXPECT_EQ(macro.place.y % 5, 0);
+  EXPECT_EQ(first.pin_locations.at("ram:A").first, macro.place.x + 230);
+  const auto warm = design.run();
   EXPECT_EQ(first.floorplan.components, warm.floorplan.components);
+}
+// macro.fixed_access=any keeps a macro where the given floorplan fixed it. A pose that this flow saved has to meet the tracks.
+TEST(Placement, OnlyAMacroThatTheFloorplanFixesMayMissTheTracks) {
+  const Macro_pose beside{"ram", "track_ram", "N", 9.2, 13.6};
+  for (const bool handoff : {false, true}) {
+    Track_ram design(handoff ? "macro_off_tracks_handoff" : "macro_off_tracks");
+    design.options.route_handoff = handoff;
+    design.options.fixed_macro_off_track = true;
+    design.options.fixed_macro_poses = std::make_shared<const std::vector<Macro_pose>>(1, beside);
+    EXPECT_THROW(design.run(), std::runtime_error);
+
+    Ann_place place(9200, 13600, 4000, 5100);
+    place.status = Ann_place::Status::FIXED;
+    design.fp.components.push_back({"ram", "track_ram", place});
+    for (const bool saved : {true, false}) {
+      if (!saved) {
+        design.options.fixed_macro_poses.reset();
+      }
+      diag::sink().clear();  // it keeps one of two equal messages
+      const auto placed = design.run();
+      EXPECT_EQ(design.ram(placed).place.x, 9200);
+      EXPECT_EQ(design.ram(placed).place.y, 13600);
+      const auto warned = std::ranges::count(diag::sink().records(), "macro-pin-off-tracks", &diag::Diagnostic::code);
+      EXPECT_EQ(warned, 1) << handoff << saved;  // whatever the router behind it
+    }
+    design.options.fixed_macro_off_track = false;
+    EXPECT_THROW(design.run(), std::runtime_error);
+  }
+}
+// The nets of a floorplan name a macro as its COMPONENTS section does, also where the netlist separates the name differently.
+TEST(Placement, ImportedNetsFollowTheBindingOfTheirMacro) {
+  Track_ram design("macro_net_binding", "bank_0_ram");
+  Ann_place place(9520, 13890, 4000, 5100);  // on the tracks
+  place.status = Ann_place::Status::FIXED;
+  design.fp.components.push_back({"bank[0].ram", "track_ram", place});
+  design.fp.nets = {
+      {   "a",                               {{"PIN", "a"}, {"fixed", "A"}}},
+      {"n[1]", {{"fixed", "Y"}, {"bank[0].ram", "A"}, {"bank[0].ram", "B"}}},
+      {   "y",                         {{"bank[0].ram", "Y"}, {"PIN", "y"}}}
+  };
+  design.options.unresolved_def_nets = std::make_shared<const std::vector<physical::Net>>();
+  const auto placed = design.run();
+  EXPECT_EQ(design.ram(placed).place.x, 9520);
+  std::set<std::string> names;
+  for (const auto& net : placed.floorplan.nets) {
+    names.insert(net.name.str());
+  }
+  EXPECT_EQ(names, (std::set<std::string>{"a", "n[1]", "y"}));  // the names of the file come back with the result
 }
 TEST(Placement, LegalityClipsFixedMacroHalosAtCoreBoundary) {
   auto tech = physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});

@@ -247,6 +247,14 @@ Gate_clock_paths discrete_gate_paths(const physical::Floorplan& fp, const libert
         }
         const auto& cf = cp.steps[c];
         const auto& lf = lp.steps[l];
+        for (const auto& [path, end] : {
+                 std::pair{&cp, c},
+                 std::pair{&lp, l}
+        }) {
+          for (size_t i = 0; i < end; ++i) {
+            result.arm_nets.insert(path->steps[i].net);
+          }
+        }
         const auto retain = [&](const liberty::Clock_input_path& path, size_t end) {
           bool exclusive = true;
           for (size_t i = 0; i < end; ++i) {
@@ -263,14 +271,15 @@ Gate_clock_paths discrete_gate_paths(const physical::Floorplan& fp, const libert
         // A transparent latch closes on the gate edge. Preserve the two paths
         // from their common fork. An opposite-edge enable FF has an ordinary
         // half-cycle data path, so either clock arm can use electrical repeaters.
-        if (latch.shape->kind == Kind::latch) {
+        // Behind copies of one gate the arms have no common fork to preserve.
+        if (latch.shape->kind == Kind::latch && cf.net == lf.net) {
           retain(cp, c);
           retain(lp, l);
           coupled[label(cf)].insert(label(lf));
           coupled[label(lf)].insert(label(cf));
         }
         result.gates.push_back({gate.name, gate.shape->output, gate.shape->inputs[clock], gate.shape->inputs[control], latch.name, latch.shape->inputs[0],
-                                latch.shape->inputs[1], cf.net, net, label(cf), label(lf), gate.shape->polarity != gate.shape->levels[clock],
+                                latch.shape->inputs[1], cf.net, net, lf.net, label(cf), label(lf), gate.shape->polarity != gate.shape->levels[clock],
                                 latch.shape->kind == Kind::flip_flop});
       });
   for (const auto& [seed, neighbors] : coupled) {

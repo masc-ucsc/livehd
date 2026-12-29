@@ -117,6 +117,32 @@ TEST(PrectsNetworks, DistributionClosureExcludesSiblingsButPreservesDataAndGateE
   EXPECT_EQ(moved.path, (std::vector<std::string>{"ff:d"}));
 }
 
+TEST(PrectsNetworks, AMacroClockPinMakesItsNetAClock) {
+  auto roles = library();
+  physical::Technology tech;
+  physical::Floorplan fp;
+  for (const auto& [name, master] : std::vector<std::pair<std::string, std::string>>{
+           {"and", "logic2"},
+           { "m0",    "ram"},
+           { "m1",    "ram"}
+  }) {
+    fp.components.push_back({name, master, {}});
+  }
+  fp.nets = {
+      {"gated", {{"and", "y"}, {"m0", "ck"}, {"m1", "ck"}}},
+      { "data",  {{"PIN", "in"}, {"m0", "d"}, {"m1", "d"}}}
+  };
+  const auto plain = prects_networks(tech, fp, roles);
+  EXPECT_EQ(plain.clock_nets, (std::vector<bool>{false, false}));
+  EXPECT_EQ(plain.ignored, (std::vector<bool>{false, false}));
+  add_clock_pins(roles, {
+                            {"ram", {"ck"}}
+  });
+  const auto clocked = prects_networks(tech, fp, roles);
+  EXPECT_EQ(clocked.clock_nets, (std::vector<bool>{true, false}));
+  EXPECT_EQ(clocked.ignored, (std::vector<bool>{true, false}));
+}
+
 TEST(PrectsNetworks, DataThatAlsoClocksOneStateCellStaysData) {
   // An FSM state behind its fanout buffers, whose last buffer also clocks one state cell: the closure walks the
   // buffers back to the flop like a clock tree, but every net mostly feeds logic.

@@ -38,8 +38,10 @@ struct Bank_plan {
 // relative to the same free plan, including the poses of unrelated macros.
 // Optionally propose a separate movable GP start on the control's exact
 // slots within the same home. Empty when no reassignment shortens the
-// shared data buses.
+// shared data buses. With `fixed_off_track` (macro.fixed_access=any) the
+// signal pins of the fixed macros may miss the routing tracks.
 std::vector<Bank_plan> bank_plans(const Technology& technology, const physical::Floorplan& frame, std::pair<double, double> halo,
                                   std::optional<std::pair<double, double>> channel, std::string_view route_layers = {},
-                                  std::vector<Macro_pose>* movable_seed = nullptr, const std::map<std::string, std::string>& homes = {});
+                                  std::vector<Macro_pose>* movable_seed = nullptr, const std::map<std::string, std::string>& homes = {},
+                                  bool fixed_off_track = false);
 }  // namespace livehd::placement

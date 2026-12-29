@@ -281,7 +281,7 @@ public:
     } else {
       std::ranges::sort(ordinary, [&](const Load& a, const Load& b) { return sinks[a.id].name < sinks[b.id].name; });
       // A hard macro has its own insertion delay and arrival target. Never share its leaf driver with a flop.
-      using Home = std::tuple<std::string_view, double, std::string_view>;  // chunk, band, leaf class
+      using Home = std::tuple<std::string_view, double, std::string_view, uint64_t>;  // chunk, band, leaf class, leaf part
       std::map<Home, std::vector<Load>> flop_groups;
       // The band starts at the earliest effective arrival in it. Comparing
       // against that start bounds the full spread even for a chain of near ties.
@@ -321,7 +321,7 @@ public:
           std::vector<Load> singleton{load};
           partition(singleton, 0, 1, true, top);
         } else {
-          flop_groups[{sink.chunk, band, sink.leaf_class}].push_back(load);
+          flop_groups[{sink.chunk, band, sink.leaf_class, sink.leaf_part}].push_back(load);
         }
       }
       first_leaf = top.size();
@@ -395,11 +395,14 @@ public:
         intervals.push_back(arrival_interval(b, loads));
       }
     }
-    for (auto& load : top) {
-      double requested = 0;
-      for (auto member : tree.branches.at(load.id).children) {
-        requested = std::max(requested, sinks[member].leaf_delay_ps);
+    const auto wanted_delay = [&](const Load& leaf) {
+      double most = 0;
+      for (auto member : tree.branches.at(leaf.id).children) {
+        most = std::max(most, sinks[member].leaf_delay_ps);
       }
+      return most;
+    };
+    const auto pad = [&](Load& load, double requested) {
       // Each stage drives the actual input capacitance of the preceding stage.
       // Stop at the closest realizable arrival without consuming a site for zero gain.
       const auto unpadded = load;
@@ -421,6 +424,15 @@ public:
         load.cap = unpadded.cap;
         load.max_slew = std::min(load.max_slew, unpadded.max_slew);
       }
+    };
+    // What every leaf waits for, one chain ahead of the finished trunk gives all of them.
+    double common = 0;
+    if (limits.common_delay_at_root && !limits.balance && top.size() > 1
+        && std::ranges::none_of(top, [&](const Load& p) { return !sinks[p.first].chunk.empty(); })) {
+      common = std::ranges::min(top | std::views::transform(wanted_delay));
+    }
+    for (auto& load : top) {
+      pad(load, wanted_delay(load) - common);
     }
     if (std::ranges::any_of(top, [&](const Load& p) { return !sinks[p.first].chunk.empty(); })) {
       std::map<std::string_view, std::vector<Load>> homes;
@@ -470,6 +482,9 @@ public:
       if (!root.leaf && (root.children.size() > 1 || chunk_entry)) {
         size_shared_root(top.front(), *source);
       }
+    }
+    for (auto& load : top) {
+      pad(load, common);
     }
     if (source && (!top.empty() || !source->direct.empty())) {
       for (const auto& s : source->direct) {
@@ -2233,14 +2248,14 @@ std::vector<Clock_branch> plan_gated_leaves(const std::vector<Clock_sink>& sinks
   if (limits.fanout < 2) {
     return {};
   }
-  std::map<std::tuple<Name, Name, double, double>, std::vector<size_t>> groups;
+  std::map<std::tuple<Name, Name, uint64_t, double, double>, std::vector<size_t>> groups;
   for (size_t i = 0; i < sinks.size(); ++i) {
     const auto& s = sinks[i];
     if (s.macro || !s.coupled_group.empty() || s.drive_steps || s.separate_leaf || s.leaf_delay_ps || s.cap_ff <= 0 || !std::isfinite(s.tail_lo_ps())
         || !std::isfinite(s.tail_hi_ps())) {
       return {};
     }
-    groups[{s.chunk, s.leaf_class, s.tail_lo_ps(), s.tail_hi_ps()}].push_back(i);
+    groups[{s.chunk, s.leaf_class, s.leaf_part, s.tail_lo_ps(), s.tail_hi_ps()}].push_back(i);
   }
   std::vector<Clock_branch> leaves;
   try {

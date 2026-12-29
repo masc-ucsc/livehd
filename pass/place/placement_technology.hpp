@@ -3,6 +3,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 
 #include "inou/lefdef/physical.hpp"
@@ -22,6 +23,9 @@ struct Technology {
   uint64_t content_hash = 0;
   Technology(const std::vector<std::string>& paths, const std::string& lib, const std::array<std::string, 2>& ties = {});
   void check_clock_sinks(const std::map<std::string, std::string>& instances, std::string extra_liberty) const;
+  // The clock inputs of every hard macro that has a timing model, by master. `cells` holds only the standard cells, and a
+  // macro's LEF need not mark its clock pin, so its Liberty model is the source for the clock roles (add_clock_pins).
+  std::map<std::string, std::set<std::string>> macro_clock_pins(std::string extra_liberty) const;
   std::shared_ptr<const liberty::timing::Library> clock_library(std::string extra_liberty = {}) const;
 
 private:

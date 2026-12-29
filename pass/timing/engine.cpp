@@ -742,12 +742,7 @@ void Engine::refresh_cases(bool schedule) {
       push_backward(p);
       dirty_clock(p);
       if (const auto e = endpoint_of(p); e != no_endpoint) {
-        for (size_t slot = 0; slot < slots_; ++slot) {
-          for (unsigned t = 0; t < 2; ++t) {
-            store(endpoint_required_, (e * slots_ + slot) * 2 + t,
-                  endpoint_requirement(e, slot, t));
-          }
-        }
+        refresh_requirement(e);
         touch_endpoint(p);
       }
     }
@@ -856,7 +851,7 @@ void Engine::prepare() {
     if (pin >= pins) {
       throw std::invalid_argument("cut pin out of range");
     }
-    cut_[pin] = 1;
+    cut_[pin] = by_constraint;
   }
   for (const auto pin : constraints_.excluded_endpoints) {
     if (pin >= pins) {
@@ -902,7 +897,31 @@ void Engine::prepare() {
       throw std::invalid_argument("clock group out of range");
     }
   }
-  mark_clock_network();
+  const auto stopped = mark_clock_network();
+  // Data starts at a clock pin only when a clock comes there. Behind a clock
+  // gate that nobody recognized the enable would start it as well, a whole path
+  // late. The output of a recognized gate is ordered after its clock input
+  // alone (Netlist::levelize), so off the clock network it is not timed either.
+  if (!constraints_.clocks.empty()) {
+    for (uint32_t c = 0; c < cells; ++c) {
+      const auto type = netlist_->type_of(c);
+      if (!types_.type(type).sequential && !types_.type(type).memory) {
+        continue;
+      }
+      for (const auto &arc : types_.arcs(type)) {
+        if (const auto pin = netlist_->pin(c, arc.from);
+            arc.kind == Arc_kind::launch && clock_pin_[pin] == 0 &&
+            cut_[pin] == 0) {
+          cut_[pin] = no_clock;
+        }
+      }
+    }
+  }
+  for (const auto &[output, gate] : netlist_->discrete_clock_gates()) {
+    if (clock_pin_[output] == 0 && cut_[output] == 0) {
+      cut_[output] = no_clock;
+    }
+  }
   compute_loads();
 
   // Endpoints: the data pins of clocked flip-flops, and the primary outputs
@@ -921,6 +940,7 @@ void Engine::prepare() {
   endpoints_.clear();
   report_.unclocked_endpoints = 0;
   report_.unclocked_flops = 0;
+  report_.stopped_flops = 0;
   for (uint32_t c = 0; c < cells; ++c) {
     const auto type_id = netlist_->type_of(c);
     const auto &type = types_.type(type_id);
@@ -930,7 +950,7 @@ void Engine::prepare() {
     if (type_id == Cell_types::output_port_type) {
       continue; // below
     }
-    bool clocked = true, any_check = false;
+    bool clocked = true, any_check = false, still = false;
     for (uint32_t local = 0; local < type.pin_count; ++local) {
       if (netlist_->untimed(netlist_->pin(c, local))) {
         continue;
@@ -952,6 +972,10 @@ void Engine::prepare() {
         continue;
       }
       any_check = true;
+      if (clock_pin_[clock_pin] == 0 && (fixed(clock_pin) || stopped[clock_pin])) {
+        still = true; // the clock never moves here: nothing to check
+        continue;
+      }
       has_clock = clock_pin_[clock_pin] == 2 ||
                   (type.characterized_gate && clock_pin_[clock_pin] == 1);
       clocked = clocked && has_clock;
@@ -969,6 +993,8 @@ void Engine::prepare() {
     }
     if (any_check && !clocked) {
       ++report_.unclocked_flops;
+    } else if (still) {
+      ++report_.stopped_flops;
     }
   }
   {
@@ -991,6 +1017,7 @@ void Engine::prepare() {
       }
     }
   }
+  find_gate_controls();
   std::sort(endpoints_.begin(), endpoints_.end(),
             [](const Endpoint &a, const Endpoint &b) { return a.pin < b.pin; });
   endpoints_.erase(std::unique(endpoints_.begin(), endpoints_.end(),
@@ -1053,12 +1080,57 @@ void Engine::prepare() {
   }
 }
 
-void Engine::mark_clock_network() {
-  // The ideal clock: from each clock source through buffers and gates to the
-  // clock pins of flip-flops. Nothing inside it is timed as data; a flip-flop's
-  // clock pin is launched at time 0 with the clock's transition. A source of
-  // another clock (a generated clock on a divider, a clock made on a pin) ends
-  // the network that reaches it: what is behind belongs to that clock.
+// Both edges of a clock have to get through a cell. A gate with a constant
+// enable that never opens has at most the arc that ends a pulse under way.
+bool Engine::passes_clock(uint32_t input, uint32_t output) const {
+  const auto cell = netlist_->cell_of(input);
+  std::array<bool, 2> passes{};
+  for (const auto &arc : types_.arcs_into(netlist_->type_of(cell),
+                                          netlist_->local_of(output))) {
+    if (arc.kind != Arc_kind::combinational ||
+        arc.from != netlist_->local_of(input) || !arc_enabled(cell, arc)) {
+      continue;
+    }
+    for (const auto &[in, out] : combos_of(arc)) {
+      // An arc without any table is not characterized: that says nothing about
+      // its edges.
+      const bool other_only = types_.table(arc, 0, 0, out) == no_index &&
+                              types_.table(arc, 0, 0, out ^ 1) != no_index;
+      passes[out] |= !other_only && transition_enabled(cell, arc, in, out);
+    }
+  }
+  return passes[0] && passes[1];
+}
+
+// An integrated gate stays closed when all its enable and test inputs are tied
+// low. Its arcs do not always tell: some libraries write only those of the open
+// gate, others give them no condition.
+bool Engine::closed_gate(uint32_t cell) const {
+  if (!types_.type(netlist_->type_of(cell)).clock_gate) {
+    return false;
+  }
+  bool controlled = false;
+  for (uint32_t pin = netlist_->first_pin(cell),
+                end = netlist_->first_pin(cell + 1);
+       pin < end; ++pin) {
+    if (netlist_->pin_type(pin).gate_control) {
+      if (!fixed(pin) || case_value_[pin] != 0) {
+        return false;
+      }
+      controlled = true;
+    }
+  }
+  return controlled;
+}
+
+// The ideal clock: from each clock source through buffers and gates to the
+// clock pins of flip-flops. Nothing inside it is timed as data; a flip-flop's
+// clock pin is launched at time 0 with the clock's transition. A source of
+// another clock (a generated clock on a divider, a clock made on a pin) ends
+// the network that reaches it: what is behind belongs to that clock.
+// Returns a flag per pin: the clock would come here, but only through a gate
+// that never opens.
+std::vector<uint8_t> Engine::mark_clock_network() {
   if (constraints_.clocks.size() > 255) {
     throw std::invalid_argument("at most 255 clocks");
   }
@@ -1090,44 +1162,100 @@ void Engine::mark_clock_network() {
       source_clock[pin] = static_cast<uint32_t>(c);
     }
   }
-  std::vector<uint32_t> work;
-  const auto reach = [&](uint32_t pin, uint32_t clock, bool source,
-                         bool inverted) {
-    if (clock_pin_[pin] != 0 || fixed(pin)) {
-      return;
-    }
-    if (!source && source_clock.contains(pin)) {
-      return;
+  const auto latch_clock = [&](uint32_t pin) {
+    const auto cell = netlist_->cell_of(pin);
+    return netlist_->gating_latch(cell) &&
+           netlist_->local_of(pin) ==
+               types_.type(netlist_->type_of(cell)).clock_shape.inputs[0];
+  };
+  // A clock pin of a register or latch: the network ends here.
+  const auto leaf = [&](uint32_t pin) {
+    const auto &type = types_.type(netlist_->type_of(netlist_->cell_of(pin)));
+    return latch_clock(pin) || (netlist_->pin_type(pin).clock &&
+                                type.sequential && !type.clock_gate);
+  };
+  // Whether the network goes into a pin that a wire or a cell leads to.
+  const auto enters = [&](uint32_t pin) {
+    if (clock_pin_[pin] != 0 || fixed(pin) || source_clock.contains(pin)) {
+      return false;
     }
     const auto cell = netlist_->cell_of(pin);
     const auto &type = types_.type(netlist_->type_of(cell));
-    const auto &pin_ty = netlist_->pin_type(pin);
-    const bool latch_clock =
-        netlist_->gating_latch(cell) &&
-        netlist_->local_of(pin) == type.clock_shape.inputs[0];
-    if (!source && netlist_->has_published_clock() &&
-        !netlist_->is_driver(pin) && !latch_clock && !pin_ty.clock &&
-        netlist_->type_of(cell) != Cell_types::output_port_type) {
-      const auto local = netlist_->local_of(pin);
-      const bool distributes = std::ranges::any_of(
-          types_.arcs(netlist_->type_of(cell)), [&](const Arc &arc) {
-            if (arc.kind != Arc_kind::combinational || arc.from != local ||
-                type.clock_gate) {
-              return false;
-            }
-            const auto out = netlist_->pin(cell, arc.to);
-            const auto gate = netlist_->discrete_clock_gates().find(out);
-            return netlist_->published_clock_driver(out) &&
-                   (gate == netlist_->discrete_clock_gates().end() ||
-                    gate->second.clock == pin);
-          });
-      if (!distributes) {
-        return;
+    if (!netlist_->has_published_clock() || netlist_->is_driver(pin) ||
+        latch_clock(pin) || netlist_->pin_type(pin).clock ||
+        netlist_->type_of(cell) == Cell_types::output_port_type) {
+      return true;
+    }
+    const auto local = netlist_->local_of(pin);
+    return std::ranges::any_of(
+        types_.arcs(netlist_->type_of(cell)), [&](const Arc &arc) {
+          if (arc.kind != Arc_kind::combinational || arc.from != local ||
+              type.clock_gate) {
+            return false;
+          }
+          const auto out = netlist_->pin(cell, arc.to);
+          const auto gate = netlist_->discrete_clock_gates().find(out);
+          return netlist_->published_clock_driver(out) &&
+                 (gate == netlist_->discrete_clock_gates().end() ||
+                  gate->second.clock == pin);
+        });
+  };
+  // One step along the network: the loads of a net, or the outputs of a cell.
+  // `next` gets the pin, whether the way there inverts and whether both edges
+  // get through.
+  const auto onward = [&](uint32_t pin, auto &&next) {
+    if (netlist_->net_of(pin) != no_index && netlist_->is_driver(pin)) {
+      for (const auto sink : netlist_->sinks_of(netlist_->net_of(pin))) {
+        next(sink, false, true);
       }
+    }
+    const auto cell = netlist_->cell_of(pin);
+    const auto local = netlist_->local_of(pin);
+    if (types_.type(netlist_->type_of(cell)).clock_gate &&
+        !netlist_->pin_type(pin).clock) {
+      return;
+    }
+    const bool closed = closed_gate(cell);
+    for (const auto &arc : types_.arcs(netlist_->type_of(cell))) {
+      if (arc.kind != Arc_kind::combinational || arc.from != local ||
+          (!closed && !arc_enabled(cell, arc))) {
+        continue;
+      }
+      const auto output = netlist_->pin(cell, arc.to);
+      if (netlist_->has_published_clock() &&
+          !netlist_->published_clock_driver(output)) {
+        continue;
+      }
+      const auto found = netlist_->discrete_clock_gates().find(output);
+      if (found != netlist_->discrete_clock_gates().end() &&
+          found->second.clock != pin) {
+        continue;
+      }
+      next(output, arc.sense == Sense::negative,
+           !closed && passes_clock(pin, output));
+    }
+  };
+  // A cell that lets one edge through may lack a table. Only a constant input
+  // tells that a gate never opens.
+  const auto held = [&](uint32_t cell) {
+    for (uint32_t pin = netlist_->first_pin(cell),
+                  end = netlist_->first_pin(cell + 1);
+         pin < end; ++pin) {
+      if (fixed(pin)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  std::vector<uint32_t> work, shut;
+  const auto reach = [&](uint32_t pin, uint32_t clock, bool source,
+                         bool inverted) {
+    if (source ? clock_pin_[pin] != 0 || fixed(pin) : !enters(pin)) {
+      return;
     }
     pin_clock_[pin] = static_cast<uint8_t>(clock);
     clock_inverted_[pin] = inverted;
-    if (latch_clock || (pin_ty.clock && type.sequential && !type.clock_gate)) {
+    if (leaf(pin)) {
       clock_pin_[pin] = 2;
       unsupported_ideal_phase_ |= inverted &&
                                   !constraints_.clocks[clock].propagated &&
@@ -1149,39 +1277,28 @@ void Engine::mark_clock_network() {
     while (!work.empty()) {
       const auto pin = work.back();
       work.pop_back();
-      const auto clock = pin_clock_[pin];
-      if (netlist_->net_of(pin) != no_index && netlist_->is_driver(pin)) {
-        for (const auto sink : netlist_->sinks_of(netlist_->net_of(pin))) {
-          reach(sink, clock, false, clock_inverted_[pin]);
+      onward(pin, [&](uint32_t to, bool inverts, bool passes) {
+        if (passes) {
+          reach(to, pin_clock_[pin], false, clock_inverted_[pin] != inverts);
+        } else if (held(netlist_->cell_of(to))) {
+          shut.push_back(to);
         }
-      }
-      const auto cell = netlist_->cell_of(pin);
-      const auto local = netlist_->local_of(pin);
-      if (types_.type(netlist_->type_of(cell)).clock_gate &&
-          !netlist_->pin_type(pin).clock) {
-        continue;
-      }
-      for (const auto &arc : types_.arcs(netlist_->type_of(cell))) {
-        if (!arc_enabled(cell, arc)) {
-          continue;
-        }
-        if (arc.kind == Arc_kind::combinational && arc.from == local) {
-          const auto output = netlist_->pin(cell, arc.to);
-          if (netlist_->has_published_clock() &&
-              !netlist_->published_clock_driver(output)) {
-            continue;
-          }
-          const auto found = netlist_->discrete_clock_gates().find(output);
-          if (found != netlist_->discrete_clock_gates().end() &&
-              found->second.clock != pin) {
-            continue;
-          }
-          reach(output, clock, false,
-                clock_inverted_[pin] != (arc.sense == Sense::negative));
-        }
+      });
+    }
+  }
+  // Behind the gates that never open, where no running clock comes either.
+  std::vector<uint8_t> stopped(netlist_->pins(), 0);
+  while (!shut.empty()) {
+    const auto pin = shut.back();
+    shut.pop_back();
+    if (stopped[pin] == 0 && enters(pin)) {
+      stopped[pin] = 1;
+      if (!leaf(pin)) {
+        onward(pin, [&](uint32_t to, bool, bool) { shut.push_back(to); });
       }
     }
   }
+  return stopped;
 }
 
 // Walk only the marked clock topology. Both polarities need their own slews
@@ -1257,7 +1374,7 @@ void Engine::trace_generated_clock_logic() {
     }
     std::unordered_set<uint32_t> reached;
     for (auto pin : netlist_->order()) {
-      if (!cone.contains(pin) || cut_[pin]) {
+      if (!cone.contains(pin) || cut_[pin] == by_constraint) {
         continue;
       }
       bool from_master = false;
@@ -1577,6 +1694,22 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
     return;
   }
   for (auto p : subset) {
+    if (clock_pin_[p] == 1 && !netlist_->is_driver(p)) {
+      // The clock input of a gate checks the other inputs of that gate.
+      const auto cell = netlist_->cell_of(p);
+      const auto &shape = types_.type(netlist_->type_of(cell)).clock_shape;
+      if (shape.kind == liberty::Clock_cell_kind::gate) {
+        for (const auto input : shape.inputs) {
+          const auto pin = netlist_->pin(cell, input);
+          if (const auto e = endpoint_of(pin);
+              e != no_endpoint && endpoints_[e].gate_clock == p) {
+            refresh_requirement(e);
+            push_backward(pin);
+            touch_endpoint(pin);
+          }
+        }
+      }
+    }
     if (clock_pin_[p] != 2 || cut_[p]) {
       continue;
     }
@@ -1615,12 +1748,7 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
       if (e == no_endpoint) {
         continue;
       }
-      for (size_t slot = 0; slot < slots_; ++slot) {
-        for (unsigned t = 0; t < 2; ++t) {
-          store(endpoint_required_, (e * slots_ + slot) * 2 + t,
-                endpoint_requirement(e, slot, t));
-        }
-      }
+      refresh_requirement(e);
       push_backward(dest);
       touch_endpoint(dest);
     }
@@ -1852,11 +1980,47 @@ Engine::Clock_edge Engine::clock_edge(uint32_t pin, size_t k, unsigned t,
       (early ? clock_early_
              : clock_late_)[(size_t(clock_index_[pin]) * corners_ + k) * 2 + t];
   if (!std::isfinite(edge.arrival)) {
-    throw std::runtime_error(
-        std::format("uncharacterized propagated clock path at cell {} pin {}",
-                    netlist_->cell_of(pin), netlist_->pin_type(pin).name));
+    const auto end = last_clocked_pin(pin);
+    throw Uncharacterized_clock(
+        pin, end,
+        std::format("uncharacterized propagated clock path at cell {} pin {}: "
+                    "it ends at cell {} pin {}",
+                    netlist_->cell_of(pin), netlist_->pin_type(pin).name,
+                    netlist_->cell_of(end), netlist_->pin_type(end).name));
   }
   return edge;
+}
+
+// Up the clock path of a pin without an arrival: the first pin that has one.
+uint32_t Engine::last_clocked_pin(uint32_t pin) const {
+  const auto timed = [&](uint32_t p) {
+    return clock_index_[p] != no_index &&
+           std::isfinite(
+               clock_late_[size_t(clock_index_[p]) * corners_ * 2].arrival);
+  };
+  std::unordered_set<uint32_t> seen;
+  while (!timed(pin) && seen.insert(pin).second) {
+    auto up = no_index;
+    if (const auto net = netlist_->net_of(pin);
+        net != no_index && !netlist_->is_driver(pin)) {
+      up = netlist_->driver_of(net);
+    } else {
+      const auto cell = netlist_->cell_of(pin);
+      for (const auto &arc :
+           types_.arcs_into(netlist_->type_of(cell), netlist_->local_of(pin))) {
+        if (const auto from = netlist_->pin(cell, arc.from);
+            clock_index_[from] != no_index) {
+          up = from;
+          break;
+        }
+      }
+    }
+    if (up == no_index || clock_index_[up] == no_index) {
+      break;
+    }
+    pin = up;
+  }
+  return pin;
 }
 
 void Engine::compute_loads() {
@@ -2863,6 +3027,12 @@ void Engine::predict_gate_insertion() {
       }
     }
   }
+  for (const auto &endpoint : endpoints_) {
+    if (endpoint.gate_clock != no_index &&
+        !netlist_->sampled_gate_control(endpoint.pin)) {
+      reserve(endpoint.gate_clock, endpoint.gate_clock);
+    }
+  }
   for (const auto &[cell, clocks] : netlist_->gate_enable_storage()) {
     const auto &shape = types_.type(netlist_->type_of(cell)).clock_shape;
     const auto capture = netlist_->pin(cell, shape.inputs[0]);
@@ -3221,6 +3391,102 @@ float Engine::endpoint_budget(size_t e, size_t g, uint32_t clock) const {
   return relation;
 }
 
+// The data inputs of the gates in the clock network. Such an input may only
+// change while the clock input holds the output still, so it has to arrive
+// before the edge that opens the gate and stay until the one that closes it:
+// the check a static timer infers, without a margin of its own.
+void Engine::find_gate_controls() {
+  for (uint32_t cell = 0; cell < netlist_->cells(); ++cell) {
+    const auto &shape = types_.type(netlist_->type_of(cell)).clock_shape;
+    if (shape.kind != liberty::Clock_cell_kind::gate) {
+      continue;
+    }
+    const auto output = netlist_->pin(cell, shape.output);
+    if (clock_pin_[output] == 0) {
+      continue;
+    }
+    size_t clocks = 0, clock_input = 0;
+    const auto known = netlist_->discrete_clock_gates().find(output);
+    for (size_t i = 0; i < shape.inputs.size(); ++i) {
+      const auto pin = netlist_->pin(cell, shape.inputs[i]);
+      if (known == netlist_->discrete_clock_gates().end()
+              ? clock_pin_[pin] != 0
+              : known->second.clock == pin) {
+        ++clocks;
+        clock_input = i;
+      }
+    }
+    if (clocks != 1) {
+      continue; // two clocks meet here: neither is an enable
+    }
+    const auto clock = netlist_->pin(cell, shape.inputs[clock_input]);
+    const uint8_t opens = shape.levels[clock_input] ? 0 : 1;
+    const auto domain = edge_clock(clock, opens);
+    if (clock_pin_[clock] == 0 || domain == no_index) {
+      continue;
+    }
+    for (const auto input : shape.inputs) {
+      const auto pin = netlist_->pin(cell, input);
+      if (pin != clock && clock_pin_[pin] == 0 && !excluded_[pin] &&
+          !netlist_->untimed(pin)) {
+        Endpoint endpoint{.pin = pin, .clock = domain};
+        endpoint.gate_clock = clock;
+        endpoint.opens = opens;
+        endpoints_.push_back(endpoint);
+      }
+    }
+  }
+}
+
+std::vector<uint32_t> Engine::capture_pins(uint32_t pin) const {
+  std::vector<uint32_t> pins;
+  const auto e = endpoint_of(pin);
+  if (e == no_endpoint || endpoints_[e].port) {
+    return pins;
+  }
+  if (endpoints_[e].gate_clock != no_index) {
+    pins.push_back(endpoints_[e].gate_clock);
+    return pins;
+  }
+  const auto cell = netlist_->cell_of(pin);
+  for (const auto &arc :
+       types_.arcs_into(netlist_->type_of(cell), netlist_->local_of(pin))) {
+    if (const auto clock = netlist_->pin(cell, arc.from);
+        arc.kind == Arc_kind::setup && !std::ranges::contains(pins, clock)) {
+      pins.push_back(clock);
+    }
+  }
+  return pins;
+}
+
+// The closing edge that holds an enable is the one before the opening edge its
+// setup is checked against, counted from the launch edge. +inf: not checked,
+// also without the phases of the clock.
+float Engine::gate_hold_relation(const Endpoint &endpoint, size_t group) const {
+  const auto closing = edge_clock(endpoint.gate_clock, endpoint.opens ^ 1u);
+  if (closing == no_index || constraints_.nominal_edges_ps.empty() ||
+      setup_relation(group, endpoint.clock) == inf ||
+      hold_relation(group, closing) == inf) {
+    return inf;
+  }
+  const auto &clock = clock_at(endpoint.gate_clock);
+  const float high = clock.high_ps.value_or(clock.period_ps * .5f);
+  const bool at_source_fall = endpoint.clock != pin_clock_[endpoint.gate_clock];
+  return constraints_
+             .nominal_edges_ps[group * constraints_.clocks.size() +
+                               endpoint.clock] -
+         (at_source_fall ? high : clock.period_ps - high);
+}
+
+void Engine::refresh_requirement(size_t e) {
+  for (size_t slot = 0; slot < slots_; ++slot) {
+    for (unsigned t = 0; t < 2; ++t) {
+      store(endpoint_required_, (e * slots_ + slot) * 2 + t,
+            endpoint_requirement(e, slot, t));
+    }
+  }
+}
+
 // The requirement of one endpoint in a slot (a corner of a launch group) and
 // transition: the time to the capture edge less the setup (or the output
 // delay), uncertainty and depth margin. +inf: not checked.
@@ -3239,6 +3505,20 @@ float Engine::endpoint_requirement(size_t e, size_t s, unsigned t,
   float requirement = inf;
   if (endpoint.port) {
     requirement = relation - port_delay_[cell];
+  } else if (const auto gate = endpoint.gate_clock; gate != no_index) {
+    requirement = relation + clock_edge(gate, k, endpoint.opens, true).arrival;
+    if (clock_spread_) {
+      requirement += setup_clock_credit(pin, s, t, gate, endpoint.opens, path);
+    }
+    // An enable launched from the leaves sees the gate above them. One sampled
+    // on the branch of the gate moves with it.
+    if (options_.predict_gate_insertion &&
+        !netlist_->sampled_gate_control(pin)) {
+      requirement -= gate_insertion_ps(gate, k, endpoint.opens);
+    }
+    if (requirement == inf) {
+      return inf;
+    }
   } else {
     unsigned worst_edge = 0;
     uint32_t worst_capture = no_index;
@@ -3423,11 +3703,12 @@ void Engine::measure_endpoints() {
       float slack_k = inf;
       for (size_t g = 0; g < groups_; ++g) {
         for (unsigned t = 0; t < 2; ++t) {
-          const auto at = index(endpoint.pin, g * C + k, t);
-          if (arrival_[at] == -inf || required_[at] == inf) {
+          const float arrival = arrival_[index(endpoint.pin, g * C + k, t)];
+          const float required = endpoint_seed(e, g * C + k, t);
+          if (arrival == -inf || required == inf) {
             continue;
           }
-          const float s = required_[at] - arrival_[at];
+          const float s = required - arrival;
           slack_k = std::min(slack_k, s);
           if (k == options_.path_corner && s < endpoint_path_slack_[e]) {
             endpoint_path_slack_[e] = s;
@@ -3569,7 +3850,7 @@ Engine::Launches Engine::launches(size_t slot) const {
   return late;
 }
 
-std::vector<float> Engine::needed_periods(std::vector<Path_periods>* paths) const {
+std::vector<float> Engine::needed_periods(std::vector<Path_periods>* paths, bool full_cycles) const {
   if (paths) {
     paths->assign(constraints_.clocks.size(), {});
   }
@@ -3595,6 +3876,9 @@ std::vector<float> Engine::needed_periods(std::vector<Path_periods>* paths) cons
       }
       const bool port = endpoints_[e].external_output || constraints_.from_port(group);
       const auto period = port && !constraints_.port_period_ps.empty() ? constraints_.port_period_ps[clock] : constraints_.clocks[clock].period_ps;
+      if (full_cycles && budget < .999F * period) {
+        continue;
+      }
       const auto extend = [&](float& longest, float left) {
         if (std::isfinite(left)) {
           longest = std::max(longest, (budget - left) * (period / budget));
@@ -4216,6 +4500,45 @@ Engine::Hold_path Engine::hold_path(size_t e,
                  origins ? origins->pin : no_index, no_index, first, t, false);
         continue;
       }
+      // One capture edge: its arrival, what the check adds, and the time from
+      // the launch edge.
+      const auto against = [&](uint32_t clock_pin, unsigned falling,
+                               float capture_ps, float check_ps, float budget) {
+        const auto credit = [&](uint32_t origin) {
+          return origin == no_index
+                     ? 0.f
+                     : common_clock_credit(origin / 2, clock_pin, h, origin % 2,
+                                           falling);
+        };
+        float adjusted = first;
+        uint32_t launch = origins ? origins->pin : no_index;
+        if (clock_spread_ && origins) {
+          adjusted += credit(launch);
+          if (origins->second != inf) {
+            const auto second = origins->second + credit(origins->second_pin);
+            if (second < adjusted) {
+              launch = origins->second_pin;
+              adjusted = second;
+            }
+          }
+          if (origins->others < adjusted) {
+            launch = no_index;
+            adjusted = origins->others;
+          }
+        }
+        const float required = check_ps + capture_ps - (adjusted - first);
+        consider(first - required - budget, launch, clock_pin, first, t,
+                 falling);
+      };
+      if (const auto gate = endpoint.gate_clock; gate != no_index) {
+        const unsigned closes = endpoint.opens ^ 1u;
+        if (const auto budget = gate_hold_relation(endpoint, g);
+            budget != inf) {
+          against(gate, closes, clock_edge(gate, h, closes, false).arrival, 0,
+                  budget);
+        }
+        continue;
+      }
       for (const auto &arc : types_.arcs_into(type, netlist_->local_of(pin))) {
         if (!arc_enabled(cell, arc)) {
           continue;
@@ -4238,32 +4561,8 @@ Engine::Hold_path Engine::hold_path(size_t e,
         if (budget == inf) {
           continue;
         }
-        const auto credit = [&](uint32_t origin) {
-          return origin == no_index
-                     ? 0.f
-                     : common_clock_credit(origin / 2, clock_pin, h, origin % 2,
-                                           arc.falling);
-        };
-        float adjusted = first;
-        uint32_t launch = origins ? origins->pin : no_index;
-        if (clock_spread_ && origins) {
-          adjusted += credit(launch);
-          if (origins->second != inf) {
-            const auto second = origins->second + credit(origins->second_pin);
-            if (second < adjusted) {
-              launch = origins->second_pin;
-              adjusted = second;
-            }
-          }
-          if (origins->others < adjusted) {
-            launch = no_index;
-            adjusted = origins->others;
-          }
-        }
-        const float required =
-            types_.lookup(table, query) + capture.arrival - (adjusted - first);
-        consider(first - required - budget, launch, clock_pin, first, t,
-                 arc.falling);
+        against(clock_pin, arc.falling, capture.arrival,
+                types_.lookup(table, query), budget);
       }
     }
   }
@@ -4479,11 +4778,12 @@ void Engine::electrical_excess(uint32_t p, double &slew_excess,
   const auto cell = netlist_->cell_of(p);
   const auto type = netlist_->type_of(cell);
   const auto local = netlist_->local_of(p);
+  const float usable = 1 - options_.limit_margin;
   for (size_t k = 0; k < corners_; ++k) {
     if (!(options_.setup_corners >> k & 1u)) {
       continue;
     }
-    const float limit = types_.max_transition(type, local, k);
+    const float limit = types_.max_transition(type, local, k) * usable;
     if (limit != inf && limit > 0 && clock && clock_index_[p] != no_index) {
       for (unsigned t = 0; t < 2; ++t) {
         const auto &edge =
@@ -4506,7 +4806,7 @@ void Engine::electrical_excess(uint32_t p, double &slew_excess,
     }
     const auto net = netlist_->net_of(p);
     if (net != no_index && netlist_->is_driver(p)) {
-      const float cap_limit = types_.max_capacitance(type, local, k);
+      const float cap_limit = types_.max_capacitance(type, local, k) * usable;
       if (cap_limit != inf && cap_limit > 0) {
         const float load =
             clock ? std::ranges::max(transition_loads(net, k, false))
@@ -4762,8 +5062,20 @@ std::vector<Path_point> Engine::worst_path(uint32_t endpoint) const {
     }
   } else if (const auto e = endpoint_of(endpoint);
              e != no_endpoint && endpoint_path_slack_[e] != inf) {
-    transition = endpoint_path_transition_[e];
-    group = endpoint_path_group_[e];
+    // Not the transition and group that evaluate() noted: an edit since then can
+    // make another pair the worst.
+    float worst = inf;
+    for (size_t g = 0; g < groups_; ++g) {
+      for (unsigned t = 0; t < 2; ++t) {
+        const auto at = index(endpoint, g * C + options_.path_corner, t);
+        if (arrival_[at] != -inf && required_[at] != inf &&
+            required_[at] - arrival_[at] < worst) {
+          worst = required_[at] - arrival_[at];
+          transition = t;
+          group = g;
+        }
+      }
+    }
   } else {
     float worst = inf;
     for (size_t g = 0; g < groups_; ++g) {
@@ -5086,12 +5398,7 @@ void Engine::propagate(bool backward, uint64_t through) {
     }
     push_backward(p);
     if (const auto e = endpoint_of(p); e != no_endpoint) {
-      for (size_t k = 0; k < C; ++k) {
-        for (unsigned t = 0; t < 2; ++t) {
-          store(endpoint_required_, (e * C + k) * 2 + t,
-                endpoint_requirement(e, k, t));
-        }
-      }
+      refresh_requirement(e);
       touch_endpoint(p);
     }
     const auto wake = [&](uint32_t pin, bool reuse = false, unsigned arcs = 1) {
@@ -5527,12 +5834,7 @@ void Engine::resize_cell(uint32_t cell, uint32_t type, bool allow_unary_flip) {
       push_forward(pin);
     }
     if (const auto e = endpoint_of(pin); e != no_endpoint) {
-      for (size_t k = 0; k < slots_; ++k) {
-        for (unsigned t = 0; t < 2; ++t) {
-          store(endpoint_required_, (e * slots_ + k) * 2 + t,
-                endpoint_requirement(e, k, t));
-        }
-      }
+      refresh_requirement(e);
       touch_endpoint(pin);
     }
     // An input pin has another capacitance: the net that drives it has another

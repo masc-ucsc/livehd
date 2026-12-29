@@ -10,9 +10,13 @@
 #include <set>
 
 #include "attrs.hpp"
+#include "graph_library_singleton.hpp"
+#include "growth_budget.hpp"
 #include "gtest/gtest.h"
+#include "legroute_test_frame.hpp"
 #include "node_util.hpp"
 #include "pass/opentimer/pass_opentimer.hpp"
+#include "placement_technology.hpp"
 #include "rapidjson/document.h"
 
 namespace livehd::placement {
@@ -691,6 +695,264 @@ TEST_F(Resize_engine, PolishAreaRecoveryDownsizesOnlyWithAWideMargin) {
     }
   }
   equivalent(result.placed);
+}
+
+TEST_F(Resize_engine, OtherMastersMoveNoCell) {
+  add_variant("sky130_fd_sc_hd__buf_1", "sky130_fd_sc_hd__buf_8", 11.26, 2.760);
+  auto first = gate("sky130_fd_sc_hd__buf_8", "first", graph->get_input_pin("a"));
+  output("y", 0, gate("sky130_fd_sc_hd__inv_1", "leaf", gate("sky130_fd_sc_hd__buf_8", "big", first)));
+  auto placed = place(*graph, flat, options);
+  const auto component = [](const Result& r, std::string_view name) -> const physical::Component& {
+    return *std::ranges::find_if(r.floorplan.components, [&](const auto& c) { return c.name == name; });
+  };
+  const auto before = timing(placed);
+  for (const bool legal : {true, false}) {
+    placed.cells_legal = legal;
+    auto library = std::make_shared<hhds::GraphLibrary>();
+    auto edited = copy_with_callees(*library, *placed.graph);
+    const auto weaker = library->create_io("sky130_fd_sc_hd__buf_1");
+    weaker->add_input("A", 0);
+    weaker->set_bits("A", 1);
+    weaker->add_output("X", 0);
+    weaker->set_bits("X", 1);
+    for (auto n : edited->body().nodes()) {
+      if (n.get_name() == "big" || n.get_name() == "first") {
+        n.set_subnode(weaker);
+      }
+    }
+    const auto smaller = with_masters(placed, library, edited, options);
+    EXPECT_EQ(count(placed, "big"), 1u);
+    const auto was = component(placed, "big").place, now = component(smaller, "big").place;
+    EXPECT_LT(now.width, was.width);
+    EXPECT_EQ(now.y, was.y);
+    EXPECT_EQ(now.x, legal ? was.x : was.x + (was.width - now.width) / 2);
+    EXPECT_EQ(component(smaller, "leaf").place.x, component(placed, "leaf").place.x);
+    EXPECT_EQ(component(smaller, "big").macro, "sky130_fd_sc_hd__buf_1");
+    EXPECT_EQ(component(placed, "big").macro, "sky130_fd_sc_hd__buf_8");
+    // The parasitics follow: every net is there and the timer accepts them.
+    EXPECT_EQ(smaller.parasitics->nets.size(), placed.parasitics->nets.size());
+    const auto after = timing(smaller);
+    EXPECT_LT(after.area, before.area);
+    EXPECT_TRUE(after.wns);
+    equivalent(smaller);
+    // One pin asks for the cell that drives its net, and only this cell is as it was.
+    EXPECT_EQ(return_masters(placed, *edited, [](const Pin_label& pin) { return pin == Pin_label("leaf:A"); }), 1u);
+    const auto partly = with_masters(placed, library, edited, options);
+    EXPECT_EQ(component(partly, "big").macro, "sky130_fd_sc_hd__buf_8");
+    EXPECT_EQ(component(partly, "big").place.x, was.x);
+    EXPECT_EQ(component(partly, "first").macro, "sky130_fd_sc_hd__buf_1");
+    EXPECT_GT(timing(partly).area, after.area);
+  }
+}
+
+TEST_F(Resize_engine, OtherMastersBesideAnEstimatedMemory) {
+  add_variant("sky130_fd_sc_hd__buf_1", "sky130_fd_sc_hd__buf_8", 11.26, 2.760);
+  const auto big = gate("sky130_fd_sc_hd__buf_8", "big", graph->get_input_pin("a"));
+  output("y", 0, gate("sky130_fd_sc_hd__buf_1", "leaf", big));
+  auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
+  mem.set_name("ram");
+  gu::Placement_block::set(mem, "ram");
+  for (const unsigned pid : {1, 9, 6, 4, 7, 10}) {  // a read port for 1 bit x 1 entry
+    mem.create_sink_pin(pid).connect_driver(gu::create_const(*graph, *Dlop::create_integer(1)));
+  }
+  mem.create_sink_pin(0).connect_driver(big);
+  mem.create_sink_pin(2).connect_driver(graph->get_input_pin("a"));
+  const auto placed = place(*graph, flat, options);
+  auto library = std::make_shared<hhds::GraphLibrary>();
+  auto edited = copy_with_callees(*library, *placed.graph);
+  for (auto n : edited->body().nodes()) {
+    if (n.get_name() == "big") {
+      n.set_subnode(library->find_io("sky130_fd_sc_hd__buf_1"));
+    }
+  }
+  const auto smaller = with_masters(placed, library, edited, options);
+  EXPECT_EQ(return_crowded_masters(placed, *edited, options), 0u);
+  EXPECT_EQ(resized_cells(placed, *edited, options).wider, 0u);
+  auto checked = smaller;
+  size_t moves = 0;
+  EXPECT_FALSE(legroute_failure(realized_frame_plan(checked, options, moves), false).density_full_gcells);
+  const auto net = [](const Result& r) { return *std::ranges::find(r.parasitics->nets, Pin_label("big:X"), [](const auto& n) { return n.driver; }); };
+  const auto was = net(placed), now = net(smaller);
+  ASSERT_EQ(now.nodes.size(), was.nodes.size());
+  EXPECT_TRUE(std::ranges::any_of(now.nodes, [](const auto& n) { return n.pin == Pin_label("ram:in_0[0]"); }));
+  EXPECT_NEAR(now.wire_length_um, was.wire_length_um, 3);  // the driver is as far from the memory as before
+}
+
+// A netlist without connections of its own: only the names and the masters of its cells count here, and the frame has the nets.
+class Edited_masters {
+public:
+  hhds::GraphLibrary library;
+  std::shared_ptr<hhds::Graph> graph = library.create_io("top")->create_graph();
+  Result placed;
+
+  void cell(const std::string& name, const std::string& master) {
+    auto io = library.find_io(master);
+    if (!io) {
+      io = library.create_io(master);
+      io->add_input("A", 1);
+      io->add_output("Y", 2, master.starts_with("reg"));  // a register starts a path of its own
+    }
+    auto node = gu::create_typed_node(*graph, Ntype_op::Sub);
+    node.set_subnode(io);
+    node.set_name(name);
+    placed.floorplan.components.push_back({name, master, {}});
+    nodes_[name] = node;
+  }
+  void net(std::vector<physical::Connection> pins) {
+    placed.floorplan.nets.push_back({"n" + std::to_string(placed.floorplan.nets.size()), std::move(pins), {}, "SIGNAL"});
+  }
+  // The cells that a call gives back when these have another master before.
+  std::set<std::string> returned(const std::set<std::string>& changed, const std::function<size_t(hhds::Graph&)>& call, const std::string& other = "other") {
+    const auto io = library.find_io(other) ? library.find_io(other) : library.create_io(other);
+    for (const auto& name : changed) {
+      nodes_.at(name).set_subnode(io);
+    }
+    const auto count = call(*graph);
+    std::set<std::string> back;
+    for (const auto& name : changed) {
+      auto& node = nodes_.at(name);
+      const auto& was = std::ranges::find(placed.floorplan.components, std::string_view(name), [](const auto& c) { return c.name.view(); })->macro;
+      if (node.get_subnode_io()->get_name() == was.view()) {
+        back.insert(name);
+      } else {
+        node.set_subnode(library.find_io(was.view()));
+      }
+    }
+    EXPECT_EQ(count, back.size());
+    return back;
+  }
+
+private:
+  std::map<std::string, hhds::Node_class> nodes_;
+};
+
+TEST(ReturnedMasters, AreTheNearestInFrontOfAPinThatGotWorse) {
+  // a -> g0 -> g1 -> g2 -> r -> g3 -> y, and g0 drives `side` too.
+  Edited_masters n;
+  for (const auto* name : {"g0", "side", "g1", "g2", "r", "g3"}) {
+    n.cell(name, std::string_view(name) == "r" ? "reg" : "gate");
+  }
+  n.net({
+      {"PIN", "a"},
+      { "g0", "A"}
+  });
+  n.net({
+      {  "g0", "Y"},
+      {  "g1", "A"},
+      {"side", "A"}
+  });
+  n.net({
+      {"g1", "Y"},
+      {"g2", "A"}
+  });
+  n.net({
+      {"g2", "Y"},
+      { "r", "A"}
+  });
+  n.net({
+      { "r", "Y"},
+      {"g3", "A"}
+  });
+  n.net({
+      { "g3", "Y"},
+      {"PIN", "y"}
+  });
+  using Names = std::set<std::string>;
+  const auto back = [&](const Names& changed, const Names& spoiled, bool whole_cones = false) {
+    return n.returned(changed, [&](hhds::Graph& edited) {
+      return return_masters(n.placed, edited, [&](const Pin_label& pin) { return spoiled.contains(std::string(pin.str())); }, whole_cones);
+    });
+  };
+  EXPECT_EQ(back({"g0", "g2"}, {"r:A"}), Names{"g2"});          // it drives the net of the pin
+  EXPECT_EQ(back({"g0"}, {"r:A"}), Names{"g0"});                // two gates further up
+  EXPECT_EQ(back({"side"}, {"r:A"}), Names{"side"});            // a load on the way
+  EXPECT_EQ(back({"g0", "g1", "side"}, {"r:A"}), Names{"g1"});  // no farther than the nearest
+  EXPECT_EQ(back({"g0", "g1", "side", "g3"}, {"r:A"}, true), (Names{"g0", "g1", "side"}));
+  EXPECT_EQ(back({"g3"}, {"g3:Y"}), Names{"g3"});
+  EXPECT_EQ(back({"g0", "g1", "g3"}, {"g2:A", "y"}), (Names{"g1", "g3"}));  // each pin has a search of its own
+  EXPECT_EQ(back({"g0", "g1"}, {"g1:A", "r:A"}), (Names{"g0", "g1"}));
+  // Nothing in front of the pin: the search ends at the register, and every second cell goes back. Without a pin too.
+  EXPECT_EQ(back({"g0", "g1", "g2"}, {"g3:A"}, true), (Names{"g0", "g2"}));
+  EXPECT_EQ(back({"g0", "g1"}, {}), Names{"g0"});
+  EXPECT_EQ(back({}, {"r:A"}), Names{});
+}
+
+TEST(ReturnedMasters, FitTheFreeSitesAndTheGrowthAllowance) {
+  Legroute_test_frame f;
+  for (const auto& [name, width] : {
+           std::pair{"narrow", .1},
+           std::pair{  "gate", .2},
+           std::pair{ "other", .4}
+  }) {
+    auto& macro = f.tech.macros[name] = f.tech.macros.at("inv");
+    macro.width = width;
+  }
+  Options options;
+  options.liberty = std::string(std::getenv("TEST_TMPDIR")) + "/none.lib";
+  std::ofstream(options.liberty) << "library(none) {}\n";
+  auto technology = std::make_shared<Technology>(options.lefs, options.liberty, options.tie_masters);
+  technology->lef = f.tech;
+  options.technology_cache = technology;
+
+  Edited_masters n;
+  auto& frame = n.placed.floorplan;
+  frame.dbu = f.fp.dbu;
+  frame.die = f.fp.die;
+  frame.tracks = f.fp.tracks;
+  for (const auto* name : {"g0", "g1", "g2", "g3"}) {
+    n.cell(name, "gate");
+    auto& place = frame.components.back().place;
+    place = {500, 0, 200, 250};
+    place.status = Ann_place::Status::PLACED;
+  }
+  hhds::GraphLibrary before;
+  n.placed.graph = copy_with_callees(before, *n.graph);
+  using Names = std::set<std::string>;
+  const Names all{"g0", "g1", "g2", "g3"};
+  const auto crowded = [&](const std::string& other = "other") {
+    return n.returned(all, [&](hhds::Graph& edited) { return return_crowded_masters(n.placed, edited, options); }, other);
+  };
+  EXPECT_EQ(crowded(), Names{});                        // nothing tells the room
+  options.legroute_options.retained_tile_width = 2000;  // one gcell holds the row below
+  const auto sites = [&](int count) {
+    frame.rows = {
+        {"row", "site", 0, 0, count, 50, Ann_place::Orientation::N}
+    };
+  };
+  sites(16 + 9);  // the cells take 16 sites, and each wider one 4 more
+  EXPECT_EQ(crowded(), (Names{"g2", "g3"}));
+  sites(16);
+  EXPECT_EQ(crowded(), all);
+  EXPECT_EQ(crowded("narrow"), Names{});
+  // What the placement holds in place takes its sites too.
+  sites(16 + 9);
+  frame.components.push_back(frame.components.front());
+  frame.components.back().name = "fixed";
+  frame.components.back().place.status = Ann_place::Status::FIXED;
+  EXPECT_EQ(crowded(), (Names{"g1", "g2", "g3"}));
+  frame.components.pop_back();
+
+  // Each wider cell adds a quarter of the area.
+  const auto unfunded = [&](const std::string& other = "other") {
+    return n.returned(all, [&](hhds::Graph& edited) { return return_unfunded_masters(n.placed, edited, options); }, other);
+  };
+  EXPECT_EQ(unfunded(), Names{});  // there is no budget
+  options.growth_budget = std::make_shared<Growth_budget>();
+  options.growth_budget->baseline = physical_size(*n.placed.graph, f.tech);
+  options.growth_budget->fraction = 0;
+  options.growth_budget->electrical_fraction = .5;
+  EXPECT_EQ(unfunded(), (Names{"g0", "g2"}));
+  options.growth_budget->electrical_fraction = 0;
+  EXPECT_EQ(unfunded(), all);
+  options.growth_budget->baseline.area_um2 /= 2;  // spent already, but these only give some back
+  EXPECT_EQ(unfunded("narrow"), Names{});
+  EXPECT_EQ(n.returned(all,
+                       [&](hhds::Graph& edited) {
+                         const auto wider = resized_cells(n.placed, edited, options);
+                         EXPECT_EQ(std::pair(wider.cells, wider.wider), std::pair(size_t{4}, size_t{4}));
+                         return size_t{0};
+                       }),
+            Names{});
 }
 
 TEST_F(Resize_engine, LegacyEngineStaysSelectable) {

@@ -630,6 +630,105 @@ TEST(Placement, MacroTrackAlignmentRespectsFixedGeometryAndReportsConflicts) {
   });
   EXPECT_NO_THROW(legalize_macro_tracks(tech, fp, cells, 0, 0, true));
 }
+// A floorplan from another tool may fix macros beside the tracks: macro.fixed_access=any keeps them there.
+TEST(Placement, FixedMacroOffTheTracksIsAcceptedOnRequest) {
+  const auto [tech, fp] = track_fixture();
+  auto fixed = track_macro();
+  fixed.place.status = Ann_place::Status::FIXED;
+  auto movable = track_macro();
+  movable.name = "ram1";
+  movable.place.x += 30;
+  const std::vector<physical::Component> input{fixed, movable};
+
+  auto cells = input;
+  EXPECT_THROW(legalize_macro_tracks(tech, fp, cells, 0, 0, true), std::runtime_error);
+  EXPECT_EQ(cells, input);
+
+  const Off_track_macros given{"ram0"};
+  legalize_macro_tracks(tech, fp, cells, 0, 0, true, 0, 0, nullptr, nullptr, true, &given);
+  EXPECT_EQ(cells.front(), fixed);
+  EXPECT_NE(cells.back(), movable);  // a macro that may move still lands on the tracks
+  EXPECT_EQ((cells.back().place.x + 2 - 3) % 4, 0);
+  EXPECT_EQ((cells.back().place.y + 3 - 2) % 6, 0);
+
+  // All of A, B and Y miss at (30, 30); the pins of a movable macro and the supply pin do not count.
+  const auto missed = fixed_macros_off_track(tech, fp, input);
+  ASSERT_EQ(missed.size(), 1);
+  EXPECT_EQ(missed.front().first, "ram0");
+  EXPECT_EQ(missed.front().second, 3);
+  auto aligned = cells.back();
+  aligned.place.status = Ann_place::Status::FIXED;
+  EXPECT_TRUE(fixed_macros_off_track(tech, fp, {aligned}).empty());
+
+  // The same for macros that move as groups.
+  cells = input;
+  EXPECT_THROW(legalize_rigid_macro_tracks(tech, fp, cells, {1, 2}, 0, 0, true), std::runtime_error);
+  cells = input;
+  legalize_rigid_macro_tracks(tech, fp, cells, {1, 2}, 0, 0, true, 0, 0, nullptr, nullptr, &given);
+  EXPECT_EQ(cells.front(), fixed);
+  EXPECT_EQ((cells.back().place.x + 2 - 3) % 4, 0);
+}
+// The exemption is for the macros that the floorplan fixed. One that this flow placed and froze still has to meet the tracks.
+TEST(Placement, OnlyTheNamedFixedMacrosMayMissTheTracks) {
+  const auto [tech, fp] = track_fixture();
+  auto given = track_macro();  // beside the tracks
+  given.place.status = Ann_place::Status::FIXED;
+  auto frozen = given;
+  frozen.name = "ram1";
+  frozen.place.x += 30;
+  auto aligned = track_macro();
+  aligned.name = "ram1";
+  aligned.place.x += 30;
+  std::vector<physical::Component> cells{aligned};
+  legalize_macro_tracks(tech, fp, cells, 0, 0, true);
+  aligned = cells.front();
+  aligned.place.status = Ann_place::Status::FIXED;
+
+  const Off_track_macros exempt{"ram0"};
+  const auto check = [&](std::vector<physical::Component> frame, const std::vector<uint64_t>& groups) {
+    legalize_macro_tracks(tech, fp, frame, 0, 0, false, 0, 0, nullptr, nullptr, true, &exempt);
+    legalize_rigid_macro_tracks(tech, fp, frame, groups, 0, 0, false, 0, 0, nullptr, nullptr, &exempt);
+  };
+  for (const auto& groups : {
+           std::vector<uint64_t>{0, 0},
+           {1, 2},
+           {1, 1}
+  }) {
+    EXPECT_NO_THROW(check({given, aligned}, groups));
+    EXPECT_NO_THROW(check({aligned, given}, groups));
+    EXPECT_THROW(check({given, frozen}, groups), std::runtime_error);
+    EXPECT_THROW(check({frozen, given}, groups), std::runtime_error);
+    std::vector<physical::Component> frame{given, frozen};
+    EXPECT_THROW(legalize_rigid_macro_tracks(tech, fp, frame, groups, 0, 0, false, 0, 0, nullptr, nullptr, &exempt), std::runtime_error);
+  }
+  // A named macro that moves is aligned like any other, and a kept one stays on the manufacturing grid.
+  cells = {track_macro()};
+  legalize_rigid_macro_tracks(tech, fp, cells, {1}, 0, 0, true, 0, 0, nullptr, nullptr, &exempt);
+  EXPECT_EQ((cells.front().place.x + 2 - 3) % 4, 0);
+  auto coarse = tech;
+  coarse.manufacturing_grid = 2;
+  const Off_track_macros both{"ram0", "ram1"};
+  cells = {given, frozen};
+  EXPECT_NO_THROW(legalize_rigid_macro_tracks(coarse, fp, cells, {1, 1}, 0, 0, false, 0, 0, nullptr, nullptr, &both));
+  cells.back().place.x += 1;
+  EXPECT_THROW(legalize_rigid_macro_tracks(coarse, fp, cells, {1, 1}, 0, 0, false, 0, 0, nullptr, nullptr, &both), std::runtime_error);
+}
+// A pin that no origin serves together with the others is not required, but it is still a pin beside the tracks.
+TEST(Placement, CountOfPinsBesideTheTracksIncludesThoseNoOriginServes) {
+  auto [tech, fp] = track_fixture();
+  tech.macros.at("ram").pins["conflict"] = {"INPUT", "SIGNAL", {{"V", {3, 0, 5, 4}}}};  // half a pitch from A and B
+  std::vector<physical::Component> cells{track_macro()};
+  legalize_macro_tracks(tech, fp, cells, 0, 0, true);  // serves A, B and Y
+  cells.front().place.status = Ann_place::Status::FIXED;
+  EXPECT_NO_THROW(legalize_macro_tracks(tech, fp, cells, 0, 0, true));
+  EXPECT_EQ(fixed_macros_off_track(tech, fp, cells), (std::vector<std::pair<std::string, size_t>>{
+                                                         {"ram0", 1}
+  }));
+  cells.front().place.x += 1;  // between the tracks of all three
+  EXPECT_EQ(fixed_macros_off_track(tech, fp, cells), (std::vector<std::pair<std::string, size_t>>{
+                                                         {"ram0", 3}
+  }));
+}
 TEST(Placement, MacroTrackAlignmentHonorsManufacturingGridAndExplicitLefFallback) {
   auto [tech, fp] = track_fixture();
   fp.tracks.clear();

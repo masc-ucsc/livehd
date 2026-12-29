@@ -33,6 +33,9 @@ struct Prects_library {
 };
 Prects_library prects_library(const std::string& liberty, const std::string& control_ports = {});
 Prects_library prects_library(const liberty::Cell_library& library, const std::string& control_ports = {});
+// Clock pins of masters outside that library (a hard macro's own timing model), by master: the same roles a flop's clock pin
+// has. Without them a net that clocks only macros is ordinary data, so its gate is no clock gate and the tree skips it.
+void add_clock_pins(Prects_library& roles, const std::map<std::string, std::set<std::string>>& pins);
 struct Prects_networks {
   std::vector<bool> ignored;
   std::set<std::string> pins;

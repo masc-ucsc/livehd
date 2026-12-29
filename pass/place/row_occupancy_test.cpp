@@ -210,6 +210,23 @@ TEST(RowOccupancy, TerminalRowsRespectEachSideOfAMacroReserve) {
   EXPECT_EQ(text(occupancy.rows[4].free), "0-10");
 }
 
+TEST(RowOccupancy, CoveredAreaCountsOverlapsOnceAndStopsAtTheCore) {
+  const ph::Rect core{0, 0, 1000, 1000};
+  EXPECT_DOUBLE_EQ(covered_area({}, {}, core), 0);
+  // two padded macros overlap by 100 x 300; the second reaches 100 past the core
+  const std::vector<ph::Rect> macros{
+      {600, 0,  800, 300},
+      {700, 0, 1100, 300}
+  };
+  EXPECT_DOUBLE_EQ(covered_area({}, macros, core), 400 * 300);
+  // a blockage half under a macro, and a soft one apart from it
+  const std::vector<ph::Placement_blockage> blockages{
+      {false, "m",   {{500, 0, 700, 300}}},
+      { true,  "", {{0, 900, 1000, 1000}}}
+  };
+  EXPECT_DOUBLE_EQ(covered_area(blockages, macros, core), 500 * 300 + 1000 * 100);
+}
+
 TEST(RowOccupancy, ObstaclesTakeCapacityWhileFixedLogicAndBlockagesTakeSites) {
   const auto tech = technology();
   ph::Floorplan fp;

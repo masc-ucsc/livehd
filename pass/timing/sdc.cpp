@@ -1109,6 +1109,23 @@ private:
     return {};
   }
 
+  // The timer infers the check of a clock gate without a margin, on the edges the function of the gate gives. A zero
+  // margin states just that. Another margin, or an active level of its own, is not modelled.
+  void set_clock_gating_check(Words& w) {
+    const auto o = parse(w, {"-rise", "-fall", "-high", "-low"}, {"-setup", "-hold"});
+    bool inferred = !o.flag("-high") && !o.flag("-low");
+    for (const auto& [option, text] : o.values) {
+      double margin = 0;
+      if (!tcl::to_number(text, margin)) {
+        throw Error("set_clock_gating_check " + option + " '" + text + "' is not a number");
+      }
+      inferred &= margin == 0;
+    }
+    if (!inferred) {
+      report("set_clock_gating_check with a margin or an active level (not modelled)");
+    }
+  }
+
   // A word of a command as the flat text of `Sdc::commands`.
   static std::string quoted(std::string_view text) {
     if (text.empty()) {
@@ -1228,19 +1245,24 @@ private:
                                                     "set_max_dynamic_power",
                                                     "set_max_leakage_power"};
     // Constraints that change timing and are not modelled: listed, once each.
-    static const std::set<std::string_view> unmodelled{"set_data_check",     "set_logic_zero",      "set_logic_one",          "set_logic_dc",
-                                                       "set_clock_sense",    "set_sense",           "set_clock_gating_check", "set_min_pulse_width",
-                                                       "set_max_transition", "set_max_capacitance", "set_min_capacitance",    "set_max_time_borrow",
-                                                       "set_resistance",     "set_fanout_load",     "set_port_fanout_number", "set_input_noise"};
+    static const std::set<std::string_view> unmodelled{
+        "set_data_check",      "set_logic_zero",      "set_logic_one",      "set_logic_dc",           "set_clock_sense",
+        "set_sense",           "set_min_pulse_width", "set_max_transition", "set_max_capacitance",    "set_min_capacitance",
+        "set_max_time_borrow", "set_resistance",      "set_fanout_load",    "set_port_fanout_number", "set_input_noise"};
     static const std::set<std::string_view> queries{"get_ports",  "get_port",    "get_pins",   "get_pin",        "get_nets",     "get_net",      "get_clocks",
                                                     "get_clock",  "get_cells",   "get_cell",   "get_lib_cells",  "get_lib_cell", "get_libs",     "get_lib_pins",
                                                     "all_inputs", "all_outputs", "all_clocks", "current_design", "get_name",     "get_full_name"};
-    static const std::set<std::string_view> modelled{"set_clock_latency",      "set_timing_derate",   "set_propagated_clock",  "create_clock",
-                                                     "create_generated_clock", "set_clock_groups",    "set_clock_uncertainty", "set_clock_transition",
-                                                     "set_input_delay",        "set_output_delay",    "set_input_transition",  "set_load",
-                                                     "set_driving_cell",       "set_drive",           "set_max_fanout",        "set_false_path",
-                                                     "set_max_delay",          "set_multicycle_path", "set_min_delay",         "set_case_analysis",
-                                                     "set_disable_timing"};
+    static const std::set<std::string_view> modelled{"set_clock_latency",      "set_timing_derate",
+                                                     "set_propagated_clock",   "create_clock",
+                                                     "create_generated_clock", "set_clock_groups",
+                                                     "set_clock_uncertainty",  "set_clock_transition",
+                                                     "set_input_delay",        "set_output_delay",
+                                                     "set_input_transition",   "set_load",
+                                                     "set_driving_cell",       "set_drive",
+                                                     "set_max_fanout",         "set_false_path",
+                                                     "set_max_delay",          "set_multicycle_path",
+                                                     "set_min_delay",          "set_case_analysis",
+                                                     "set_disable_timing",     "set_clock_gating_check"};
     const bool query_command = queries.contains(name);
     if (!query_command && !modelled.contains(name) && !ignored.contains(name) && !unmodelled.contains(name)) {
       return false;
@@ -1350,6 +1372,8 @@ private:
         }
       } else if (name == "set_disable_timing") {
         result = set_disable_timing(w);
+      } else if (name == "set_clock_gating_check") {
+        set_clock_gating_check(w);
       } else if (unmodelled.contains(name)) {
         report(name + " (not modelled)");
       }

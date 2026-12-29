@@ -78,65 +78,71 @@ struct Prefix_rule {
 };
 constexpr Prefix_rule kRules[] = {
     // never change a result: reuse tiers are a speedup, never an oracle; the watchdog never decides
-    {                               "lhd.stats",  true,                   "compile", Option_class::nonsemantic},
-    {                               "lhd.steps",  true,                   "compile", Option_class::nonsemantic},
-    {                         "lhd.incremental",  true,                   "compile", Option_class::nonsemantic},
-    {                          "lhd.ram_max_gb",  true,                   "compile", Option_class::nonsemantic},
-    {                      "lhd.ram_host_share",  true,                   "compile", Option_class::nonsemantic},
-    {                     "synth.dr.watchdog_s",  true,                   "compile", Option_class::nonsemantic},
+    {                                "lhd.stats",  true,                   "compile", Option_class::nonsemantic},
+    {                                "lhd.steps",  true,                   "compile", Option_class::nonsemantic},
+    {                          "lhd.incremental",  true,                   "compile", Option_class::nonsemantic},
+    {                           "lhd.ram_max_gb",  true,                   "compile", Option_class::nonsemantic},
+    {                       "lhd.ram_host_share",  true,                   "compile", Option_class::nonsemantic},
+    {                      "synth.dr.watchdog_s",  true,                   "compile", Option_class::nonsemantic},
     // placement reads synth.route itself (route handoff, wished positions) and the clock stage option
-    {                             "synth.route",  true,                   "compile",    Option_class::semantic},
-    {                   "synth.route.io_layers",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
-    {                      "synth.route.layers",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
-    {                        "synth.dr.hi_cost",  true,             "global_router",    Option_class::semantic},
-    {                 "synth.dr.trunk_min_rows",  true,             "global_router",    Option_class::semantic},
-    {         "synth.clock.route_trunk_spacing",  true,             "global_router",    Option_class::semantic},
-    {        "synth.clock.route_trunk_discount",  true,             "global_router",    Option_class::semantic},
-    {                 "synth.clock.route_stage",  true,             "global_router",    Option_class::semantic},
-    {                          "synth.dr.hold_", false, "detail_router.hold_repair",    Option_class::semantic},
-    {                      "synth.dr.post_size", false,   "detail_router.post_size",    Option_class::semantic},
+    {                              "synth.route",  true,                   "compile",    Option_class::semantic},
+    {                    "synth.route.io_layers",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                       "synth.route.layers",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                         "synth.dr.hi_cost",  true,             "global_router",    Option_class::semantic},
+    {                  "synth.dr.trunk_min_rows",  true,             "global_router",    Option_class::semantic},
+    {          "synth.clock.route_trunk_spacing",  true,             "global_router",    Option_class::semantic},
+    {         "synth.clock.route_trunk_discount",  true,             "global_router",    Option_class::semantic},
+    {                  "synth.clock.route_stage",  true,             "global_router",    Option_class::semantic},
+    {                           "synth.dr.hold_", false, "detail_router.hold_repair",    Option_class::semantic},
+    {                       "synth.dr.post_size", false,   "detail_router.post_size",    Option_class::semantic},
     // Clock planning can consume the same coupling characterization before routing.
-    {                   "synth.route.timing_si",  true,             "global_router",    Option_class::semantic},
-    {                               "synth.gr.", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
-    {                           "synth.dr.spef",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
-    {                         "synth.dr.abacus",  true,             "global_router",    Option_class::semantic},
-    {                    "synth.dr.sites_first",  true,       "detail_router.route",    Option_class::semantic},
-    {                   "synth.dr.gcell_repair",  true,             "global_router",    Option_class::semantic},
-    {                     "synth.dr.gcell_bind",  true,             "global_router",    Option_class::semantic},
-    {                      "synth.dr.pin_guard",  true,             "global_router",    Option_class::semantic},
-    {             "synth.route.timing_coupling",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
-    {                         "synth.dr.timing", false,      "detail_router.timing",    Option_class::semantic},
-    {                               "synth.dr.", false,       "detail_router.route",    Option_class::semantic},
+    {                    "synth.route.timing_si",  true,             "global_router",    Option_class::semantic},
+    {                                "synth.gr.", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                            "synth.dr.spef",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                          "synth.dr.abacus",  true,             "global_router",    Option_class::semantic},
+    {                     "synth.dr.sites_first",  true,       "detail_router.route",    Option_class::semantic},
+    {                    "synth.dr.gcell_repair",  true,             "global_router",    Option_class::semantic},
+    {                      "synth.dr.gcell_bind",  true,             "global_router",    Option_class::semantic},
+    {                       "synth.dr.pin_guard",  true,             "global_router",    Option_class::semantic},
+    {              "synth.route.timing_coupling",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                          "synth.dr.timing", false,      "detail_router.timing",    Option_class::semantic},
+    {                                "synth.dr.", false,       "detail_router.route",    Option_class::semantic},
     // read by the stop before the detailed route (part of detail_router.route); the gate only reports continue_on_failure (its
     // "stop" field), so a stopped run is resumed with --from detail_router.route --set ...continue_on_failure=true
-    {"synth.place.legroute.continue_on_failure",  true,       "detail_router.route",    Option_class::semantic},
+    { "synth.place.legroute.continue_on_failure",  true,       "detail_router.route",    Option_class::semantic},
     // the final local repair runs after the gate's verdict, in the final placement
-    {         "synth.place.legroute.plan.learn",  true,             "global_router",    Option_class::semantic},
-    {             "synth.place.legroute.repair",  true,             "global_router",    Option_class::semantic},
-    {       "synth.place.legroute.repair_moves",  true,             "global_router",    Option_class::semantic},
-    {       "synth.place.legroute.repair_reach",  true,             "global_router",    Option_class::semantic},
-    {        "synth.place.legroute.rescue_pops",  true,             "global_router",    Option_class::semantic},
-    {      "synth.place.legroute.verdict_frame",  true,       "detail_router.route",    Option_class::semantic},
+    {          "synth.place.legroute.plan.learn",  true,             "global_router",    Option_class::semantic},
+    {              "synth.place.legroute.repair",  true,             "global_router",    Option_class::semantic},
+    {        "synth.place.legroute.repair_moves",  true,             "global_router",    Option_class::semantic},
+    {        "synth.place.legroute.repair_reach",  true,             "global_router",    Option_class::semantic},
+    {         "synth.place.legroute.rescue_pops",  true,             "global_router",    Option_class::semantic},
+    {       "synth.place.legroute.verdict_frame",  true,       "detail_router.route",    Option_class::semantic},
+    // sizing after the last late edit, before the route
+    {                  "synth.place.meet_limits",  true,             "global_router",    Option_class::semantic},
+    {                    "synth.place.path_size",  true,             "global_router",    Option_class::semantic},
+    {                 "synth.place.recover_area",  true,             "global_router",    Option_class::semantic},
     // the unplaced wire estimate of technology mapping (pass.tmap.size, inside pass.abc) sizes its die with these
-    {                        "synth.place.tune",  true,                  "pass.abc",    Option_class::semantic},
-    {                       "synth.place.learn",  true,                  "pass.abc",    Option_class::semantic},
-    {              "synth.place.learn.area_um2",  true,                  "pass.abc",    Option_class::semantic},
-    {                 "synth.place.learn.extra",  true,                  "pass.abc",    Option_class::semantic},
-    {                 "synth.place.utilization",  true,                  "pass.abc",    Option_class::semantic},
-    {           "synth.place.area_search.start",  true,                  "pass.abc",    Option_class::semantic},
+    {                         "synth.place.tune",  true,                  "pass.abc",    Option_class::semantic},
+    {                        "synth.place.learn",  true,                  "pass.abc",    Option_class::semantic},
+    {               "synth.place.learn.area_um2",  true,                  "pass.abc",    Option_class::semantic},
+    {                  "synth.place.learn.extra",  true,                  "pass.abc",    Option_class::semantic},
+    {                  "synth.place.utilization",  true,                  "pass.abc",    Option_class::semantic},
+    {            "synth.place.area_search.start",  true,                  "pass.abc",    Option_class::semantic},
     // Realization can change the mapped netlist before placement starts.
     { "synth.place.virtual_data_buffers.realize",  true,                  "pass.abc",    Option_class::semantic},
     {"synth.place.virtual_clock_buffers.realize",  true,                  "pass.abc",    Option_class::semantic},
     // a windowed macro move applied to the state entering the final clock tree
-    {                     "synth.place.window.", false,     "final_plan.clock_tree",    Option_class::semantic},
+    {                      "synth.place.window.", false,     "final_plan.clock_tree",    Option_class::semantic},
+    // windows, window_split and window_hold_loss: the first clock tree is built without windows
+    {                  "synth.clock.tree.window", false,     "final_plan.clock_tree",    Option_class::semantic},
     // The physical clock options (synth.clock.tree*, the clock-gate flatten of buffer cleanup, the clock weight of the
     // quadratic seed) are placement options: read by the first placement step, like synth.place.*.
-    {                        "synth.clock.tree", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
-    {                "synth.clock.gate_flatten",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
-    {              "synth.clock.quadratic_seed",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                         "synth.clock.tree", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                 "synth.clock.gate_flatten",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {               "synth.clock.quadratic_seed",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
     // Conservative until the per-prefix restart test (R4) narrows it: every placement option is read by the first
     // placement step.
-    {                            "synth.place.", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                             "synth.place.", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
 };
 
 const Step_def& step_or_throw(std::string_view name) {
@@ -585,9 +591,9 @@ Loaded Workdir_steps::load_entry(std::string_view step) const {
     throw Step_error("checkpoint", std::format("no entry checkpoint for {} in {}", s.name, edir.string()),
                      "run the flow once with --set lhd.steps=light (it writes the checkpoints), then restart");
   }
-  // (1) the options read before the step
+  // (1) the options read before the step, by the rules of this build: an earlier one may have recorded some that the step reads itself
   const auto now = options_before(effective_, s.ordinal, false);
-  const auto recorded = options_from_json(doc["options"]);
+  const auto recorded = options_before(options_from_json(doc["options"]), s.ordinal, false);
   if (hash_options(now) != hash_options(recorded)) {
     std::map<std::string, std::pair<std::string, std::string>> diff;
     for (const auto& [k, v] : recorded) {

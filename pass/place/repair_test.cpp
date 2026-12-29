@@ -14,11 +14,13 @@
 #include "attrs.hpp"
 #include "growth_budget.hpp"
 #include "gtest/gtest.h"
+#include "inou/lefdef/mapped_graph.hpp"
 #include "legroute_test_frame.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/opentimer/pass_opentimer.hpp"
 #include "pass/synth/io_resynth.hpp"
+#include "pass/timing/physical_rank.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -5119,6 +5121,186 @@ TEST_F(Buffer_repair, GlobalRealizationSizesDriverAndRetiresOnlyLegalBranches) {
     EXPECT_EQ(write_def_fanout(result.placed.floorplan, result.placed, options, options.output_dir + "/sized_fanout.json", false), 0u);
     EXPECT_EQ(placed.buffer_plan->buffers.size(), 1u);
   }
+}
+
+// The register that starts the worst path is too weak for its long wire, and the gate behind it loads that wire more than its strength gains.
+TEST(WorstPathSizing, SizesTheRegisterAndTheGateOfTheWorstPathWithinItsLimits) {
+  Legroute_test_frame f;
+  for (const auto* name : {"dff", "inv"}) {
+    auto wide = f.tech.macros.at(name);
+    wide.width += .1;
+    f.tech.macros[name + std::string("_wide")] = wide;
+  }
+  const auto launch = f.cell("dff", 500, 500), gate = f.cell("inv_wide", 8000, 500), capture = f.cell("dff", 9000, 500);
+  f.net({
+      {launch, "Q"},
+      {  gate, "A"}
+  });
+  f.net({
+      {   gate, "Y"},
+      {capture, "D"}
+  });
+  const auto port = [&](const std::string& name, const char* direction, const char* use, std::vector<ph::Connection> pins) {
+    f.fp.terminals.push_back({name, name, direction, 0, 2000, ph::Orientation::N, ph::Status::FIXED, {{"M4", {-10, -10, 10, 10}}}});
+    pins.push_back({"PIN", name});
+    f.fp.nets.push_back({name, std::move(pins), {}, use});
+  };
+  port("clk", "INPUT", "CLOCK",
+       {
+           {"c0", "CLK"},
+           {"c2", "CLK"}
+  });
+  port("d", "INPUT", "SIGNAL",
+       {
+           {"c0", "D"}
+  });
+  port("q", "OUTPUT", "SIGNAL",
+       {
+           {"c2", "Q"}
+  });
+  f.fp.design = "top";
+
+  // Delay and output slew: 10 ps + a tenth of the input slew + the load times ps_per_ff.
+  const auto arc = [](const char* from, const char* kind, double ps_per_ff) {
+    std::string text = std::format("timing() {{ related_pin : \"{}\"; {} ", from, kind);
+    for (const auto* table : {"cell_rise", "cell_fall", "rise_transition", "fall_transition"}) {
+      text += std::format("{}(t) {{ index_1(\"0, 100\"); index_2(\"0, 100\"); values(\"10, {}\", \"20, {}\"); }} ", table, 10 + 100 * ps_per_ff,
+                          20 + 100 * ps_per_ff);
+    }
+    return text + "} ";
+  };
+  std::string cells = R"(library(sizes) { time_unit : "1ps"; capacitive_load_unit(1, ff);
+    lu_table_template(t) { variable_1 : input_net_transition; variable_2 : total_output_net_capacitance; index_1("0, 100"); index_2("0, 100"); })";
+  for (const auto& [name, ps_per_ff] : {
+           std::pair{     "dff", 10.},
+           std::pair{"dff_wide",  4.}
+  }) {
+    cells += std::format(R"(
+    cell({}) {{ area : 4; ff(IQ, IQN) {{ clocked_on : "CLK"; next_state : "D"; }}
+      pin(CLK) {{ direction : input; clock : true; capacitance : 0.5; }}
+      pin(D) {{ direction : input; capacitance : 0.5; timing() {{ related_pin : "CLK"; timing_type : setup_rising;
+        rise_constraint(scalar) {{ values("5"); }} fall_constraint(scalar) {{ values("5"); }} }} }}
+      pin(Q) {{ direction : output; function : "IQ"; {} }} }})",
+                         name, arc("CLK", "timing_type : rising_edge; timing_sense : non_unate;", ps_per_ff));
+  }
+  for (const auto& [name, input_ff, ps_per_ff] : {
+           std::tuple{     "inv", .5, 5.},
+           std::tuple{"inv_wide", 2., 2.}
+  }) {
+    cells += std::format(R"(
+    cell({}) {{ area : 1; pin(A) {{ direction : input; capacitance : {}; }} pin(Y) {{ direction : output; function : "!A"; {} }} }})",
+                         name, input_ff, arc("A", "timing_sense : negative_unate;", ps_per_ff));
+  }
+  const auto with_cells = [&](const std::string& file, const std::string& text) {
+    Options result;
+    result.liberty = std::string(std::getenv("TEST_TMPDIR")) + "/" + file;
+    std::ofstream(result.liberty) << text << "\n}\n";
+    auto tech = std::make_shared<Technology>(result.lefs, result.liberty, result.tie_masters);
+    tech->lef = f.tech;
+    result.technology_cache = tech;
+    result.resistance_ohm_um = 1;
+    result.capacitance_ff_um = .2;
+    result.path_size_trials = 50;
+    return result;
+  };
+  const auto options = with_cells("worst_path_sizes.lib", cells);
+
+  using Masters = std::vector<std::string>;
+  unsigned batches = 0;  // full timings that judged a set of changes
+  bool full = false;     // the cells take all sites
+  // The masters after the pass.
+  const auto size = [&](Options run, unsigned expected_trials = 0) {
+    Result placed;
+    placed.floorplan = f.fp;
+    if (full) {
+      placed.floorplan.rows.clear();
+      for (const auto& c : f.fp.components) {
+        placed.floorplan.rows.push_back({c.name.str(), "site", c.place.x, c.place.y, c.place.width / 50, 50, ph::Orientation::N});
+      }
+    }
+    placed.fp_library = std::make_shared<hhds::GraphLibrary>();
+    placed.graph = physical::mapped_graph(*placed.fp_library, f.fp, f.tech);
+    placed.parasitics = std::make_shared<ph::Parasitics>();
+    refresh_changed_parasitics(placed, {}, run);
+    timing::fast::Physical_ranker::Options config;
+    config.liberty_texts = {run.technology().cells.contents};
+    // Without its own early delay the input port would fail every hold check at time 0.
+    config.sdc_text = "create_clock -name clk -period 60 [get_ports clk]\nset_input_delay -min 100 -clock clk [get_ports d]\n";
+    timing::fast::Physical_ranker ranker(config), again(config);
+    run.whatif = &ranker.whatif();
+    const auto evaluate = [&](const Result& state) { return ranker.evaluate(state.graph, state.parasitics, {}); };
+    const auto before = evaluate(placed);
+    EXPECT_TRUE(ranker.unsupported().empty());
+    EXPECT_LT(before.wns.value_or(0), 0);
+    const auto sized = size_worst_paths(placed, run, before, evaluate);
+    EXPECT_LE(sized.trials, run.path_size_trials);
+    batches = sized.batches;
+    EXPECT_EQ(sized.crowded != 0, full);
+    if (expected_trials != 0) {
+      EXPECT_EQ(sized.trials, expected_trials);
+    }
+    // The netlist, the frame and the RC of the result agree, and its timing is the reported one.
+    const auto after = again.evaluate(placed.graph, placed.parasitics, {});
+    EXPECT_NEAR(after.wns.value_or(0), sized.timing.wns.value_or(0), 1e-3);
+    Masters masters;
+    unsigned changed = 0;
+    for (size_t i = 0; i < placed.floorplan.components.size(); ++i) {
+      const auto& c = placed.floorplan.components[i];
+      masters.push_back(c.macro);
+      changed += c.macro != f.fp.components[i].macro;
+      EXPECT_EQ(c.place.width, std::llround(f.tech.macros.at(c.macro).width * f.fp.dbu));
+      EXPECT_TRUE(std::ranges::any_of(placed.graph->body().nodes(),
+                                      [&](auto n) { return n.get_name() == c.name.view() && n.get_subnode_io()->get_name() == c.macro.view(); }));
+      EXPECT_TRUE(std::ranges::any_of(placed.parasitics->cells, [&](const auto& cell) { return cell.name == c.name && cell.master == c.macro; }));
+    }
+    EXPECT_EQ(sized.accepted, changed);
+    EXPECT_EQ(after.wns.value_or(0) > before.wns.value_or(0), changed != 0);
+    return masters;
+  };
+  const Masters same{"dff", "inv_wide", "dff"};
+  EXPECT_EQ(size(options), (Masters{"dff_wide", "inv", "dff"}));
+  // Without a free site no cell gets wider, but one gets narrower.
+  full = true;
+  EXPECT_EQ(size(options), (Masters{"dff", "inv", "dff"}));
+  full = false;
+  // The best change breaks a load limit: that one is refused, and not the other one with it.
+  auto text = cells;
+  text.insert(text.find("function", text.find("cell(dff_wide)")), "max_capacitance : 1; ");
+  EXPECT_EQ(size(with_cells("worst_path_limit.lib", text)), (Masters{"dff", "inv", "dff"}));
+  EXPECT_EQ(batches, 1u);
+  // A hold that fails and loses all that the setup gains refuses both changes and then the first one alone.
+  const std::string setup = "timing() { related_pin : \"CLK\"; timing_type : setup_rising;";
+  text = cells;
+  for (size_t at = text.find(setup); at != std::string::npos; at = text.find(setup, at + 1)) {
+    const std::string hold
+        = "timing() { related_pin : \"CLK\"; timing_type : hold_rising; rise_constraint(scalar) { values(\"80\"); } "
+          "fall_constraint(scalar) { values(\"80\"); } } ";
+    text.insert(at, hold);
+    at += hold.size();
+  }
+  EXPECT_EQ(size(with_cells("worst_path_hold.lib", text)), same);
+  EXPECT_EQ(batches, 2u);
+  auto limited = options;
+  limited.resize_dont_use = {"dff_*"};
+  EXPECT_EQ(size(limited), (Masters{"dff", "inv", "dff"}));
+  limited = options;
+  limited.path_size_trials = 2;  // one to find a change, one to apply it
+  EXPECT_EQ(size(limited, 2), (Masters{"dff_wide", "inv_wide", "dff"}));
+  limited.path_size_trials = 0;
+  EXPECT_EQ(size(limited), same);
+  // The late buffers used the allowance for more cells. Sizing adds none, and only the area of the wider ones counts.
+  limited = options;
+  limited.growth_budget = std::make_shared<Growth_budget>();
+  limited.growth_budget->baseline = {.cells = 1, .area_um2 = 100};
+  EXPECT_EQ(size(limited), (Masters{"dff_wide", "inv", "dff"}));
+  limited.growth_budget->fraction = 0;
+  limited.path_size_trials = 2;  // the wider register alone
+  EXPECT_EQ(size(limited, 2), same);
+  EXPECT_EQ(batches, 0u);
+  limited = options;
+  limited.runtime_policy = std::make_shared<Mutation_policy>();
+  limited.runtime_policy->no_sizing = true;
+  EXPECT_EQ(size(limited), same);
 }
 }  // namespace
 }  // namespace livehd::placement

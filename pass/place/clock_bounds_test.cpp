@@ -357,6 +357,11 @@ TEST(ClockBounds, BalanceKeepsTheWorstHoldPathAndTheBudget) {
   };
   EXPECT_NEAR(balance_leaf_slacks({0, 1000, 1000, 1000, 1000}, alone, edges)[2], 40, .2);
   EXPECT_DOUBLE_EQ(balance_leaf_slacks({0, 1000, 25, 1000, 1000}, alone, edges)[2], 25);
+  // With a lower floor for hold, until the setup path has what it lacks. A floor above the worst hold path changes nothing.
+  EXPECT_NEAR(balance_leaf_slacks({0, 1000, 1000, 1000, 1000}, alone, edges, {}, 0, -20)[2], 40, .2);
+  EXPECT_NEAR(balance_leaf_slacks({0, 1000, 1000, 1000, 1000}, alone, edges, {}, 0, -40)[2], 50, .2);
+  EXPECT_NEAR(balance_leaf_slacks({0, 1000, 1000, 1000, 1000}, alone, edges, {}, 0, -530)[2], 100, .2);
+  EXPECT_THROW((void)balance_leaf_slacks({0, 1000, 1000, 1000, 1000}, alone, edges, {}, 0, 1), std::invalid_argument);
 }
 TEST(ClockBounds, LeafDelaysMustGainMoreSetupThanTheyLoseHold) {
   EXPECT_TRUE(leaf_delays_pay({-200, -75, -900}, {-180, -77, -800}));
@@ -370,6 +375,167 @@ TEST(ClockBounds, LeafDelaysMustGainMoreSetupThanTheyLoseHold) {
   EXPECT_FALSE(leaf_delays_pay({-200, 60, -900}, {-190, -15, -800}));
   constexpr auto none = std::numeric_limits<double>::infinity();
   EXPECT_TRUE(leaf_delays_pay({-200, none, -900}, {-190, none, -800}));
+}
+using Parts = std::map<uint64_t, uint64_t>;
+TEST(ClockBounds, PinsThatCaptureSlowPathsLeaveThoseThatLaunchThem) {
+  constexpr auto none = std::numeric_limits<double>::infinity();
+  std::vector<Leaf_pin> pins{
+      {1, 9, -100,   40},
+      {2, 9,   50, -100},
+      {3, 9,  -80, none},
+      {4, 9, none,  -90}
+  };
+  const auto split = [&](const Leaf_wait& wait, double most_wait_ps) {
+    return split_leaves(pins,
+                        {
+                            {9, wait}
+    },
+                        most_wait_ps);
+  };
+  const Parts together{
+      {1, 1},
+      {2, 1},
+      {3, 1},
+      {4, 1}
+  },
+      apart{{1, 1}, {2, 2}, {3, 1}, {4, 2}};
+  // Together none can wait. Apart the pins 1 and 3 can by 70 ps, until pin 1 launches a path that is as late as the one it captures.
+  const auto parts = split({.least_gain_ps = 70}, 200);
+  EXPECT_EQ(parts.splits, 1u);
+  EXPECT_EQ(parts.part, apart);
+  EXPECT_EQ(split({.least_gain_ps = 71}, 200).part, together);
+  EXPECT_EQ(split({.least_gain_ps = 20}, 19).part, together) << "within reach";
+  EXPECT_EQ(split({.aim_ps = -90, .least_gain_ps = 20}, 200).part, together) << "faster than needed";
+  // The measured padding is a part of the longest wait.
+  EXPECT_EQ(split({.now_ps = 30, .least_gain_ps = 70}, 100).part, apart);
+  EXPECT_EQ(split({.now_ps = 31, .least_gain_ps = 70}, 100).part, together);
+  // Another leaf keeps its pins.
+  const auto others = split_leaves(pins, {}, 200);
+  EXPECT_EQ(others.splits, 0u);
+  EXPECT_EQ(others.part, together);
+  // A pin that cannot leave the leaf stays with the ones that do not wait.
+  pins[2].movable = false;
+  EXPECT_EQ(split(
+                {
+                    .least_gain_ps = 5
+  },
+                200)
+                .part,
+            (Parts{{1, 1}, {2, 2}, {3, 2}, {4, 2}}));
+  // A second leaf does not help a pin that does both itself.
+  pins = {
+      {1, 9, -100, -100},
+      {2, 9,   50,   50}
+  };
+  EXPECT_EQ(split({.least_gain_ps = 1}, 200).splits, 0u);
+}
+TEST(ClockBounds, PinsThatLaunchALimitingPathGetTheirOwnLeaf) {
+  constexpr auto none = std::numeric_limits<double>::infinity();
+  std::vector<Leaf_pin> pins{
+      {1, 9, none,   40},
+      {2, 9, none, -100},
+      {3, 9, -200, none},
+      {4, 9, none,  -90},
+      {5, 8, none, -100},
+      {6, 8, none, -100},
+      {7, 7, none, -100},
+      {8, 7, none,   10}
+  };
+  const auto parts = split_launches(pins, {
+                                              {9, -80.},
+                                              {8, -80.}
+  });
+  EXPECT_EQ(parts.splits, 1u);
+  EXPECT_EQ(parts.part, (Parts{
+                            {1, 1},
+                            {2, 2},
+                            {3, 1},
+                            {4, 2},
+                            {5, 5},
+                            {6, 5},
+                            {7, 7},
+                            {8, 7}
+  }))
+      << "a leaf with no other pins stays, and one that is not named";
+  EXPECT_EQ(split_launches(pins,
+                           {
+                               {9, -90.}
+  })
+                .part,
+            (Parts{{1, 1}, {2, 2}, {3, 1}, {4, 1}, {5, 5}, {6, 5}, {7, 7}, {8, 7}}))
+      << "slower than the limit";
+  pins[1].movable = pins[3].movable = false;
+  EXPECT_EQ(split_launches(pins,
+                           {
+                               {9, -80.}
+  })
+                .splits,
+            0u);
+}
+TEST(ClockBounds, AmongEqualCutsTheMostDifferentPinsPart) {
+  const std::vector<Leaf_pin> pins{
+      {1, 9, -100,   50},
+      {2, 9,  -98,   50},
+      {3, 9,   40,   50},
+      {4, 9,   60,   50},
+      {5, 9,   90, -100}
+  };
+  EXPECT_EQ(split_leaves(pins,
+                         {
+                             {9, {}}
+  },
+                         200)
+                .part,
+            (Parts{{1, 1}, {2, 1}, {3, 3}, {4, 3}, {5, 3}}));
+}
+TEST(ClockBounds, NoOtherDivisionOfALeafLeavesMoreSlack) {
+  constexpr auto none = std::numeric_limits<double>::infinity();
+  std::mt19937 random(1);
+  const auto any = [&](int lo, int hi) { return lo + int(random() % unsigned(hi - lo + 1)); };
+  int divided = 0;
+  constexpr int leaves = 400, size = 7, all = (1 << size) - 1;
+  for (int leaf = 0; leaf < leaves; ++leaf) {
+    std::vector<Leaf_pin> pins;
+    for (int i = 0; i < size; ++i) {
+      pins.push_back({uint64_t(i), 0, double(any(-100, 60)), double(any(-100, 60))});
+    }
+    const Leaf_wait wait{.now_ps = double(any(0, 30)), .aim_ps = none, .least_gain_ps = 1};
+    const double most = any(0, 100);
+    // The captured paths of some pins, when these wait until the paths they launch are as late.
+    const auto slack = [&](int group) {
+      double capture = none, launch = none;
+      for (int i = 0; i < size; ++i) {
+        if (group >> i & 1) {
+          capture = std::min(capture, pins[i].capture_ps);
+          launch = std::min(launch, pins[i].launch_ps);
+        }
+      }
+      return capture + std::clamp((launch - capture) / 2, -wait.now_ps, std::max(0., most) - wait.now_ps);
+    };
+    double best = -none;
+    for (int group = 1; group < all; ++group) {
+      best = std::max(best, std::min(slack(group), slack(all ^ group)));
+    }
+    const auto parts = split_leaves(pins,
+                                    {
+                                        {0, wait}
+    },
+                                    most);
+    ASSERT_EQ(parts.part.size(), pins.size());
+    const bool pays = best >= slack(all) + wait.least_gain_ps;
+    EXPECT_EQ(parts.splits, pays) << "leaf " << leaf;
+    int first = 0;
+    for (const auto& [pin, part] : parts.part) {
+      first |= int(part == parts.part.at(0)) << pin;
+    }
+    ASSERT_EQ(first != all, pays) << "leaf " << leaf;
+    if (pays) {
+      EXPECT_EQ(std::min(slack(first), slack(all ^ first)), best) << "leaf " << leaf;
+      ++divided;
+    }
+  }
+  EXPECT_GT(divided, leaves / 10);
+  EXPECT_LT(divided, leaves);
 }
 TEST(ClockBounds, BalanceMovesTheLeavesBehindAGateWithIt) {
   // Leaf 2 also drives the gate of leaf 3, so a later arrival of leaf 2 takes slack from the path that leaf 3 launches into a port.
@@ -406,6 +572,14 @@ TEST(ClockBounds, InheritedDelayCountsAgainstTheLeafBudget) {
   },
       {0, 0, 1, 2}, {{0, 1, -60, 0}});
   EXPECT_DOUBLE_EQ(y[1], 25);
+}
+TEST(ClockBounds, ALongWaitMayLackMoreThanAShortOne) {
+  EXPECT_DOUBLE_EQ(wait_correction_ps(8, 20, .25), 8);
+  EXPECT_DOUBLE_EQ(wait_correction_ps(40, 20, .25), 15);
+  EXPECT_DOUBLE_EQ(wait_correction_ps(30, 370, .25), 30);
+  EXPECT_DOUBLE_EQ(wait_correction_ps(200, 400, .25), 100) << "a leaf without room for its stages must not ask for ever more";
+  EXPECT_DOUBLE_EQ(wait_correction_ps(-5, 400, .25), 0);
+  EXPECT_DOUBLE_EQ(wait_correction_ps(200, 400, 0), 15);
 }
 }  // namespace
 }  // namespace livehd::placement

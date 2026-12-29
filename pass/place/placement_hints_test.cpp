@@ -346,6 +346,21 @@ TEST(PlacementHints, ExternalDefNamesBindWithoutRenamingTimingNodes) {
   EXPECT_THROW(names.resolve(R"(bank\[0\]/ram)"), std::invalid_argument);
 }
 
+TEST(PlacementHints, ExternalMacroNamesBindAcrossSeparatorStyles) {
+  livehd::placement::Def_name_binding names;
+  for (const auto* name : {"top.bank_0_ram.mem", "__flat___sub_52.top.bank[1].ram.mem", "top.pair[0].mem", "top.pair_0.mem"}) {
+    names.add(name);
+    names.add_folded(name);
+  }
+  names.add("top.cell_0_a");  // an ordinary cell: only its own spelling binds
+  EXPECT_EQ(names.resolve(R"(top.bank\[0\].ram.mem)"), "top.bank\\[0\\].ram.mem");
+  EXPECT_EQ(names.resolve_folded(R"(top.bank\[0\].ram.mem)"), "top.bank_0_ram.mem");
+  EXPECT_EQ(names.resolve_folded("top/bank_1_ram/mem"), "__flat___sub_52.top.bank[1].ram.mem");
+  EXPECT_EQ(names.resolve_folded("top.pair_0.mem"), "top.pair_0.mem");  // an exact spelling wins
+  EXPECT_EQ(names.resolve_folded("top/pair_0/mem"), "top/pair_0/mem");  // two candidates: left unbound
+  EXPECT_EQ(names.resolve_folded("top/cell_0/a"), "top/cell_0/a");
+}
+
 TEST(PlacementHints, OrderedMatrixTransfersWithoutCoordinateEdits) {
   auto record = bundle(
       R"([{"class":"livehd.placement.hints","id":"banks","schema_version":2,"design":"top","templates":[{"module":"top","hints":[{"id":"array","kind":"matrix","members":["g1.b","g0.a","g1.a","g0.b"],"columns":2,"gap_x_um":4,"gap_y_um":8}]}]}])");

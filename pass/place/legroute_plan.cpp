@@ -208,20 +208,12 @@ std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design&
   // the sites of a cell over each gcell it covers, as the verdict splits it
   const auto spread = [&](int c, double sign) {
     const auto& b = box[size_t(c)];
-    const double x0 = double(b.x), y0 = double(b.y), w = double(b.w), h = double(b.h);
-    for (int gc = g.col_of(x0); gc <= g.col_of(x0 + w - 1); ++gc) {
-      const double ox = std::min(x0 + w, double(g.left(gc) + g.tile_w)) - std::max(x0, double(g.left(gc)));
-      for (int gr = g.row_of(y0); gr <= g.row_of(y0 + h - 1); ++gr) {
-        const double oy = std::min(y0 + h, double(g.bottom(gr) + g.tile_h)) - std::max(y0, double(g.bottom(gr)));
-        if (ox > 0 && oy > 0) {
-          const double covered = sign * ox * (oy / double(g.row_h)) / double(g.site);
-          const int t = g.tile(gc, gr);
-          const double a = s.repeater[size_t(c)] ? s.margin_sites.add(t, covered) : covered;
-          s.overlap[size_t(t)] += a;
-          window(t, [&](int u) { win_cells[size_t(u)] += a; });
-        }
-      }
-    }
+    lr::split_sites(g, {double(b.x), double(b.y), double(b.w), double(b.h)}, [&](int t, double sites) {
+      const double covered = sign * sites;
+      const double a = s.repeater[size_t(c)] ? s.margin_sites.add(t, covered) : covered;
+      s.overlap[size_t(t)] += a;
+      window(t, [&](int u) { win_cells[size_t(u)] += a; });
+    });
   };
   const auto try_move = [&](int c) {
     if (moves.size() >= max_moves || moved[size_t(c)]) {
@@ -606,9 +598,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
   }
   // The clock budget: at least a flat reservation (a spine track per tile, a rib track every rib_tiles rows), and
   // the estimated spine tree where it takes more
-  // the rib spacing is physical: rib_tiles counts gcells 2 rows tall, so a taller gcell takes a rib more often
-  const unsigned rib = std::max(1u, options.rib_tiles * 2 / std::max(1u, g.rows_per_tile));
-  const auto clock = options.clock_charge ? lr::clock_tree_charge(d, g, rib) : lr::Clock_charge{std::vector<int>(g.size(), 0), std::vector<int>(g.size(), 0)};
+  const unsigned rib = lr::rib_spacing(options, g);
+  const auto clock = lr::planned_clock_charge(d, g);
   for (size_t t = 0; t < g.size(); ++t) {
     if (options.clock_charge) {
       cap_v[t] -= std::max(1, clock.v[t]);
@@ -677,23 +668,13 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     }
     const double internal_limit = options.internal_pin_limit >= 0 ? options.internal_pin_limit : tech_profile ? tech_profile->gcell_internal_pins : 0.0;
     const double external_limit = options.external_pin_limit >= 0 ? options.external_pin_limit : tech_profile ? tech_profile->gcell_external_pins : 0.0;
-    std::vector<double> sites(g.size(), 0), internal(g.size(), 0), external(g.size(), 0), overlap_sites(g.size(), 0);
-    // Repeaters may also take the open part of the macro margins, other cells may not. So the other cells of a tile or a
-    // window must fit in its free sites, and all of them in both.
-    const size_t reserves = g.repeater_sites.size();
-    std::vector<double> margin_sites(g.size(), 0), repeater_sites(g.size(), 0), repeater_pins(g.size(), 0);
-    for (size_t t = 0; t < reserves; ++t) {
-      margin_sites[t] = double(g.repeater_sites[t] - g.placeable_sites[t]);
-    }
-    std::vector<bool> repeater(d.fp.components.size(), false);
-    const auto fill
-        = [](double all, double repeaters, double free, double margin) { return std::max(free > 0 ? (all - repeaters) / free : 0., all / (free + margin)); };
+    std::vector<double> sites(g.size(), 0), internal(g.size(), 0), external(g.size(), 0), repeater_pins(g.size(), 0);
+    const auto use = lr::site_use(d, g, clock);
+    const auto& [repeater, margin_sites, overlap_sites, repeater_sites] = use;
     if (!clock.buffers.empty()) {
-      const auto& proxy = tech.macros.at(options.virtual_clock_master);
-      const double footprint = std::ceil(proxy.width * g.dbu / g.site) * std::max(1., std::round(proxy.height * g.dbu / g.row_h));
+      const double footprint = lr::clock_buffer_sites(d, g);
       for (size_t t = 0; t < g.size(); ++t) {
         sites[t] += clock.buffers[t] * footprint;
-        overlap_sites[t] += clock.buffers[t] * footprint;
         external[t] += 2 * clock.buffers[t];
       }
     }
@@ -701,35 +682,15 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     std::vector<bool> fixed_logic(d.fp.components.size(), false);
     for (size_t c = 0; c < d.fp.components.size(); ++c) {
       const auto& comp = d.fp.components[c];
-      const auto* m = d.macro[c];
       if (!fixed_pins.empty()) {
         fixed_logic[c] = frame_role(tech, comp) == Frame_role::fixed_logic;
       }
-      if (!m || !m->klass.starts_with("CORE") || comp.place.status == physical::Status::FIXED || comp.place.status == physical::Status::LOCKED) {
+      if (!lr::takes_sites(d, c)) {
         continue;
       }
-      repeater[c] = reserves && comp.name.view().starts_with(gcell::kRepeater_prefix);
-      const bool swap = physical::swaps_axes(comp.place.orientation);
-      const double w = (swap ? m->height : m->width) * d.fp.dbu, h = (swap ? m->width : m->height) * d.fp.dbu;
       // the whole cell in the gcell of its centre, as its pins (physical_pin_access) and the router's binding
-      const auto tile = size_t(g.tile_of(double(comp.place.x) + w / 2, double(comp.place.y) + h / 2));
-      const double rows = std::max(1.0, std::round(h / double(g.row_h)));
-      sites[tile] += w * rows / double(g.site);
-      // the real-capacity density (B5): the cell split over every gcell it overlaps
-      const double x0 = double(comp.place.x), y0 = double(comp.place.y);
-      for (int gc = g.col_of(x0); gc <= g.col_of(x0 + w - 1); ++gc) {
-        const double ox = std::min(x0 + w, double(g.left(gc) + g.tile_w)) - std::max(x0, double(g.left(gc)));
-        for (int gr = g.row_of(y0); gr <= g.row_of(y0 + h - 1); ++gr) {
-          const double oy = std::min(y0 + h, double(g.bottom(gr) + g.tile_h)) - std::max(y0, double(g.bottom(gr)));
-          if (ox > 0 && oy > 0) {
-            const double covered = ox * (oy / double(g.row_h)) / double(g.site);
-            overlap_sites[size_t(g.tile(gc, gr))] += covered;
-            if (repeater[c]) {
-              repeater_sites[size_t(g.tile(gc, gr))] += covered;
-            }
-          }
-        }
-      }
+      const auto [x, y, w, h] = lr::cell_body(*d.macro[c], comp.place, d.fp.dbu);
+      sites[size_t(g.tile_of(x + w / 2, y + h / 2))] += w * std::max(1.0, std::round(h / double(g.row_h))) / double(g.site);
     }
     std::vector<unsigned> cell_pins(options.spread_full_pins ? d.fp.components.size() : 0, 0);
     std::vector<int> cell_tile(cell_pins.size(), -1);
@@ -797,9 +758,9 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       const double total_pins = internal[t] + external[t];
       const double all_sites = g.logic_sites.empty() ? room : double(g.logic_sites[t]);
       if (all_sites + margin_sites[t] > 0) {
-        double pins = fill(all_sites > 0 ? total_pins : repeater_pins[t], repeater_pins[t], all_sites, margin_sites[t]);
+        double pins = lr::site_fill(all_sites > 0 ? total_pins : repeater_pins[t], repeater_pins[t], all_sites, margin_sites[t]);
         if (room > 0 && !fixed_pins.empty()) {
-          pins = std::max(pins, fill(total_pins - fixed_pins[t], repeater_pins[t], room, margin_sites[t]));
+          pins = std::max(pins, lr::site_fill(total_pins - fixed_pins[t], repeater_pins[t], room, margin_sites[t]));
         }
         out.pin_peak = std::max(out.pin_peak, pins);
         if (pins > 1.0) {
@@ -810,33 +771,18 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
           at("pins", pins);
         }
       }
-      if (room <= 0 && std::min(margin_sites[t], repeater_sites[t]) <= 0) {
-        continue;
-      }
       // The gate measures a global placement, before the terminal legalizer, which moves cells into the gcells around:
       // a gcell cannot be legalized in place when the cell area of the 5 x 5 gcells around it is over their free area.
       // Report the single-gcell (density_gcell_*) and 3 x 3 (density_near_*) densities separately.
-      const auto window = [&](int reach) {
-        double cells = 0, repeaters = 0, free = 0, margin = 0;
-        for (int dc = -reach; dc <= reach; ++dc) {
-          for (int dr = -reach; dr <= reach; ++dr) {
-            const int c = g.col(int(t)) + dc, r = g.row(int(t)) + dr;
-            if (c >= 0 && c < g.cols && r >= 0 && r < g.rows) {
-              const auto u = size_t(g.tile(c, r));
-              cells += overlap_sites[u];
-              repeaters += repeater_sites[u];
-              free += double(g.placeable_sites[u]);
-              margin += margin_sites[u];
-            }
-          }
-        }
-        return room > 0 ? fill(cells, repeaters, free, margin) : cells / (free + margin);
-      };
-      const double density = window(2);
-      const double near = window(1);
+      const auto window = use.density(g, int(t), lr::kDensityReach);
+      if (!window) {
+        continue;
+      }
+      const double density = *window;
+      const double near = *use.density(g, int(t), 1);
       out.density_near_peak = std::max(out.density_near_peak, near);
       out.density_near_full += near > 1.0 + 1e-6;
-      const double own = window(0);
+      const double own = *use.density(g, int(t), 0);
       out.density_gcell_full += own > 1.0 + 1e-6;
       out.density_gcell_peak = std::max(out.density_gcell_peak, own);
       out.density_peak = std::max(out.density_peak, density);

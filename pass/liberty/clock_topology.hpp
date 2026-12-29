@@ -21,7 +21,8 @@ struct Clock_input_path {
 
 // Start at physical clock loads. A stored enable may gate a clock when its latch
 // is transparent in the inactive phase, or its FF samples on the edge entering
-// that phase. Both paths must trace back to the same clock source.
+// that phase. Both paths must trace back to the same clock source, or to copies
+// of one gate: buffering a gated clock can leave its storage behind a copy.
 // Input numbers index the master's ordered clock shape, independent of the netlist's pin numbering.
 template <class Driver, class Kind, class Inputs, class Net, class Polarity, class Level, class Visit>
 void visit_discrete_clock_gates(const std::vector<bool>& clocks, Driver driver, Kind kind, Inputs inputs, Net net, Polarity polarity, Level level,
@@ -49,6 +50,39 @@ void visit_discrete_clock_gates(const std::vector<bool>& clocks, Driver driver, 
       cell = next;
       input = 0;
     }
+  };
+  // Two nets that always switch together: one net, or the outputs of gates with the same function of such nets.
+  constexpr unsigned most_levels = 8;  // of gates on gates
+  const auto together = [&](const auto& self, uint32_t a, uint32_t b, unsigned levels) -> bool {
+    if (a == b) {
+      return true;
+    }
+    const uint32_t first = driver(a), second = driver(b);
+    const auto gated = [&](uint32_t cell) { return cell != no_clock_id && cell != conflicting_clock_driver && kind(cell) == Clock_cell_kind::gate; };
+    if (levels == 0 || !gated(first) || !gated(second) || inputs(first) != inputs(second) || polarity(first) != polarity(second)) {
+      return false;
+    }
+    std::vector<bool> matched(inputs(second));
+    for (uint32_t i = 0; i < inputs(first); ++i) {
+      const auto from = walk(first, i);
+      if (!from.valid) {
+        return false;
+      }
+      bool found = false;
+      for (uint32_t j = 0; j < matched.size() && !found; ++j) {
+        if (matched[j]) {
+          continue;
+        }
+        const auto to = walk(second, j);
+        found = to.valid && (level(first, i) != from.steps.back().inverted) == (level(second, j) != to.steps.back().inverted)
+                && self(self, from.steps.back().net, to.steps.back().net, levels - 1);
+        matched[j] = found;
+      }
+      if (!found) {
+        return false;
+      }
+    }
+    return true;
   };
   std::vector<uint32_t> pending;
   std::vector<bool> visited(clocks.size());
@@ -88,7 +122,7 @@ void visit_discrete_clock_gates(const std::vector<bool>& clocks, Driver driver, 
           continue;
         }
         const auto cp = walk(gate, ck);
-        if (!cp.valid || cp.steps.back().net != lp.steps.back().net) {
+        if (!cp.valid || !together(together, cp.steps.back().net, lp.steps.back().net, most_levels)) {
           continue;
         }
         const bool inactive_low = polarity(en.driver) ^ lp.steps.back().inverted ^ cp.steps.back().inverted;
@@ -97,6 +131,7 @@ void visit_discrete_clock_gates(const std::vector<bool>& clocks, Driver driver, 
         }
         visit(n, gate, ck, ctl, en, cp, lp);
         pending.push_back(cp.steps.back().net);
+        pending.push_back(lp.steps.back().net);
         break;
       }
     }

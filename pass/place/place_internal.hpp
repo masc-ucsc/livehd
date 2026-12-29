@@ -488,6 +488,7 @@ struct View {
   // macro.edge_snap: resolved sliver limits (DBU, 0 = off) and what the snap did over the stage.
   int64_t edge_snap_x = 0, edge_snap_y = 0;
   bool sliver_snap = false;  // macro.slivers (Edge_snap_limits::slivers)
+  Off_track_macros off_track_macros;  // macro.fixed_access=any: the macros that the given floorplan fixed
   // macro.row_strip: core-edge clearance of a macro face with signal pins (Edge_snap_limits::pin_edge_x/y; 0: halo)
   int64_t pin_edge_x = 0, pin_edge_y = 0;
   // Native padding of a movable hard macro per side while macros are planned: the halo, or half the macro channel
@@ -626,6 +627,7 @@ bool apply_row_orientation(Cell& c, const ph::Technology& tech, Orientation row)
 void capture(View& v, const ph::Technology& tech, bool full);                                                                             // place.cpp
 std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, ph::Floorplan& fp);                                       // place_io.cpp
 void warn_pins_off_tracks(const View&, const ph::Technology&, std::string_view route_layers);                                             // place_io.cpp
+void warn_macros_off_tracks(const View&, const ph::Technology&);                                                                          // place_io.cpp
 std::vector<Io_slot> available_io_slots(const View&, const ph::Technology&, const Options&);
 void assign_io(View& v, const ph::Technology& tech, const Options& options, bool preserve_seed_order = false);                            // place_io.cpp
 Net_wire_rc placement_wire_rc(const View& view, const dp::Design& design, const ph::Technology& tech, const Options& options);            // place_rc.cpp

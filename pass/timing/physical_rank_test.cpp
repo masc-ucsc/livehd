@@ -700,6 +700,78 @@ TEST(PhysicalRank, CrossingNetJournalMatchesFullTimingWithReconvergenceAndAClock
   }
 }
 
+TEST(PhysicalRank, SetupPathAndTotalFollowAnEditThatMakesTheOtherTransitionWorst) {
+  // The gate rises from A alone and falls from B alone, so each transition of the endpoint has a path of its own.
+  const auto arc = [](const char* from, const char* delay, const char* slew) {
+    return std::format("timing() {{ related_pin : {}; timing_sense : positive_unate; {} {} }} ", from, fast::test::linear(delay, 10, 2, 1),
+                       fast::test::linear(slew, 5, .2, 1));
+  };
+  auto config = options();
+  auto& cells = config.liberty_texts.front();
+  cells.insert(cells.rfind('}'),
+               "cell(SPLIT) { area : 8; pin(A) { direction : input; capacitance : 2; } pin(B) { direction : input; capacitance : 2; } "
+               "pin(Y) { direction : output; function : \"A*B\"; "
+                   + arc("A", "cell_rise", "rise_transition") + arc("B", "cell_fall", "fall_transition") + "} }\n");
+  hhds::GraphLibrary lib;
+  const auto ff = lib.create_io("FF"), split = lib.create_io("SPLIT"), top = lib.create_io("top");
+  ff->add_input("CLK", 1);
+  ff->add_input("D", 2);
+  ff->add_output("Q", 3);
+  split->add_input("A", 1);
+  split->add_input("B", 2);
+  split->add_output("Y", 3);
+  top->add_input("clk", 1);
+  top->add_input("d", 2);
+  const auto graph = top->create_graph();
+  const auto instance = [&](const auto& master, const char* name) {
+    auto n = gu::create_typed_node(*graph, Ntype_op::Sub);
+    n.set_subnode(master);
+    n.set_name(name);
+    return n;
+  };
+  auto launch = instance(ff, "launch"), gate = instance(split, "gate"), capture = instance(ff, "capture");
+  for (auto reg : {launch, capture}) {
+    graph->get_input_pin("clk").connect_sink(reg.create_sink_pin("CLK"));
+  }
+  graph->get_input_pin("d").connect_sink(launch.create_sink_pin("D"));
+  auto source = launch.create_driver_pin("Q");
+  source.connect_sink(gate.create_sink_pin("A"));
+  source.connect_sink(gate.create_sink_pin("B"));
+  gate.create_driver_pin("Y").connect_sink(capture.create_sink_pin("D"));
+  auto near = std::make_shared<ph::Parasitics>();
+  near->nets = {
+      {"launch:Q", {{"launch:Q", 0}, {"gate:A", 1}, {"gate:B", 1}}, {{0, 1, 100}, {0, 2, 100}}},
+      {  "gate:Y",               {{"gate:Y", 0}, {"capture:D", 1}},              {{0, 1, 100}}}
+  };
+  auto far = std::make_shared<ph::Parasitics>(*near);
+  far->nets[0].edges[0].resistance_ohm = 20000;
+
+  fast::Physical_ranker incremental(config), full(config);
+  ASSERT_TRUE(incremental.evaluate(graph, near, {}).wns.has_value());
+  ASSERT_TRUE(incremental.unsupported().empty());
+  auto& trial = incremental.whatif();
+  using Path = std::vector<std::string>;
+  const Path falling{"launch:CLK", "launch:Q", "gate:B", "gate:Y", "capture:D"}, rising{"launch:CLK", "launch:Q", "gate:A", "gate:Y", "capture:D"};
+  constexpr double limit = 2000;  // above every slack
+  EXPECT_EQ(trial.setup_path("capture:D"), falling);
+  EXPECT_EQ(trial.livehd::timing::Whatif::setup_path("capture:D"), falling);  // the visitor's path, for a timer without its own query
+  const auto start = trial.tns_below(limit);
+  EXPECT_NEAR(start, trial.livehd::timing::Whatif::tns_below(limit), 1e-2);
+  EXPECT_DOUBLE_EQ(trial.tns_below(0), trial.tns());
+
+  const auto mark = trial.mark();
+  trial.set_net(far->nets[0]);
+  ASSERT_TRUE(full.evaluate(graph, far, {}).wns.has_value());
+  EXPECT_EQ(trial.setup_path("capture:D"), rising);
+  EXPECT_EQ(full.whatif().setup_path("capture:D"), rising);
+  EXPECT_LT(trial.tns_below(limit), start);
+  EXPECT_DOUBLE_EQ(trial.tns_below(limit), full.whatif().tns_below(limit));
+  EXPECT_TRUE(trial.setup_path("missing:D").empty());
+  trial.rollback(mark);
+  EXPECT_EQ(trial.setup_path("capture:D"), falling);
+  EXPECT_DOUBLE_EQ(trial.tns_below(limit), start);
+}
+
 TEST(PhysicalRank, RankingFromNumericTreesEqualsRankingFromParasitics) {
   const std::set<std::string> no_cuts;
   Design design;

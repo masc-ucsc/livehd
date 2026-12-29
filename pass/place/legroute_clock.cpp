@@ -171,4 +171,11 @@ Clock_charge clock_tree_charge(const Design& d, const Grid& g, unsigned rib_tile
   }
   return out;
 }
+
+// The rib spacing is physical: rib_tiles counts gcells 2 rows tall, so a taller gcell takes a rib more often.
+unsigned rib_spacing(const Legroute_options& options, const Grid& g) { return std::max(1u, options.rib_tiles * 2 / std::max(1u, g.rows_per_tile)); }
+
+Clock_charge planned_clock_charge(const Design& d, const Grid& g) {
+  return d.opt.clock_charge ? clock_tree_charge(d, g, rib_spacing(d.opt, g)) : Clock_charge{std::vector<int>(g.size(), 0), std::vector<int>(g.size(), 0), {}};
+}
 }  // namespace livehd::placement::lr

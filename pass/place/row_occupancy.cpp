@@ -253,6 +253,21 @@ std::vector<ph::Rect> obstacle_rects(const ph::Technology& tech, const ph::Compo
   return pieces;
 }
 
+double covered_area(const std::vector<ph::Placement_blockage>& blockages, const std::vector<ph::Rect>& rects, const ph::Rect& core) {
+  ph::Floorplan frame;
+  for (const auto& b : blockages) {
+    frame.blockages.push_back({b.soft, {}, b.rectangles});
+  }
+  if (!rects.empty()) {
+    frame.blockages.push_back({false, {}, rects});
+  }
+  double area = 0;
+  for (const auto& [rect, _] : ph::placement_exclusions(frame, core)) {
+    area += (rect.xh - rect.xl) * (rect.yh - rect.yl);
+  }
+  return area;
+}
+
 ph::Rect padded_rect(const ph::Technology& tech, const ph::Component& c, unsigned padding_sites) {
   const auto site = tech.sites.find(tech.macros.at(c.macro).site);
   if (site == tech.sites.end()) {

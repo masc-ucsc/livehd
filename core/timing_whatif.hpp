@@ -40,6 +40,14 @@ public:
   virtual Pin_timing pin(const std::string& label) = 0;
   virtual std::optional<double> load(const std::string& driver) = 0;                           // driven net load incl. wire
   virtual std::vector<std::pair<std::string, double>> failing_endpoints(double below_ps) = 0;  // ascending slack
+  // How far the endpoints with less slack than the limit are below it, as a negative total: tns() is tns_below(0).
+  virtual double tns_below(double limit_ps) {
+    double total = 0;
+    for (const auto& [endpoint, slack] : failing_endpoints(limit_ps)) {
+      total += slack - limit_ps;
+    }
+    return total;
+  }
   // One worst setup check per constrained endpoint. A path can be unresolved
   // when the available arrival provenance ties or belongs to a different corner.
   using Setup_visitor
@@ -48,6 +56,16 @@ public:
   // An empty value asks the placement supervisor to replay this timer configuration.
   virtual std::string frozen_checkpoint() const { return {}; }
   virtual bool visit_setup_paths(const Setup_visitor&) { return false; }
+  // The worst setup path to one endpoint with the pending edits, from the clock pin of its launch; empty when unresolved.
+  virtual std::vector<std::string> setup_path(const std::string& endpoint) {
+    std::vector<std::string> found;
+    visit_setup_paths([&](const std::string& label, double, const std::string&, const std::vector<std::string>& path) {
+      if (label == endpoint) {
+        found = path;
+      }
+    });
+    return found;
+  }
   struct Setup_analysis {
     std::string engine;
     std::vector<std::string> corners;

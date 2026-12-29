@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -1051,6 +1053,14 @@ TEST(FastEngine, ElectricalLimitsAreCounted) {
   EXPECT_EQ(over.electrical_pins()[0].count, 1u);
   EXPECT_NEAR(over.electrical_pins()[0].excess, 0.2f, 1e-4);
 
+  // With a part of each limit to stay free it is over by more.
+  fast::Options free_room;
+  free_room.limit_margin = 0.25f;
+  fast::Engine careful(*e.netlist, single_clock(100), free_room);
+  careful.evaluate();
+  EXPECT_EQ(careful.report().capacitance_violations, 1u);
+  EXPECT_NEAR(careful.report().electrical_excess, (6.0 - 3.75) / 3.75, 1e-4);
+
   // The data pin of FF2 has a transition limit of 12: met on the fast corner,
   // not on the slow one.
   Bench f;
@@ -1074,6 +1084,10 @@ TEST(FastEngine, ElectricalLimitsAreCounted) {
   fast::Engine only(*f.netlist, single_clock(1000), fast_only);
   only.evaluate();
   EXPECT_EQ(only.report().slew_violations, 0u);
+  fast_only.limit_margin = 1 - slew.slew(f.pin(r, "D"), 0, 0) / 12.f + 0.01f;
+  fast::Engine near(*f.netlist, single_clock(1000), fast_only);
+  near.evaluate();
+  EXPECT_EQ(near.report().slew_violations, 1u);
 }
 
 TEST(FastEngine, WireModelAddsLoadAndDelay) {
@@ -3511,6 +3525,251 @@ TEST(FastEngine, SampledGateUsesTheInactiveEdgeAndItsBranchDelay) {
   }
 }
 
+namespace {
+// Cells with fixed delays for the enable of a clock gate: 30 ps rising and 40 ps falling behind a register, 5 ps from the
+// opening edge of a latch and 8 ps through it, 12 and 15 ps through a gate.
+std::string enable_cells() {
+  const auto delays = [](int rise, int fall) {
+    return std::format("cell_rise(scalar) {{ values(\"{}\"); }} cell_fall(scalar) {{ values(\"{}\"); }} ", rise, fall);
+  };
+  const auto checks = [](std::string clock, std::string edge) {
+    return "timing() { related_pin : " + clock + "; timing_type : setup_" + edge
+           + "; rise_constraint(scalar) { values(\"2\"); } fall_constraint(scalar) { values(\"2\"); } } timing() { related_pin : " + clock
+           + "; timing_type : hold_" + edge + "; rise_constraint(scalar) { values(\"1\"); } fall_constraint(scalar) { values(\"1\"); } } ";
+  };
+  std::string text;
+  for (const bool falling : {false, true}) {
+    const std::string edge = falling ? "falling" : "rising";
+    text += "cell(" + std::string(falling ? "DROP" : "RISE") + ") { ff(IQ, IQN) { clocked_on : \"" + (falling ? "!CLK" : "CLK")
+            + "\"; next_state : \"D\"; } pin(CLK) { direction : input; clock : true; } pin(D) { direction : input; " + checks("CLK", edge)
+            + "} pin(Q) { direction : output; function : \"IQ\"; timing() { related_pin : CLK; timing_type : " + edge + "_edge; " + delays(30, 40)
+            + "} } }\n";
+  }
+  text += "cell(LOW) { latch(IQ, IQN) { enable : \"!G\"; data_in : \"D\"; } pin(G) { direction : input; } pin(D) { direction : input; "
+          + checks("G", "rising") + "} pin(Q) { direction : output; function : \"IQ\"; timing() { related_pin : D; timing_sense : positive_unate; "
+          + delays(8, 8) + "} timing() { related_pin : G; timing_type : falling_edge; " + delays(5, 5) + "} } }\n";
+  for (const auto& [name, function] : {std::pair{"AND_GATE", "C & E"}, {"OR_GATE", "C | E"}}) {
+    text += "cell(" + std::string(name) + ") { pin(C) { direction : input; } pin(E) { direction : input; } pin(Y) { direction : output; function : \""
+            + function + "\"; ";
+    for (const auto* input : {"C", "E"}) {
+      text += "timing() { related_pin : " + std::string(input) + "; timing_sense : positive_unate; " + delays(12, 15) + "} ";
+    }
+    text += "} }\n";
+  }
+  return text;
+}
+}  // namespace
+
+// The enable of a gate may only change while the clock holds its output still. The edge that opens the gate checks setup, the
+// one that closes it hold, both where the clock reaches the gate.
+TEST(FastEngine, GateEnableIsCheckedAtTheEdgesOfItsGate) {
+  Bench b({1}, enable_cells());
+  const auto clk = b.netlist->add_input_port("clk");
+  struct Arm {
+    uint32_t enable, clock;
+    bool opens_low;
+    float setup, hold;
+  };
+  std::vector<Arm> arms;
+  // Launched on the closing edge, and once on the opening one: then the enable has to outlast the whole pulse.
+  for (const auto& [storage, type, opens_low, setup, hold] :
+       {std::tuple{"DROP", "AND_GATE", false, 200.f - 73 - 40, 30.f}, {"RISE", "OR_GATE", true, 73.f - 40, 30.f}, {"RISE", "AND_GATE", false, 200.f - 40, 30.f - 73}}) {
+    const auto flop = b.cell(storage), gate = b.cell(type), buffer = b.cell("BUF"), capture = b.cell("RISE");
+    b.netlist->connect(b.port_pin(clk), b.pin(flop, "CLK"));
+    b.netlist->connect(b.port_pin(clk), b.pin(buffer, "A"));
+    b.link(buffer, "Y", gate, "C");
+    b.link(flop, "Q", gate, "E");
+    b.link(gate, "Y", capture, "CLK");
+    arms.push_back({b.pin(gate, "E"), b.pin(gate, "C"), opens_low, setup, hold});
+  }
+  b.netlist->finalize();
+  auto c = single_clock(200);
+  c.clocks.front().high_ps = 73;
+  fast::Engine ideal(*b.netlist, c);
+  ideal.evaluate();
+  auto actual = c;
+  actual.clocks.front().propagated = true;
+  fast::Engine timer(*b.netlist, actual);
+  timer.evaluate();
+  for (const auto& arm : arms) {
+    EXPECT_FLOAT_EQ(ideal.endpoint_setup_slack(arm.enable), arm.setup);
+    EXPECT_FLOAT_EQ(ideal.hold_slack(arm.enable), arm.hold);
+    EXPECT_EQ(ideal.capture_pins(arm.enable), std::vector{arm.clock});
+    const auto open = timer.clock_edge(arm.clock, 0, arm.opens_low, true).arrival, close = timer.clock_edge(arm.clock, 0, !arm.opens_low, false).arrival;
+    EXPECT_GT(std::min(open, close), 15);
+    EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(arm.enable), arm.setup + open);
+    EXPECT_FLOAT_EQ(timer.hold_slack(arm.enable), arm.hold - close);
+    EXPECT_EQ(timer.worst_hold_path(arm.enable).capture, arm.clock);
+  }
+  // An edit of the clock wire in front of a gate moves its check as an evaluation from scratch does.
+  const auto& arm = arms.front();
+  const auto net = b.netlist->net_of(arm.clock);
+  const auto before = timer.endpoint_setup_slack(arm.enable);
+  const auto mark = timer.mark();
+  timer.set_net_wire(net, std::array{1.f}, std::array{arm.clock}, std::array{31.f}, std::array{0.f});
+  timer.evaluate_edits();
+  fast::Wire_model wire;
+  wire.net_cap_ff.assign(b.netlist->nets(), 0);
+  wire.sink_delay_ps.assign(b.netlist->pins(), 0);
+  wire.net_cap_ff[net] = 1;
+  wire.sink_delay_ps[arm.clock] = 31;
+  fast::Engine fresh(*b.netlist, actual);
+  fresh.set_wire(std::move(wire));
+  fresh.evaluate();
+  EXPECT_GT(timer.endpoint_setup_slack(arm.enable), before + 20);
+  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(arm.enable), fresh.endpoint_setup_slack(arm.enable));
+  EXPECT_FLOAT_EQ(timer.hold_slack(arm.enable), fresh.hold_slack(arm.enable));
+  timer.rollback(mark);
+  EXPECT_FLOAT_EQ(timer.settled_slack(arm.enable), before);
+}
+
+TEST(FastEngine, GateEnableIsTimedThroughItsTransparentLatch) {
+  Bench b({1}, enable_cells());
+  const auto clk = b.netlist->add_input_port("clk"), enable = b.netlist->add_input_port("enable");
+  const auto latch = b.cell("LOW"), gate = b.cell("AND_GATE"), capture = b.cell("RISE");
+  b.netlist->connect(b.port_pin(clk), b.pin(latch, "G"));
+  b.netlist->connect(b.port_pin(clk), b.pin(gate, "C"));
+  b.netlist->connect(b.port_pin(enable), b.pin(latch, "D"));
+  b.link(latch, "Q", gate, "E");
+  b.link(gate, "Y", capture, "CLK");
+  b.netlist->finalize();
+  ASSERT_TRUE(b.netlist->gating_latch(latch));
+  EXPECT_FALSE(b.netlist->has_unchecked_clock_gate());
+  const auto data = b.pin(latch, "D"), control = b.pin(gate, "E");
+  // Before the latch opens (73 ps) the opening edge launches. Later data passes it, and the gate leaves less time than the
+  // closing edge of the latch.
+  for (const auto& [arrival, slack] : {std::pair{40.f, 200.f - 73 - 5}, {150.f, 200.f - 150 - 8}}) {
+    auto c = single_clock(200);
+    c.clocks.front().high_ps = 73;
+    c.inputs.push_back({"enable", "clk", arrival, 0});
+    fast::Engine timer(*b.netlist, c);
+    timer.evaluate();
+    EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(data), 200 - 2 - arrival);
+    EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(control), slack);
+    EXPECT_FLOAT_EQ(timer.hold_slack(control), 5);
+    // With balanced leaves as time zero the gate has to switch before them, whatever stores its enable.
+    fast::Options estimate;
+    estimate.predict_gate_insertion = true;
+    fast::Engine predicted(*b.netlist, c, estimate);
+    predicted.evaluate();
+    EXPECT_FLOAT_EQ(predicted.endpoint_setup_slack(control), slack - 12);
+  }
+}
+
+// An enable that depends on the registers behind its gate is no loop: only the clock goes through the gate. A cut would
+// fall on the logic in front of the latch, and the paths through that logic to other registers would lose their arcs.
+TEST(FastEngine, AnEnableBehindItsOwnGateIsNoLoop) {
+  Bench b({1}, enable_cells());
+  const auto clk = b.netlist->add_input_port("clk"), other = b.netlist->add_input_port("other");
+  // The logic has the lowest pins: among equals the cut falls there.
+  const auto logic = b.cell("AND_GATE"), state = b.cell("RISE"), latch = b.cell("LOW"), gate = b.cell("AND_GATE"), capture = b.cell("RISE");
+  b.netlist->connect(b.port_pin(clk), b.pin(latch, "G"));
+  b.netlist->connect(b.port_pin(clk), b.pin(gate, "C"));
+  b.netlist->connect(b.port_pin(clk), b.pin(capture, "CLK"));
+  b.netlist->connect(b.port_pin(other), b.pin(logic, "E"));
+  b.link(state, "Q", logic, "C");
+  b.link(logic, "Y", latch, "D");
+  b.link(logic, "Y", capture, "D");
+  b.link(latch, "Q", gate, "E");
+  b.link(gate, "Y", state, "CLK");
+  b.netlist->finalize();
+  EXPECT_TRUE(b.netlist->loop_pins().empty());
+  EXPECT_EQ(b.netlist->order().size(), b.netlist->pins());
+  auto c = single_clock(200);
+  c.clocks.front().high_ps = 73;
+  c.inputs.push_back({"other", "clk", 0, 0});
+  fast::Engine timer(*b.netlist, c);
+  timer.evaluate();
+  // The falling output of the register, the gate, the check.
+  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(b.pin(capture, "D")), 200 - 40 - 15 - 2);
+  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(b.pin(latch, "D")), 200 - 40 - 15 - 2);
+  EXPECT_TRUE(std::isfinite(timer.endpoint_setup_slack(b.pin(gate, "E"))));
+}
+
+// Buffering the clock of the first gate can leave the second gate and its enable latch behind different copies of it.
+TEST(FastEngine, ASecondGateIsClockedBesideACopyOfTheFirst) {
+  for (const bool copies : {true, false}) {
+    Bench b({1}, enable_cells());
+    const auto clk = b.netlist->add_input_port("clk");
+    const std::array enables{b.netlist->add_input_port("e0"), b.netlist->add_input_port("e1"), b.netlist->add_input_port("e2")};
+    const auto latch = [&](uint32_t enable) {
+      const auto cell = b.cell("LOW");
+      b.netlist->connect(b.port_pin(enable), b.pin(cell, "D"));
+      return cell;
+    };
+    const auto outer = latch(enables[0]), other = latch(enables[1]), inner = latch(enables[2]);
+    const auto first = b.cell("AND_GATE"), copy = b.cell("AND_GATE"), second = b.cell("AND_GATE"), state = b.cell("RISE"), capture = b.cell("RISE");
+    for (const auto pin : {b.pin(outer, "G"), b.pin(other, "G"), b.pin(first, "C"), b.pin(copy, "C"), b.pin(capture, "CLK")}) {
+      b.netlist->connect(b.port_pin(clk), pin);
+    }
+    b.link(outer, "Q", first, "E");
+    b.link(copies ? outer : other, "Q", copy, "E");
+    b.link(first, "Y", second, "C");
+    b.link(copy, "Y", inner, "G");
+    b.link(inner, "Q", second, "E");
+    b.link(second, "Y", state, "CLK");
+    b.link(state, "Q", capture, "D");
+    b.netlist->finalize();
+    fast::Engine timer(*b.netlist, single_clock(200));
+    timer.evaluate();
+    EXPECT_EQ(b.netlist->discrete_clock_gates().contains(b.pin(second, "Y")), copies);
+    EXPECT_EQ(b.netlist->gating_latch(inner), copies);
+    if (copies) {
+      EXPECT_EQ(b.netlist->discrete_clock_gates().size(), 3u);
+      EXPECT_EQ(timer.report().unclocked_flops, 0u);
+      EXPECT_TRUE(timer.clock_network(b.pin(state, "CLK")));
+      EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(b.pin(capture, "D")), 200 - 40 - 2);
+    }
+  }
+}
+
+// Without a clock at the gate its enable would arrive at the registers behind it and start paths there.
+TEST(FastEngine, NothingIsLaunchedWhereNoClockArrives) {
+  Bench b({1}, enable_cells());
+  const auto clk = b.netlist->add_input_port("clk"), stray = b.netlist->add_input_port("stray"), enable = b.netlist->add_input_port("enable");
+  const auto gate = b.cell("AND_GATE"), launch = b.cell("RISE"), capture = b.cell("RISE");
+  b.netlist->connect(b.port_pin(stray), b.pin(gate, "C"));
+  b.netlist->connect(b.port_pin(enable), b.pin(gate, "E"));
+  b.link(gate, "Y", launch, "CLK");
+  b.netlist->connect(b.port_pin(clk), b.pin(capture, "CLK"));
+  b.link(launch, "Q", capture, "D");
+  b.netlist->finalize();
+  auto c = single_clock(200);
+  c.inputs.push_back({"enable", "clk", 150, 0});
+  fast::Engine timer(*b.netlist, c);
+  timer.evaluate();
+  EXPECT_EQ(timer.report().unclocked_flops, 1u);
+  EXPECT_EQ(timer.endpoint_setup_slack(b.pin(capture, "D")), inf);
+  EXPECT_EQ(timer.hold_slack(b.pin(capture, "D")), inf);
+  EXPECT_EQ(timer.report().wns_ps, 0);
+}
+
+// The slack of a latch input is its own check, however the engine got there. What lies behind the latch is checked there.
+TEST(FastEngine, ALatchInputKeepsItsOwnSlackThroughEdits) {
+  Bench b({1}, enable_cells());
+  const auto clk = b.netlist->add_input_port("clk"), enable = b.netlist->add_input_port("enable");
+  const auto latch = b.cell("LOW"), gate = b.cell("AND_GATE"), capture = b.cell("RISE");
+  b.netlist->connect(b.port_pin(clk), b.pin(latch, "G"));
+  b.netlist->connect(b.port_pin(clk), b.pin(gate, "C"));
+  b.netlist->connect(b.port_pin(enable), b.pin(latch, "D"));
+  b.link(latch, "Q", gate, "E");
+  b.link(gate, "Y", capture, "CLK");
+  b.netlist->finalize();
+  auto c = single_clock(200);
+  c.clocks.front().high_ps = 73;
+  c.inputs.push_back({"enable", "clk", 193, 0});
+  fast::Engine timer(*b.netlist, c);
+  timer.evaluate();
+  const auto data = b.pin(latch, "D"), control = b.pin(gate, "E");
+  // The latch still takes the data, the gate behind it gets it too late.
+  ASSERT_GT(timer.endpoint_setup_slack(data), 0);
+  ASSERT_LT(timer.endpoint_setup_slack(control), 0);
+  const auto own = timer.endpoint_setup_slack(data), total = timer.report().tns_ps;
+  timer.evaluate_edits();
+  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(data), own);
+  EXPECT_FLOAT_EQ(timer.report().tns_ps, total);
+}
+
 TEST(FastEngine, PropagatedPulseUsesDutyCycleAndBothInsertionEdges) {
   Bench b({1, 2}, R"lib(
     cell(CHECK) {
@@ -3665,6 +3924,72 @@ TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {
   EXPECT_EQ(scheduled.gate_insertion_ps(ck, 0, 0), 0);
   EXPECT_NEAR(scheduled.required(en, 0, 0), 199, .001);
 }
+
+// Logic that a configuration never uses leaves gates with a constant enable. A closed one ends the clock: its registers have no
+// checks, as with no clock at all. An open one passes it on.
+// The library describes the output of the gate by a function, or by arcs that hold for one value of the enable. The arc of
+// the closed gate then only ends the pulse that the enable cut short. Some have no arc for the closed gate, or arcs that do not
+// tell when they hold.
+class Clock_gate_view : public testing::TestWithParam<std::string_view> {};
+TEST_P(Clock_gate_view, AGateThatNeverOpensEndsTheClock) {
+  Bench b({1}, std::format(R"lib(cell(ICG) {{
+    clock_gating_integrated_cell : latch_posedge;
+    pin(CK) {{ direction : input; clock_gate_clock_pin : true; }}
+    pin(EN) {{ direction : input; clock_gate_enable_pin : true;
+      timing() {{ related_pin : CK; timing_type : setup_rising;
+        rise_constraint(scalar) {{ values("10"); }} fall_constraint(scalar) {{ values("10"); }} }}
+    }}
+    pin(GCK) {{ direction : output; clock_gate_out_pin : true; {}
+        cell_rise(scalar) {{ values("12"); }} cell_fall(scalar) {{ values("15"); }}
+        rise_transition(scalar) {{ values("5"); }} fall_transition(scalar) {{ values("6"); }} }}
+    }}
+  }})lib", GetParam()));
+  const auto clk = b.netlist->add_input_port("clk"), data = b.netlist->add_input_port("data");
+  std::array<uint32_t, 2> captures{};
+  for (const bool open : {false, true}) {
+    const auto gate = b.cell("ICG"), capture = b.cell("FF"), next = b.cell("FF");
+    b.netlist->connect(b.port_pin(clk), b.pin(gate, "CK"));
+    b.netlist->set_constant(b.pin(gate, "EN"), open);
+    b.link(gate, "GCK", capture, "CLK");
+    b.netlist->connect(b.port_pin(clk), b.pin(next, "CLK"));
+    b.netlist->connect(b.port_pin(data), b.pin(capture, "D"));
+    b.link(capture, "Q", next, "D");
+    captures[open] = capture;
+  }
+  b.netlist->finalize();
+  auto constraints = single_clock(200);
+  constraints.inputs.push_back({"data", "clk", 20, 0});
+  for (const bool propagated : {false, true}) {
+    constraints.clocks.front().propagated = propagated;
+    fast::Engine timer(*b.netlist, constraints);
+    timer.evaluate();
+    EXPECT_FALSE(timer.clock_network(b.pin(captures[0], "CLK")));
+    EXPECT_FALSE(std::isfinite(timer.endpoint_setup_slack(b.pin(captures[0], "D"))));
+    // It never switches, so no check is missing: the other registers still tell the frequency.
+    EXPECT_EQ(timer.report().stopped_flops, 1u);
+    EXPECT_EQ(timer.report().unclocked_flops, 0u);
+    EXPECT_EQ(timer.report().unclocked_endpoints, 0u);
+    EXPECT_TRUE(timer.report().unsupported.empty());
+    EXPECT_TRUE(timer.clock_network(b.pin(captures[1], "CLK")));
+    EXPECT_TRUE(std::isfinite(timer.endpoint_setup_slack(b.pin(captures[1], "D"))));
+    EXPECT_EQ(timer.clock_edge(b.pin(captures[1], "CLK"), 0, 0, true).arrival, propagated ? 12 : 0);
+  }
+}
+INSTANTIATE_TEST_SUITE_P(FastEngine, Clock_gate_view,
+                         testing::Values(R"lib(function : "CK & EN";
+      timing() { related_pin : CK; timing_sense : positive_unate; timing_type : combinational;)lib",
+                                         R"lib(state_function : "(CK & IQ)";
+      timing() { related_pin : CK; when : "!EN"; timing_sense : positive_unate; timing_type : combinational_fall;
+        cell_fall(scalar) { values("15"); } fall_transition(scalar) { values("6"); } }
+      timing() { related_pin : CK; when : "EN"; timing_sense : positive_unate;)lib",
+                                         R"lib(state_function : "(CK & IQ)";
+      timing() { related_pin : CK; when : "EN"; timing_sense : positive_unate;)lib",
+                                         R"lib(state_function : "(CK & IQ)";
+      timing() { related_pin : CK; timing_sense : positive_unate;)lib",
+                                         R"lib(state_function : "(CK & IQ)";
+      timing() { related_pin : CK; when : "!EN"; timing_sense : positive_unate; timing_type : combinational_fall;
+        cell_fall(scalar) { values("15"); } fall_transition(scalar) { values("6"); } }
+      timing() { related_pin : CK; timing_sense : positive_unate;)lib"));
 
 // A gate whose bank is still one net. The clock tree will split it, so the estimate must not grow with the whole bank.
 TEST(FastEngine, TheBranchOfAGateIsTimedAsItsTree) {

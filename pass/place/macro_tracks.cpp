@@ -35,6 +35,7 @@ struct Profile {
     std::string coverage;
   };
   std::vector<Pin> pins;
+  std::vector<Pin> unserved;  // no origin serves them together with `pins`: not required
   int64_t period[2] = {1, 1};
   std::vector<Phase> phases[2];
   unsigned min_misses[2] = {};
@@ -146,10 +147,12 @@ Profile profile(const ph::Technology& tech, const ph::Floorplan& fp, const ph::C
       if (m.virtual_proxy) {
         throw std::runtime_error("memory proxy pins have no common routing-track phase: " + c.macro);
       }
-      std::erase_if(p.pins, [&](const Pin& pin) {
+      const auto required = std::stable_partition(p.pins.begin(), p.pins.end(), [&](const Pin& pin) {
         const auto served = [&](const auto& a) { return accessible(a, best_phase, false).first; };
-        return !pin.mixed && pin.access.front().x == (axis == 0) && std::none_of(pin.access.begin(), pin.access.end(), served);
+        return pin.mixed || pin.access.front().x != (axis == 0) || std::any_of(pin.access.begin(), pin.access.end(), served);
       });
+      p.unserved.insert(p.unserved.end(), std::move_iterator(required), std::move_iterator(p.pins.end()));
+      p.pins.erase(required, p.pins.end());
       --axis;  // re-derive this axis' phases (and coverage) from the kept pins
     } else {
       p.min_misses[axis]
@@ -158,9 +161,12 @@ Profile profile(const ph::Technology& tech, const ph::Floorplan& fp, const ph::C
   }
   return p;
 }
+bool reachable(const Pin& pin, int64_t x, int64_t y) {
+  return std::any_of(pin.access.begin(), pin.access.end(), [&](const auto& a) { return accessible(a, a.x ? x : y, true).first; });
+}
 std::optional<std::string> inaccessible(const Profile& p, int64_t x, int64_t y) {
   for (const auto& pin : p.pins) {
-    if (std::none_of(pin.access.begin(), pin.access.end(), [&](const auto& a) { return accessible(a, a.x ? x : y, true).first; })) {
+    if (!reachable(pin, x, y)) {
       return pin.name;
     }
   }
@@ -225,6 +231,7 @@ Box box(const ph::Technology& tech, const ph::Component& c, int64_t hx, int64_t 
 // clear spacing per axis is max(channel, 2 * halo). With a zero channel this is exactly the halo-box test.
 struct Clearance {
   int64_t hx, hy, sx, sy;
+  const Off_track_macros* off_track = nullptr;
   Clearance(int64_t halo_x, int64_t halo_y, int64_t channel_x, int64_t channel_y)
       : hx(halo_x), hy(halo_y), sx(std::max(channel_x, 2 * halo_x)), sy(std::max(channel_y, 2 * halo_y)) {}
 };
@@ -639,7 +646,7 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
       if (c.place.x % grid || c.place.y % grid) {
         throw std::runtime_error("fixed macro origin misses LEF manufacturing grid: " + c.name);
       }
-      if (const auto pin = inaccessible(p, c.place.x, c.place.y)) {
+      if (const auto pin = k.off_track && k.off_track->contains(c.name) ? std::nullopt : inaccessible(p, c.place.x, c.place.y)) {
         throw std::runtime_error("fixed macro pin misses routing tracks: " + c.name + ":" + *pin);
       }
       continue;
@@ -1307,11 +1314,12 @@ void open_io_channels(const ph::Technology& tech, const ph::Floorplan& layout, s
 
 void legalize_macro_tracks_lattice(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, int64_t halo_x, int64_t halo_y,
                                    bool move_macros, int64_t channel_x, int64_t channel_y, const Pg_macro_alignment* pdn, bool* pdn_aligned,
-                                   const Member_spans* members, bool complete_macro_frame = true) {
+                                   const Member_spans* members, bool complete_macro_frame = true, const Off_track_macros* off_track = nullptr) {
   if (halo_x < 0 || halo_y < 0 || channel_x < 0 || channel_y < 0) {
     throw std::invalid_argument("macro halo and channel must be nonnegative");
   }
-  const Clearance k(halo_x, halo_y, channel_x, channel_y);
+  Clearance k(halo_x, halo_y, channel_x, channel_y);
+  k.off_track = off_track;
   const bool lattice = move_macros && pdn && pdn->active();
   if (pdn_aligned) {
     *pdn_aligned = lattice;
@@ -1344,13 +1352,37 @@ void legalize_macro_tracks_lattice(const ph::Technology& tech, const ph::Floorpl
 }
 }  // namespace
 void legalize_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, int64_t halo_x, int64_t halo_y,
-                           bool move_macros, int64_t channel_x, int64_t channel_y, const Pg_macro_alignment* pdn, bool* pdn_aligned,
-                           bool complete_macro_frame) {
-  legalize_macro_tracks_lattice(tech, layout, cells, halo_x, halo_y, move_macros, channel_x, channel_y, pdn, pdn_aligned, nullptr, complete_macro_frame);
+                           bool move_macros, int64_t channel_x, int64_t channel_y, const Pg_macro_alignment* pdn, bool* pdn_aligned, bool complete_macro_frame,
+                           const Off_track_macros* off_track) {
+  legalize_macro_tracks_lattice(tech, layout, cells, halo_x, halo_y, move_macros, channel_x, channel_y, pdn, pdn_aligned, nullptr, complete_macro_frame,
+                                off_track);
+}
+
+std::vector<std::pair<std::string, size_t>> fixed_macros_off_track(const ph::Technology& tech, const ph::Floorplan& layout,
+                                                                   const std::vector<ph::Component>& cells) {
+  std::vector<std::pair<std::string, size_t>> result;
+  std::map<std::pair<std::string, ph::Orientation>, Profile> profiles;
+  for (const auto& c : cells) {
+    if (!is_macro(tech, c) || (c.place.status != ph::Status::FIXED && c.place.status != ph::Status::LOCKED)) {
+      continue;
+    }
+    const auto key = std::pair{c.macro.str(), c.place.orientation};
+    auto it = profiles.find(key);
+    if (it == profiles.end()) {
+      it = profiles.emplace(key, profile(tech, layout, c)).first;
+    }
+    const auto misses = [&](const Pin& pin) { return !reachable(pin, c.place.x, c.place.y); };
+    const size_t missed = std::ranges::count_if(it->second.pins, misses) + std::ranges::count_if(it->second.unserved, misses);
+    if (missed) {
+      result.emplace_back(c.name.str(), missed);
+    }
+  }
+  return result;
 }
 
 void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, const std::vector<uint64_t>& ids,
-                                 int64_t hx, int64_t hy, bool move, int64_t channel_x, int64_t channel_y, const Pg_macro_alignment* pdn, bool* pdn_aligned) {
+                                 int64_t hx, int64_t hy, bool move, int64_t channel_x, int64_t channel_y, const Pg_macro_alignment* pdn, bool* pdn_aligned,
+                                 const Off_track_macros* off_track) {
   if (ids.size() != cells.size()) {
     throw std::invalid_argument("rigid track group id size mismatch");
   }
@@ -1371,6 +1403,7 @@ void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan
     }
   }
   const auto fixed = [](const auto& c) { return c.place.status == ph::Status::FIXED || c.place.status == ph::Status::LOCKED; };
+  const auto kept = [&](const auto& c) { return off_track && fixed(c) && off_track->contains(c.name); };
   std::map<std::pair<std::string, ph::Orientation>, Profile> member_profiles;
   Member_spans member_spans;  // the PDN lattice checks every member edge
   for (size_t j = 0; j < proxies.size(); ++j) {
@@ -1396,6 +1429,9 @@ void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan
     master.height = double(yh - yl) / tech.dbu;
     for (const auto i : members[j]) {
       const auto& c = cells[i];
+      if (kept(c)) {
+        continue;  // its pins may miss the tracks
+      }
       const auto& m = tech.macros.at(c.macro);
       const auto key = std::pair{c.macro, c.place.orientation};
       if (!member_profiles.contains(key)) {
@@ -1440,7 +1476,7 @@ void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan
   const auto before = proxies;
   // Routing tracks align each group's bounding box (members keep their packing inside it); the PDN lattice admits a
   // group position only when every member macro's edges are admitted.
-  legalize_macro_tracks_lattice(proxy_tech, layout, proxies, hx, hy, move, channel_x, channel_y, pdn, pdn_aligned, &member_spans);
+  legalize_macro_tracks_lattice(proxy_tech, layout, proxies, hx, hy, move, channel_x, channel_y, pdn, pdn_aligned, &member_spans, true, off_track);
   auto result = cells;
   for (size_t j = 0; j < proxies.size(); ++j) {
     const int64_t dx = proxies[j].place.x - before[j].place.x;
@@ -1453,10 +1489,14 @@ void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan
   // Verify original member pin profiles independently before writing anything.
   // Pin phases that cannot coexist inside a frozen group reject atomically.
   auto audit = result;
+  Off_track_macros exempt;  // not a listed macro that moved
   for (auto& c : audit) {
+    if (kept(c)) {
+      exempt.insert(c.name);
+    }
     c.place.status = ph::Status::FIXED;
   }
-  legalize_macro_tracks(tech, layout, audit, hx, hy, false, channel_x, channel_y);
+  legalize_macro_tracks(tech, layout, audit, hx, hy, false, channel_x, channel_y, nullptr, nullptr, true, &exempt);
   cells = std::move(result);
 }
 

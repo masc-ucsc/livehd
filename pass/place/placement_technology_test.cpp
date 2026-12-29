@@ -84,6 +84,44 @@ TEST(PlacementTechnology, AMacroOutputThatMakesAClockIsNoClockSink) {
   EXPECT_THROW(technology.check_clock_sinks(instances, liberty("aux")), std::invalid_argument) << "a clock input without a LEF pin";
 }
 
+// A macro brings its own timing model, and its LEF need not say which pin is the clock. A declared clock, the pin an output
+// edge follows and the pin a check samples at all count; a clock that the macro makes, a cell of the core and a macro without a
+// model do not.
+TEST(PlacementTechnology, MacroClockPinsComeFromTheTimingModel) {
+  const auto lef = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "macro_clocks.lef";
+  std::ofstream text(lef);
+  text << "VERSION 5.8 ;\nLAYER M1 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.2 ; WIDTH 0.1 ; END M1\n";
+  for (const std::string name : {"declared", "launching", "sampling", "source", "unmodeled", "state"}) {
+    text << std::format("MACRO {0}\n  CLASS {1} ;\n  SIZE 10 BY 10 ;\n", name, name == "state" ? "CORE" : "BLOCK");
+    double x = 1;
+    for (const std::string pin : {"ck", "d", "q"}) {
+      text << std::format("  PIN {0} DIRECTION {1} ; USE SIGNAL ; PORT LAYER M1 ; RECT {2} 0 {3} 0.1 ; END END {0}\n", pin, pin == "q" ? "OUTPUT" : "INPUT", x,
+                          x + .1);
+      x += 1;
+    }
+    text << "END " << name << "\n";
+  }
+  text << "END LIBRARY\n";
+  text.close();
+  const Technology technology({lef.string()}, "");
+  const auto cell = [](const std::string& name, const std::string& body) { return "cell(" + name + ") { " + body + " }\n"; };
+  const std::string edge = R"(timing() { related_pin : "ck"; timing_type : rising_edge; cell_rise(scalar) { values("0.1"); } })";
+  const std::string setup = R"(timing() { related_pin : "ck"; timing_type : setup_rising; rise_constraint(scalar) { values("0.1"); } })";
+  const std::string memory = "memory() { type : ram; address_width : 1; word_width : 1; } ";
+  const auto roles = technology.macro_clock_pins(
+      "library(macros) {\n" + cell("declared", "pin(ck) { direction : input; clock : true; } pin(d) { direction : input; }")
+      + cell("launching", "pin(ck) { direction : input; } pin(d) { direction : input; } pin(q) { direction : output; " + edge + " }")
+      + cell("sampling", memory + "pin(ck) { direction : input; } pin(d) { direction : input; " + setup + " } pin(q) { direction : output; }")
+      + cell("source", R"(pin(ck) { direction : output; } pin(d) { direction : input; } pin(q) { direction : output; )" + edge + " }")
+      + cell("state", "pin(ck) { direction : input; clock : true; } pin(d) { direction : input; }") + "}");
+  const std::set<std::string> ck{"ck"};
+  EXPECT_EQ(roles, (std::map<std::string, std::set<std::string>>{
+                       { "declared", ck},
+                       {"launching", ck},
+                       { "sampling", ck}
+  }));
+}
+
 TEST(PlacementTechnology, ClockBuffersNeedAPropagationArc) {
   const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR"));
   const auto lef = root / "pulse.lef", lib = root / "pulse.lib";
@@ -151,6 +189,8 @@ TEST(PlacementTechnology, PreferAllowedClockDriversAndKeepDataBuffersForHold) {
   const auto limited = clock_planning_model(options, *timing, {}, {});
   ASSERT_EQ(limited.drivers.size(), 1u);
   EXPECT_EQ(limited.drivers.front().master, "Wire");
+  options.clock_tree_cells.insert("Pulse");
+  EXPECT_EQ(clock_planning_model(options, *timing, {}, {}).drivers.size(), 2u);
 }
 
 TEST(PlacementTechnology, InputChangesDoNotMutateOtherSnapshots) {

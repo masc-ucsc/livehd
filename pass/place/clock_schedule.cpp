@@ -24,8 +24,9 @@ struct Measurement {
   std::vector<size_t> leaf_clocks{0};
   bool ranked_paths = false, port_source_pair = false;
   std::vector<Leaf_slack_edge> slack_edges;
-  std::map<uint64_t, double> leaf_arrival;  // mean arrival of a leaf's pins
+  std::map<uint64_t, double> leaf_arrival;  // mean arrival of a leaf's pins (Clock_trial_layout::active_edges)
   std::map<uint64_t, uint64_t> leaf_above;
+  std::vector<Leaf_pin> leaf_members;  // every pin of the tree with what it captures and launches
   std::vector<std::string> internal_sdc;
   Clock_score score;
   Clock_path_target setup_path, hold_path;
@@ -57,6 +58,7 @@ struct Measurement {
   std::vector<std::string> unsupported_checks;
   size_t half_cycle_endpoints = 0, timed_inverted_captures = 0;
   bool constraints_supported() const { return unsupported_checks.empty(); }
+  Tree_slack slack() const { return {score.setup, score.hold, score.setup_tns}; }
   size_t slew, cap, fanout;
 };
 // A timing pin is numeric within a bound graph. Only the pins compared across physical
@@ -156,6 +158,64 @@ std::vector<Clock_phase> half_cycle_endpoints(const timing::fast::Engine& engine
     }
   }
   return marked;
+}
+
+// The pins of the tree with the worst setup slack on either side of them. A pin that no leaf holds counts for the gate that carries it
+// (`leaf`), and a gate launches what the leaves behind it launch: they cannot get the clock before it does.
+std::vector<Leaf_pin> leaf_members(const timing::fast::Engine& engine, const timing::fast::Netlist& netlist, const Clock_trial_layout& layout,
+                                   const std::function<std::optional<Schedule_leaf>(uint32_t)>& leaf, const std::function<double(uint32_t)>& setup_slack) {
+  std::map<uint64_t, Leaf_pin> pins;
+  for (const auto& [name, sink] : layout.sinks) {
+    pins.emplace(sink.member, Leaf_pin{.pin = sink.member, .leaf = sink.anchor, .movable = !sink.fixed && !sink.together});
+  }
+  const auto lower = [&](uint32_t clock_pin, double Leaf_pin::* side, double slack) {
+    if (std::isfinite(slack)) {
+      if (const auto sink = leaf(clock_pin)) {
+        auto& worst = pins.at(sink->member).*side;
+        worst = std::min(worst, slack);
+      }
+    }
+  };
+  for (const auto pin : engine.endpoint_pins()) {
+    for (const auto clock_pin : engine.capture_pins(pin)) {
+      lower(clock_pin, &Leaf_pin::capture_ps, setup_slack(pin));
+    }
+  }
+  for (const auto pin : netlist.order()) {
+    if (engine.propagated_clock_sink(pin)) {
+      const auto cell = netlist.cell_of(pin);
+      for (const auto& arc : netlist.types().arcs(netlist.type_of(cell))) {
+        if (arc.kind == timing::fast::Arc_kind::launch && arc.from == netlist.local_of(pin)) {
+          lower(pin, &Leaf_pin::launch_ps, engine.slack(netlist.pin(cell, arc.to)));
+        }
+      }
+    }
+  }
+  for (const auto& [id, pin] : pins) {
+    auto up = layout.gate_above.find(pin.leaf);
+    for (unsigned depth = 0; up != layout.gate_above.end() && depth < 64; ++depth) {
+      auto& gate = pins.at(up->second);
+      gate.launch_ps = std::min(gate.launch_ps, pin.launch_ps);
+      up = layout.gate_above.find(gate.leaf);
+    }
+  }
+  std::vector<Leaf_pin> result;
+  for (const auto& [id, pin] : pins) {
+    result.push_back(pin);
+  }
+  return result;
+}
+
+// The clock edges, rising and falling, that do something at a clock pin. Both when its cell says nothing.
+std::array<bool, 2> active_edges(const timing::fast::Netlist& netlist, uint32_t pin) {
+  using Kind = timing::fast::Arc_kind;
+  std::array<bool, 2> active{};
+  for (const auto& arc : netlist.types().arcs(netlist.type_of(netlist.cell_of(pin)))) {
+    if (arc.from == netlist.local_of(pin) && (arc.kind == Kind::launch || arc.kind == Kind::setup || arc.kind == Kind::hold)) {
+      active[arc.falling] = true;
+    }
+  }
+  return active[0] || active[1] ? active : std::array{true, true};
 }
 
 Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layout& layout, Clock_pin_binding& binding, bool electrical_detail,
@@ -350,12 +410,8 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
         t.launch_pin = label(path.front().pin);
         t.launch = leaf(path.front().pin);
       }
-      const auto cell = netlist.cell_of(pin);
-      for (const auto& arc : netlist.types().arcs_into(netlist.type_of(cell), netlist.local_of(pin))) {
-        if (arc.kind != timing::fast::Arc_kind::setup) {
-          continue;
-        }
-        const auto parent = leaf(netlist.pin(cell, arc.from));
+      for (const auto clock : engine.capture_pins(pin)) {
+        const auto parent = leaf(clock);
         if (!parent || (t.capture && t.capture->anchor != parent->anchor)) {
           t.capture.reset();
           break;
@@ -425,13 +481,24 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
       result.slack_edges.push_back({from, to, slack, hold ? hold_margin : 0., hold});
     }
     result.leaf_above = layout.leaf_above;
+    if (layout.split_windows) {
+      result.leaf_members = leaf_members(engine, netlist, layout, leaf,
+                                         [&](uint32_t pin) { return excluded(pin) ? std::numeric_limits<double>::infinity() : setup_slack(pin); });
+    }
     std::map<uint64_t, std::pair<double, size_t>> sums;
-    for (const auto& [pin, waveform] : result.arrivals) {
-      if (const auto it = layout.sinks.find(pin); it != layout.sinks.end()) {
+    for (const auto pin : netlist.order()) {
+      if (!engine.propagated_clock_sink(pin)) {
+        continue;
+      }
+      if (const auto it = layout.sinks.find(label(pin)); it != layout.sinks.end()) {
         auto& [sum, count] = sums[it->second.anchor];
-        for (const float arrival : waveform.arrivals) {
-          sum += arrival;
-          ++count;
+        const auto active = layout.active_edges ? active_edges(netlist, pin) : std::array{true, true};
+        const auto& arrivals = result.arrivals.at(it->first).arrivals;
+        for (size_t i = 0; i < arrivals.size(); ++i) {
+          if (active[i % 2]) {
+            sum += arrivals[i];
+            ++count;
+          }
         }
       }
     }
@@ -451,6 +518,64 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     }
   }
   return result;
+}
+// From which slack on the paths of a tree do not limit the period, in the order of its edges: see balance_leaf_slacks.
+std::vector<double> limiting_slacks(const Measurement& tree, double share) {
+  std::vector<Leaf_clock> clocks;
+  for (size_t i = 0; i < tree.leaf_pins.size(); ++i) {
+    clocks.push_back({tree.leaf_clocks[i], tree.leaf_periods[i]});
+  }
+  std::vector<double> slack;
+  for (const auto& e : tree.slack_edges) {
+    slack.push_back(e.slack_ps);
+  }
+  return setup_aims(tree.slack_edges, slack, clocks, share);
+}
+// The leaves that capture a path which limits the period, and from which slack on it does not.
+std::map<uint64_t, Leaf_wait> limiting_leaves(const Measurement& tree, const Clock_schedule& schedule, double share) {
+  const auto aims = limiting_slacks(tree, share);
+  std::map<uint64_t, Leaf_wait> leaves;
+  for (size_t i = 0; i < aims.size(); ++i) {
+    const auto& e = tree.slack_edges[i];
+    if (e.hold || !e.to || e.slack_ps >= aims[i]) {
+      continue;
+    }
+    const auto anchor = tree.leaf_pins[e.to];
+    const auto padded = schedule.delay_ps.find(anchor);
+    constexpr double worth_a_buffer = .01;  // of the period
+    auto& leaf = leaves
+                     .try_emplace(anchor, Leaf_wait{.now_ps = padded == schedule.delay_ps.end() ? 0 : padded->second,
+                                                    .aim_ps = aims[i],
+                                                    .least_gain_ps = worth_a_buffer * tree.leaf_periods[e.to]})
+                     .first->second;
+    leaf.aim_ps = std::max(leaf.aim_ps, aims[i]);
+  }
+  return leaves;
+}
+// The leaves that launch such a path, also into a port, and those with a gate in front of them: nothing gets the clock before its gate does.
+// Not the ones with a wait that they could give back.
+std::map<uint64_t, double> launching_leaves(const Measurement& tree, const Clock_schedule& schedule, double share) {
+  const auto aims = limiting_slacks(tree, share);
+  std::map<uint64_t, double> leaves;
+  for (size_t i = 0; i < aims.size(); ++i) {
+    const auto& e = tree.slack_edges[i];
+    if (e.hold || !e.from || e.slack_ps >= aims[i]) {
+      continue;
+    }
+    uint64_t leaf = tree.leaf_pins[e.from];
+    for (unsigned depth = 0; depth < 64; ++depth) {
+      if (!schedule.delay_ps.contains(leaf)) {
+        auto& aim = leaves.try_emplace(leaf, aims[i]).first->second;
+        aim = std::max(aim, aims[i]);
+      }
+      const auto up = tree.leaf_above.find(leaf);
+      if (up == tree.leaf_above.end()) {
+        break;
+      }
+      leaf = up->second;
+    }
+  }
+  return leaves;
 }
 // Compare all later trials under the pin names of the original design. Restore
 // aliases in reverse order so a gate that survives one merge can itself retire.
@@ -888,20 +1013,43 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
   }
   // Arrival windows. Only the leaves whose paths need it get padding, in a few rounds: a timed tree shows the worst path of every
   // endpoint, and the next round solves for all paths seen so far, at the arrivals of the tree without padding.
-  if (initial.windows && !out.schedule.balance && current.constraints_supported() && (current.score.setup < 0 || current.score.hold < 0)) {
-    if (!current.ranked_paths) {
-      auto selected = build(out.schedule);
-      current = time_layout(selected, true);
+  struct Windows {
+    std::string decision = "no_delay_needed";
+    std::optional<Clock_score> score;
+    size_t leaves = 0, edges = 0, rounds = 0;  // padded leaves, the leaf pairs they were solved for, timed trees
+    double most_ps = 0, limit_ps = 0;          // the longest wait, and the longest one allowed
+    bool held = false;                         // the waits would be others if hold could lose twice as much
+  };
+  // Placement and routing still change the paths: those within a tenth of the period in reach may end up as the worst one.
+  constexpr double limiting_share = .9;
+  // Of a wait beyond the spread of the arrivals a tree may keep back more than of a short one.
+  const double missing_share = initial.split_windows || initial.window_hold_loss > 0 ? .25 : 0;
+  // The hold slack that the padding may spend, and the lowest one it may leave. The hold repair after the route pays for what is allowed, so
+  // that it does not count against a tree.
+  double hold_loss_ps = 0, lowest_hold = 0;
+  const auto charged = [&](const Measurement& tree) {
+    auto slack = tree.slack();
+    if (hold_loss_ps > 0) {
+      slack.hold = std::min(slack.hold, lowest_hold);
     }
-    if (!out.unbalanced_score) {
-      out.unbalanced_score = current.score;
-    }
-    const auto unpadded = out.schedule;
-    const auto base = current.leaf_arrival;
-    double limit = 0;  // the spread of these arrivals: no leaf waits longer than balancing the tree would let it
-    if (!base.empty()) {
+    return slack;
+  };
+  const auto share_slack = [&](Clock_schedule& schedule, Measurement& tree, bool long_waits) {
+    Windows search;
+    const auto unpadded = schedule;
+    const auto base = tree.leaf_arrival;
+    if (!base.empty()) {  // the spread of these arrivals: no leaf waits longer than balancing the tree would let it
       const auto [first, last] = std::ranges::minmax(std::views::values(base));
-      limit = last - first;
+      search.limit_ps = last - first;
+    }
+    if (long_waits) {
+      // A divided leaf has nothing on it that keeps it from waiting. Its wait shares the slack of the paths on both sides of it, and that of
+      // the leaves behind it when all of them wait: up to the period that the slowest path needs.
+      for (const auto& path : tree.slack_edges) {
+        if (!path.hold) {
+          search.limit_ps = std::max(search.limit_ps, tree.leaf_periods[path.to ? path.to : path.from] - std::min(0., path.slack_ps));
+        }
+      }
     }
     std::map<uint64_t, size_t> vertex{
         {0, 0}
@@ -934,41 +1082,41 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         }
       }
     };
-    collect(current);
-    out.window_decision = "no_delay_needed";
+    collect(tree);
     auto last = unpadded;
     std::map<uint64_t, double> missing;  // what the last tree kept back of the arrival a leaf was asked for
     constexpr unsigned window_rounds = 8;
-    constexpr double most_missing_ps = 15;
-    for (unsigned round = 0; round < window_rounds; ++round) {
+    const unsigned idle_rounds = initial.split_windows ? 3 : window_rounds;  // every division of the leaves starts over
+    constexpr double worth_a_round_ps = .5, worth_a_round = .02;             // of the worst slack, and the share of the total
+    for (unsigned round = 0, idle = 0; round < window_rounds && idle < idle_rounds; ++round) {
       std::vector<Leaf_slack_edge> edges;
       for (const auto& [key, path] : paths) {
         edges.push_back({std::get<0>(key), std::get<1>(key), path.first, path.second, std::get<2>(key)});
       }
       for (size_t i = 1; i < anchors.size(); ++i) {  // a leaf without a path of its own can drive the gate of one that has
-        if (const auto up = current.leaf_above.find(anchors[i]); up != current.leaf_above.end() && vertex.try_emplace(up->second, anchors.size()).second) {
+        if (const auto up = tree.leaf_above.find(anchors[i]); up != tree.leaf_above.end() && vertex.try_emplace(up->second, anchors.size()).second) {
           anchors.push_back(up->second);
           clocks.emplace_back();
         }
       }
-      std::vector<double> budgets(anchors.size(), limit);
+      std::vector<double> budgets(anchors.size(), search.limit_ps);
       budgets[0] = 0;
       std::vector<size_t> above(anchors.size(), 0);
       for (size_t i = 1; i < anchors.size(); ++i) {
-        if (const auto up = current.leaf_above.find(anchors[i]); up != current.leaf_above.end() && vertex.at(up->second) != i) {
+        if (const auto up = tree.leaf_above.find(anchors[i]); up != tree.leaf_above.end() && vertex.at(up->second) != i) {
           above[i] = vertex.at(up->second);
         }
       }
-      // Placement and routing still change the paths: those within a tenth of the period in reach may end up as the worst one.
-      constexpr double limiting_share = .9;
-      const auto wanted = balance_leaf_slacks(budgets, above, edges, clocks, limiting_share);
+      const auto waits = [&](double floor_ps) { return balance_leaf_slacks(budgets, above, edges, clocks, limiting_share, floor_ps); };
+      const auto wanted = waits(hold_loss_ps > 0 ? lowest_hold - hold_margin_ps : 0);
+      search.held = initial.hold_area_per_ps > 0 && waits(lowest_hold - hold_loss_ps - hold_margin_ps) != wanted;
       auto padded = unpadded;
       size_t moved = 0;
       double most = 0;
       for (size_t i = 1; i < wanted.size(); ++i) {
         if (wanted[i] > slack_epsilon_ps) {
           const auto kept = missing.find(anchors[i]);
-          padded.delay_ps[anchors[i]] += wanted[i] + (kept == missing.end() ? 0. : std::clamp(kept->second, 0., most_missing_ps));
+          padded.delay_ps[anchors[i]] += wanted[i] + (kept == missing.end() ? 0. : wait_correction_ps(kept->second, wanted[i], missing_share));
           ++moved;
           most = std::max(most, wanted[i]);
         }
@@ -977,12 +1125,12 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         break;
       }
       last = padded;
-      ++out.window_rounds;
+      ++search.rounds;
       try {
         auto trial = evaluate(padded, true);
         if (!trial.pulse_failure().empty() || !trial.constraints_supported()) {
-          if (out.window_decision != "accepted") {
-            out.window_decision = trial.pulse_failure().empty() ? "unsupported_constraints" : trial.pulse_failure();
+          if (search.decision != "accepted") {
+            search.decision = trial.pulse_failure().empty() ? "unsupported_constraints" : trial.pulse_failure();
           }
           break;
         }
@@ -998,27 +1146,145 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
           }
         }
         collect(trial);
-        const auto& before = current.score;
-        const auto& after = trial.score;
-        if (leaf_delays_pay({before.setup, before.hold, before.setup_tns}, {after.setup, after.hold, after.setup_tns})) {
-          out.window_decision = "accepted";
-          out.window_leaves = moved;
-          out.window_max_ps = most;
-          out.window_edges = edges.size();
-          out.window_score = after;
-          current = std::move(trial);
-          out.schedule = std::move(padded);
-        } else if (out.window_decision != "accepted") {
-          out.window_decision = "timing_regression";
-          out.window_score = after;
+        const auto after = trial.score;
+        ++idle;
+        if (leaf_delays_pay(charged(tree), charged(trial))) {
+          // The slowest path may be one that no wait helps. The others go on as long as they gain.
+          if (after.setup > tree.score.setup + worth_a_round_ps || after.setup_tns > (1 - worth_a_round) * tree.score.setup_tns) {
+            idle = 0;
+          }
+          search.decision = "accepted";
+          search.leaves = moved;
+          search.most_ps = most;
+          search.edges = edges.size();
+          search.score = after;
+          tree = std::move(trial);
+          schedule = std::move(padded);
+        } else if (search.decision != "accepted") {
+          search.decision = "timing_regression";
+          search.score = after;
         }
       } catch (const pcrs::Clock_infeasible&) {
-        if (out.window_decision != "accepted") {
-          out.window_decision = "infeasible_clock_tree";
+        if (search.decision != "accepted") {
+          search.decision = "infeasible_clock_tree";
         }
         break;
       }
     }
+    return search;
+  };
+  if (initial.windows && !out.schedule.balance && current.constraints_supported() && (current.score.setup < 0 || current.score.hold < 0)) {
+    if (!current.ranked_paths) {
+      auto selected = build(out.schedule);
+      current = time_layout(selected, true);
+    }
+    if (!out.unbalanced_score) {
+      out.unbalanced_score = current.score;
+    }
+    double period = std::numeric_limits<double>::infinity();
+    for (const double p : current.leaf_periods) {
+      period = p > 0 ? std::min(period, p) : period;
+    }
+    const auto unpadded = out.schedule;
+    const auto unpadded_tree = current;
+    struct Found {
+      Windows search;
+      Clock_schedule schedule;
+      Measurement tree;
+      size_t splits = 0;
+    };
+    const auto search_windows = [&](bool long_waits) {
+      Found found{{}, unpadded, unpadded_tree};
+      found.search = share_slack(found.schedule, found.tree, long_waits);
+      // What still limits the period may be leaves whose pins want different arrivals. Divided, they start from the tree without padding
+      // again. False: that does not pay, and the leaves stay as they were.
+      const auto divide = [&](Leaf_parts parted) {
+        if (!parted.splits) {
+          return false;
+        }
+        auto apart = unpadded;
+        apart.leaf_part = std::move(parted.part);
+        try {
+          auto tree = evaluate(apart, true);
+          if (!tree.pulse_failure().empty() || !tree.constraints_supported()) {
+            return false;
+          }
+          auto trial = share_slack(apart, tree, long_waits);
+          trial.rounds += found.search.rounds + 1;
+          if (!leaf_delays_pay(charged(found.tree), charged(tree))) {
+            found.search.rounds = trial.rounds;
+            return false;
+          }
+          trial.decision = "accepted";
+          trial.score = tree.score;
+          found = {std::move(trial), std::move(apart), std::move(tree), found.splits + parted.splits};
+          return true;
+        } catch (const pcrs::Clock_infeasible&) {
+          return false;
+        }
+      };
+      constexpr unsigned split_rounds = 12;
+      for (unsigned round = 0; initial.split_windows && round < split_rounds; ++round) {
+        // First the pins that could wait without the ones beside them. Where that is not enough, some have to get the clock earlier.
+        if (!divide(split_leaves(found.tree.leaf_members, limiting_leaves(found.tree, found.schedule, limiting_share), found.search.limit_ps))
+            && !divide(split_launches(found.tree.leaf_members, launching_leaves(found.tree, found.schedule, limiting_share)))) {
+          break;
+        }
+      }
+      return found;
+    };
+    const auto search_share = [&](double share) {
+      hold_loss_ps = share > 0 && std::isfinite(period) ? share * period : 0;
+      lowest_hold = std::min(0., unpadded_tree.score.hold) - hold_loss_ps;
+      auto best = search_windows(false);
+      if ((initial.split_windows || hold_loss_ps > 0) && best.tree.score.setup < 0) {
+        // Longer waits can also lead the rounds to a worse tree, so that both searches run.
+        auto longer = search_windows(true);
+        const auto timed_trees = best.search.rounds + longer.search.rounds;
+        const bool held = best.search.held || longer.search.held;
+        if (leaf_delays_pay(charged(best.tree), charged(longer.tree))) {
+          best = std::move(longer);
+        }
+        best.search.rounds = timed_trees;
+        best.search.held = held;
+      }
+      return best;
+    };
+    auto best = search_share(initial.window_hold_loss);
+    out.window_hold_share = initial.window_hold_loss;
+    const auto cost = [&](const Measurement& tree) {
+      double stretch = 1;  // the period that the tree reaches, over the one asked for
+      for (const auto& path : tree.slack_edges) {
+        if (const double asked = path.hold ? 0 : tree.leaf_periods[path.to ? path.to : path.from]; asked > 0) {
+          stretch = std::max(stretch, 1 - path.slack_ps / asked);
+        }
+      }
+      return (initial.cell_area_um2 - initial.hold_area_per_ps * std::min(0., tree.score.hold_tns)) * stretch * stretch;
+    };
+    for (double share = 2 * initial.window_hold_loss; best.search.held && share <= 1; share *= 2) {
+      auto looser = search_share(share);
+      const auto timed_trees = best.search.rounds + looser.search.rounds;
+      constexpr double worth_a_share = .01;
+      const bool pays = cost(looser.tree) < (1 - worth_a_share) * cost(best.tree);
+      if (pays) {
+        best = std::move(looser);
+        out.window_hold_share = share;
+      }
+      best.search.rounds = timed_trees;
+      if (!pays) {
+        break;
+      }
+    }
+    const auto& found = best.search;
+    out.schedule = std::move(best.schedule);
+    out.window_splits = best.splits;
+    current = std::move(best.tree);
+    out.window_decision = found.decision;
+    out.window_score = found.score;
+    out.window_leaves = found.leaves;
+    out.window_edges = found.edges;
+    out.window_rounds = found.rounds;
+    out.window_max_ps = found.most_ps;
     (void)build(out.schedule);
     if (out.window_decision == "accepted") {  // the searches below edit this tree, and their bound on the arrivals counts from it
       original_arrivals = current.arrivals;

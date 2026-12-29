@@ -527,7 +527,7 @@ std::vector<Bank_plan> find_banks(const Options& o, const Result& macro, const p
     }
   }
   auto plans = bank_plans(o.technology(), frame, resolved_macro_halo(o, tech.sites.at(frame.rows.front().site).height), channel,
-                          o.legroute_options.route_layers, &movable, homes);
+                          o.legroute_options.route_layers, &movable, homes, o.fixed_macro_off_track);
   if (!homes.empty()) {
     for (auto& plan : plans) {
       const auto fits = [&](const Macro_pose& pose) {

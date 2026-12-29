@@ -190,6 +190,7 @@ struct Report_inputs {
   // that change since.
   std::shared_ptr<const physical::Parasitics> placed;
   unsigned threads = 1;  // Options::threads of the engine
+  float limit_margin = 0;  // Options::limit_margin of the engine of a Synth_timing
 };
 // Structural report only, without evaluating STA or inventing a clock.
 std::string structural_depth_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs);

@@ -2,6 +2,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 """A placed run starts from the netlist of a synthesis-only run, with its buffers, and sizes that netlist again for the wires of
 the placement (lhd/placed_sizing.hpp). The library is compressed, as many are."""
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import json
 import os
@@ -32,15 +33,19 @@ endmodule
 sdc.write_text("create_clock -name clk -period 0.15 [get_ports clk]\n")  # met, with some slack
 
 
-def synth(name, *options, work=None, design=source, until=None):
-    """The recipe, the report of the design (not of a run that stops early) and what the placement did with the buffers."""
+def synth(name, *options, work=None, design=source, until=None, clock=sdc, extra=(), refused=None):
+    """The recipe, the report of the design (not of a run that stops early) and what the placement did with the buffers. Or the run is
+    refused, with this word in its message."""
     work, result = work or root / name, root / f"{name}.json"
-    p = subprocess.run([lhd, "synth", design, "--top", "dut", "-q", "--workdir", work, "--result-json", result, *(["--until", until] if until else []),
+    p = subprocess.run([lhd, "synth", design, "--top", "dut", "-q", "--workdir", work, "--result-json", result, *(["--until", until] if until else []), *extra,
                         *(x for option in (f"synth.liberty={cells}", f"synth.lef={data}/tech.lef,{data}/cells.lef", "synth.rcx_rules=",
-                                           f"synth.sdc={sdc}", *options) for x in ("--set", option))],
+                                           f"synth.sdc={clock}", *options) for x in ("--set", option))],
                        capture_output=True, text=True, timeout=200, cwd=root)
-    assert p.returncode == 0, (name, p.returncode, p.stderr[-3000:])
     value = json.loads(result.read_text())
+    if refused:
+        assert p.returncode != 0 and refused in value["error"]["message"], (name, p.returncode, value)
+        return None
+    assert p.returncode == 0, (name, p.returncode, p.stderr[-3000:])
     cleanup = work / "synth/place/buffer_cleanup.jsonl"
     cleanup = [json.loads(line) for line in cleanup.read_text().splitlines()] if cleanup.exists() else []
     return value["recipe"], value.get("qor"), cleanup[-1] if cleanup else {}
@@ -117,4 +122,88 @@ for name, options, trees in (("routed", (), True), ("late_resets", ("synth.place
 sized = {name: int(re.search(r"^COMPONENTS (\d+)", (root / name / "synth/place/size_0/out.def").read_text(), re.M)[1])
          for name in ("placed", "kept_buffers", "late_resets")}
 assert sized["late_resets"] == sized["kept_buffers"] > sized["placed"], sized
+
+# The recovery after the late buffers takes weaker gates and nothing else: no cell comes, goes or moves, the clock tree and the registers
+# keep their cells, and the worst path is as slow as it was.
+def cells_of(work):
+    """Of each cell in the layout: its master and its corner."""
+    text = re.search(r"^COMPONENTS .*?^END COMPONENTS", (work / "synth/place/out.def").read_text(), re.M | re.S)[0]
+    return {n: (m, int(x), int(y)) for n, m, x, y in re.findall(r"^\s*- (\S+) (\S+) .*(?:PLACED|FIXED) \( (-?\d+) (-?\d+) \)", text, re.M)}
+
+
+def widths():
+    text = (data / "cells.lef").read_text()
+    return {m: float(w) for m, w in re.findall(r"^MACRO (\S+)$.*?SIZE\s+([\d.]+)", text, re.M | re.S)}
+
+
+tight = root / "tight.sdc"
+tight.write_text("create_clock -name clk -period 0.07 [get_ports clk]\n")  # missed, so that the steps before it keep the area
+routed = ("synth.route=true", "synth.clock.tree=true")
+steps, plain, _ = synth("spare", *placed, *routed, until="global_router", clock=tight)
+assert not any("recover_area" in step for step in steps), steps
+steps, spared, _ = synth("spared", *placed, *routed, "synth.place.recover_area=5", until="global_router", clock=tight)
+assert "global_router.recover_area.kept=true" in steps, steps
+last = spared["place"]["sizing"][-1]
+assert last["step"] == "recover_area" and last["accepted"] and last["downsized"] > 0 and last["area_after"] < last["area_before"], last
+assert last["wns_after_ps"] >= min(0, last["wns_before_ps"]) - .002 * 70 and spared["place"]["sizing"][:-1] == plain["place"]["sizing"], last
+was, now, width = cells_of(root / "spare"), cells_of(root / "spared"), widths()
+dbu = int(re.search(r"^UNITS DISTANCE MICRONS (\d+)", (root / "spared/synth/place/out.def").read_text(), re.M)[1])
+assert was.keys() == now.keys() and len(was) > 100
+changed = {n for n in was if was[n][0] != now[n][0]}
+assert len(changed) == last["downsized"], (len(changed), last)
+assert not any(n.startswith("__pcrs_clk") or was[n][0].startswith("FD") for n in changed), sorted(changed)
+for n in was:
+    center = [cell[n][1] + dbu * width[cell[n][0]] / 2 for cell in (was, now)]
+    assert was[n][2] == now[n][2] and abs(center[0] - center[1]) <= 1, (n, was[n], now[n])
+
+
+# The step before the recovery ends what exceeds an electrical limit. With half of each limit to stay free that is a good part of the
+# drivers. They get stronger where they are, and the recovery does not take the strength back.
+steps, met, _ = synth("met", *placed, *routed, "synth.place.meet_limits=50", "synth.place.recover_area=5", until="global_router", clock=tight)
+assert steps.index("global_router.meet_limits.kept=true") < steps.index("global_router.recover_area.kept=true"), steps
+limits, last = met["place"]["sizing"][-2:]
+assert limits["step"] == "meet_limits" and limits["accepted"] and limits["upsized"] > 0 and not limits["downsized"], limits
+assert limits["violations_after"] <= limits["violations_before"] and limits["area_after"] > limits["area_before"] == spared["place"]["sizing"][-1]["area_before"], limits
+assert last["step"] == "recover_area" and last["accepted"] and last["area_before"] == limits["area_after"], last
+now = cells_of(root / "met")
+assert was.keys() == now.keys() and not any(n.startswith("__pcrs_clk") and was[n] != now[n] for n in was)
+
+
+# The rest does not depend on each other.
+def slow_ports():
+    """Ports that miss far more than the registers do not give the paths between registers time to spare."""
+    late = root / "late.sdc"
+    late.write_text("create_clock -name clk -period 0.12 [get_ports clk]\nset_output_delay 0.12 -clock clk [all_outputs]\n")
+    _, qor, _ = synth("slow_ports", *placed, *routed, "synth.place.recover_area=2", until="global_router", clock=late)
+    last = qor["place"]["sizing"][-1]
+    assert last["step"] == "recover_area" and last["accepted"] and last["downsized"] > 0, last
+    assert last["tns_after_ps"] >= last["tns_before_ps"] - 1, last
+
+
+def warned(name, *options):
+    """The sizing steps that were asked for and could not run."""
+    diagnostics = root / f"{name}.jsonl"
+    synth(name, *placed, *options, extra=("--emit", f"diagnostics:{diagnostics}"))
+    return [w["message"] for w in map(json.loads, filter(None, diagnostics.read_text().splitlines())) if w["code"] == "sizing-step-skipped"]
+
+
+def skipped():
+    messages = warned("skipped", "synth.place.path_size=10")  # it needs a global route
+    assert len(messages) == 1 and "path_size" in messages[0], messages
+
+
+def not_asked():
+    messages = warned("not_asked")
+    assert not messages, messages
+
+
+def refused():
+    for value in (-1, 1000001):
+        synth("refused", *placed, f"synth.place.path_size={value}", refused="path_size")
+
+
+with ThreadPoolExecutor() as pool:
+    for case in [pool.submit(f) for f in (slow_ports, skipped, not_asked, refused)]:
+        case.result()
+
 print("ok")

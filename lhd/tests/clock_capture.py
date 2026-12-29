@@ -43,6 +43,10 @@ settings = [
     "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.after_gr=false",
 ]
+if sys.argv[1:]:
+    # These cases move the data and expect the slack to move by as much. With a margin the choice between the clock trees
+    # would depend on the slack.
+    settings.append("synth.clock.tree.skew_hold_margin_ps=0")
 if sys.argv[1:] == ["preview"]:
     # The hold forecasts of the reference and of the bypass must lie on both sides of the reserve. They do in this layout.
     settings.append("synth.place.cell_repulsion.start=0.3")

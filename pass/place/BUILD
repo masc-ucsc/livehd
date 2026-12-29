@@ -597,6 +597,7 @@ filegroup(
         "legroute_grid.cpp",
         "legroute_internal.hpp",
         "legroute_plan.cpp",
+        "legroute_sites.cpp",
         "legroute_failure.cpp",
         "legroute_congestion.cpp",
         "resynthesize.cpp",
@@ -1420,6 +1421,7 @@ cc_test(
     copts = COPTS,
     data = ["//inou/lefdef:test_data"],
     deps = [
+        ":legroute_test_frame",
         ":place",
         "//pass/opentimer:pass_opentimer",
         "@googletest//:gtest_main",
@@ -1499,6 +1501,7 @@ cc_library(
         "legroute_failure.cpp",
         "legroute_internal.hpp",
         "legroute_plan.cpp",
+        "legroute_sites.cpp",
     ],
     hdrs = ["legroute.hpp"],
     copts = COPTS,
@@ -1527,6 +1530,13 @@ cc_test(
     srcs = ["legroute_grid_test.cpp"],
     copts = COPTS,
     deps = ["//inou/lefdef:test_policy", ":legroute_test_frame", "@googletest//:gtest_main"],
+)
+cc_test(
+    name = "legroute_sites_test",
+    size = "small",
+    srcs = ["legroute_sites_test.cpp"],
+    copts = COPTS,
+    deps = [":legroute_test_frame", "@googletest//:gtest_main"],
 )
 cc_test(
     name = "legroute_clock_test",

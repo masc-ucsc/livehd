@@ -2499,6 +2499,22 @@ void emit_icg_model(hhds::GraphLibrary& outlib, const Icg_cell& icg) {
   body->commit();
 }
 
+std::shared_ptr<hhds::GraphIO> create_comb_io(hhds::GraphLibrary& outlib, const std::string& name, std::span<const std::string> inputs,
+                                              const std::string& output) {
+  if (auto existing = outlib.find_io(name)) {
+    return existing;
+  }
+  auto io = outlib.create_io(name);
+  hhds::Port_id pid = 1;
+  for (const auto& input : inputs) {
+    io->add_input(input, pid++);
+    io->set_bits(input, 1);
+  }
+  io->add_output(output, pid);
+  io->set_bits(output, 1);
+  return io;
+}
+
 std::shared_ptr<hhds::GraphIO> create_dff_io(hhds::GraphLibrary& outlib, const Dff_cell& dff) {
   if (auto existing = outlib.find_io(dff.name)) {
     return existing;

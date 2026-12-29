@@ -453,6 +453,23 @@ struct Legroute_failure {
 };
 Legroute_failure legroute_failure(const Legroute_plan_report&, bool growth_pending, std::string_view model = "comfort");
 
+// The sites that the density limit of a plan (Legroute_plan_report::density_full_gcells) leaves, while cells of its frame take other
+// masters. It counts as legroute_plan does, and needs no route for that.
+class Site_room {
+public:
+  // `tech` has to outlive the result.
+  Site_room(const physical::Technology& tech, physical::Floorplan& frame, const Legroute_options& options);
+  ~Site_room();
+  Site_room(Site_room&&) noexcept;
+  // Whether no gcell gets over the limit when the cell `was` becomes `now`. One that is over it already may not get fuller.
+  [[nodiscard]] bool fits(const physical::Component& was, const physical::Component& now);
+  void change(const physical::Component& was, const physical::Component& now);
+
+private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
+
 // Macro tile snap: the origin of a macro (with its halo) rounded to the tile grid of the design's widest flop
 // (2 x flop width, 2 rows), relative to the core origin. Used by macro planning and macro legalization.
 struct Legroute_tile {

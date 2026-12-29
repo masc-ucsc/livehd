@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -16,9 +17,13 @@
 
 namespace livehd::placement {
 namespace {
+// The cells of the test library (inou/lefdef/tests/data) that the netlists below are made of.
+constexpr const char *buffer_master = "sky130_fd_sc_hd__buf_1", *inverter_master = "sky130_fd_sc_hd__inv_1", *nand_master = "sky130_fd_sc_hd__nand2_1",
+                     *latch_master = "sky130_fd_sc_hd__dlxtn_1", *flop_master = "sky130_fd_sc_hd__dfxtp_1", *gate_master = "sky130_fd_sc_hd__dlclkp_1";
 class ClockGateMerge : public ::testing::Test {
 protected:
   Options opts;
+  std::vector<std::string> macro_libraries;
   void SetUp() override {
     const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR"));
     const std::string data = "inou/lefdef/tests/data/sky130hd";
@@ -39,6 +44,7 @@ protected:
     Result placed;
     std::set<std::string> buffers;
     rapidjson::Document report;
+    timing::fast::Physical_ranker::Options timing;
   };
   Run build(physical::Floorplan fp, double period, unsigned trials, double fraction = .05, const std::string& extra_sdc = {},
             const std::map<std::string, std::string>& colors = {}, const std::string& history = {}, const std::string& waveform = {}) {
@@ -75,11 +81,15 @@ protected:
     sdc += extra_sdc;
     timing::fast::Physical_ranker::Options timing;
     timing.liberty_texts = {tech.cells.contents};
+    for (const auto& path : macro_libraries) {
+      timing.liberty_texts.front() += "\n" + file_utils::read_file(path).value();
+    }
     timing.sdc_text = sdc;
+    out.timing = timing;
     opts.clock_gate_merge_trials = trials;
     opts.clock_skew_period_fraction = fraction;
     result.floorplan = std::move(fp);
-    auto tree = build_clock_handoff(result, opts, {}, sdc, std::make_unique<timing::fast::Physical_ranker>(std::move(timing)), history);
+    auto tree = build_clock_handoff(result, opts, macro_libraries, sdc, std::make_unique<timing::fast::Physical_ranker>(std::move(timing)), history);
     out.buffers = std::move(tree.buffers);
     size_t clock_nets = 0;
     for (const auto& net : result.floorplan.nets) {
@@ -214,7 +224,7 @@ TEST_F(ClockGateMerge, RetainedGatePinsTheSourceCannotDriveJoinTheTree) {
   for (auto& n : fp.nets) {
     std::erase_if(n.connections, [](const physical::Connection& c) { return c.instance != "PIN"; });
   }
-  place("src", "sky130_fd_sc_hd__buf_1", 10000, 10880);
+  place("src", buffer_master, 10000, 10880);
   fp.nets.push_back({
       "io_aclk", {{"PIN", "io_aclk"}, {"src", "A"}}
   });
@@ -224,9 +234,9 @@ TEST_F(ClockGateMerge, RetainedGatePinsTheSourceCannotDriveJoinTheTree) {
   };
   for (int i = 0; i < 3; ++i) {
     const auto k = std::to_string(i);
-    place("l" + k, "sky130_fd_sc_hd__dlxtn_1", 20000 + 8000 * i, 16320);
-    place("g" + k, "sky130_fd_sc_hd__nand2_1", far[i].first, far[i].second);
-    place("r" + k, "sky130_fd_sc_hd__dfxtp_1", far[i].first + 4000, far[i].second);
+    place("l" + k, latch_master, 20000 + 8000 * i, 16320);
+    place("g" + k, nand_master, far[i].first, far[i].second);
+    place("r" + k, flop_master, far[i].first + 4000, far[i].second);
     net("io_aclk").connections.push_back({"l" + k, "GATE_N"});
     net("gck").connections.push_back({"g" + k, "A"});
     net("en").connections.push_back({"l" + k, "D"});
@@ -263,9 +273,9 @@ TEST_F(ClockGateMerge, InfeasibleForkMovesOnlyTheMovableCellToAnElectricallyReac
   auto& latch = fp.components[1];
   ASSERT_EQ(gate.name, "a");
   ASSERT_EQ(latch.name, "b");
-  gate.macro = "sky130_fd_sc_hd__nand2_1";
+  gate.macro = nand_master;
   gate.place.x = 4'140'000;
-  latch.macro = "sky130_fd_sc_hd__dlxtn_1";
+  latch.macro = latch_master;
   latch.place.status = physical::Status::FIXED;
   const auto fixed = latch.place;
   const auto far_x = gate.place.x;
@@ -310,7 +320,7 @@ TEST_F(ClockGateMerge, InfeasibleForkMovesOnlyTheMovableCellToAnElectricallyReac
 TEST_F(ClockGateMerge, RisingLaunchToInvertedCaptureUsesTheActualFallingEdge) {
   auto fp = pair();
   auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
-  fp.components.push_back({"phase", "sky130_fd_sc_hd__inv_1", fp.components[2].place});
+  fp.components.push_back({"phase", inverter_master, fp.components[2].place});
   std::erase(net("g0").connections, physical::Connection{"r0", "CLK"});
   net("io_aclk").connections.push_back({"phase", "A"});
   fp.nets.push_back({
@@ -426,6 +436,17 @@ TEST_F(ClockGateMerge, ALeafWithTimeToSpareBehindItWaitsForItsSlowPath) {
   const auto stuck = build(fp, 10, 0, .05, late + "set_output_delay -max -clock io_aclk 11 [get_ports q6]\n");
   EXPECT_STREQ(stuck.report["useful_skew"]["window_decision"].GetString(), "no_delay_needed");
   EXPECT_EQ(stuck.buffers, plain.buffers);
+  // With the worst hold path of the design into r6 it can wait only where hold may get worse.
+  const std::string early = late + "set_input_delay -min -clock io_aclk 0 [get_ports d6]\n";
+  const auto kept = build(fp, 10, 0, .05, early);
+  EXPECT_STREQ(kept.report["useful_skew"]["window_decision"].GetString(), "no_delay_needed");
+  opts.clock_window_hold_loss = .5;
+  const auto traded = build(fp, 10, 0, .05, early);
+  opts.clock_window_hold_loss = 0;
+  const auto& trade = traded.report["useful_skew"];
+  EXPECT_STREQ(trade["window_decision"].GetString(), "accepted");
+  EXPECT_GT(trade["selected"]["worst_setup_ps"].GetDouble(), trade["unbalanced_setup_ps"].GetDouble() + 1);
+  EXPECT_LT(trade["selected"]["worst_hold_ps"].GetDouble(), kept.report["useful_skew"]["selected"]["worst_hold_ps"].GetDouble() - 1);
   // The path of a register back to itself is one that can limit the period, although no delay helps it.
   auto looped = fp;
   const auto of = [&](Name name) -> auto& { return *std::ranges::find(looped.nets, name, &physical::Net::name); };
@@ -449,13 +470,162 @@ TEST_F(ClockGateMerge, ALeafWithTimeToSpareBehindItWaitsForItsSlowPath) {
   EXPECT_EQ(first_merge(true), first_merge(false));
 }
 
+// The registers on the clock itself need it later for their late input. The same input then fails hold by as much more, and buffers repair that.
+TEST_F(ClockGateMerge, AWaitTakesFromHoldWhatTheRepairIsWorth) {
+  auto fp = pair();
+  auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
+  std::erase(net("g1").connections, physical::Connection{"r6", "CLK"});
+  net("io_aclk").connections.push_back({"r6", "CLK"});
+  const auto place = std::ranges::find(fp.components, Name("r6"), &physical::Component::name)->place;
+  for (int i = 0; i < 20; ++i) {
+    const Name flop = "late" + std::to_string(i);
+    fp.components.push_back({flop, flop_master, place});
+    net("io_aclk").connections.push_back({flop, "CLK"});
+    net("d6").connections.push_back({flop, "D"});
+  }
+  const std::string sdc = "set_input_delay -max -clock io_aclk 11.5 [get_ports d6]\nset_input_delay -min -clock io_aclk 0 [get_ports d6]\n";
+  opts.clock_windows = true;
+  opts.clock_window_hold_loss = .02;
+  const auto run = [&](bool automatic, int others) {
+    opts.clock_window_hold_auto = automatic;
+    auto larger = fp;
+    for (int i = 0; i < others; ++i) {  // cells that have no part in these paths
+      larger.components.push_back({"other" + std::to_string(i), buffer_master, place});
+    }
+    return build(std::move(larger), 10, 0, .05, sdc);
+  };
+  const auto worst = [](const Run& r, const char* slack) { return r.report["useful_skew"]["selected"][slack].GetDouble(); };
+  const auto fixed = run(false, 0), small = run(true, 0), large = run(true, 3000);
+  EXPECT_FALSE(fixed.report["useful_skew"].HasMember("window_hold_share"));
+  // The buffers would add more to a small design than the period is worth, and next to nothing to a large one.
+  EXPECT_DOUBLE_EQ(small.report["useful_skew"]["window_hold_share"].GetDouble(), .02);
+  EXPECT_EQ(small.buffers, fixed.buffers);
+  EXPECT_GE(large.report["useful_skew"]["window_hold_share"].GetDouble(), .08);
+  EXPECT_GT(worst(large, "worst_setup_ps"), worst(small, "worst_setup_ps") + 500);
+  EXPECT_LT(worst(large, "worst_hold_ps"), worst(small, "worst_hold_ps") - 500);
+}
+
+// The leaf of a pin, and when the clock gets to the pin.
+template <typename Run>
+std::pair<int, double> leaf(const Run& run, std::string_view pin) {
+  std::pair<int, double> found{-1, 0};
+  int index = 0;
+  for (const auto& network : run.report["networks"].GetArray()) {
+    for (const auto& branch : network["branches"].GetArray()) {
+      ++index;
+      for (rapidjson::SizeType i = 0; branch["leaf"].GetBool() && i < branch["children"].Size(); ++i) {
+        if (branch["children"][i].GetString() == pin) {
+          found = {index, branch["estimated_sink_arrivals_ps"][i].GetDouble()};
+        }
+      }
+    }
+  }
+  EXPECT_GT(found.first, 0) << pin;
+  return found;
+}
+
+// r6 and r7 are on the clock itself, and with the clock gates on its only leaf. r7 launches a slow path into r6: no delay of the leaf helps.
+TEST_F(ClockGateMerge, ALeafWithBothEndsOfASlowPathBecomesTwo) {
+  auto fp = pair();
+  auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
+  for (const Name flop : {"r6", "r7"}) {
+    std::erase(net("g1").connections, physical::Connection{flop, "CLK"});
+    net("io_aclk").connections.push_back({flop, "CLK"});
+  }
+  std::erase(net("d6").connections, physical::Connection{"r6", "D"});
+  const auto place = std::ranges::find(fp.components, Name("r6"), &physical::Component::name)->place;
+  std::string from = "q7";
+  constexpr int stages = 48;
+  for (int i = 0; i < stages; ++i) {
+    const auto name = "slow" + std::to_string(i);
+    fp.components.push_back({name, buffer_master, place});
+    net(from).connections.push_back({name, "A"});
+    from = "after_" + name;
+    fp.nets.push_back({from, {{name, "X"}}});
+  }
+  net(from).connections.push_back({"r6", "D"});
+  opts.clock_windows = true;
+  const auto run = [&](double period) { return build(fp, period, 0); };
+  const auto held = run(3);
+  EXPECT_STREQ(held.report["useful_skew"]["window_decision"].GetString(), "no_delay_needed");
+  EXPECT_FALSE(held.report["useful_skew"].HasMember("window_splits"));
+  EXPECT_EQ(leaf(held, "r6:CLK").first, leaf(held, "r7:CLK").first);
+  opts.clock_window_split = true;
+  const auto parted = run(3);
+  const auto& search = parted.report["useful_skew"];
+  EXPECT_STREQ(search["window_decision"].GetString(), "accepted");
+  // First r6 gets a leaf that can wait, then r7 one without the clock gates, which gets the clock before they do.
+  EXPECT_EQ(search["window_splits"].GetUint(), 2u);
+  EXPECT_EQ(search["window_leaves"].GetUint(), 1u);
+  EXPECT_NE(leaf(parted, "r6:CLK").first, leaf(parted, "r7:CLK").first);
+  EXPECT_NE(leaf(parted, "r7:CLK").first, leaf(parted, "a:CLK").first);
+  EXPECT_LT(leaf(parted, "r7:CLK").second, leaf(parted, "a:CLK").second - 20);
+  EXPECT_GT(leaf(parted, "r6:CLK").second, leaf(parted, "r7:CLK").second + 50);
+  const double before = held.report["useful_skew"]["selected"]["worst_setup_ps"].GetDouble();
+  EXPECT_LT(before, -50);
+  EXPECT_GT(search["selected"]["worst_setup_ps"].GetDouble(), before + 50);
+  // The new leaf may wait longer than any clock pin does now, up to the period that the slow path needs.
+  const auto urgent = run(2);
+  std::vector<double> arrivals;
+  for (const auto& network : held.report["networks"].GetArray()) {
+    for (const auto& branch : network["branches"].GetArray()) {
+      for (rapidjson::SizeType i = 0; branch["leaf"].GetBool() && i < branch["children"].Size(); ++i) {
+        arrivals.push_back(branch["estimated_sink_arrivals_ps"][i].GetDouble());
+      }
+    }
+  }
+  const auto [first, last] = std::ranges::minmax(arrivals);
+  const double wait = urgent.report["useful_skew"]["window_max_ps"].GetDouble();
+  EXPECT_GT(wait, last - first + 50);
+  EXPECT_LE(wait, 2000 - urgent.report["useful_skew"]["unbalanced_setup_ps"].GetDouble());
+  // A path that is fast enough divides nothing.
+  const auto relaxed = run(6);
+  EXPECT_EQ(relaxed.report["useful_skew"]["window_splits"].GetUint(), 0u);
+  EXPECT_EQ(leaf(relaxed, "r6:CLK").first, leaf(relaxed, "r7:CLK").first);
+}
+
+// A register behind a clock gate drives a port late. It can only get the clock earlier when its gate does.
+TEST_F(ClockGateMerge, TheGateInFrontOfALateLaunchLeavesItsLeaf) {
+  auto fp = pair();
+  auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
+  for (int i = 8; i < 48; ++i) {  // registers on the clock itself, for several leaves
+    const auto name = "r" + std::to_string(i);
+    auto flop = fp.components.at(2 + i % 4);
+    flop.name = name;
+    flop.place.x = (11 + (i % 4) * 18) * 460;
+    flop.place.y = (4 + (i - 8) / 4) * 2720;
+    fp.components.push_back(flop);
+    net("io_aclk").connections.push_back({name, "CLK"});
+    net("d" + std::to_string(i % 8)).connections.push_back({name, "D"});
+  }
+  opts.clock_leaf_fanout = 16;
+  opts.clock_windows = true;
+  const auto readers = [&](const Run& run) {
+    size_t others = 0;
+    for (int i = 8; i < 48; ++i) {
+      others += leaf(run, "r" + std::to_string(i) + ":CLK").first == leaf(run, "a:CLK").first;
+    }
+    return others;
+  };
+  const std::string late = "set_output_delay -max -clock io_aclk 9.8 [get_ports q0]\n";
+  const auto whole = build(fp, 10, 0, .05, late);
+  opts.clock_window_split = true;
+  const auto parted = build(fp, 10, 0, .05, late);
+  EXPECT_GT(readers(whole), 0u);
+  EXPECT_LT(whole.report["useful_skew"]["selected"]["worst_setup_ps"].GetDouble(), 0);
+  EXPECT_GE(parted.report["useful_skew"]["window_splits"].GetUint(), 1u);
+  EXPECT_EQ(readers(parted), 0u);
+  EXPECT_LT(leaf(parted, "a:CLK").second, leaf(whole, "a:CLK").second);
+  EXPECT_GT(parted.report["useful_skew"]["selected"]["worst_setup_ps"].GetDouble(), whole.report["useful_skew"]["selected"]["worst_setup_ps"].GetDouble() + 1);
+}
+
 TEST_F(ClockGateMerge, BalancesThroughABufferAndADiscreteGate) {
   auto fp = pair();
   auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
   auto& gate = *std::ranges::find(fp.components, Name("a"), &physical::Component::name);
-  gate.macro = "sky130_fd_sc_hd__nand2_1";
-  fp.components.push_back({"feeder", "sky130_fd_sc_hd__buf_1", fp.components[1].place});
-  fp.components.push_back({"phase", "sky130_fd_sc_hd__inv_1", fp.components[2].place});
+  gate.macro = nand_master;
+  fp.components.push_back({"feeder", buffer_master, fp.components[1].place});
+  fp.components.push_back({"phase", inverter_master, fp.components[2].place});
   // r7 samples the enable on the opposite edge. r6 stays on the ungated
   // clock, alongside the input of the buffer serving the gate.
   std::erase(net("en").connections, physical::Connection{"a", "GATE"});
@@ -498,6 +668,209 @@ TEST_F(ClockGateMerge, BalancesThroughABufferAndADiscreteGate) {
     }
   }
   EXPECT_GT(arrivals.at("r6:CLK") - arrivals.at("feeder:A"), 500);
+}
+
+// A memory has its timing model in a library of its own, and its LEF need not mark its clock pin. A plain gate that clocks only
+// the memory is a clock gate all the same: without it the clock stops there, and the inputs of the memory have no check.
+TEST_F(ClockGateMerge, AGateThatClocksOnlyAMemoryIsInTheTree) {
+  const auto root = std::filesystem::path(opts.output_dir);
+  opts.lefs.push_back((root / "ram.lef").string());
+  std::ofstream(opts.lefs.back()) << R"(VERSION 5.8 ;
+MACRO ram
+  CLASS BLOCK ; ORIGIN 0 0 ; SIZE 13.8 BY 10.88 ; SYMMETRY X Y ;
+  PIN ck DIRECTION INPUT ; USE SIGNAL ; PORT LAYER met2 ; RECT 1 1 1.4 1.4 ; END END ck
+  PIN d DIRECTION INPUT ; USE SIGNAL ; PORT LAYER met2 ; RECT 3 1 3.4 1.4 ; END END d
+  PIN q DIRECTION OUTPUT ; USE SIGNAL ; PORT LAYER met2 ; RECT 5 1 5.4 1.4 ; END END q
+END ram
+END LIBRARY
+)";
+  macro_libraries = {(root / "ram.lib").string()};
+  std::ofstream(macro_libraries.back()) << R"(library(ram) { time_unit : "1ns"; capacitive_load_unit(1, pf); cell(ram) { area : 150;
+    memory() { type : ram; address_width : 1; word_width : 1; }
+    pin(ck) { direction : input; clock : true; capacitance : 0.002; }
+    pin(d) { direction : input; capacitance : 0.002;
+      timing() { related_pin : "ck"; timing_type : setup_rising;
+        rise_constraint(scalar) { values("0.1"); } fall_constraint(scalar) { values("0.1"); } } }
+    pin(q) { direction : output;
+      timing() { related_pin : "ck"; timing_type : rising_edge;
+        cell_rise(scalar) { values("0.3"); } cell_fall(scalar) { values("0.3"); }
+        rise_transition(scalar) { values("0.1"); } fall_transition(scalar) { values("0.1"); } } }
+  } })";
+  auto fp = pair();
+  const auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
+  std::ranges::find(fp.components, Name("a"), &physical::Component::name)->macro = nand_master;
+  fp.components.push_back({"phase", inverter_master, fp.components[2].place});
+  fp.components.push_back({"ram", "ram", fp.components[2].place});
+  auto& pose = fp.components.back().place;
+  pose.x = 92000;
+  pose.y = 27200;
+  pose.status = physical::Status::FIXED;
+  // r7 holds the enable from the opposite edge. The gate leaves its flops to the other one and clocks the memory.
+  std::erase(net("en").connections, physical::Connection{"a", "GATE"});
+  net("q7").connections.push_back({"a", "B"});
+  std::erase(net("g1").connections, physical::Connection{"r7", "CLK"});
+  std::erase(net("io_aclk").connections, physical::Connection{"a", "CLK"});
+  net("io_aclk").connections.push_back({"a", "A"});
+  net("io_aclk").connections.push_back({"phase", "A"});
+  for (const Name flop : {"r0", "r1", "r2", "r3"}) {
+    net("g1").connections.push_back({flop, "CLK"});
+  }
+  net("g0").connections = {
+      {  "a",  "Y"},
+      {"ram", "ck"}
+  };
+  net("q0").connections.push_back({"ram", "d"});
+  fp.nets.push_back({
+      "opposite", {{"phase", "Y"}, {"r7", "CLK"}}
+  });
+  const auto run = build(std::move(fp), 10, 0);
+  ASSERT_EQ(run.report["discrete_clock_gates"].Size(), 1u);
+  EXPECT_TRUE(run.placed.prects.published_clock_drivers.contains(Pin_label("a", "Y")));
+  // The clock now has to pass the gate for the memory's own check to exist.
+  timing::fast::Physical_ranker timer(run.timing);
+  timer.propagate_clocks();
+  const auto& tech = opts.technology();
+  const auto rc = std::make_shared<const physical::Parasitics>(estimate_floorplan_rc(run.placed.floorplan, tech.lef, opts.net_wire(tech.lef)));
+  const auto feedback = timer.evaluate(run.placed.graph, rc, {});
+  const auto rank = feedback.find_rank(Pin_label("ram", "d"));
+  ASSERT_TRUE(rank);
+  EXPECT_TRUE(std::isfinite(rank->slack));
+}
+
+TEST_F(ClockGateMerge, SynthesisBuffersLeaveTheClockBeforeItsTreeIsPlanned) {
+  // Synthesis left a buffer between the port and both gates and two in a row behind gate a. A constraint names the one behind
+  // gate b, and one more drives an output port.
+  auto fp = pair();
+  const auto pose = fp.components[2].place;
+  const auto insert = [&](const std::string& name, Name on, std::vector<physical::Connection> loads, const std::string& output) {
+    fp.components.push_back({name, buffer_master, pose});
+    auto& net = *std::ranges::find(fp.nets, on, &physical::Net::name);
+    for (const auto& load : loads) {
+      std::erase(net.connections, load);
+    }
+    net.connections.push_back({name, "A"});
+    loads.push_back({name, "X"});
+    fp.nets.push_back({output, loads});
+  };
+  insert("root", "io_aclk",
+         {
+             {"a", "CLK"},
+             {"b", "CLK"}
+  },
+         "root_net");
+  insert("near", "g0",
+         {
+             {"r0", "CLK"},
+             {"r1", "CLK"},
+             {"r2", "CLK"},
+             {"r3", "CLK"}
+  },
+         "near_net");
+  insert("far", "near_net",
+         {
+             {"r2", "CLK"},
+             {"r3", "CLK"}
+  },
+         "far_net");
+  insert("named", "g1",
+         {
+             {"r4", "CLK"},
+             {"r5", "CLK"},
+             {"r6", "CLK"},
+             {"r7", "CLK"}
+  },
+         "named_net");
+  auto port = fp.terminals.back();
+  port.name = port.net = "clk_out";
+  fp.terminals.push_back(port);
+  insert("mirror", "io_aclk",
+         {
+             {"PIN", "clk_out"}
+  },
+         "clk_out");
+  const std::string constraint = "set_false_path -through [get_pins named/X] -to [get_ports q4]\n";
+  using Sinks = std::map<std::string, uint64_t>;
+  const auto sources = [](const Run& run) {
+    Sinks out;
+    for (const auto& network : run.report["networks"].GetArray()) {
+      out[network["source_instance"].GetString()] = network["sinks"].GetUint64();
+    }
+    return out;
+  };
+  const auto kept = build(fp, 10, 0, .05, constraint);
+  EXPECT_FALSE(kept.report.HasMember("bypassed_buffers"));
+  EXPECT_EQ(sources(kept), (Sinks{
+                               {   "PIN", 2},
+                               {  "root", 2},
+                               {     "a", 1},
+                               {  "near", 3},
+                               {   "far", 2},
+                               {     "b", 1},
+                               { "named", 4},
+                               {"mirror", 1}
+  }));
+
+  opts.clock_bypass_buffers = true;
+  auto run = build(fp, 10, 0, .05, constraint);
+  EXPECT_EQ(sources(run), (Sinks{
+                              {   "PIN", 3},
+                              {     "a", 4},
+                              {     "b", 1},
+                              { "named", 4},
+                              {"mirror", 1}
+  }));
+  std::vector<std::string> gone;
+  for (const auto& name : run.report["bypassed_buffers"].GetArray()) {
+    gone.emplace_back(name.GetString());
+  }
+  EXPECT_EQ(gone, (std::vector<std::string>{"far", "near", "root"}));
+  std::set<std::string> cells, nodes, nets;
+  for (const auto& c : run.placed.floorplan.components) {
+    cells.insert(c.name.str());
+  }
+  for (auto node : run.placed.graph->body().nodes()) {
+    nodes.emplace(node.get_name());
+  }
+  for (const auto& net : run.placed.floorplan.nets) {
+    nets.insert(net.name.str());
+  }
+  for (const std::string name : {"far", "near", "root"}) {
+    EXPECT_FALSE(cells.contains(name) || nodes.contains(name) || nets.contains(name + "_net")) << name;
+    EXPECT_FALSE(run.placed.pin_locations.contains(name + ":A") || run.placed.pin_locations.contains(name + ":X")) << name;
+  }
+  EXPECT_TRUE(cells.contains("named") && nodes.contains("named") && nets.contains("named_net"));
+  EXPECT_TRUE(cells.contains("mirror") && nets.contains("clk_out"));
+  // A later build starts from the same netlist, without anything left to take out.
+  const auto again = build_clock_handoff(run.placed, opts, {}, "create_clock -period 10 [get_ports io_aclk]\n" + constraint, nullptr);
+  EXPECT_EQ(again.buffers, run.buffers);
+}
+
+TEST_F(ClockGateMerge, ASynthesisBufferInFrontOfAPlainGateLeavesTheClock) {
+  // The library names no clock pin on a plain gate: only the search for discrete gates finds the net behind the feeder.
+  auto fp = pair();
+  const auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
+  std::ranges::find(fp.components, Name("a"), &physical::Component::name)->macro = nand_master;
+  fp.components.push_back({"feeder", buffer_master, fp.components[1].place});
+  fp.components.push_back({"phase", inverter_master, fp.components[2].place});
+  std::erase(net("en").connections, physical::Connection{"a", "GATE"});
+  net("q7").connections.push_back({"a", "B"});
+  std::erase(net("g1").connections, physical::Connection{"r7", "CLK"});
+  net("g0").connections.front() = {"a", "Y"};
+  std::erase(net("io_aclk").connections, physical::Connection{"a", "CLK"});
+  net("io_aclk").connections.push_back({"feeder", "A"});
+  net("io_aclk").connections.push_back({"phase", "A"});
+  fp.nets.push_back({
+      "before_gate", {{"feeder", "X"}, {"a", "A"}}
+  });
+  fp.nets.push_back({
+      "opposite", {{"phase", "Y"}, {"r7", "CLK"}}
+  });
+  opts.clock_bypass_buffers = true;
+  const auto run = build(std::move(fp), 10, 0);
+  EXPECT_EQ(run.report["discrete_clock_gates"].Size(), 1u);
+  ASSERT_TRUE(run.report.HasMember("bypassed_buffers"));
+  ASSERT_EQ(run.report["bypassed_buffers"].Size(), 1u);
+  EXPECT_STREQ(run.report["bypassed_buffers"][0].GetString(), "feeder");
 }
 
 TEST_F(ClockGateMerge, RebuildPreservesUnchangedIdentitiesAndReusesAnOverlappingLeaf) {
@@ -628,7 +1001,7 @@ TEST_F(ClockGateMerge, StuckPortPathDoesNotBlockImprovingAnotherClockLeaf) {
     }
   })lib");
   auto lef = file_utils::read_file(opts.lefs.at(1)).value();
-  const std::string master = "sky130_fd_sc_hd__buf_1";
+  const std::string master = buffer_master;
   const auto start = lef.find("MACRO " + master);
   ASSERT_NE(start, std::string::npos);
   auto extra = lef.substr(start, lef.find("END " + master, start) + 4 + master.size() - start);
@@ -1180,7 +1553,7 @@ TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
   const auto copy = std::ranges::find_if(networks, [](const auto& n) { return n.HasMember("cloned_from"); });
   ASSERT_NE(copy, networks.end());
   const std::string name = (*copy)["source_instance"].GetString();
-  EXPECT_STREQ((*copy)["source_master"].GetString(), "sky130_fd_sc_hd__dlclkp_1");
+  EXPECT_STREQ((*copy)["source_master"].GetString(), gate_master);
   auto clone = current.at(name);
   for (const auto& pin : {"CLK", "GATE"}) {
     EXPECT_EQ(clone.get_sink_pin(pin).get_driver_pin(), current.at("a").get_sink_pin(pin).get_driver_pin());
@@ -1227,7 +1600,7 @@ TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
   opts.technology_cache.reset();
   auto cell = fp.components.front();
   cell.name = "enable_inv";
-  cell.macro = "sky130_fd_sc_hd__inv_1";
+  cell.macro = inverter_master;
   cell.place.x = 4600;
   fp.components.push_back(cell);
   std::ranges::find(fp.nets, "en", &physical::Net::name)->connections = {
@@ -1245,7 +1618,7 @@ TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
   }
 }
 TEST_F(ClockGateMerge, ElectricallyLimitedCopyUsesOnlyAnEquivalentAllowedGateMaster) {
-  const std::string old = "sky130_fd_sc_hd__dlclkp_1";
+  const std::string old = gate_master;
   const std::string good = "larger_gate", wrong = "different_latch";
   auto lib = file_utils::read_file(opts.liberty).value();
   auto lef = file_utils::read_file(opts.lefs[1]).value();

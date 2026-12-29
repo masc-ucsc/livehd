@@ -9,6 +9,7 @@
 
 #include "attrs.hpp"
 #include "hhds/attrs/name.hpp"
+#include "pass/liberty/liberty_dff.hpp"
 
 namespace livehd::synth {
 
@@ -19,25 +20,9 @@ constexpr uint64_t kIdentity = 0xAAAAAAAAAAAAAAAAULL;  // f(x) = x0, replicated
 Cell_decl declare_cell(hhds::GraphLibrary& outlib, const Cell_type& type) {
   Cell_decl desc;
   desc.name = type.name;
+  desc.input_names = type.inputs;
   desc.output_name = type.output;
-  desc.io = outlib.find_io(desc.name);
-  const bool fresh = !desc.io;
-  if (fresh) {
-    desc.io = outlib.create_io(desc.name);
-  }
-  hhds::Port_id pid = 1;
-  for (const auto& input : type.inputs) {
-    desc.input_names.push_back(input);
-    if (fresh) {
-      desc.io->add_input(desc.input_names.back(), pid);
-      desc.io->set_bits(desc.input_names.back(), 1);
-    }
-    ++pid;
-  }
-  if (fresh) {
-    desc.io->add_output(desc.output_name, pid);
-    desc.io->set_bits(desc.output_name, 1);
-  }
+  desc.io = liberty::create_comb_io(outlib, type.name, type.inputs, type.output);
   return desc;
 }
 

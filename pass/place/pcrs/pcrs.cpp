@@ -658,16 +658,8 @@ public:
   }
 
 private:
-  std::shared_ptr<hhds::GraphIO> identity_io(hhds::GraphLibrary* library, const liberty::Comb_cell& cell) {
-    if (const auto io = library->find_io(cell.name)) {
-      return io;
-    }
-    auto io = library->create_io(cell.name);
-    io->add_input(cell.inputs.front(), 0);
-    io->set_bits(cell.inputs.front(), 1);
-    io->add_output(cell.output, 0);
-    io->set_bits(cell.output, 1);
-    return io;
+  static std::shared_ptr<hhds::GraphIO> identity_io(hhds::GraphLibrary* library, const liberty::Comb_cell& cell) {
+    return liberty::create_comb_io(*library, cell.name, cell.inputs, cell.output);
   }
 
   std::shared_ptr<hhds::GraphIO> flop_io(const liberty::Dff_cell& cell) {

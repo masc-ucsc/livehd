@@ -245,7 +245,7 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
   return weights;
 }
 Prects_library timing_weight_roles(const Result& state, const Options& options) {
-  auto roles = state.floorplan.nets.empty() ? Prects_library{} : prects_library(options.technology().cells, options.control_ports);
+  auto roles = state.floorplan.nets.empty() ? Prects_library{} : options.library_roles();
   roles.reset_is_data = pcrs_active(options);
   return roles;
 }

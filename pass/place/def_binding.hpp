@@ -12,7 +12,7 @@ namespace livehd::placement {
 // identifiers. Compare semantic names only at the external-floorplan boundary;
 // retain the original graph spelling everywhere else (including timing).
 class Def_name_binding {
-  std::map<std::string, std::string, std::less<>> exact_, semantic_;
+  std::map<std::string, std::string, std::less<>> exact_, semantic_, folded_;
 
 public:
   static std::string decode_def(std::string_view text) {
@@ -22,6 +22,21 @@ public:
         ++i;
       }
       out += text[i];
+    }
+    return out;
+  }
+  // Letters and digits only, one '_' for whatever separates them.
+  static std::string fold_separators(std::string_view text) {
+    std::string out;
+    for (const char ch : text) {
+      if ((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+        out += ch;
+      } else if (!out.empty() && out.back() != '_') {
+        out += '_';
+      }
+    }
+    if (!out.empty() && out.back() == '_') {
+      out.pop_back();
     }
     return out;
   }
@@ -47,6 +62,22 @@ public:
       return it->second;
     }
     return std::string(def_name);  // caller diagnoses unmatched fixed objects
+  }
+  // Tools flatten a generate scope differently (`a[0].b`, `a[0]/b`, `a_0_b`). For the few objects registered here a
+  // name that differs only in its separators also binds, when exactly one object has it.
+  void add_folded(std::string_view graph_name) {
+    const auto [it, added] = folded_.try_emplace(fold_separators(graph_util::logical_hier_name(graph_name, true)), graph_name);
+    if (!added && it->second != graph_name) {
+      it->second.clear();
+    }
+  }
+  std::string resolve_folded(std::string_view def_name) const {
+    auto name = resolve(def_name);
+    if (exact_.contains(name)) {
+      return name;
+    }
+    const auto it = folded_.find(fold_separators(def_name));
+    return it == folded_.end() || it->second.empty() ? name : it->second;
   }
 };
 }  // namespace livehd::placement

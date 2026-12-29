@@ -1537,7 +1537,14 @@ struct Def_tracks {
         declared.push_back(std::move(t));
       }
     }
-    return std::move(declared);
+    // A repeated record gives the same tracks again, not more of them.
+    std::vector<Track> distinct;
+    for (auto &t : declared) {
+      if (std::ranges::find(distinct, t) == distinct.end()) {
+        distinct.push_back(std::move(t));
+      }
+    }
+    return distinct;
   }
 };
 
@@ -1686,21 +1693,45 @@ int terminal_cb(defrCallbackType_e, defiPin *pin, defiUserData data) {
   };
   placement(pin);
   shapes(pin);
-  if (pin->numPorts() > 1 || (pin->numPorts() && pin->numLayer())) {
+  // The ports of a supply pin are all on its grid: one pin with all of their
+  // shapes. The ports of a signal pin are alternatives, which the model lacks.
+  const bool supply = p.use == "POWER" || p.use == "GROUND";
+  if ((pin->numPorts() > 1 && !supply) ||
+      (pin->numPorts() && pin->numLayer())) {
     c.error = "DEF PIN with multiple ports or mixed direct/PORT geometry is "
               "unsupported";
     return 1;
   }
-  if (pin->numPorts() == 1) {
-    const auto *port = pin->pinPort(0);
+  for (int i = 0; i < pin->numPorts(); ++i) {
+    const auto *port = pin->pinPort(i);
     if (port->numPolygons() || port->numVias()) {
       c.error = "DEF PIN PORT requires rectangular LAYER shapes";
       return 1;
     }
     // OpenROAD writes one PORT per ordinary IO. Its placement and rectangles
     // have the same representation as direct PIN geometry in our model.
-    placement(port);
+    if (pin->numPorts() == 1) {
+      placement(port);
+      shapes(port);
+      break;
+    }
+    // Each port has a placement of its own. The first one places the pin, and
+    // the other shapes move to its frame.
+    if (!port->hasPlacement()) {
+      c.error = "DEF PIN with multiple ports needs a placement for each port";
+      return 1;
+    }
+    if (i == 0) {
+      placement(port);
+      p.orientation = Orientation::N;
+    }
+    const auto first = p.shapes.size();
     shapes(port);
+    for (auto s = first; s < p.shapes.size(); ++s) {
+      auto &rect = p.shapes[s].rect;
+      rect = orient_rect(rect, 0, 0, parse_orientation(port->orientStr()))
+                 .translated(port->placementX() - p.x, port->placementY() - p.y);
+    }
   }
   c.fp.terminals.push_back(std::move(p));
   return 0;

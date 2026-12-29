@@ -24,6 +24,7 @@ liberty::Cell_library library() {
     cell(either) { area:1; pin(A){direction:input;} pin(B){direction:input;} pin(Z){direction:output;function:"A | B";} }
     cell(nand3) { area:1; pin(A){direction:input;} pin(B){direction:input;} pin(C){direction:input;} pin(Z){direction:output;function:"!(A & B & !C)";} }
     cell(negate) { area:1; pin(A){direction:input;} pin(Z){direction:output;function:"!A";} }
+    cell(repeat) { area:1; pin(A){direction:input;} pin(Z){direction:output;function:"A";} }
   })lib";
   return liberty::Cell_library(path.string());
 }
@@ -122,6 +123,20 @@ TEST(DiscreteClockGate, IdentifiesAnEnableSampledOnTheOppositeClockEdge) {
   EXPECT_TRUE(paths.leaf_group.empty());
   EXPECT_TRUE(paths.direct_sinks.empty());
   EXPECT_TRUE(paths.private_phase_targets.empty());
+  EXPECT_EQ(paths.arm_nets, std::set<size_t>{1});
+  // No clock pin of the library tells that the clock runs through this buffer.
+  auto buffered = fp;
+  buffered.components.push_back({"near", "repeat", {}});
+  std::erase(buffered.nets[0].connections, physical::Connection{"gate", "A"});
+  buffered.nets[0].connections.push_back({"near", "A"});
+  buffered.nets.push_back({
+      "behind", {{"near", "Z"}, {"gate", "A"}}
+  });
+  auto unmarked = clocks;
+  unmarked.push_back(false);
+  const auto behind = discrete_gate_paths(buffered, lib, unmarked);
+  ASSERT_EQ(behind.gates.size(), 1u);
+  EXPECT_EQ(behind.arm_nets, (std::set<size_t>{1, 5}));
   fp.nets[0].connections.push_back(fp.nets[1].connections.back());
   fp.nets[1].connections.pop_back();
   EXPECT_TRUE(discrete_gate_paths(fp, lib, clocks).gates.empty());
@@ -203,6 +218,64 @@ TEST(DiscreteClockGate, NestedGatesUseTheLastCommonForkAndKeepEnableDataSeparate
   fp.nets[1].connections.push_back({"inv", "A"});
   EXPECT_EQ(discrete_gate_paths(fp, lib, clocks).gates.size(), 1u);
   clocks[8] = false;
+  EXPECT_TRUE(discrete_gate_paths(fp, lib, clocks).gates.empty());
+}
+// Two copies of the outer gate, with their inputs swapped: one clocks the inner gate, the other its enable latch.
+TEST(DiscreteClockGate, AcceptsAnEnableLatchBehindACopyOfTheGateAbove) {
+  const auto lib = library();
+  physical::Floorplan fp;
+  fp.components = {
+      {"l0", "transparent_low", {}},
+      { "a",            "both", {}},
+      { "b",            "both", {}},
+      {"l1", "transparent_low", {}},
+      {"g1",            "both", {}},
+      {"l2", "transparent_low", {}}
+  };
+  fp.nets = {
+      {"clock", {{"PIN", "clock"}, {"l0", "G"}, {"a", "A"}, {"b", "B"}, {"l2", "G"}}},
+      {  "en0",                                        {{"PIN", "en0"}, {"l0", "D"}}},
+      {"held0",                                {{"l0", "Q"}, {"a", "B"}, {"b", "A"}}},
+      {"outer",                                            {{"a", "Z"}, {"g1", "A"}}},
+      { "copy",                                            {{"b", "Z"}, {"l1", "G"}}},
+      {  "en1",                           {{"PIN", "en1"}, {"l1", "D"}, {"l2", "D"}}},
+      {"held1",                                           {{"l1", "Q"}, {"g1", "B"}}},
+      {"inner",                                      {{"g1", "Z"}, {"PIN", "clk_o"}}},
+      {"held2",                                                        {{"l2", "Q"}}}
+  };
+  std::vector<bool> clocks(fp.nets.size());
+  clocks[7] = true;
+  const auto paths = discrete_gate_paths(fp, lib, clocks);
+  ASSERT_EQ(paths.gates.size(), 3u);
+  EXPECT_EQ(paths.gates[0].upstream_net, 0u);
+  EXPECT_EQ(paths.gates[0].latch_net, 0u);
+  EXPECT_EQ(paths.gates[1].instance, "b");
+  EXPECT_EQ(paths.gates[1].clock_pin, "B");
+  EXPECT_EQ(paths.gates[2].instance, "g1");
+  EXPECT_EQ(paths.gates[2].upstream_net, 3u);
+  EXPECT_EQ(paths.gates[2].latch_net, 4u);
+  // The arms start on different nets: there is no fork to keep on one leaf.
+  EXPECT_FALSE(paths.leaf_group.contains("g1:A"));
+  EXPECT_FALSE(paths.leaf_group.contains("l1:G"));
+  EXPECT_EQ(paths.leaf_group.at("a:A"), paths.leaf_group.at("b:B"));
+  EXPECT_TRUE(paths.direct_sinks.empty());
+  EXPECT_TRUE(paths.arm_nets.empty());
+  // The same with a buffer between a copy and the inner gate.
+  auto buffered = fp;
+  buffered.components.push_back({"near", "repeat", {}});
+  buffered.nets[3].connections.back() = {"near", "A"};
+  buffered.nets.push_back({
+      "behind", {{"near", "Z"}, {"g1", "A"}}
+  });
+  auto unmarked = clocks;
+  unmarked.push_back(false);
+  const auto behind = discrete_gate_paths(buffered, lib, unmarked);
+  ASSERT_EQ(behind.gates.size(), 3u);
+  EXPECT_EQ(behind.gates[2].upstream_net, 3u);
+  EXPECT_EQ(behind.arm_nets, std::set<size_t>{9});
+  // With an enable of its own the second gate is no copy.
+  std::erase_if(fp.nets[2].connections, [](const auto& pin) { return pin.instance == "b"; });
+  fp.nets[8].connections.push_back({"b", "A"});
   EXPECT_TRUE(discrete_gate_paths(fp, lib, clocks).gates.empty());
 }
 TEST(DiscreteClockGate, PhaseForkStaysOnOneElectricalLeafEvenAcrossTheSpatialCut) {

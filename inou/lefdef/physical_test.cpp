@@ -1165,6 +1165,31 @@ END DESIGN
   EXPECT_EQ(read_def(path.string()).tracks, expected);
 }
 
+TEST(Physical, RepeatedTrackStatementsGiveTheSameTracksOnce) {
+  const std::string text = R"(VERSION 5.8 ;
+DESIGN demo ;
+UNITS DISTANCE MICRONS 1000 ;
+PROPERTYDEFINITIONS
+  DESIGN TRACKPROPERTIES STRING "
+    TRACKS X 3 DO 8 STEP 5 LAYER railC WIDTH 2 ;
+    TRACKS X 3 DO 8 STEP 5 LAYER railC WIDTH 4 ;
+  " ;
+END PROPERTYDEFINITIONS
+DIEAREA ( 0 0 ) ( 500 500 ) ;
+TRACKS X 20 DO 4 STEP 100 LAYER railA ;
+TRACKS Y 7 DO 4 STEP 80 LAYER railB ;
+TRACKS X 20 DO 4 STEP 100 LAYER railA ;
+TRACKS X 70 DO 4 STEP 100 LAYER railA ;
+END DESIGN
+)";
+  const std::vector<Track> expected{{"X", "railA", 20, 4, 100},
+                                    {"Y", "railB", 7, 4, 80},
+                                    {"X", "railA", 70, 4, 100},
+                                    {"X", "railC", 3, 8, 5}};
+  EXPECT_EQ(read_def_text(text, "demo.def").tracks, expected);
+  EXPECT_EQ(read_def_snapshot_text(text, "demo.def").tracks, expected);
+}
+
 TEST(Physical, RejectsMalformedTrackProperty) {
   const std::string text = R"(VERSION 5.8 ;
 DESIGN demo ;
@@ -1327,6 +1352,33 @@ TEST(Physical, DefSinglePortPinKeepsGeometryAndPlacement) {
   write("+ PORT " + geometry + " + PORT " + geometry);
   EXPECT_THROW(read_def(path.string()), std::runtime_error);
   write("+ PORT + POLYGON met1 ( 0 0 ) ( 20 0 ) ( 20 20 ) + FIXED ( 100 200 ) N");
+  EXPECT_THROW(read_def(path.string()), std::runtime_error);
+}
+TEST(Physical, DefSupplyPinKeepsTheShapesOfAllItsPorts) {
+  // A power grid gives its pin one PORT per strap end, each with its own placement.
+  const auto path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "supply.def";
+  const auto write = [&](const std::string& geometry) {
+    std::ofstream out(path);
+    out << "VERSION 5.8 ;\nDESIGN top ;\nUNITS DISTANCE MICRONS 1000 ;\n"
+           "DIEAREA ( 0 0 ) ( 10000 10000 ) ;\nPINS 1 ;\n"
+           "- vdd + NET vdd + SPECIAL + DIRECTION INOUT + USE POWER "
+        << geometry << " ;\nEND PINS\nEND DESIGN\n";
+  };
+  write("+ PORT + LAYER met1 ( -10 -20 ) ( 30 20 ) + FIXED ( 100 200 ) N + PORT + LAYER met1 ( -10 -20 ) ( 30 20 ) + FIXED ( 100 900 ) W");
+  const auto fp = read_def(path.string());
+  ASSERT_EQ(fp.terminals.size(), 1);
+  const auto& pin = fp.terminals.front();
+  EXPECT_EQ(pin.x, 100);
+  EXPECT_EQ(pin.y, 200);
+  EXPECT_EQ(pin.status, Status::FIXED);
+  ASSERT_EQ(pin.shapes.size(), 2);
+  const auto placed = [&](size_t i) { return orient_rect(pin.shapes[i].rect, 0, 0, pin.orientation).translated(pin.x, pin.y); };
+  EXPECT_EQ(placed(0), (Rect{90, 180, 130, 220}));
+  EXPECT_EQ(placed(1), (Rect{80, 890, 120, 930}));  // turned by 90 degrees around its own origin
+  const auto roundtrip = path.parent_path() / "supply_roundtrip.def";
+  write_def(fp, roundtrip.string());
+  EXPECT_NO_THROW(verify_def_roundtrip(fp, read_def(roundtrip.string())));
+  write("+ PORT + LAYER met1 ( -10 -20 ) ( 30 20 ) + FIXED ( 100 200 ) N + PORT + LAYER met1 ( -10 -20 ) ( 30 20 )");
   EXPECT_THROW(read_def(path.string()), std::runtime_error);
 }
 TEST(Physical, OrientationTransforms) {
