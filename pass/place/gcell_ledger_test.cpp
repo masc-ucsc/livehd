@@ -55,6 +55,122 @@ TEST(RouteLedger, AFoundRouteIsRecordedOverAFullEdgeAndRollsBack) {
   EXPECT_EQ(ledger.usage(0), 1);
   EXPECT_EQ(ledger.usage(2), 0);
 }
+TEST(RouteLedger, SpreadSharesOutTheTracksOfAWindowAndKeepsEveryTreeJoined) {
+  // Four columns by three rows. Six routed nets cross the middle row from end to end and fill its edges.
+  constexpr int cols = 4, rows = 3;
+  std::vector<int> capacity(2 * cols * rows, 6);
+  std::vector<Route_ledger::Path> paths(7);
+  for (int n = 0; n < 6; ++n) {
+    paths[n] = {8, 10, 12};  // 4-5, 5-6, 6-7
+  }
+  Route_ledger ledger(cols, rows, capacity, paths);
+  for (int n = 0; n < 6; ++n) {
+    ASSERT_TRUE(ledger.request(n, paths[n]));
+  }
+  std::vector<Route_ledger::Mover> movers{
+      {6, {4, 7}}
+  };
+  for (int n = 0; n < 5; ++n) {  // net 5 stays
+    movers.push_back({
+        n, {4, 7}
+    });
+  }
+  Route_ledger::Journal changes;
+  int64_t work = 20;  // too little to look at more than two rows
+  EXPECT_FALSE(ledger.spread(movers, {0, 0, 3, 2, 10, 10}, {10}, changes, work));
+  EXPECT_LE(work, 0);
+  EXPECT_TRUE(changes.empty());
+  work = 100000;
+  ASSERT_TRUE(ledger.spread(movers, {0, 0, 3, 2, 10, 10}, {10}, changes, work));
+  EXPECT_LT(work, 100000);
+  int most = 0;
+  for (int edge = 0; edge < int(capacity.size()); ++edge) {
+    most = std::max(most, ledger.usage(edge));
+  }
+  EXPECT_LE(most, 4);  // seven nets over three rows, none of them full
+  EXPECT_EQ(ledger.path(5), paths[5]);
+  for (const auto& [net, pins] : movers) {
+    std::set<int> reached{pins[0]};
+    for (size_t round = 0; round < ledger.path(net).size(); ++round) {
+      for (int edge : ledger.path(net)) {
+        const int from = edge / 2, to = from + (edge % 2 ? cols : 1);
+        if (reached.contains(from) || reached.contains(to)) {
+          reached.insert({from, to});
+        }
+      }
+    }
+    EXPECT_TRUE(reached.contains(pins[1])) << net;
+  }
+  ledger.restore(changes);
+  for (int n = 0; n < 7; ++n) {
+    EXPECT_EQ(ledger.path(n), paths[n]);
+  }
+  EXPECT_EQ(ledger.usage(10), 6);
+}
+TEST(RouteLedger, SpreadSendsNoNetTheLongWayRound) {
+  // Two columns of eight rows. Only the bottom and the top row join them, with one track each. The net at the bottom needs the
+  // bottom one. The net that has it now ends in the bottom row too: the way over the top is fifteen edges, not one.
+  constexpr int rows = 8;
+  std::vector<int> capacity(4 * rows, 0);
+  for (int r = 0; r + 1 < rows; ++r) {
+    capacity[2 * (2 * r) + 1] = capacity[2 * (2 * r + 1) + 1] = 2;
+  }
+  capacity[0] = capacity[2 * 2 * (rows - 1)] = 1;
+  Route_ledger ledger(2, rows, capacity, {{0}, {}, {}});
+  ASSERT_TRUE(ledger.request(0, {0}));
+  Route_ledger::Journal changes;
+  int64_t work = 100000;
+  const Route_ledger::Window all{0, 0, 1, rows - 1, 1, 1};
+  const auto net = [](int n, int from, int to) {
+    return Route_ledger::Mover{
+        n, {from, to}
+    };
+  };
+  EXPECT_FALSE(ledger.spread({net(1, 0, 1), net(0, 0, 1)}, all, {0}, changes, work));
+  EXPECT_TRUE(changes.empty());
+  EXPECT_EQ(ledger.path(0), (Route_ledger::Path{0}));
+  // A net between the top tiles has the top edge for itself.
+  EXPECT_TRUE(ledger.spread({net(2, 2 * rows - 2, 2 * rows - 1), net(0, 0, 1)}, all, {0}, changes, work));
+  EXPECT_EQ(ledger.path(2), (Route_ledger::Path{2 * 2 * (rows - 1)}));
+}
+TEST(RouteLedger, SpreadLeavesANetOnAnEdgeWithoutTracksWhenItsWiresAreThere) {
+  // Two tiles. The plan has no track from one to the other, but the detailed router found room for the wires of net 0.
+  Route_ledger ledger(2, 1, {0, 0, 0, 0}, {{}, {}});
+  ASSERT_TRUE(ledger.request(0, {0}, nullptr, nullptr, true));
+  Route_ledger::Journal changes;
+  int64_t work = 100000;
+  const Route_ledger::Window both{0, 0, 1, 0, 1, 1};
+  const Route_ledger::Mover there{
+      0, {0, 1}
+  };
+  const Route_ledger::Mover more{
+      1, {0, 1}
+  };
+  EXPECT_TRUE(ledger.spread({there}, both, {0}, changes, work));
+  EXPECT_EQ(ledger.path(0), (Route_ledger::Path{0}));
+  EXPECT_FALSE(ledger.spread({more, there}, both, {0}, changes, work));  // a second one is too many
+  EXPECT_TRUE(changes.empty());
+}
+TEST(RouteLedger, SpreadKeepsWhatIsOutsideTheWindowAndGivesUpWithoutRoom) {
+  // One row of four tiles with two tracks, both taken by nets that end outside the window (tiles 1 and 2).
+  const std::vector<int> tracks{2, 0, 2, 0, 2, 0, 0, 0};
+  const Route_ledger::Path across{0, 2, 4};
+  Route_ledger ledger(4, 1, tracks, {across, across, {}});
+  Route_ledger::Journal changes;
+  int64_t work = 100000;
+  const Route_ledger::Window middle{1, 0, 2, 0, 1, 1};
+  const auto net = [](int n, int from, int to) {
+    return Route_ledger::Mover{
+        n, {from, to}
+    };
+  };
+  EXPECT_FALSE(ledger.spread({net(2, 1, 2), net(0, 0, 3), net(1, 0, 3)}, middle, {}, changes, work));
+  EXPECT_TRUE(changes.empty());
+  EXPECT_EQ(ledger.path(0), across);
+  EXPECT_TRUE(ledger.path(2).empty());
+  EXPECT_TRUE(ledger.spread({net(0, 0, 3), net(1, 0, 3)}, middle, {}, changes, work));
+  EXPECT_TRUE(changes.empty());  // the only way there is
+}
 TEST(RouteLedger, SiteMoveRetainsGuideAndRollsBack) {
   Route_ledger ledger(3, 1, {1, 0, 1, 0, 0, 0}, {{0}});
   Route_ledger::Journal changes;

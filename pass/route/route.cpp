@@ -440,6 +440,14 @@ struct Router {
   // two gcells; read by the heuristic while guide_on
   std::vector<float> guide_dist;
   bool guide_on = false;
+  static bool can_cut(const Net& n) { return n.routed && !n.clock && !n.skip && !n.held && n.routed_by != rb_adopted; }  // signal wires of this run
+  bool in_parts = false;                            // a repair in parts is at work: a net may have metal without being routed
+  bool leave_open = false;                          // route_net goes on past a pin it cannot connect, and keeps the rest
+  bool over_plan = false;                           // the net may take more tracks of a tile edge than its plan has
+  static constexpr float part_cross = 8;            // pitches a stop on another net's wire costs
+  static constexpr double part_greed = 1.5;         // the bound of a search through others, which knows nothing of that cost
+  static constexpr int64_t part_budget = 8000000;   // expansions one repair in parts may spend at most (part_end)
+  std::unordered_map<int64_t, float> part_history;  // per state: how often a repair in parts took it from its net
   const char* search_failure = "";
   double time_ok = 0, time_fail = 0, anchor_slack = -1e30;
   bool leftovers = false;
@@ -504,6 +512,10 @@ struct Router {
     }
     return it->net;
   }
+  struct Own {
+    int net, l, t, lo, hi, pin;
+  };
+  std::vector<std::vector<Own>> own;  // per net: metal a pin or terminal brings along
   std::vector<char> rippable;        // per net, while relax_all
   std::set<int> dry_victims;         // nets the dry path crossed
   std::vector<int64_t> dry_crossed;  // the states where it crossed them
@@ -4256,7 +4268,8 @@ struct Router {
   bool release_dr_sites = false;
   std::unordered_map<int, std::set<int>> denied_edges;  // capacity conflicts observed by this net
   // With live global reservations the repair passes must negotiate capacity too.
-  bool ledger_binds() const { return !leftovers || (opt.gcell_bind && !opt.recovery_only); }
+  bool by_plan = false;  // nets moved in the plan route again: they keep to their new tracks
+  bool ledger_binds() const { return by_plan || (!in_parts && !over_plan && (!leftovers || (opt.gcell_bind && !opt.recovery_only))); }
 
   // After a late cell move, ask the global ledger for a short extension of the guide.
   // Only the final wire commits capacity. A search probe must not move other nets.
@@ -6660,6 +6673,33 @@ struct Router {
     return costs;
   }
 
+  // A net that looks for a way through the others (in_parts): what a stop costs where a wire would touch theirs. Metal
+  // that belongs to their pins cannot be taken.
+  float cross_price(int ni, int l, int t, int s) const {
+    if (!in_parts || !relax_all) {
+      return 0;
+    }
+    const auto& ly = L[l];
+    const auto& T = ly.tr[t].s;
+    const int at = ly.stops[s], reach = ly.e2e + ly.ext;
+    bool crossed = false;
+    for (auto it = std::lower_bound(T.begin(), T.end(), at - reach, [](const Seg& sg, int v) { return sg.hi <= v; }); it != T.end() && it->lo < at + reach;
+         ++it) {
+      const int o = owner_net(it->net);
+      if (o < 0 || o == ni || !rippable[o]) {
+        continue;
+      }
+      if (std::ranges::any_of(own[o], [&](const Own& m) { return m.l == l && m.t == t && m.lo < at + reach && m.hi > at - reach; })) {
+        return std::numeric_limits<float>::infinity();
+      }
+      crossed = crossed || !is_keep(it->net);
+    }
+    if (!crossed) {
+      return 0;
+    }
+    const auto h = part_history.find(sid(l, t, s));
+    return part_cross * (1.0F + (h == part_history.end() ? 0.0F : h->second)) * float(ly.pitch);
+  }
   bool search(int ni, const std::vector<Cand>& src, const Window& w, const Window& goal, std::vector<int64_t>& path, std::array<int64_t, 2> span = {}) {
     node.clear();
     search_src = &src;
@@ -6788,7 +6828,7 @@ struct Router {
       int sx, sy;
       const int a = L[c.L].stops[c.s];
       xy(c.L, c.t, c.s, sx, sy);
-      push(run_key(sid(c.L, c.t, c.s), 0), c.L, c.jog != 0 ? via_cost : 0.0F, -1, sx, sy, a, fl, fh, c.t, c.s, c.s);
+      push(run_key(sid(c.L, c.t, c.s), 0), c.L, (c.jog != 0 ? via_cost : 0.0F) + cross_price(ni, c.L, c.t, c.s), -1, sx, sy, a, fl, fh, c.t, c.s, c.s);
     }
     int64_t budget = search_budget > 0 ? search_budget : opt.max_expand;
     while (!pq.empty()) {
@@ -6872,7 +6912,9 @@ struct Router {
               }
             }
           }
-          if (relax_all && opt.neg_cross > 0 && crossed_owner(l, t, a2, ni) >= 0) {
+          if (in_parts) {
+            step += cross_price(ni, l, t, s2);
+          } else if (relax_all && opt.neg_cross > 0 && crossed_owner(l, t, a2, ni) >= 0) {
             float h = 0;
             if (const auto it = neg_history.find(sid(l, t, s2)); it != neg_history.end()) {
               h = it->second;
@@ -6926,7 +6968,7 @@ struct Router {
         // A via resets the run length. An equal or cheaper arrival at this state already
         // dominates the move, including its free-range and path-clearance checks.
         const int64_t next_id = run_key(sid(l2, t2, s2), 0);
-        const float next_g = g + via_cost;
+        const float next_g = g + via_cost + cross_price(ni, l2, t2, s2);
         if (const Node* reached = node.find(next_id); reached && reached->g <= next_g) {
           continue;
         }
@@ -7249,19 +7291,13 @@ struct Router {
   std::vector<int> plan_pos, plan_y;
   std::vector<std::vector<Via_rec>> resv;  // per net: vias of reserved pads
   std::unordered_map<std::string, int> pin_net;
-  struct Own {
-    int net, l, t, lo, hi, pin;
-  };
-  std::vector<std::vector<Own>> own;  // per net: metal a pin or terminal brings along
 
   // Turn a state path into wires and vias. `first` and `last` are the pin candidates at its ends, if any.
-  bool commit(int ni, const std::vector<int64_t>& path, const Cand* first, const Cand* last, Undo& undo) {
-    auto& net = nets[ni];
-    struct Run {
-      int l, t, lo, hi;
-    };
-    std::vector<Run> runs;
-    std::vector<Via_rec> vias;
+  struct Run {
+    int l, t, lo, hi;
+  };
+  // The wires and vias of a search path (target first), with those of the pin accesses at its ends.
+  void path_runs(const std::vector<int64_t>& path, const Cand* first, const Cand* last, std::vector<Run>& runs, std::vector<Via_rec>& vias) const {
     int pl = -1, pt = -1;
     for (const auto id : path) {
       int l, t, s;
@@ -7295,6 +7331,12 @@ struct Router {
       join_pin(first, runs.back());
       join_pin(last, runs.front());
     }
+  }
+  bool commit(int ni, const std::vector<int64_t>& path, const Cand* first, const Cand* last, Undo& undo) {
+    auto& net = nets[ni];
+    std::vector<Run> runs;
+    std::vector<Via_rec> vias;
+    path_runs(path, first, last, runs, vias);
     for (size_t i = 0; i < vias.size(); ++i) {
       const auto& v = vias[i];
       bool already_owned = false;
@@ -7676,7 +7718,7 @@ struct Router {
     }
     // Routing the ancestors of a trapped sink cannot remove foreign metal from its landing tracks.
     // Check the current geometry after seating cells, since a move or a rip may have freed the sink.
-    if (opt.retry_failed_branch && !dry_run && retry_pin > 0 && size_t(retry_pin) < n && n > 2) {
+    if (opt.retry_failed_branch && !dry_run && !leave_open && retry_pin > 0 && size_t(retry_pin) < n && n > 2) {
       const auto& sink = net.pins[retry_pin];
       if (std::ranges::none_of(sink.cands, [&](const Cand& c) {
             int lo, hi;
@@ -8355,6 +8397,7 @@ struct Router {
     }
     root.conn = true;
     bool tree_started = false;  // a connection is in: the next ones aim at the tree, not at the driver's landings
+    bool left_open = false;     // leave_open: some pin has no wire yet
     for (size_t k = 1; k < order.size(); ++k) {
       const bool steiner_point = order[k] >= int(n);
       if (steiner_point) {  // a wire of the net already passes the point: nothing to route
@@ -8670,39 +8713,16 @@ struct Router {
         }
         // The detour of this path: its length over the reference, the larger of the guide's way and the
         // distance between the ends, plus one gcell. Measured always (statistics); with detour_max a longer path fails.
-        double detour_ratio = 0;
-        {
-          int64_t walked = 0;
-          int px = 0, py = 0;
-          for (size_t i = 0; i < path.size(); ++i) {
-            int l2, t2, s2, x, y;
-            unsid(path[i] & id_mask, l2, t2, s2);
-            xy(l2, t2, s2, x, y);
-            walked += i ? std::abs(x - px) + std::abs(y - py) : 0;
-            px = x;
-            py = y;
+        const int64_t way = !guide_par.empty() ? guide_walk(p.cx, p.cy, other.cx, other.cy, nullptr) : 0;
+        const double detour_ratio = detour_of(path, std::max<int64_t>(span, way));
+        if (detour_refused(ni, path, detour_ratio)) {
+          search_failure = "detour";
+          if (opt.hweight > base_hweight * 1.0001 && hw_steps < 4) {  // a greedy search goes round: once more unweighted
+            opt.hweight = base_hweight;
+            hw_steps = 4;
+            continue;
           }
-          const int64_t way = !guide_par.empty() ? guide_walk(p.cx, p.cy, other.cx, other.cy, nullptr) : 0;
-          const int64_t pad = hints ? std::max<int64_t>(hints->tile_w, hints->tile_h) : 16 * int64_t(L[size_t(std::min<int>(1, int(L.size()) - 1))].pitch);
-          detour_ratio = double(walked) / double(std::max<int64_t>(1, std::max<int64_t>(span, way) + pad));
-          const double cap = opt.detour_slack_ps != 0 && net.slack < opt.detour_slack_ps ? 1 + (opt.detour_max - 1) / 2 : opt.detour_max;
-          // waived for a net that keeps ending on the bound, in the repair passes after the retry (detour_waive_after)
-          const bool waived
-              = opt.detour_waive_after > 0 && net.detour_fails >= opt.detour_waive_after && route_phase != rb_pass0_first && route_phase != rb_retry;
-          if (waived && opt.detour_max > 0 && detour_ratio > cap) {
-            ++stat["detour_waived"];
-          }
-          if (opt.detour_max > 0 && !waived && detour_ratio > cap) {
-            search_failure = "detour";
-            ++stat["detour_rejects"];
-            stat["detour_rejected_nm"] += walked * 1000 / std::max<int64_t>(1, fp.dbu);
-            if (opt.hweight > base_hweight * 1.0001 && hw_steps < 4) {  // a greedy search goes round: once more unweighted
-              opt.hweight = base_hweight;
-              hw_steps = 4;
-              continue;
-            }
-            break;
-          }
+          break;
         }
         if (dry_run) {
           // Nothing is committed: the path only says whose metal is in the way, and its states are the tree the
@@ -8766,13 +8786,7 @@ struct Router {
           }
           continue;
         }
-        {  // the committed detours (B3): the largest ratio in thousandths and the connections over 2, 3 and 5 times
-          auto& worst = stat["detour_ratio_max_x1000"];
-          worst = std::max(worst, int64_t(detour_ratio * 1000));
-          stat["detour_conns_over_2"] += detour_ratio > 2;
-          stat["detour_conns_over_3"] += detour_ratio > 3;
-          stat["detour_conns_over_5"] += detour_ratio > 5;
-        }
+        count_detour(detour_ratio);
         if (first) {
           // un-mark the seeds that were not used
           clear_marks();
@@ -8803,8 +8817,9 @@ struct Router {
         }
         ok = true;
       }
-      if (!ok && steiner_point) {  // the trunk did not reach the point: its branches hang from its parent
-        ++stat["steiner_points_unreached"];
+      if (!ok && (steiner_point || leave_open)) {  // the trunk did not reach the point: its branches hang from its parent
+        ++stat[steiner_point ? "steiner_points_unreached" : "partial_pins_left_open"];
+        left_open = left_open || !steiner_point;
         for (size_t j = k + 1; j < order.size(); ++j) {
           if (link[j] == order[k]) {
             link[j] = link[k];
@@ -8859,6 +8874,49 @@ struct Router {
     if (dry_run) {
       return true;
     }
+    return !left_open && finish_route(ni);
+  }
+  int64_t walked(const std::vector<int64_t>& path) const {
+    int64_t sum = 0;
+    int px = 0, py = 0;
+    for (size_t i = 0; i < path.size(); ++i) {
+      int l, t, s, x, y;
+      unsid(path[i] & id_mask, l, t, s);
+      xy(l, t, s, x, y);
+      sum += i ? std::abs(x - px) + std::abs(y - py) : 0;
+      px = x;
+      py = y;
+    }
+    return sum;
+  }
+  double detour_of(const std::vector<int64_t>& path, int64_t direct) const {
+    const int64_t pad = hints ? std::max<int64_t>(hints->tile_w, hints->tile_h) : 16 * int64_t(L[size_t(std::min<int>(1, int(L.size()) - 1))].pitch);
+    return double(walked(path)) / double(std::max<int64_t>(1, direct + pad));
+  }
+  bool detour_refused(int ni, const std::vector<int64_t>& path, double ratio) {
+    const auto& net = nets[ni];
+    if (opt.detour_max <= 0 || ratio <= (opt.detour_slack_ps != 0 && net.slack < opt.detour_slack_ps ? 1 + (opt.detour_max - 1) / 2 : opt.detour_max)) {
+      return false;
+    }
+    // waived for a net that keeps ending on the bound, in the repair passes after the retry (detour_waive_after)
+    if (opt.detour_waive_after > 0 && net.detour_fails >= opt.detour_waive_after && route_phase != rb_pass0_first && route_phase != rb_retry) {
+      ++stat["detour_waived"];
+      return false;
+    }
+    ++stat["detour_rejects"];
+    stat["detour_rejected_nm"] += walked(path) * 1000 / std::max<int64_t>(1, fp.dbu);
+    return true;
+  }
+  void count_detour(double ratio) {  // the committed detours: the largest ratio in thousandths and the connections over 2, 3 and 5 times
+    auto& worst = stat["detour_ratio_max_x1000"];
+    worst = std::max(worst, int64_t(ratio * 1000));
+    stat["detour_conns_over_2"] += ratio > 2;
+    stat["detour_conns_over_3"] += ratio > 3;
+    stat["detour_conns_over_5"] += ratio > 5;
+  }
+  // Every pin of the net is connected: its tracks in the global ledger, and the bookkeeping of a routed net.
+  bool finish_route(int ni) {
+    auto& net = nets[ni];
     if (route_ledger && !net.clock) {
       int over_capacity = -1;
       if (!route_ledger->request(ni, routed_gcell_edges(ni), txn ? &txn->global_routes : nullptr, &over_capacity, !ledger_binds())) {
@@ -9715,6 +9773,13 @@ struct Router {
     }
     tiles_report("start");
     hints_bind();
+    if (resume && opt.partial_ripup && route_ledger) {  // the plan was read again, but the routed nets are where their wires are
+      for (size_t ni = 0; ni < nets.size(); ++ni) {
+        if (can_cut(nets[ni])) {
+          route_ledger->request(int(ni), routed_gcell_edges(int(ni)), nullptr, nullptr, true);
+        }
+      }
+    }
     tile_costs_init();
     if (opt.legalize_only && !resume) {
       seat_all();
@@ -9789,6 +9854,7 @@ struct Router {
     int64_t repair_pass_start = -1;
     int64_t recover_cap = INT64_MAX;
     const auto recover_out = [&] { return repair_pass_start >= 0 && expansions - repair_pass_start > recover_cap; };
+    int64_t atomic_end = -1;  // where the search of the transactions ends (a local too; -1: there were none)
     // opt.post_atomic_stop: the routed count a plain rip-up pass started with, and the nets it started with (unpopped)
     bool post_stop_on = false, post_stop_hit = false;
     int post_stop_start = 0;
@@ -9875,6 +9941,7 @@ struct Router {
             atomic_e0 = expansions;
             atomic_budget = opt.recover_total > 0 ? int64_t(opt.recover_total * opt.recover_expand * double(opt.max_expand) * double(queue.size())) : INT64_MAX;
           }
+          atomic_end = atomic_budget == INT64_MAX ? INT64_MAX : atomic_e0 + atomic_budget;
         }
         // opt.post_atomic_stop: a pass of plain rip-up chains is judged between chains, when the next net it pops is one
         // it started with: below its start by that many nets, it ends (keep_best goes back to the kept state)
@@ -10082,6 +10149,9 @@ struct Router {
           if (pass > opt.retry_passes && atomic_pass && net.fail_why == "no-site" && net.fail_cell >= 0) {
             recover_atomic(ni);  // its cell found no site: the neighbours slide apart to open one
           }
+          if (pass > opt.retry_passes && atomic_pass && opt.partial_ripup && net.fail_why == "global-edge-capacity") {
+            repair_partial(ni);
+          }
           continue;
         }
         if (pass > opt.retry_passes && opt.hopeless_repeats > 0) {
@@ -10270,6 +10340,25 @@ struct Router {
       }
     }
     best.reset();
+    if (opt.partial_ripup && atomic_end >= 0 && !stop_hit) {
+      // the state that keep_best kept may be one from before the repair passes: this is still one of them
+      leftovers = true;
+      opt.max_expand = 6 * base_budget;
+      route_phase = rb_txn;
+      const auto spent = [&] { return recover_out() || expansions > atomic_end; };
+      for (int ni : order) {
+        if (nets[ni].routed || work_spent()) {
+          continue;
+        }
+        if (!spent()) {
+          repair_partial(ni);
+        }
+        // a net that only the plan refused has a way: that is one search, whatever is left for repairs
+        if (!nets[ni].routed && (!spent() || nets[ni].fail_why == "global-edge-capacity") && route_over_plan(ni, !spent())) {
+          ++stat["partial_over_plan"];
+        }
+      }
+    }
     if (anim_out) {
       for (int ni : order) {
         anim(std::format(R"({{"e":"final","n":{},"routed":{},"why":"{}"}})", ni, nets[ni].routed ? 1 : 0, nets[ni].routed ? "" : nets[ni].fail_why));
@@ -10368,6 +10457,9 @@ struct Router {
     }
     txn_calls_used = 0;
     recover_e0 = expansions;
+    if (opt.partial_ripup && pin >= 0 && repair_partial(ni)) {
+      return true;
+    }
     const auto attempt = [&](const char* kind, auto&& act, bool chain = true) -> bool {
       if (net.routed) {
         return true;
@@ -10795,12 +10887,14 @@ struct Router {
     int fail_pin = -1, fail_other = -1, fail_cell = -1, trapped_port = -1;
     std::vector<int> fail_pocket_owners;
     std::string fail_why;  // why it failed last, for a net that was not routed
+    bool guide_failed = false;
   };
   Saved_route save_route(int n) const {
     Saved_route s;
     s.net = n;
     s.routed = nets[n].routed;
     s.routed_by = nets[n].routed_by;
+    s.guide_failed = nets[n].guide_failed;
     if (!s.routed) {
       s.fail_pin = nets[n].fail_pin;
       s.fail_other = nets[n].fail_other;
@@ -10810,6 +10904,11 @@ struct Router {
       s.fail_why = nets[n].fail_why;
       return s;
     }
+    take_shape(s);
+    return s;
+  }
+  void take_shape(Saved_route& s) const {  // the metal and the pin accesses of s.net as they are, whole or in parts
+    const int n = s.net;
     for (size_t l = 0; l < L.size(); ++l) {
       for (int t : tracks_for(n, l)) {
         for (const auto& sg : L[l].tr[t].s) {
@@ -10824,7 +10923,6 @@ struct Router {
     for (const auto& p : nets[n].pins) {
       s.pins.emplace_back(p.used, char(p.conn));
     }
-    return s;
   }
   // The net is ripped (or never routed since): its saved route goes back in. Keep-outs that came back with the rip give
   // way to it, as they gave way to the route the first time.
@@ -11091,10 +11189,15 @@ struct Router {
       txn.reset();
       return after - before;
     }
+    txn_undo();
+    return 0;
+  }
+  // Everything back as it was when the transaction began. in_parts: also nets that are routed in part have metal.
+  void txn_undo() {
     auto t = std::move(*txn);
     txn.reset();
     for (const auto& s : t.saved) {
-      if (nets[s.net].routed) {
+      if (nets[s.net].routed || in_parts) {
         rip(s.net);
       }
     }
@@ -11119,11 +11222,866 @@ struct Router {
         n2.fail_why = s.fail_why;
       }
     }
+    for (const auto& s : t.saved) {
+      if (in_parts) {
+        nets[s.net].guide_failed = s.guide_failed;
+        if (!s.routed) {
+          rip(s.net);  // without metal: it puts back the keep-outs of an open net that the others were in the way of
+        }
+      }
+    }
     if (route_ledger) {
       route_ledger->restore(t.global_routes);
     }
-    stat["txn_undone"] += 1;
-    return 0;
+    stat[in_parts ? "partial_undone" : "txn_undone"] += 1;
+  }
+
+  // ---------- repair in parts (opt.partial_ripup) ----------
+  // A net that finds no way of its own may go through the wires of others. Only the metal in its way is taken out. What is
+  // left of a crossed net stays where it is, and short searches join its parts again. They may cross other nets in turn, and
+  // a place that was taken gets dearer each time. It is one transaction: every net it touched ends connected, or everything
+  // goes back. The idea is from Agentic-EDA (docs/acknowledgement.html).
+  static int wire_at(const Saved_route& s, int l, int t, int at) {  // segments are in order of layer, track and start
+    auto it = std::upper_bound(s.segs.begin(), s.segs.end(), std::array<int, 4>{l, t, at, INT32_MAX});
+    return it != s.segs.begin() && (*--it)[0] == l && (*it)[1] == t && (*it)[3] >= at ? int(it - s.segs.begin()) : -1;
+  }
+  int wire_at_xy(const Saved_route& s, int l, int x, int y) const {
+    const int t = l < 0 || l >= int(L.size()) ? -1 : find(L[l].tc, L[l].horiz ? y : x);
+    return t < 0 ? -1 : wire_at(s, l, t, L[l].horiz ? x : y);
+  }
+  int along(const Cand& c) const { return L[c.L].horiz ? c.x : c.y; }
+  bool pin_metal_only(int n, const std::array<int, 4>& w) const {
+    return std::ranges::any_of(own[n], [&](const Own& o) { return o.l == w[0] && o.t == w[1] && o.lo <= w[2] && w[3] <= o.hi; });
+  }
+  // The connected parts of a route: one number per wire, then one per pin.
+  std::vector<int> parts_of(const Saved_route& s) const {
+    const int n = s.net, wires = int(s.segs.size());
+    std::vector<int> up(s.segs.size() + nets[n].pins.size());
+    std::iota(up.begin(), up.end(), 0);
+    const auto root = [&](int i) {
+      while (up[i] != i) {
+        i = up[i] = up[up[i]];
+      }
+      return i;
+    };
+    const auto join = [&](int a, int b) {
+      if (a >= 0 && b >= 0) {
+        up[root(a)] = root(b);
+      }
+    };
+    for (const auto& v : s.vias) {
+      join(wire_at_xy(s, v.cl, v.x, v.y), wire_at_xy(s, v.cl - 1, v.x, v.y));
+    }
+    for (size_t p = 0; p < nets[n].pins.size(); ++p) {
+      if (s.pins[p].first >= 0) {
+        const auto& c = nets[n].pins[p].cands[s.pins[p].first];
+        join(wires + int(p), wire_at(s, c.L, c.t, along(c)));
+        if (c.jog != 0) {
+          join(wires + int(p), wire_at(s, 0, c.t - c.jog, along(c)));
+        }
+      }
+    }
+    for (const auto& o : own[n]) {
+      join(wires + o.pin, wire_at(s, o.l, o.t, (o.lo + o.hi) / 2));
+    }
+    if (const auto it = port_bridges.find(n); it != port_bridges.end()) {
+      for (size_t i : it->second) {
+        join(wires + jogs[i].pin, wire_at(s, jogs[i].l, jogs[i].t, jogs[i].at));
+        join(wires + jogs[i].pin, wire_at(s, jogs[i].l, jogs[i].ta, jogs[i].at));
+      }
+    }
+    for (size_t i = 0; i < up.size(); ++i) {
+      up[i] = root(int(i));
+    }
+    return up;
+  }
+  // A ripped net gets back what still fits of its route `s`, without the loose ends. True when nothing is missing.
+  bool put_back(const Saved_route& s) {
+    struct Wire {
+      int l, t, lo, hi;
+      bool changed = false, trimmed = false;
+    };
+    const int n = s.net;
+    auto& net = nets[n];
+    std::vector<Wire> wires;
+    for (const auto& [l, t, lo, hi] : s.segs) {
+      wires.push_back({l, t, lo, hi});
+    }
+    auto vias = s.vias;
+    std::vector<int> used;
+    for (const auto& p : s.pins) {
+      used.push_back(p.first);
+    }
+    const auto at = [&](int l, int t, int a) {
+      auto it = std::upper_bound(wires.begin(), wires.end(), a, [&](int v, const Wire& w) { return std::tie(l, t, v) < std::tie(w.l, w.t, w.lo); });
+      if (it == wires.begin() || (--it)->l != l || it->t != t || it->hi < a) {
+        return -1;
+      }
+      const int room = it->trimmed ? L[l].ext : 0;  // a cut end leaves the pad of a via no metal to sit on
+      return it->lo + room <= a && a + room <= it->hi ? int(it - wires.begin()) : -1;
+    };
+    const auto at_xy = [&](int l, int x, int y) {
+      const int t = l < 0 || l >= int(L.size()) ? -1 : find(L[l].tc, L[l].horiz ? y : x);
+      return t < 0 ? -1 : at(l, t, L[l].horiz ? x : y);
+    };
+    for (int round = 0;; ++round) {
+      std::vector<Wire> fit;  // the stretches others leave free
+      for (const auto& w : wires) {
+        const auto& ly = L[w.l];
+        int from = w.lo;
+        bool hit = false;
+        for (const auto& sg : ly.tr[w.t].s) {
+          if (sg.net == n || own_keep(sg.net, n) || sg.hi <= w.lo - ly.e2e || sg.lo >= w.hi + ly.e2e) {
+            continue;
+          }
+          hit = true;
+          if (sg.lo - ly.e2e > from) {
+            fit.push_back({w.l, w.t, from, sg.lo - ly.e2e, true, true});
+          }
+          from = std::max(from, sg.hi + ly.e2e);
+        }
+        if (!hit) {
+          fit.push_back(w);
+        } else if (from < w.hi) {
+          fit.push_back({w.l, w.t, from, w.hi, true, true});
+        }
+      }
+      wires.swap(fit);
+      std::erase_if(vias, [&](const Via_rec& v) { return !cut_ok(v.cl, v.x, v.y, n); });
+      struct Ends {
+        int count = 0, lo = INT32_MAX, hi = INT32_MIN;
+        bool pin = false;
+      };
+      std::vector<Ends> ends;
+      for (bool again = true; again;) {  // from the loose ends inwards
+        again = false;
+        ends.assign(wires.size(), {});
+        const auto attach = [&](int w, int lo, int hi, bool pin) {
+          if (w >= 0) {
+            auto& e = ends[w];
+            ++e.count;
+            e.lo = std::min(e.lo, lo);
+            e.hi = std::max(e.hi, hi);
+            e.pin = e.pin || pin;
+          }
+        };
+        for (size_t p = 0; p < used.size(); ++p) {
+          if (used[p] < 0) {
+            continue;
+          }
+          const auto& c = net.pins[p].cands[used[p]];
+          const int a = along(c), w = at(c.L, c.t, a), w2 = c.jog != 0 ? at(0, c.t - c.jog, a) : w;
+          const bool cut = c.cut < 0 || std::ranges::any_of(vias, [&](const Via_rec& v) { return v.cl == c.cut && v.x == c.x && v.y == c.y; });
+          if (w < 0 || w2 < 0 || !cut) {
+            std::erase_if(vias, [&](const Via_rec& v) { return v.cl == c.cut && v.x == c.x && v.y == c.y; });
+            for (int e : {w, w2}) {
+              if (e >= 0) {
+                wires[e].changed = true;
+              }
+            }
+            used[p] = -1;
+            again = true;
+            continue;
+          }
+          attach(w, a, a, true);
+          if (c.jog != 0) {
+            attach(w2, a, a, true);
+          }
+        }
+        for (const auto& o : own[n]) {
+          attach(at(o.l, o.t, (o.lo + o.hi) / 2), o.lo, o.hi, true);
+        }
+        if (const auto it = port_bridges.find(n); it != port_bridges.end()) {
+          for (size_t i : it->second) {
+            attach(at(jogs[i].l, jogs[i].t, jogs[i].at), jogs[i].at, jogs[i].at, true);
+            attach(at(jogs[i].l, jogs[i].ta, jogs[i].at), jogs[i].at, jogs[i].at, true);
+          }
+        }
+        for (size_t i = vias.size(); i-- > 0;) {
+          const auto v = vias[i];
+          int pin_layer_of = -2;  // the layer of the wire a pin's own via lands on
+          for (size_t p = 0; p < used.size(); ++p) {
+            if (used[p] >= 0) {
+              const auto& c = net.pins[p].cands[used[p]];
+              pin_layer_of = c.cut == v.cl && c.x == v.x && c.y == v.y ? c.L : pin_layer_of;
+            }
+          }
+          const int up = at_xy(v.cl, v.x, v.y), down = at_xy(v.cl - 1, v.x, v.y);
+          if ((up < 0 && pin_layer_of != v.cl - 1) || (down < 0 && pin_layer_of != v.cl)) {
+            for (int e : {up, down}) {
+              if (e >= 0) {
+                wires[e].changed = true;
+              }
+            }
+            vias.erase(vias.begin() + std::ptrdiff_t(i));
+            again = true;
+            continue;
+          }
+          for (int e : {up, down}) {
+            if (e >= 0) {
+              const int a = L[wires[e].l].horiz ? v.x : v.y;
+              attach(e, a, a, false);
+            }
+          }
+        }
+        for (size_t i = wires.size(); i-- > 0;) {
+          if (ends[i].count == 0 || (ends[i].count == 1 && !ends[i].pin)) {
+            wires.erase(wires.begin() + std::ptrdiff_t(i));
+            ends.erase(ends.begin() + std::ptrdiff_t(i));
+            again = true;
+          }
+        }
+      }
+      bool fits = true;
+      for (const auto& o : own[n]) {
+        tracks_for(n, o.l).insert(o.t);
+      }
+      std::vector<char> gone(wires.size(), 0);
+      for (size_t i = 0; i < wires.size(); ++i) {
+        const auto& w = wires[i];
+        const auto& ly = L[w.l];
+        int lo = w.lo, hi = w.hi, min = w.hi - w.lo;
+        if (pin_metal_only(n, {w.l, w.t, std::max(lo, ends[i].lo), std::min(hi, ends[i].hi)}) && (w.changed || pin_metal_only(n, {w.l, w.t, lo, hi}))) {
+          continue;  // the rip put the pin's own metal back
+        }
+        if (w.changed) {
+          lo = std::max(lo, ends[i].lo - ly.ext);
+          hi = std::min(hi, ends[i].hi + ly.ext);
+          min = ly.minlen;
+          for (const auto& v : vias) {
+            const int a = ly.horiz ? v.x : v.y, across = ly.horiz ? v.y : v.x;
+            if (ly.tc[w.t] == across && lo <= a && a <= hi) {
+              min = std::min(min, v.cl == w.l ? ly.minlen_dn : v.cl == w.l + 1 ? ly.minlen_up : ly.minlen);
+            }
+          }
+        }
+        Undo undo;
+        bool placed = place(w.l, w.t, lo, hi, n, undo, min);
+        if (placed && ly.wide_pad) {
+          const auto& T = ly.tr[w.t].s;
+          auto it = std::upper_bound(T.begin(), T.end(), lo, [](int v, const Seg& sg) { return v < sg.lo; });
+          placed = it == T.begin() || (--it)->net != n || wire_clear_of_pads(w.l, w.t, it->lo, it->hi, n);
+        }
+        if (!placed) {
+          restore(undo);
+          gone[i] = 1;
+          fits = false;
+          continue;
+        }
+        tracks_for(n, w.l).insert(w.t);
+      }
+      std::vector<Via_rec> kept;
+      for (const auto& v : vias) {
+        if (!cut_ok(v.cl, v.x, v.y, n)) {
+          fits = false;
+          continue;
+        }
+        add_cut(v.cl, v.x, v.y, n);
+        net.vias.push_back(v);
+        kept.push_back(v);
+      }
+      for (size_t p = 0; p < used.size(); ++p) {
+        if (used[p] >= 0 && net.pins[p].cands[used[p]].jog != 0) {
+          const auto bar = jog_bar(net.pins[p].cands[used[p]], n);
+          if (!rect_clear(0, bar, n)) {
+            used[p] = -1;
+            fits = false;
+            continue;
+          }
+          pad_metal(0, bar, true);
+          net.bars.push_back(bar);
+        }
+      }
+      if (fits) {
+        break;
+      }
+      rip(n);
+      clear_esc_keeps(n);
+      vias.swap(kept);
+      if (round == 6) {
+        wires.clear();
+        vias.clear();
+        std::fill(used.begin(), used.end(), -1);
+        for (const auto& o : own[n]) {
+          tracks_for(n, o.l).insert(o.t);
+        }
+        break;
+      }
+      std::vector<Wire> left;
+      for (size_t i = 0; i < wires.size(); ++i) {
+        if (!gone[i]) {
+          left.push_back(wires[i]);
+        }
+      }
+      wires.swap(left);
+    }
+    for (size_t p = 0; p < used.size(); ++p) {
+      net.pins[p].used = used[p];
+    }
+    const bool whole = parts_left(n) == 1;
+    for (auto& p : net.pins) {
+      p.conn = whole || p.used >= 0;  // a pin with metal on a track can be joined there, without an access
+    }
+    return whole;
+  }
+  int parts_left(int n) const {
+    Saved_route s;
+    s.net = n;
+    take_shape(s);
+    auto part = parts_of(s);
+    part.erase(part.begin(), part.begin() + std::ptrdiff_t(s.segs.size()));
+    std::ranges::sort(part);
+    return int(std::unique(part.begin(), part.end()) - part.begin());
+  }
+  // The nets with metal in the way of a path. `wide`: also those next to it, which the fitted wires may reach.
+  std::set<int> in_the_way(int ni, const std::vector<Run>& runs, const std::vector<Via_rec>& vias, bool wide) const {
+    std::set<int> out;
+    const auto metal = [&](int l, int t, int lo, int hi) {
+      const auto& T = L[l].tr[t].s;
+      for (auto it = std::lower_bound(T.begin(), T.end(), lo, [](const Seg& sg, int v) { return sg.hi <= v; }); it != T.end() && it->lo < hi; ++it) {
+        if (const int o = owner_net(it->net); o >= 0 && o != ni && rippable[o]) {
+          out.insert(o);
+        }
+      }
+    };
+    for (const auto& r : runs) {
+      const auto& ly = L[r.l];
+      const int reach = ly.e2e + ly.ext + (wide ? ly.minlen + 2 * ly.pitch : 0);
+      for (int t : {r.t, r.t - 1, r.t + 1}) {
+        if (t == r.t || (wide && adjacent(r.l, r.t, t))) {
+          metal(r.l, t, r.lo - reach, r.hi + reach);
+        }
+      }
+    }
+    for (const auto& v : vias) {
+      if (!wide && cut_ok(v.cl, v.x, v.y, ni)) {
+        continue;
+      }
+      const auto& cl = CL[v.cl];
+      for (int l : {v.cl - 1, v.cl}) {
+        if (l < 0) {
+          continue;
+        }
+        const auto& ly = L[l];
+        const int c = ly.horiz ? v.y : v.x, a = ly.horiz ? v.x : v.y;
+        const int across = std::max(2 * ly.pitch, (l == v.cl ? cl.upper_keep_across : cl.lower_keep_across) + ly.pitch);
+        const int reach = std::max(ly.e2e + ly.ext, cl.space + 2 * std::max(cl.hx, cl.hy)) + (l == v.cl ? cl.upper_keep_along : cl.lower_keep_along);
+        for (auto t = std::lower_bound(ly.tc.begin(), ly.tc.end(), c - across); t != ly.tc.end() && *t <= c + across; ++t) {
+          metal(l, int(t - ly.tc.begin()), a - reach, a + reach);
+        }
+      }
+    }
+    return out;
+  }
+  // Joins the parts of net n, or gives up, at the latest after expansion `end`. `own_way`: look for a free way before
+  // crossing others. `cut`: the nets that lost metal.
+  bool join_parts(int n, bool own_way, int64_t end, std::vector<int>& cut) {
+    auto& net = nets[n];
+    for (size_t left = 2 * net.pins.size() + 4; left-- > 0;) {
+      Saved_route s;
+      s.net = n;
+      take_shape(s);
+      const auto part = parts_of(s);
+      const size_t W = s.segs.size();
+      std::map<int, std::pair<int64_t, int>> size;  // per part with a pin: its routed wire and one of its pins
+      for (size_t p = 0; p < net.pins.size(); ++p) {
+        size.try_emplace(part[W + p], 0, int(p));
+      }
+      if (size.size() == 1) {
+        for (auto& p : net.pins) {
+          p.conn = true;
+        }
+        return true;
+      }
+      for (size_t i = 0; i < W; ++i) {
+        if (const auto it = size.find(part[i]); it != size.end() && !pin_metal_only(n, s.segs[i])) {
+          it->second.first += s.segs[i][3] - s.segs[i][2] + 1;
+        }
+      }
+      // from the part with the least wire (a bare pin first) to the nearest wire of the others, or to the nearest bare pin
+      int from = -1;
+      bool wires_left = false;
+      for (const auto& [id, q] : size) {
+        if (from < 0 || q.first < size[from].first) {
+          from = id;
+        }
+      }
+      for (const auto& [id, q] : size) {
+        wires_left = wires_left || (id != from && q.first > 0);
+      }
+      const bool bare = size[from].first == 0;
+      auto& pin = net.pins[size[from].second];
+      const auto box = [&](size_t i) {
+        const auto& [l, t, lo, hi] = s.segs[i];
+        const int c = L[l].tc[t];
+        return L[l].horiz ? Window{lo, c, hi, c} : Window{c, lo, c, hi};
+      };
+      std::vector<Window> here;
+      for (size_t i = 0; i < W && !bare; ++i) {
+        if (part[i] == from) {
+          here.push_back(box(i));
+        }
+      }
+      if (bare) {
+        here.push_back({pin.cx, pin.cy, pin.cx, pin.cy});
+      }
+      int64_t near = INT64_MAX;
+      Window a{}, b{};  // the nearest pair: where it starts, where it aims
+      int other = -1;   // a bare pin to aim at
+      const auto aim_at = [&](const Window& to, int to_pin) {
+        for (const auto& h : here) {
+          const auto gap = [](int l1, int h1, int l2, int h2, int& p1, int& p2) {
+            p1 = l2 > h1 ? h1 : h2 < l1 ? l1 : std::max(l1, l2);
+            p2 = l2 > h1 ? l2 : h2 < l1 ? h2 : std::max(l1, l2);
+            return std::abs(int64_t(p1) - p2);
+          };
+          int x1, x2, y1, y2;
+          const int64_t d = gap(h.xl, h.xh, to.xl, to.xh, x1, x2) + gap(h.yl, h.yh, to.yl, to.yh, y1, y2);
+          if (d < near) {
+            near = d;
+            a = {x1, y1, x1, y1};
+            b = {x2, y2, x2, y2};
+            other = to_pin;
+          }
+        }
+      };
+      for (size_t i = 0; i < W && wires_left; ++i) {
+        if (const auto it = size.find(part[i]); it != size.end() && it->first != from && it->second.first > 0) {
+          aim_at(box(i), -1);
+        }
+      }
+      for (const auto& [id, q] : size) {
+        if (!wires_left && id != from) {
+          const auto& p = net.pins[q.second];
+          aim_at({p.cx, p.cy, p.cx, p.cy}, q.second);
+        }
+      }
+      const auto stops = [&](const std::array<int, 4>& w, auto&& f) {  // where a wire that ends there is one with w
+        const auto& ly = L[w[0]];
+        const int m = ly.e2e + ly.ext - 1;
+        for (auto k = std::lower_bound(ly.stops.begin(), ly.stops.end(), w[2] - m); k != ly.stops.end() && *k <= w[3] + m; ++k) {
+          f(w[0], w[1], int(k - ly.stops.begin()));
+        }
+      };
+      std::vector<Cand> starts;
+      if (bare) {
+        starts = pin.cands;
+      } else {
+        for (size_t i = 0; i < W; ++i) {
+          if (part[i] == from) {
+            stops(s.segs[i], [&](int l, int t, int k) {
+              Cand c;
+              c.L = l;
+              c.t = t;
+              c.s = k;
+              xy(l, t, k, c.x, c.y);
+              starts.push_back(c);
+            });
+          }
+        }
+        if (starts.size() > 400) {
+          const auto far = [&](const Cand& c) { return std::abs(c.x - a.xl) + std::abs(c.y - a.yl); };
+          std::ranges::stable_sort(starts, {}, far);
+          starts.resize(400);
+        }
+      }
+      // two tries among free tracks, then through the others
+      const int m0 = std::max(opt.margin, int(near / 16));
+      struct Try {
+        bool relax;
+        int margin;
+        int64_t budget;
+      };
+      const std::array<Try, 5> tries{
+          {{false, m0, 12000 + int64_t(double(near) / unit)},
+           {false, 6 * m0, 40000},
+           {true, m0, 40000},
+           {true, 6 * m0, 80000},
+           {true, INT32_MAX / 4, 2000000}}
+      };
+      bool joined = false;
+      ban.clear();
+      for (size_t k = own_way ? 0 : 2, commits = 0; k < tries.size() && !joined && expansions < end;) {
+        const auto& y = tries[k];
+        const Window w{std::min(a.xl, b.xl) - y.margin, std::min(a.yl, b.yl) - y.margin, std::max(a.xh, b.xh) + y.margin, std::max(a.yh, b.yh) + y.margin};
+        rippable[n] = 0;
+        relax_all = y.relax;
+        clear_marks();
+        std::vector<const Cand*> seeds;
+        if (other >= 0) {
+          for (const auto& c : net.pins[other].cands) {
+            if (cand_ok(n, c)) {
+              mark_state(c.L, c.t, c.s);
+              seeds.push_back(&c);
+            }
+          }
+        } else {
+          for (size_t i = 0; i < W; ++i) {
+            if (const auto it = size.find(part[i]); it != size.end() && it->first != from && it->second.first > 0) {
+              stops(s.segs[i], [&](int l, int t, int q) { mark_state(l, t, q); });
+            }
+          }
+        }
+        goal_cands = seeds;
+        search_budget = std::min(y.budget, end - expansions);
+        exact_runs = commits > 3;
+        std::vector<int64_t> path;
+        const int64_t e0 = expansions;
+        const double weight = opt.hweight;
+        opt.hweight *= y.relax ? part_greed : 1;
+        const bool any = mark_layers != 0 && search(n, starts, w, b, path, {std::abs(int64_t(a.xl) - b.xl), std::abs(int64_t(a.yl) - b.yl)});
+        const double ratio = any ? detour_of(path, near) : 0;
+        const bool found = any && !detour_refused(n, path, ratio);
+        opt.hweight = weight;
+        stat[y.relax ? "partial_cross_expansions" : "partial_free_expansions"] += expansions - e0;
+        const Cand *src = nullptr, *dst = nullptr;
+        if (found) {
+          for (const auto& c : starts) {
+            if (sid(c.L, c.t, c.s) == path.back() && cand_ok(n, c)) {
+              src = &c;
+              break;
+            }
+          }
+          for (const auto* c : seeds) {
+            if (sid(c->L, c->t, c->s) == path.front() && (!dst || c->jog == 0 || dst->jog != 0)) {
+              dst = c;
+            }
+          }
+        }
+        std::vector<int64_t> crossed;
+        for (const auto id : path) {
+          int l, t, q;
+          unsid(id, l, t, q);
+          if (y.relax && cross_price(n, l, t, q) > 0) {
+            crossed.push_back(id);
+          }
+        }
+        goal_cands.clear();
+        relax_all = false;
+        rippable[n] = 1;
+        exact_runs = false;
+        if (!found) {
+          ++k;
+          continue;
+        }
+        joined = y.relax ? take_way(n, path, src, dst, cut) : commit_or_undo(n, path, src, dst);
+        if (!joined) {
+          k += ++commits % 8 == 0;
+          continue;
+        }
+        count_detour(ratio);
+        ++stat[!y.relax ? "partial_joins_free" : crossed.empty() ? "partial_joins_beside" : "partial_joins_through"];
+        for (const auto id : crossed) {
+          part_history[id] += 1.0F;
+        }
+        if (bare) {
+          pin.used = int(src - starts.data());
+          pin.conn = true;
+        }
+        if (dst) {
+          net.pins[other].used = int(dst - net.pins[other].cands.data());
+          net.pins[other].conn = true;
+        }
+      }
+      if (!joined) {
+        ++stat["partial_joins_failed"];
+        return false;
+      }
+    }
+    ++stat["partial_joins_unseen"];
+    return false;
+  }
+  bool commit_or_undo(int ni, const std::vector<int64_t>& path, const Cand* src, const Cand* dst) {
+    Undo undo;
+    if (commit(ni, path, src, dst, undo)) {
+      return true;
+    }
+    restore(undo);
+    return false;
+  }
+  // The nets in the way step aside, the path goes in, and they get back what still fits.
+  bool take_way(int ni, const std::vector<int64_t>& path, const Cand* src, const Cand* dst, std::vector<int>& cut) {
+    std::vector<Run> runs;
+    std::vector<Via_rec> vias;
+    path_runs(path, src, dst, runs, vias);
+    std::vector<Saved_route> aside;
+    bool ok = false;
+    for (const bool wide : {false, true}) {
+      for (int o : in_the_way(ni, runs, vias, wide)) {
+        if (std::ranges::contains(aside, o, &Saved_route::net)) {
+          continue;  // only the metal of its pins is left
+        }
+        aside.emplace_back().net = o;
+        take_shape(aside.back());
+        rip(o);
+        clear_esc_keeps(o);
+      }
+      ok = commit_or_undo(ni, path, src, dst);
+      if (ok) {
+        break;
+      }
+    }
+    for (const auto& s : aside) {
+      if (!put_back(s) && std::ranges::find(cut, s.net) == cut.end()) {
+        cut.push_back(s.net);
+      }
+    }
+    return ok;
+  }
+  // A net these repairs may take on. Every cell of it has a site: one that found its site in a transaction would keep it when
+  // the transaction is undone, and the cells that made room for it would not.
+  bool repairable(int ni) const {
+    const auto& net = nets[ni];
+    return !net.clock && !net.skip && !net.held && std::ranges::all_of(net.pins, [&](const Pin& p) { return p.comp < 0 || cinfo[p.comp].settled; });
+  }
+  // The expansion at which a repair that starts now gives up: its own bound, or less when the net (opt.recover_expand) or the
+  // run (opt.work_limit) has less left.
+  int64_t part_end() const {
+    int64_t end = expansions + part_budget;
+    if (opt.recover_expand > 0) {
+      end = std::min(end, recover_e0 + int64_t(opt.recover_expand * double(opt.max_expand)));
+    }
+    if (opt.work_limit > 0 && run_e0 >= 0) {
+      end = std::min(end, run_e0 + opt.work_limit);
+    }
+    return end;
+  }
+  // The repairs of opt.partial_ripup for a net that failed. Where the plan refused it, not only wires, others move in the plan first.
+  bool repair_partial(int ni) {
+    recover_e0 = expansions;
+    const bool refused = denied_edges.contains(ni), local = nets[ni].fail_pin >= 0;
+    return (refused && repair_by_plan(ni)) || (local && repair_in_parts(ni)) || (!refused && repair_by_plan(ni));
+  }
+  bool repair_in_parts(int ni) {
+    if (!repairable(ni)) {
+      return false;
+    }
+    txn_begin();
+    return connect_all(ni, {}, part_end());
+  }
+  // The path of net n in the plan, as a guide to route it by.
+  livehd::gcell::Hints::Net guide_of(int n) const {
+    livehd::gcell::Hints::Net guide;
+    for (int edge : route_ledger->path(n)) {
+      guide.edges.insert(guide.edges.end(), {edge / 2, edge / 2 + (edge % 2 ? hints->cols : 1)});
+    }
+    guide.gcells = guide.edges;
+    if (guide.gcells.empty()) {
+      guide.gcells.push_back(hint_tile(nets[n].pins[0].cx, nets[n].pins[0].cy));
+    }
+    std::ranges::sort(guide.gcells);
+    guide.gcells.erase(std::unique(guide.gcells.begin(), guide.gcells.end()), guide.gcells.end());
+    return guide;
+  }
+  // Connects net ni and the nets `moved` (ripped, with new paths in the plan) in the open transaction, or undoes it: at the
+  // latest after expansion `end`.
+  bool connect_all(int ni, const std::vector<int>& moved, int64_t end) {
+    const int64_t e0 = expansions;
+    const auto keep_ladder = ladder_override;
+    txn_net(ni);
+    rip_reason = "parts";
+    in_parts = true;
+    const std::string kind = moved.empty() ? "partial" : "plan";
+    ++stat[kind + "_tried"];
+    rippable.assign(nets.size(), 0);
+    std::ranges::transform(nets, rippable.begin(), can_cut);
+    std::deque<int> work;
+    leave_open = true;
+    ladder_override = 1;
+    by_plan = !moved.empty();
+    std::vector<int> first{ni};
+    first.insert(first.end(), moved.begin(), moved.end());
+    for (int n : first) {
+      rippable[n] = 1;
+      for (const auto& o : own[n]) {
+        tracks_for(n, o.l).insert(o.t);
+      }
+      if ((!by_plan && nets[n].pins.size() == 2) || expansions >= end) {  // a net of two pins has just failed: its only way is through others
+        work.push_back(n);
+        continue;
+      }
+      const auto* guide = by_plan ? net_hint[n] : nullptr;
+      const auto planned = by_plan ? guide_of(n) : livehd::gcell::Hints::Net{};
+      if (by_plan) {
+        net_hint[n] = &planned;
+        nets[n].guide_failed = false;
+      }
+      if (!route_net(n)) {
+        work.push_back(n);
+      }
+      if (by_plan) {
+        net_hint[n] = guide;
+        ++stat[nets[n].routed ? "plan_paths_routed" : "plan_paths_failed"];
+      }
+    }
+    leave_open = false;
+    by_plan = false;
+    ladder_override = keep_ladder;
+    std::unordered_map<int, int> rounds;
+    bool good = true;
+    while (good && !work.empty()) {
+      const int n = work.front();
+      work.pop_front();
+      if (++rounds[n] > 8) {
+        ++stat["partial_stopped_by_rounds"];
+        good = false;
+        break;
+      }
+      std::vector<int> cut;
+      good = join_parts(n, n != ni || rounds[n] > 1, end, cut);
+      stat["partial_stopped_by_search"] += !good && expansions >= end;
+      stat["partial_nets_cut"] += int64_t(cut.size());
+      for (int o : cut) {
+        if (std::ranges::find(work, o) == work.end()) {
+          work.push_back(o);
+        }
+      }
+    }
+    if (good) {
+      for (const auto& s : txn->saved) {
+        nets[s.net].failed = false;
+        if (!nets[s.net].routed) {
+          finish_route(s.net);
+        }
+        kept_boxes.push_back(net_box(s.net));
+      }
+      for (const auto& s : txn->saved) {
+        after_route(s.net);
+      }
+      ++stat[kind + "_kept"];
+      stat[kind + "_nets_touched"] += int64_t(txn->saved.size());
+      txn.reset();
+    } else {
+      txn_undo();
+    }
+    in_parts = false;
+    stat[kind + "_expansions"] += expansions - e0;
+    return nets[ni].routed;
+  }
+  // The local repairs push the same wires around in the tiles they have. Where tile edges are packed, this one first rips in the
+  // plan: a few routed nets of each packed edge give up their tracks in a window around, and they and net ni take new ones there
+  // together (Route_ledger::spread). If the plan has no room for that, it tries more nets in a wider window, and rips no metal.
+  // Else the nets that moved route again along their new paths, as one transaction.
+  bool repair_by_plan(int ni) {
+    if (!route_ledger || !repairable(ni)) {
+      return false;
+    }
+    const auto packed = packed_edges(ni);
+    if (packed.empty()) {
+      ++stat["plan_nothing_packed"];
+      return false;
+    }
+    const int64_t end = part_end();
+    for (int reach : {2, 4, 8}) {
+      txn_begin();
+      rip_reason = "plan";
+      if (const auto moved = replan(ni, packed, reach, end); !moved.empty()) {
+        stat["plan_nets_moved"] += int64_t(moved.size());
+        return connect_all(ni, moved, end);
+      }
+      route_ledger->restore(txn->global_routes);
+      txn.reset();
+    }
+    ++stat["plan_without_room"];
+    return false;
+  }
+  // The full tile edges that may be what stops net ni: those that refused it, those on its path, and those around the pin it
+  // did not reach, which are in the way before they are quite full.
+  std::vector<int> packed_edges(int ni) const {
+    std::vector<int> packed;
+    const auto look = [&](int edge, double full) {
+      const int room = route_ledger->capacity(edge);
+      if (room > 0 && route_ledger->usage(edge) >= full * room && std::ranges::find(packed, edge) == packed.end()) {
+        packed.push_back(edge);
+      }
+    };
+    if (const auto it = denied_edges.find(ni); it != denied_edges.end()) {
+      std::ranges::for_each(it->second, [&](int edge) { look(edge, 1); });
+    }
+    std::ranges::for_each(route_ledger->path(ni), [&](int edge) { look(edge, 1); });
+    if (const int p = nets[ni].fail_pin; p >= 0) {
+      const int cols = hints->cols, tile = hint_tile(nets[ni].pins[p].cx, nets[ni].pins[p].cy);
+      for (int edge : {2 * tile, 2 * tile + 1, tile % cols > 0 ? 2 * (tile - 1) : -1, 2 * (tile - cols) + 1}) {
+        if (edge >= 0) {
+          look(edge, 0.8);
+        }
+      }
+    }
+    return packed;
+  }
+  // Moves nets off the packed edges in the plan, net ni onto them, and rips the nets that moved. Empty: there is no room
+  // `reach` tiles around, or nobody has to move, or it took too long. A tile visited counts as an expansion, up to `end`.
+  std::vector<int> replan(int ni, const std::vector<int>& packed, int reach, int64_t end) {
+    const int cols = hints->cols, rows = hints->rows;
+    livehd::gcell::Route_ledger::Window window{cols - 1, rows - 1, 0, 0, hints->tile_w, hints->tile_h};
+    for (int edge : packed) {
+      const int c = edge / 2 % cols, r = edge / 2 / cols;
+      window.left = std::min(window.left, std::max(0, c - reach));
+      window.right = std::max(window.right, std::min(cols - 1, c + 1 + reach));
+      window.low = std::min(window.low, std::max(0, r - reach));
+      window.high = std::max(window.high, std::min(rows - 1, r + 1 + reach));
+    }
+    std::vector<int> movers{ni};
+    for (int edge : packed) {
+      std::vector<int> users;
+      for (int n : route_ledger->users(edge)) {
+        if (can_cut(nets[n]) && !std::ranges::contains(movers, n)) {
+          users.push_back(n);
+        }
+      }
+      // the nets with time to spare first, and of those the small ones
+      std::ranges::sort(users, {}, [&](int n) { return std::tuple(nets[n].slack < 0, nets[n].pins.size(), nets[n].bbox_hp, n); });
+      users.resize(std::min(users.size(), size_t(reach)));
+      movers.insert(movers.end(), users.begin(), users.end());
+    }
+    std::vector<livehd::gcell::Route_ledger::Mover> all;
+    std::vector<livehd::gcell::Route_ledger::Path> before;
+    for (int n : movers) {
+      auto& mover = all.emplace_back();
+      mover.net = n;
+      for (const auto& pin : nets[n].pins) {  // wires begin at the access they use, which may be across a border from the pin
+        const auto* access = pin.used >= 0 ? &pin.cands[pin.used] : nullptr;
+        mover.pins.push_back(access ? hint_tile(access->x, access->y) : hint_tile(pin.cx, pin.cy));
+      }
+      before.push_back(route_ledger->path(n));
+    }
+    std::vector<int> moved;
+    int64_t work = end - expansions;
+    const bool fits = route_ledger->spread(all, window, packed, txn->global_routes, work);
+    stat["plan_tiles_visited"] += end - expansions - work;
+    expansions = end - work;
+    if (fits) {
+      for (size_t i = 1; i < movers.size(); ++i) {
+        if (route_ledger->path(movers[i]) != before[i]) {
+          moved.push_back(movers[i]);
+          rip(movers[i]);
+          clear_esc_keeps(movers[i]);
+        }
+      }
+    }
+    return moved;
+  }
+
+  // The last resort for a net that no repair within the plan could route: its wires, and those of the nets cut for it, may take
+  // more tracks of a tile edge than the plan has, which are an estimate. The ledger records the excess. `repair`: it may cut others.
+  bool route_over_plan(int ni, bool repair) {
+    auto& net = nets[ni];
+    net.failed = false;
+    current_net = ni;
+    rip_reason = "over plan";
+    over_plan = true;
+    if (route_net(ni)) {
+      after_route(ni);
+    } else {
+      const int pin = net.fail_pin;
+      rip(ni);
+      net.failed = true;
+      if (repair && pin >= 0) {
+        repair_in_parts(ni);
+      }
+    }
+    over_plan = false;
+    return net.routed;
   }
 
   // ---------- post-route via reduction (opt.via_reduce) ----------
@@ -12961,6 +13919,7 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       {      "--legalize-only",       &Settings::legalize_only},
       {    "--negotiate-final",     &Settings::negotiate_final},
       {  "--port-access-retry",   &Settings::port_access_retry},
+      {      "--partial-ripup",       &Settings::partial_ripup},
       {           "--prelegal",            &Settings::prelegal},
       {      "--recovery-only",       &Settings::recovery_only},
       {            "--reserve",             &Settings::reserve},

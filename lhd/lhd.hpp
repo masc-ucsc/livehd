@@ -2053,6 +2053,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"dr.post_atomic_stop", "40", Synth_set_option::Kind::file,
      "with route: a repair pass of plain rip-up chains ends, with the passes, as soon as it has this many routed nets fewer "
      "than at its start, checked between chains. The router retains the better state. 0 disables the limit"},
+    {"dr.partial_ripup", "true", Synth_set_option::Kind::boolean,
+     "with route: a repair pass first lets a failed net go through others, which lose only the metal in its way and are "
+     "joined again. A net that full tile edges stop first gets other nets moved to freer ones in the global route. All the "
+     "nets a repair touched end connected, or everything goes back"},
     {"dr.recover_total", "0", Synth_set_option::Kind::file,
      "with route: search all recovery transactions may spend, in net budgets per net left; 0 keeps "
      "the router's 0.5"},

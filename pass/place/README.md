@@ -1403,6 +1403,15 @@ what the placement adds itself is virtual until the global route.
   records accepted changes under `global_router.realize_buffers.resized`
   and `bypassed`. A plan that already packed shared forks keeps its measured
   topology.
+- **More sizing on those wires did not pay.** `resize_at_global_route` changes
+  at most 32 cells, once. Up to four rounds over all late cells were tried on
+  2026-12-28 on seven HighTide blocks with the `sized` library of lhdfake2n. A
+  round that timing refused gave up only the cells next to what got worse and
+  was tried again. The routed WNS moved by 3.3 ps at most, which is what a
+  restart of the router moves it. TNS got 8% worse on liteeth and 31% worse on
+  litedram, and sha3 kept none of 3984 proposals. The limit is room: 92-98% of
+  the late cells that a stronger drive would help have no space beside them.
+  The code was removed.
 - **Shared forks.** With `synth.tmap_pairs=true`, two same-source branches on one tile can
   share a two-output buffer. The planner keeps the two original branches available.
   Realization can also pair a buffer with an existing inverter. Each output retains its

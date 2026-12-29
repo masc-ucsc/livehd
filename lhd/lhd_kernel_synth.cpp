@@ -15367,6 +15367,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (truthy(synth_set(opts, "dr.access_patterns", "true"))) {
           args.emplace_back("--access-patterns");
         }
+        if (truthy(synth_set(opts, "dr.partial_ripup", "true"))) {
+          args.emplace_back("--partial-ripup");
+        }
         for (const char* flag : {"upper_wide_pads", "guide_heur", "search_closed"}) {
           if (truthy(synth_set(opts, std::string("dr.") + flag, "true"))) {  // all three on by default
             std::string a = std::string("--") + flag;

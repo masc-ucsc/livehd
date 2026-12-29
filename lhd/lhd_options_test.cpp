@@ -1173,6 +1173,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                     "synth.dr.retry_branch_history",     "0"},
            {                               "synth.dr.pocket_rip",     "0"},
            {                          "synth.dr.access_patterns",  "true"},
+           {                            "synth.dr.partial_ripup",  "true"},
            {                            "synth.dr.verify_repair",     "3"},
            {                        "synth.place.channel_refine",  "true"},
            {                         "synth.dr.shared_pin_first",     "0"},

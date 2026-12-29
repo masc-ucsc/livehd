@@ -212,6 +212,7 @@ inline constexpr Route_setting route_settings[] = {
     {                "recover_total",
      flat_route,  Route_value::number,
      "Recovery 2: search all transactions may spend, in net budgets per net left (0: no limit)."                                                                                                                },
+    {"partial_ripup", flat_route, Route_value::flag, "Recovery 2: a failed net may first go through others, which lose only the metal in its way and are joined again, or move to freer tiles."},
     {               "recover_expand",
      flat_route,  Route_value::number,
      "Recovery 2: search expansions all repairs of one failed net may spend, in per-call budgets."                                                                                                              },

@@ -88,7 +88,8 @@ if group in ('capacity', 'all'):
     # Force pressure in the conservative plan. A previous fit can save rounds, but
     # the router must always check the real capacity, even on a hit.
     history = root / 'history'
-    history_base = [arg.replace('plan.tile_rounds=1', 'plan.tile_rounds=8') for arg in base] + fixed
+    # A learned start can need the last round, which leaves none to save.
+    history_base = [arg.replace('plan.tile_rounds=1', 'plan.tile_rounds=8') for arg in base] + fixed + ['--set', 'synth.place.learn=off']
     for attempt, share in enumerate(['0.8', '0.8', '0.9']):
         command = history_base + ['--workdir', str(history), '--until', 'global_router',
                                   '--set', 'synth.place.legroute.capacity_share=0.05',
@@ -211,14 +212,16 @@ if group not in ('detail', 'all'):
 
 # With no guide margin on two layers, GR fits at 79% but DR leaves an open.
 # A full search must try a larger frame before saving a successful point.
-# The crossed operands make the wiring dense enough for that.
+# The crossed operands make the wiring dense enough for that, in the placement without a learned start and with the
+# repairs that do not cut other nets.
 source.write_text(source.read_text().replace(
     'y <= ra + rb;', 'y <= (ra & {rb[3:0], rb[7:4]}) + (rb | {ra[0], ra[1], ra[2], ra[3], ra[4], ra[5], ra[6], ra[7]});'))
 feedback = ['--set', 'synth.place.legroute.real_share=0.95',
             '--set', 'synth.place.area_search.start=0.79', '--set', 'synth.place.area_search.min=0.35',
             '--set', 'synth.dr.gcell_margin=0', '--set', 'synth.dr.gcell_cell_margin=0',
             '--set', 'synth.dr.gcell_repair=false',
-            '--set', 'synth.place.area_restarts=2', '--set', 'synth.route.layers=met1:met2']
+            '--set', 'synth.place.area_restarts=2', '--set', 'synth.route.layers=met1:met2', '--set', 'synth.place.learn=off',
+            '--set', 'synth.dr.partial_ripup=false']
 trial = run('dr_feedback', feedback)
 trace = (root / 'dr_feedback.log').read_text()
 first, failure, retry = trace.partition('core search: utilization 0.7900 not routable')

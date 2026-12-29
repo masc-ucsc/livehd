@@ -2228,3 +2228,427 @@ TEST(RouteViaReduce, RouteFrameWithTheVerifyKeepsOrUndoesTheRound) {
   EXPECT_EQ(routed(on.stats), routed(off.stats));
 }
 }  // namespace
+
+namespace {
+// Repair in parts (route.partial_ripup). Four rows of a made-up technology with these cells and nets.
+std::string toy_frame(const std::vector<std::string>& cells, const std::vector<std::string>& nets, const std::string& pins = "") {
+  std::ostringstream d;
+  d << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN crowd ;\nUNITS DISTANCE MICRONS 1000 ;\n"
+    << "DIEAREA ( 0 0 ) ( 16000 12800 ) ;\n";
+  for (int r = 0; r < 4; ++r) {
+    d << "ROW ROW_" << r << " toy 0 " << r * 3200 << (r % 2 ? " FS" : " N") << " DO 40 BY 1 STEP 400 0 ;\n";
+  }
+  for (const auto& [layer, step] : std::vector<std::pair<std::string, int>>{
+           {"M1", 400},
+           {"M2", 400},
+           {"M3", 400},
+           {"M4", 800}
+  }) {
+    d << "TRACKS X 200 DO " << (16000 - 200) / step + 1 << " STEP " << step << " LAYER " << layer << " ;\n";
+    d << "TRACKS Y 400 DO " << (12800 - 800) / step + 1 << " STEP " << step << " LAYER " << layer << " ;\n";
+  }
+  d << "COMPONENTS " << cells.size() << " ;\n";
+  for (const auto& cell : cells) {
+    d << "- " << cell << " ;\n";
+  }
+  d << "END COMPONENTS\n" << pins << "NETS " << nets.size() << " ;\n";
+  for (size_t i = 0; i < nets.size(); ++i) {
+    d << "- n" << i << ' ' << nets[i] << " + USE SIGNAL ;\n";
+  }
+  d << "END NETS\nEND DESIGN\n";
+  return d.str();
+}
+// The rows crowded: without repairs some nets are left.
+std::string crowded_frame(unsigned seed, unsigned fanout) {
+  const auto next = [&](size_t below) {
+    seed = seed * 1103515245U + 12345U;
+    return size_t((seed >> 16) & 0x7fffU) % below;
+  };
+  std::vector<std::string> cells, nets, inputs;
+  for (int r = 0; r < 4; ++r) {
+    int x = 0;
+    for (int left = 9; left >= 0; --left) {
+      const bool nand = next(2) != 0;
+      const int width = nand ? 4 : 3, room = 40 - x - width - 4 * left;
+      if (room < 0) {
+        break;
+      }
+      x += int(next(size_t(room / (left + 1) + 1)));
+      const auto name = "u" + std::to_string(nets.size());
+      cells.push_back(name + (nand ? " toy_nand2" : " toy_inv") + " + PLACED ( " + std::to_string(x * 400) + ' ' + std::to_string(r * 3200) + " ) "
+                      + (r % 2 ? "FS" : "N"));
+      nets.push_back("( " + name + " Y )");
+      inputs.push_back(" ( " + name + " A )");
+      if (nand) {
+        inputs.push_back(" ( " + name + " B )");
+      }
+      x += width;
+    }
+  }
+  const auto count = nets.size();
+  for (const auto& in : inputs) {
+    nets[next(count / fanout)] += in;
+  }
+  std::erase_if(nets, [](const std::string& net) { return net.ends_with(" Y )"); });  // no load
+  return toy_frame(cells, nets);
+}
+// Every wire and keep-out on the tracks, and the vias of every net.
+std::vector<std::array<int, 5>> metal_of(const Router& r) {
+  std::vector<std::array<int, 5>> out;
+  for (size_t l = 0; l < r.L.size(); ++l) {
+    for (size_t t = 0; t < r.L[l].tr.size(); ++t) {
+      for (const auto& s : r.L[l].tr[t].s) {
+        out.push_back({int(l), int(t), s.lo, s.hi, s.net});
+      }
+    }
+  }
+  for (size_t n = 0; n < r.nets.size(); ++n) {
+    const auto first = out.size();
+    for (const auto& v : r.nets[n].vias) {
+      out.push_back({-1, int(n), v.cl, v.x, v.y});
+    }
+    std::sort(out.begin() + std::ptrdiff_t(first), out.end());
+  }
+  return out;
+}
+
+TEST(RouteRepair, InPartsConnectsEveryNetItTouchedOrPutsAllMetalBack) {
+  int kept = 0, undone = 0, escapes = 0;
+  int64_t through = 0;
+  for (const auto& [seed, fanout] : std::vector<std::pair<unsigned, unsigned>>{
+           { 36, 2},
+           {146, 2},
+           {  9, 1},
+           { 45, 1},
+           { 49, 1},
+           { 61, 1}
+  }) {
+    SCOPED_TRACE(seed);
+    Router r;
+    r.opt.retry_passes = r.opt.final_passes = 1;
+    r.opt.retry_failed_branch = true;
+    r.opt.detour_max = 1.5;
+    r.setup({"inou/lefdef/tests/data/cut_rules_toy.lef"}, write("crowd.def", crowded_frame(seed, fanout)));
+    r.run();
+    for (int n = 0; n < int(r.nets.size()); ++n) {
+      if (r.nets[n].routed) {
+        continue;
+      }
+      for (const auto& pin : r.nets[n].pins) {  // the ways out of its cells are kept for it
+        escapes += r.reserve_cell(pin.comp);
+      }
+      std::vector<char> routed;
+      for (const auto& net : r.nets) {
+        routed.push_back(net.routed);
+      }
+      const auto failures = [&] {  // what counts against a net in later tries
+        std::vector<std::pair<int, bool>> out;
+        for (const auto& net : r.nets) {
+          out.emplace_back(net.detour_fails, net.guide_failed);
+        }
+        return out;
+      };
+      const auto before = metal_of(r);
+      const auto counted = failures();
+      const auto skipped = r.stat["blocked_sink_retries_skipped"];
+      const bool ok = r.repair_in_parts(n);
+      EXPECT_EQ(r.stat["blocked_sink_retries_skipped"], skipped);  // the pins that can be reached get their wires first
+      if (!ok) {
+        ++undone;
+        EXPECT_EQ(metal_of(r), before);
+        EXPECT_EQ(failures(), counted);
+        EXPECT_FALSE(r.nets[n].routed);
+        continue;
+      }
+      ++kept;
+      EXPECT_TRUE(r.nets[n].routed);
+      for (int m = 0; m < int(r.nets.size()); ++m) {
+        if (m == n || routed[m]) {
+          EXPECT_TRUE(r.nets[m].routed) << r.nets[m].name;
+          EXPECT_EQ(r.parts_left(m), 1) << r.nets[m].name;
+        }
+      }
+    }
+    through += r.stat["partial_joins_through"];
+  }
+  EXPECT_GT(kept, 0);
+  EXPECT_GT(undone, 0);
+  EXPECT_GT(through, 0);
+  EXPECT_GT(escapes, 0);
+}
+
+TEST(RouteRepair, InPartsKeepsToTheBoundsOfEveryRepair) {
+  int64_t tried = 0, longest = 0;
+  for (const unsigned seed : {26U, 36U, 89U, 107U, 146U}) {
+    SCOPED_TRACE(seed);
+    const auto run = [&](double total, double detour, double one = 8, int64_t limit = 0) {
+      Router r;
+      r.opt.partial_ripup = true;
+      r.opt.final_passes = 5;
+      r.opt.recover_total = total;
+      r.opt.recover_expand = one;
+      r.opt.work_limit = limit;
+      r.opt.detour_max = detour;
+      r.setup({"inou/lefdef/tests/data/cut_rules_toy.lef"}, write("crowd.def", crowded_frame(seed, 2)));
+      r.run();
+      return r.stat;
+    };
+    auto free = run(0, 0), few = run(1e-9, 0), near = run(0, 1.2), poor = run(0, 0, 1e-9), brief = run(0, 0, 8, free["pass_1_end_expansions"]);
+    tried += free["partial_tried"];
+    EXPECT_EQ(poor["partial_expansions"], 0);   // no net may search for its repairs
+    EXPECT_EQ(brief["partial_expansions"], 0);  // the run has no search left when the repairs begin
+    longest = std::max(longest, free["detour_ratio_max_x1000"]);
+    EXPECT_LE(few["partial_tried"], 1);  // the first repair spends the search of them all
+    EXPECT_LE(near["detour_ratio_max_x1000"], 1200);
+  }
+  EXPECT_GT(tried, 5);
+  EXPECT_GT(longest, 1200);
+}
+
+TEST(RouteRepair, InPartsLeavesNoOpenNetAndNoSpacingFinding) {
+  int tried = 0;
+  for (const unsigned seed : {26U, 36U, 89U, 107U, 146U}) {
+    SCOPED_TRACE(seed);
+    livehd::routing::Frame request;
+    request.lefs = {"inou/lefdef/tests/data/cut_rules_toy.lef"};
+    request.input_def = write("crowd_in.def", crowded_frame(seed, 2));
+    request.output_def = write("crowd_out.def", "");
+    const auto outcome = livehd::routing::route_frame(
+        request, livehd::routing::parse_settings({"--verify", "--retry-passes", "1", "--final-passes", "5", "--ripup", "3", "--partial-ripup"}));
+    for (const auto& [kind, count] : outcome.findings) {
+      ADD_FAILURE() << count << ' ' << kind;
+    }
+    tried += outcome.stats.find("\"partial_tried\": ") != std::string::npos;
+  }
+  EXPECT_GT(tried, 0);
+}
+
+TEST(RouteRepair, InPartsKeepsLegalWiresThatOnlyTheTilePlanRefused) {
+  // Net 0 has to cross from the left column of tiles to the right one. The plan has one track for that in each of the 16
+  // rows, and each is reserved for a net that waits (without pins here) and has no other way.
+  std::vector<std::string> nets(17);
+  nets[0] = "( u0 Y ) ( u1 A )";
+  auto plan = std::make_shared<livehd::gcell::Hints>();
+  plan->cols = 2;
+  plan->rows = 16;
+  plan->tile_w = 8000;
+  plan->tile_h = 800;
+  plan->site_capacity.assign(32, 80);
+  for (int row = 0; row < 16; ++row) {
+    plan->edge_capacity.insert(plan->edge_capacity.end(), {1, 100, 1, 100});  // east and north of both tiles
+    plan->nets["n" + std::to_string(row + 1)].edges = {2 * row, 2 * row + 1};
+  }
+  const auto def = write("plan.def", toy_frame({"u0 toy_inv + PLACED ( 1200 3200 ) FS", "u1 toy_inv + PLACED ( 12000 6400 ) N"}, nets));
+  // With passes to spare, the run goes back to its best state, which may be one from before the transactions.
+  for (const auto& [on, passes] : std::vector<std::pair<bool, int>>{
+           {false, 2},
+           { true, 2},
+           { true, 5}
+  }) {
+    SCOPED_TRACE(passes);
+    Router r;
+    r.opt.gcell_bind = r.opt.gcell_repair = true;
+    r.opt.partial_ripup = on;
+    r.opt.final_passes = passes;
+    r.setup({"inou/lefdef/tests/data/cut_rules_toy.lef"}, def);
+    r.hints = plan;
+    r.run();
+    EXPECT_GT(r.stat["gcell_requests_rejected"], 0);
+    EXPECT_EQ(r.nets[0].routed, on);
+    EXPECT_EQ(r.stat["partial_over_plan"], on);
+    if (on) {
+      EXPECT_EQ(r.parts_left(0), 1);
+      EXPECT_EQ(r.nets[0].routed_by, rb_txn);
+    } else {
+      EXPECT_EQ(r.nets[0].fail_why, "global-edge-capacity");
+    }
+  }
+}
+
+TEST(RouteRepair, MovesAPassingNetInTheTilePlanToLetAPinOut) {
+  // Four by four tiles. The driver of net 0 is in tile 5, whose one way out, the edge to tile 6, has one track. Net 1 only
+  // passes through tile 5 and routes first, as planned. With room in the row above it moves there, in the plan and then in
+  // metal, and net 0 gets the track. Without, net 0 takes a second track there: the plan's one is an estimate, its wires fit.
+  auto plan = std::make_shared<livehd::gcell::Hints>();
+  plan->cols = plan->rows = 4;
+  plan->tile_w = 4000;
+  plan->tile_h = 3200;
+  plan->site_capacity.assign(16, 40);
+  plan->nets["n1"].edges = {8, 10};
+  const auto def = write("passing.def", toy_frame({"u0 toy_inv + PLACED ( 4400 3200 ) FS", "u1 toy_inv + PLACED ( 14400 3200 ) FS",
+                                                   "u2 toy_inv + PLACED ( 2400 3200 ) FS", "u3 toy_inv + PLACED ( 8800 3200 ) FS"},
+                                                  {"( u0 Y ) ( u1 A )", "( u2 Y ) ( u3 A )"}));
+  for (const bool room : {false, true}) {
+    SCOPED_TRACE(room);
+    plan->edge_capacity.assign(32, 4);
+    plan->edge_capacity[8] = plan->edge_capacity[10] = 1;
+    plan->edge_capacity[3] = plan->edge_capacity[11] = 0;
+    for (int row : {0, 2, 3}) {
+      plan->edge_capacity[2 * (4 * row + 1)] = room && row == 2 ? 4 : 0;
+    }
+    Router r;
+    r.opt.gcell_bind = r.opt.gcell_repair = r.opt.partial_ripup = true;
+    r.opt.final_passes = 2;
+    r.setup({"inou/lefdef/tests/data/cut_rules_toy.lef"}, def);
+    r.hints = plan;
+    r.run();
+    for (int n : {0, 1}) {
+      EXPECT_TRUE(r.nets[n].routed) << r.nets[n].fail_why;
+      EXPECT_EQ(r.parts_left(n), 1);
+    }
+    EXPECT_EQ(r.stat["plan_kept"], room);
+    const auto recorded = [&] {  // the ledger has the nets where their wires are
+      EXPECT_EQ(r.route_ledger->path(1).size(), room ? 4u : 2u);
+      EXPECT_EQ(r.route_ledger->users(10), room ? std::set<int>{0} : (std::set<int>{0, 1}));
+    };
+    recorded();
+    r.run(true);  // it reads the plan again, in which net 1 has its old path
+    recorded();
+  }
+}
+
+TEST(RouteRepair, AMovedNetRoutesAlongItsNewPath) {
+  // Four columns and eight rows of tiles. Net 1 has its guide in row 3, and net 0 needs the one track there. Only row 6 leads
+  // around: that is out of reach of a search along the old guide.
+  auto plan = std::make_shared<livehd::gcell::Hints>();
+  plan->cols = 4;
+  plan->rows = 8;
+  plan->tile_w = 4000;
+  plan->tile_h = 1600;
+  plan->site_capacity.assign(32, 40);
+  auto& old = plan->nets["n1"];
+  old.edges = {12, 13, 13, 14};
+  old.gcells = {12, 13, 14};
+  old.pins = 2;
+  for (int tile = 0; tile < 32; ++tile) {
+    const int row = tile / 4;
+    plan->edge_capacity.push_back(row == 6 || tile == 14 ? 4 : row == 3 ? 1 : 0);  // east
+    plan->edge_capacity.push_back(tile == 9 || tile == 13 ? 0 : 4);                // north: none from the driver of net 0
+  }
+  const auto def = write("moved.def", toy_frame({"u0 toy_inv + PLACED ( 4400 3200 ) FS", "u1 toy_inv + PLACED ( 14400 3200 ) FS",
+                                                 "u2 toy_inv + PLACED ( 2400 3200 ) FS", "u3 toy_inv + PLACED ( 8800 3200 ) FS"},
+                                                {"( u0 Y ) ( u1 A )", "( u2 Y ) ( u3 A )"}));
+  const std::vector<int> around{17, 25, 29, 33, 37, 41, 45, 48, 50};  // its wires begin in row 2
+  for (const bool full : {false, true}) {
+    SCOPED_TRACE(full);
+    Router r;
+    r.opt.gcell_bind = r.opt.gcell_repair = r.opt.partial_ripup = true;
+    r.opt.gcell_margin = 0;
+    r.opt.retry_passes = r.opt.final_passes = 1;
+    r.setup({"inou/lefdef/tests/data/cut_rules_toy.lef"}, def);
+    r.hints = plan;
+    r.run();
+    ASSERT_FALSE(r.nets[0].routed);
+    ASSERT_TRUE(r.nets[1].routed) << r.nets[1].fail_why;
+    const auto now = r.route_ledger->path(1);
+    for (int l = 0; full && l < int(r.L.size()); ++l) {  // the track of net 1 is the only one there is
+      for (int k = 0; k < int(r.L[l].tr.size()); ++k) {
+        if (std::ranges::none_of(r.L[l].tr[k].s, [](const auto& s) { return s.net == 1; })) {
+          r.block(l, k, 0, 16000, -2);
+        }
+      }
+    }
+    const auto metal = metal_of(r);
+    EXPECT_EQ(r.repair_by_plan(0), !full);
+    EXPECT_EQ(r.nets[0].routed, !full) << r.nets[0].fail_why;
+    EXPECT_TRUE(r.nets[1].routed) << r.nets[1].fail_why;
+    EXPECT_EQ(r.stat["plan_nets_moved"], 1);
+    EXPECT_EQ(r.stat["plan_paths_routed"], full ? 1 : 2);
+    EXPECT_EQ(r.route_ledger->path(1), full ? now : around);
+    EXPECT_EQ(r.net_hint[1], &old);
+    EXPECT_FALSE(r.nets[1].guide_failed);
+    if (full) {
+      EXPECT_EQ(metal_of(r), metal);
+    }
+  }
+}
+
+TEST(RouteRepair, ThePlanJoinsARoutedNetWhereItsWiresBegin) {
+  // Pins on M1, wires from M2 up. The pins of net 1 reach over a border between two rows of tiles: their middle is in the
+  // upper one, which has no tracks here, and the wires begin in the lower one. There net 1 has the one track that net 0
+  // needs. It can go through the bottom row, but no way leads to the upper one.
+  auto plan = std::make_shared<livehd::gcell::Hints>();
+  plan->cols = plan->rows = 4;
+  plan->tile_w = 4000;
+  plan->tile_h = 4000;
+  plan->y0 = -3400;
+  plan->site_capacity.assign(16, 40);
+  plan->nets["n1"].edges = {8, 10};
+  plan->edge_capacity.assign(32, 4);
+  plan->edge_capacity[8] = plan->edge_capacity[10] = 1;
+  plan->edge_capacity[3] = 0;
+  for (int tile = 4; tile < 16; ++tile) {
+    plan->edge_capacity[2 * tile + 1] = 0;
+    plan->edge_capacity[2 * tile] = tile < 8 ? plan->edge_capacity[2 * tile] : 0;
+  }
+  Router r;
+  r.opt.layers = "M2:M4";
+  r.opt.gcell_bind = r.opt.gcell_repair = r.opt.partial_ripup = true;
+  r.opt.final_passes = 2;
+  r.setup({"inou/lefdef/tests/data/cut_rules_toy.lef"},
+          write("border.def", toy_frame({"u0 toy_inv + PLACED ( 4400 0 ) N", "u1 toy_inv + PLACED ( 14400 0 ) N", "u2 toy_inv + PLACED ( 2400 3200 ) FS",
+                                         "u3 toy_inv + PLACED ( 8800 3200 ) FS"},
+                                        {"( u0 Y ) ( u1 A )", "( u2 Y ) ( u3 A )"})));
+  r.hints = plan;
+  r.run();
+  EXPECT_TRUE(r.nets[0].routed) << r.nets[0].fail_why;
+  EXPECT_TRUE(r.nets[1].routed) << r.nets[1].fail_why;
+  EXPECT_EQ(r.stat["plan_kept"], 1);
+  EXPECT_EQ(r.stat["partial_over_plan"], 0);
+}
+
+TEST(RouteRepair, InPartsLeavesANetWithAFloatingCellAlone) {
+  // Its cells would keep the sites that a repair gave them when the repair is undone, and their neighbours would not.
+  Router r;
+  r.opt.prelegal = true;
+  r.setup({"inou/lefdef/tests/data/cut_rules_toy.lef"},
+          write("floating.def", toy_frame({"u0 toy_inv + PLACED ( 1200 3200 ) FS", "u1 toy_inv + PLACED ( 12000 6400 ) N"}, {"( u0 Y ) ( u1 A )"})));
+  ASSERT_FALSE(r.cinfo[r.nets[0].pins[0].comp].settled);
+  EXPECT_FALSE(r.repair_in_parts(0));
+  EXPECT_EQ(r.stat["partial_tried"], 0);
+  EXPECT_FALSE(r.cinfo[r.nets[0].pins[0].comp].settled);
+}
+
+TEST(RouteRepair, ANetThatStepsAsideTwiceComesBackWhole) {
+  // The way of net 1 runs over the metal of a pin of net 0, which cannot leave. Both tries fail and both find net 0 there.
+  Router r;
+  r.opt.retry_passes = r.opt.final_passes = 1;
+  r.setup(
+      {"inou/lefdef/tests/data/cut_rules_toy.lef"},
+      write("aside.def", toy_frame({"u0 toy_inv + PLACED ( 1200 3200 ) FS", "u2 toy_inv + PLACED ( 4000 9600 ) FS", "u3 toy_inv + PLACED ( 8000 9600 ) FS"},
+                                   {"( u0 Y ) ( PIN p )", "( u2 Y ) ( u3 A )"},
+                                   "PINS 1 ;\n- p + NET n0 + DIRECTION OUTPUT + USE SIGNAL + LAYER M3 ( -70 -1000 ) ( 70 1000 ) + PLACED ( 11400 8000 ) N ;\n"
+                                   "END PINS\n")));
+  r.run();
+  ASSERT_TRUE(r.nets[0].routed);
+  ASSERT_FALSE(r.own[0].empty());
+  const auto bar = r.own[0].front();
+  std::vector<int64_t> path;
+  Cand start;
+  start.L = bar.l;
+  start.t = bar.t;
+  for (size_t s = 0; s < r.L[bar.l].stops.size(); ++s) {
+    if (r.L[bar.l].stops[s] > bar.lo && r.L[bar.l].stops[s] < bar.hi) {
+      path.push_back(r.sid(bar.l, bar.t, int(s)));
+      start.s = int(s);
+    }
+  }
+  r.xy(start.L, start.t, start.s, start.x, start.y);
+  ASSERT_GT(path.size(), 1u);
+  const auto accesses = [&] {
+    std::vector<std::pair<int, bool>> out;
+    for (const auto& pin : r.nets[0].pins) {
+      out.emplace_back(pin.used, pin.conn);
+    }
+    return out;
+  };
+  const auto metal = metal_of(r);
+  const auto pins = accesses();
+  r.rippable.assign(r.nets.size(), 1);
+  std::vector<int> cut;
+  EXPECT_FALSE(r.take_way(1, path, &start, nullptr, cut));
+  EXPECT_TRUE(cut.empty());
+  EXPECT_EQ(metal_of(r), metal);
+  EXPECT_EQ(accesses(), pins);
+}
+}  // namespace

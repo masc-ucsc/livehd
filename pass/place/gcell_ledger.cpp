@@ -2,8 +2,12 @@
 #include "gcell_ledger.hpp"
 
 #include <algorithm>
+#include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
+#include <queue>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -152,6 +156,192 @@ bool Route_ledger::attach(int net, int source, int target, Journal& journal) {
     return false;
   };
   return search(false) || (waiting && search(true));
+}
+bool Route_ledger::spread(const std::vector<Mover>& movers, const Window& window, const std::vector<int>& packed, Journal& journal, int64_t& work) {
+  constexpr int rounds = 12;
+  const int wide = window.right - window.left + 1, tall = window.high - window.low + 1;
+  const auto place = [&](int tile) {  // in the window, -1 outside
+    const int c = tile % cols_ - window.left, r = tile / cols_ - window.low;
+    return c >= 0 && c < wide && r >= 0 && r < tall ? r * wide + c : -1;
+  };
+  const auto far_end = [&](int edge) { return edge / 2 + (edge % 2 ? cols_ : 1); };
+  const auto inside = [&](int edge) { return place(edge / 2) >= 0 && place(far_end(edge)) >= 0; };
+  struct Edge {  // numbered as outside, but by the tile's place
+    int capacity = 0, limit = 0, nets = 0;
+    double dearer = 0;  // grows where a round left too many nets
+  };
+  std::vector<Edge> edges(2 * size_t(wide) * size_t(tall));
+  const auto local = [&](int edge) -> Edge& { return edges[size_t(2 * place(edge / 2) + edge % 2)]; };
+  for (int i = 0; i < int(edges.size()); ++i) {
+    const int edge = 2 * ((window.low + i / 2 / wide) * cols_ + window.left + i / 2 % wide) + i % 2;
+    if (i % 2 ? i / 2 / wide + 1 < tall : i / 2 % wide + 1 < wide) {
+      edges[i] = {capacity_[edge], std::max(capacity_[edge], usage(edge)), usage(edge), 0};
+    }
+  }
+  for (int edge : packed) {
+    if (inside(edge)) {
+      local(edge).dearer = 2;
+    }
+  }
+  struct Tree {
+    Path outside, found;
+    std::vector<std::vector<int>> groups;  // places the net has to join; those of one group are joined outside
+    double longest = 0;                    // the length it may have in the window
+    double care = 1;                       // how much it minds full edges: less each time it went too far around them
+  };
+  const auto length = [&](int i) { return double(i % 2 ? window.tile_height : window.tile_width); };
+  std::vector<Tree> trees(movers.size());
+  for (size_t i = 0; i < movers.size(); ++i) {
+    std::map<int, int> parent;
+    const auto root = [&](int tile) {
+      parent.try_emplace(tile, tile);
+      while (parent[tile] != tile) {
+        tile = parent[tile] = parent[parent[tile]];
+      }
+      return tile;
+    };
+    std::set<int> touched(movers[i].pins.begin(), movers[i].pins.end());
+    for (int edge : paths_.at(movers[i].net)) {
+      if (inside(edge)) {
+        --local(edge).nets;
+        trees[i].longest += length(edge);
+        continue;
+      }
+      trees[i].outside.push_back(edge);
+      parent[root(edge / 2)] = root(far_end(edge));
+      touched.insert({edge / 2, far_end(edge)});
+    }
+    std::map<int, std::vector<int>> groups;
+    for (int tile : touched) {
+      if (place(tile) >= 0) {
+        groups[root(tile)].push_back(place(tile));
+      }
+    }
+    for (auto& [_, places] : groups) {
+      trees[i].groups.push_back(std::move(places));
+    }
+  }
+  std::vector<double> cost(edges.size() / 2);
+  std::vector<int> came_by(edges.size() / 2), group_of(edges.size() / 2);
+  const auto other_end = [&](int i, int at) { return i / 2 == at ? at + (i % 2 ? wide : 1) : i / 2; };
+  const auto route = [&](Tree& tree) {
+    std::ranges::fill(group_of, -1);
+    for (size_t g = 0; g < tree.groups.size(); ++g) {
+      for (int at : tree.groups[g]) {
+        group_of[at] = int(g);
+      }
+    }
+    std::vector<int> reached = tree.groups.empty() ? std::vector<int>{} : tree.groups[0];
+    for (size_t left = tree.groups.size(); left > 1; --left) {
+      if (work <= 0) {
+        return false;
+      }
+      std::ranges::fill(cost, std::numeric_limits<double>::infinity());
+      work -= int64_t(cost.size() / 16);  // to clear a tile is that much cheaper than to visit it
+      std::priority_queue<std::pair<double, int>, std::vector<std::pair<double, int>>, std::greater<>> front;
+      for (int at : reached) {
+        group_of[at] = 0;
+        cost[at] = 0;
+        came_by[at] = -1;
+        front.push({0, at});
+      }
+      int end = -1;
+      while (!front.empty() && end < 0) {
+        const auto [so_far, at] = front.top();
+        front.pop();
+        --work;
+        if (group_of[at] > 0) {
+          end = at;
+        } else if (so_far <= cost[at]) {
+          for (int i : {2 * at, 2 * at + 1, at % wide > 0 ? 2 * (at - 1) : -1, 2 * (at - wide) + 1}) {
+            if (i < 0 || edges[i].limit == 0) {
+              continue;
+            }
+            const auto& e = edges[i];
+            const double full = double(e.nets + 1) / std::max(1, e.capacity);
+            const double crowd = 4 * full * full * full * full + 10. * std::max(0, e.nets + 1 - e.limit) + e.dearer;
+            const double sum = so_far + (1 + tree.care * crowd) * length(i);
+            if (const int next = other_end(i, at); sum < cost[next]) {
+              cost[next] = sum;
+              came_by[next] = i;
+              front.push({sum, next});
+            }
+          }
+        }
+      }
+      if (end < 0) {
+        return false;
+      }
+      const auto& group = tree.groups[group_of[end]];
+      reached.insert(reached.end(), group.begin(), group.end());
+      for (int at = end; came_by[at] >= 0;) {
+        const int i = came_by[at];
+        tree.found.push_back(i);
+        ++edges[i].nets;
+        at = other_end(i, at);
+        reached.push_back(at);
+      }
+    }
+    return true;
+  };
+  const auto take_back = [&](Tree& tree) {
+    for (int i : tree.found) {
+      --edges[i].nets;
+    }
+    tree.found.clear();
+  };
+  const auto long_now = [&](const Tree& tree) {
+    double sum = 0;
+    for (int i : tree.found) {
+      sum += length(i);
+    }
+    return sum;
+  };
+  for (auto& tree : trees) {  // a quarter and two tiles more than now, or than the shortest way
+    tree.care = 0;
+    if (!route(tree)) {
+      return false;
+    }
+    tree.longest = 1.25 * std::max(tree.longest, long_now(tree)) + 2. * double(std::max(window.tile_width, window.tile_height));
+    tree.care = 1;
+    take_back(tree);
+  }
+  for (int round = 0; round < rounds; ++round) {
+    for (auto& tree : trees) {
+      take_back(tree);
+      if (!route(tree)) {
+        return false;
+      }
+    }
+    bool fits = true;
+    for (auto& tree : trees) {
+      if (long_now(tree) > tree.longest) {
+        fits = false;
+        tree.care /= 2;
+      }
+      for (int i : tree.found) {
+        if (edges[i].nets > edges[i].limit) {
+          fits = false;
+          edges[i].dearer += 1;
+        }
+      }
+    }
+    if (!fits) {
+      continue;
+    }
+    for (size_t m = 0; m < movers.size(); ++m) {
+      auto path = std::move(trees[m].outside);
+      for (int i : trees[m].found) {
+        path.push_back(2 * ((window.low + i / 2 / wide) * cols_ + window.left + i / 2 % wide) + i % 2);
+      }
+      std::ranges::sort(path);
+      if (path != paths_[movers[m].net]) {
+        replace(movers[m].net, std::move(path), false, &journal);
+      }
+    }
+    return true;
+  }
+  return false;
 }
 void Route_ledger::restore(Journal& journal) {
   for (auto i = journal.rbegin(); i != journal.rend(); ++i) {

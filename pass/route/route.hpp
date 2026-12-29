@@ -115,6 +115,9 @@ struct Settings {
   bool atomic = true;
   int recover_moves = 6, recover_victims = 8;
   int txn_calls = 64;          // route calls one recovery-2 transaction may make (its whole rip-up chain)
+  // partial_ripup: a failed net may first go through others, which lose only the metal in its way and are joined again. Where
+  // tile edges of the global route are full (gcell_repair), others move to freer ones in it first.
+  bool partial_ripup = false;
   int recover_calls = 512;     // route calls all the repairs of one failed net may make in a pass
   double recover_expand = 8;   // and search expansions: this many times the per-call budget (0: no limit)
   double recover_total = 0.5;  // all the transactions: this many net budgets (recover_expand) per net left (0: no limit)
