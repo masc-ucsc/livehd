@@ -121,4 +121,39 @@ endmodule
 ''')
 err = synth('fit_ported', 'synth.memory=sram_fit', src=ported)
 assert 'became macros' not in err, err
+
+# An array that powers on to something other than zero has no macro, so it becomes flops. This one has more entries than
+# the default loop limit (4000) of the reader that expands it.
+contents = root / 'contents.v'
+contents.write_text('''module top(input clk, input [12:0] ra, wa, input wd, we, output reg q);
+  reg mem [0:4999];
+  integer k;
+  initial for (k = 0; k < 5000; k = k + 1) mem[k] = 1'b1;
+  always @(posedge clk) begin if (we) mem[wa] <= wd; q <= mem[ra]; end
+endmodule
+''')
+err = synth('contents', 'synth.memory=sram', src=contents)
+assert 'became macros' not in err and 'memory-init-dropped' not in err, err
+synth('contents_forbidden', 'synth.memory=sram', 'synth.memory.require_sram=true', src=contents, refusal='power-on contents')
+err = synth('contents_flops', 'synth.memory=flops', 'synth.drop_init=true', src=contents)
+net = '\n'.join(p.read_text() for p in (root / 'contents_flops_net').glob('*.v'))
+flops = len(re.findall(r'^\s*sky130_fd_sc_hd__(?:e?df\w+) ', net, re.M))
+assert flops >= 5000, flops
+# synth.drop_init gives up what the array powers on to, as it does for a register: then it is a macro.
+for mapper in ('bsyn', 'abc'):
+    err = synth('contents_' + mapper, 'synth.memory=sram', 'synth.memory.require_sram=true', 'synth.drop_init=true',
+                'synth.mapper=' + mapper, src=contents)
+    assert '1 memories became macros' in err and 'memory-init-dropped' in err, err
+# Nothing writes a ROM: its contents are its function, and stay.
+for name, write in (('rom', ''), ('rom_off', "if (1'b0) mem[ra] <= 8'd0;")):
+    rom = root / (name + '.v')
+    rom.write_text(f'''module top(input clk, input [8:0] ra, output reg [7:0] q);
+  reg [7:0] mem [0:511];
+  integer k;
+  initial for (k = 0; k < 512; k = k + 1) mem[k] = k * 37;
+  always @(posedge clk) begin {write} q <= mem[ra]; end
+endmodule
+''')
+    err = synth(name, 'synth.memory=sram', 'synth.drop_init=true', src=rom)
+    assert 'became macros' not in err and 'memory-init-dropped' not in err, err
 print('PASS')

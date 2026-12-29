@@ -268,7 +268,11 @@ Key invariants the lowering maintains:
   and the initializer of a constant table of more than 2^16 entries. A write
   dropped from an `initial` block leaves the power-on contents of its array
   unknown, except that a hierarchical one (`initial u.s[1] = …`) is dropped with
-  the child unchanged;
+  the child unchanged. A `for` loop of an `initial` block is walked past
+  `unroll_limit`, up to 2^20 iterations in the block, as it only gives values. A
+  plain variable that nothing outside the `initial` blocks names can carry a
+  constant from one statement to the next (`p = 4*k + 1; mem[k] = p[5:0];`),
+  with blocking writes only;
 - a variable can have several kinds of driver, each for its own bits: a delay
   line whose first entry is the input (`assign s[0] = d;` next to `always_ff
   @(posedge clk) s[i] <= s[i-1];`), two clocks, a clock and a latch, one latch

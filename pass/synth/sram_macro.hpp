@@ -81,10 +81,14 @@ void scale_to_technology(Sram_tech& tech, double not_area, double fo4_ps, double
 
 // Why no generated macro can realize `mem` (forwarding between ports, power-on contents, a
 // whole-array update/reset or read, a loader image, an unknown size), or empty when one can.
-[[nodiscard]] std::string sram_macro_refusal(const hhds::Node_class& mem);
+// `drop_contents` (synth.drop_init) allows power-on contents in an array the design writes. A ROM keeps them.
+[[nodiscard]] std::string sram_macro_refusal(const hhds::Node_class& mem, bool drop_contents = false);
+
+// Remove the power-on contents of `mem` if nothing else keeps it from being a macro. False if they stay.
+bool drop_contents_for_macro(const hhds::Node_class& mem);
 
 // Check on the source graph, before the mapper can lower a large unsupported array.
-[[nodiscard]] std::string check_sram_arrays(const hhds::Graph& graph, uint64_t min_bits);
+[[nodiscard]] std::string check_sram_arrays(const hhds::Graph& graph, uint64_t min_bits, bool drop_contents = false);
 
 struct Sram_macro {
   std::string name;

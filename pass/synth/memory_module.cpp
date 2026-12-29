@@ -829,7 +829,11 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // mapped netlist REFUTES on a read of a never-written entry. A scalar
       // constant-D reg keeps its flop the same way.
       std::ofstream out(script);
-      out << "read_slang --top " << name << " --no-proc --ignore-timing -I " << rtl_dir.string() << ' ' << (dir / (name + ".v")).string() << '\n'
+      // The wrapper's INIT loop has one iteration per entry; read_slang stops
+      // at 4000 by default. The rest leaves its small per-port loops that much.
+      const auto unroll_limit = std::max<int64_t>(mem_size, 0) + 4000;
+      out << "read_slang --top " << name << " --no-proc --ignore-timing --unroll-limit " << unroll_limit << " -I " << rtl_dir.string() << ' '
+          << (dir / (name + ".v")).string() << '\n'
           << "hierarchy -top " << name << "\nflatten\nproc -ifx\nopt -nosdff\nmemory_map\nopt -nosdff -keepdc\npmuxtree\nbmuxmap\n"
           << "yosys2lg -path {{path}}\n";
     }
@@ -1111,7 +1115,8 @@ std::shared_ptr<hhds::Graph> enclose_native_memory(hhds::Graph& parent, const hh
 }
 
 std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold pass_mode,
-                                                               uint64_t max_bits, std::vector<Memory_row>* report, const Direct_memory& direct) {
+                                                               uint64_t max_bits, bool drop_init, std::vector<Memory_row>* report,
+                                                               const Direct_memory& direct) {
   std::vector<std::shared_ptr<hhds::Graph>> modules;
   std::unique_ptr<Scratch> scratch;
   fs::path rtl;
@@ -1246,7 +1251,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         // The synth.memory=sram flow: a generated macro has any number of ports, so neither `oversized` nor
         // `many_ports` applies. A memory folds when it is below the smallest macro (memory_max_bits)
         // or when no macro can realize it.
-        const auto why_not = sram_macro_refusal(mem);
+        const auto why_not = sram_macro_refusal(mem, drop_init);
         const bool tiny = max_bits && bits && size < (max_bits + bits - 1) / bits;
         // sram_fit (placed `auto`): only a shape an SRAM macro generator would produce becomes a macro; a shallow or
         // many-ported array (a register file) is cheaper and placeable as flops.
@@ -1308,6 +1313,12 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
                     : "auto: " + std::to_string(size * bits) + " bits > memory_max_bits=" + std::to_string(max_bits);
         }
         record(map ? "flops" : (inline_array ? "inline-array" : "native"), std::move(why));
+      }
+      if (drop_init && !map && generates_sram(pass_mode) && drop_contents_for_macro(mem)) {
+        diag::warn("pass.synth", "memory-init-dropped", "unsupported")
+            .msg("memory '{}': synth.drop_init=true discarded its power-on contents ({} x {} bits): it becomes an SRAM macro", gu::default_instance_name(mem),
+                 size, bits)
+            .emit();
       }
       if (!map && !inline_array) {
         continue;

@@ -507,7 +507,11 @@ with `synth.drop_init=true` and pre-mapped inputs.
 Without a matching implementation, synthesis preserves the bit in a native
 register and physical handoff diagnoses the register. Explicit
 `synth.drop_init=true` allows mapping to an ordinary FF and reports the
-number of affected bits with diagnostic `dff-init-dropped`. The
+number of affected bits with diagnostic `dff-init-dropped`. It also lets
+an array that the design writes become an SRAM macro (`synth.memory=sram`)
+when only its nonzero power-on contents are in the way, and reports it with
+`memory-init-dropped`; without the option that array becomes flops. A ROM,
+which nothing writes, keeps its contents. The
 [synthetic technology](../../tech/lhdfake2n/README.md) exercises these cases.
 
 ## Fanout buffering and placement

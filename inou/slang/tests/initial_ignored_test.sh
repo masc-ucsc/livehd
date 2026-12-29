@@ -4,7 +4,8 @@
 # `initial-ignored` reports what the reader's initial-block harvest dropped,
 # and only that. A block whose constant register and memory initialization was
 # kept whole (direct writes, an element list, a constant-bounded for loop with
-# values from its counter) is silent; a block with a non-constant write, an
+# values from its counter, a value computed in a plain variable that only the
+# block uses) is silent; a block with a non-constant write, an
 # x/z value, a system task, a loop that does not fold, a delay, or element
 # writes no memory takes warns, naming the first such thing at its line.
 
@@ -65,6 +66,42 @@ grep -Eq "initial q = .*3c" "$W/kept_loop_out.v" || fail "kept_loop lost its reg
 grep -Eq "INIT\([0-9]+'sh4030201\)" "$W/kept_list_out.v" || fail "kept_list lost its memory contents"
 grep -Eq "INIT\([0-9]+'sh8070605\)" "$W/kept_header_counter_out.v" || fail "kept_header_counter lost its memory contents"
 grep -Eq "INIT\([0-9]+'sh13021100\)" "$W/kept_body_counter_out.v" || fail "kept_body_counter does not step the counter that its body writes"
+
+# A plain variable of the block carries a value from one statement to the next.
+# <name> <declarations> <initial-block body> <INIT, as m[3]m[2]m[1]m[0]>
+kept_scratch() {
+  fixture "$1" "$3"
+  sed -i "s/^  integer k;/  integer k; $2/" "$W/$1.v"
+  compile "$1"
+  if grep -q '"initial-ignored"' "$W/$1.jsonl" 2>/dev/null; then
+    cat "$W/$1.jsonl" >&2
+    fail "$1: a block whose variable has a constant value was reported as ignored"
+  fi
+  grep -Eq "INIT\([0-9]+'sh$4\)" "$W/$1_out.v" || { grep INIT "$W/$1_out.v" >&2; fail "$1: wrong memory contents"; }
+}
+kept_scratch scratch_index "integer p;" "for (k = 0; k < 4; k = k + 1) begin p = 3 * k + 1; m[k] = p[7:0]; end" "a070401"
+kept_scratch scratch_running "integer p;" "p = 5; for (k = 0; k < 4; k = k + 1) begin m[k] = p; p = p + 2; end" "b090705"
+kept_scratch scratch_update "integer p; reg [7:0] s;" "p = 1; p += 2; s = 8'h10; s[3:0] = p; s = s + 1; {p, s} = {24'd0, s, s}; for (k = 0; k < 4; k = k + 1) m[k] = s + p;" "28282828"
+kept_scratch scratch_automatic "" "for (k = 0; k < 4; k = k + 1) begin automatic int x = k * 2; x++; m[k] = x; end" "7050301"
+kept_scratch scratch_counter "integer p;" "for (p = 0; p < 4; p = p + 1) m[p] = 8'h77; p = 0; for (; p < 4; p = p + 1) m[p] = p + 1;" "4030201"
+kept_scratch scratch_branch "integer p;" "p = 2; if (p == 2) p = 6; else p = d; for (k = 0; k < 4; k = k + 1) m[k] = p;" "6060606"
+
+# More entries than unroll_limit: walked, since an initial loop builds no logic.
+cat >"$W/deep.v" <<'SV'
+module deep(input clk, we, input [12:0] wa, ra, input wd, output rd);
+  reg m [0:8191];
+  integer k;
+  initial for (k = 0; k < 8192; k = k + 1) m[k] = k[0];
+  always @(posedge clk) if (we) m[wa] <= wd;
+  assign rd = m[ra];
+endmodule
+SV
+compile deep
+if grep -q '"initial-ignored"' "$W/deep.jsonl" 2>/dev/null; then
+  cat "$W/deep.jsonl" >&2
+  fail "deep: the contents of an 8192-entry memory were ignored"
+fi
+grep -Eq "INIT\([0-9]+'sh0?a{2047}[0-9a-f]\)" "$W/deep_out.v" || fail "deep: wrong memory contents"
 
 # Verilog functions default to static lifetime. This table uses only scratch
 # locals assigned on every path. A read of retained state must still warn.
@@ -127,6 +164,13 @@ check_dropped unknown_value "q = 8'hxx;" "value for 'q' that is not a known cons
 check_dropped system_task "q = 8'h01; \$display(\"q\");" "call to \\\$display"
 check_dropped loop_not_folding "for (k = 0; k < d; k = k + 1) m[k] = 8'h00;" "for loop whose bounds or steps do not fold"
 check_dropped delayed "#5 q = 8'h01;" "Timed statement"
+# A value that is not known, or that the hardware shows, does not count as one.
+check_dropped scratch_nonconst "k = d; m[0] = k;" "a value for 'k' that is not a known constant"
+check_dropped scratch_maybe "k = 1; if (we) k = 2; m[k] = 8'h01;" "conditional initializer with a nonconstant guard"
+check_dropped scratch_nonblocking "k = 1; k <= 2; m[k] = 8'h01;" "nonblocking write"
+check_dropped scratch_operand "k = 1; m[k++] = 8'h01;" "operands write a variable"
+check_dropped scratch_unset "m[k] = 8'h01;" "element write to 'm' whose index or value is not a known constant"
+check_dropped loop_too_long "for (k = 0; k >= 0; k = k + 1) m[k[1:0]] = 8'h00;" "for loop past the 1048576 iterations"
 # A bit of a plain vector is not a memory element: no memory keeps it.
 check_dropped vector_bit "q[3] = 1'b1;" "a write to part of 'q'"
 

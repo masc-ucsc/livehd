@@ -7517,7 +7517,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       std::string errors;
       for (const auto& g : var.graphs) {
         if (g) {
-          errors += livehd::synth::check_sram_arrays(*g, minimum);
+          errors += livehd::synth::check_sram_arrays(*g, minimum, truthy(synth_set(opts, "drop_init", "false")));
         }
       }
       if (!errors.empty()) {

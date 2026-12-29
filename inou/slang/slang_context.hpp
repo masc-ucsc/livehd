@@ -527,6 +527,14 @@ struct Slang_module_state {
   };
   absl::flat_hash_map<const slang::ast::ProceduralBlockSymbol*, Initial_harvest>  initial_harvest_;
   Initial_harvest*                                                                initial_harvest_cur_ = nullptr;
+  // Plain variables the `initial` block being walked keeps a value in for its
+  // own later statements (`pp = 4*k + 1; mem[k] = pp[5:0];`). The value one has
+  // at this point is an eval_ctx_ local, absent while it is not known.
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> initial_scratch_;
+  // Every variable this module names outside its `initial` blocks.
+  std::optional<absl::flat_hash_set<const slang::ast::ValueSymbol*>> body_refs_;
+  // Loop iterations left for the block, past the unroll_limit of each loop.
+  int64_t initial_loop_budget_ = 0;
   absl::flat_hash_set<const slang::ast::ProceduralBlockSymbol*>                   plusarg_blocks_;
   absl::flat_hash_set<const slang::ast::ValueSymbol*>                             plusarg_vars_;
   absl::flat_hash_set<const slang::ast::Expression*>                              readmem_calls_;
@@ -1106,6 +1114,7 @@ private:
   static bool is_entry_array(const slang::ast::Type& type);
   bool keeps_power_on_contents(const slang::ast::ValueSymbol& sym);
   const Entry_writes* module_writes(const slang::ast::ValueSymbol& sym);
+  bool is_initial_scratch(const slang::ast::ValueSymbol& sym);
   // What a constant gave an array: nothing at all when it has another shape,
   // and otherwise whether some and whether all of its bits are known.
   struct Harvested {

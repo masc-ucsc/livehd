@@ -36,10 +36,13 @@ struct Shape {
   std::vector<bool> read_sync;  // per read port, in port order
   int writes = 0;
   bool gateable_clock = true;
+  bool contents = false;  // powers on to something other than zero
   std::string refuse;  // why the memory has no macro realization
 };
 
-Shape shape_of(const hhds::Node_class& memory) {
+// `drop_contents` (synth.drop_init) ignores the power-on contents of an array the design writes. One that nothing
+// writes is a ROM, whose contents are its function.
+Shape shape_of(const hhds::Node_class& memory, bool drop_contents = false) {
   Shape s;
   const std::optional<hhds::Node_class> mem = memory;
   if (gu::memory_image_of(memory)) {
@@ -47,6 +50,7 @@ Shape shape_of(const hhds::Node_class& memory) {
     return s;
   }
   std::map<int, int> rdport;  // port block -> 0 write, 1 async read, 2 sync read
+  std::set<int> disabled;     // port blocks whose enable is a constant 0
   for (const auto& in_pin : mem->inp_sorted_pins()) {
     const auto drv = in_pin.get_driver_pin();
     const int pid = static_cast<int>(in_pin.get_port_id()), off = pid % Ntype::Memory_port_stride;
@@ -60,6 +64,11 @@ Shape shape_of(const hhds::Node_class& memory) {
       case 1: s.bits = static_cast<uint64_t>(cst().value_or(0)); break;
       case 9: s.size = static_cast<uint64_t>(cst().value_or(0)); break;
       case 8: s.wensize = static_cast<uint64_t>(std::max<int64_t>(cst().value_or(1), 1)); break;
+      case 4:
+        if (cst() == 0) {
+          disabled.insert(pid / Ntype::Memory_port_stride);
+        }
+        break;
       case 5:
         if (cst().value_or(1) != 0) {
           s.refuse = "forwarding between ports";
@@ -72,11 +81,7 @@ Shape shape_of(const hhds::Node_class& memory) {
         rdport[pid / Ntype::Memory_port_stride] = static_cast<int>(kind.value_or(Ntype::Memory_rdport_async));
         break;
       }
-      case 11:
-        if (!cst() || *cst() != 0) {
-          s.refuse = "power-on contents";
-        }
-        break;
+      case 11: s.contents = !cst() || *cst() != 0; break;
       case 12:
       case 14: s.refuse = "whole-array update or reset"; break;
       case 7:
@@ -92,12 +97,17 @@ Shape shape_of(const hhds::Node_class& memory) {
       s.refuse = "whole-array read";
     }
   }
+  bool written = false;
   for (const auto& [block, kind] : rdport) {
     if (kind == 0) {
       ++s.writes;
+      written |= !disabled.contains(block);
     } else {
       s.read_sync.push_back(kind == Ntype::Memory_rdport_sync);
     }
+  }
+  if (s.refuse.empty() && s.contents && !(drop_contents && written)) {
+    s.refuse = "power-on contents";
   }
   if (s.refuse.empty() && (s.bits == 0 || s.size == 0)) {
     s.refuse = "unknown width or depth";
@@ -385,15 +395,28 @@ std::optional<Model> model_of(hhds::Graph& graph, const Sram_tech& tech) {
 
 }  // namespace
 
-std::string sram_macro_refusal(const hhds::Node_class& mem) { return shape_of(mem).refuse; }
+std::string sram_macro_refusal(const hhds::Node_class& mem, bool drop_contents) { return shape_of(mem, drop_contents).refuse; }
 
-std::string check_sram_arrays(const hhds::Graph& graph, uint64_t min_bits) {
+bool drop_contents_for_macro(const hhds::Node_class& mem) {
+  if (sram_macro_refusal(mem).empty() || !sram_macro_refusal(mem, true).empty()) {
+    return false;
+  }
+  for (const auto& in_pin : mem.inp_sorted_pins()) {
+    if (in_pin.get_port_id() % Ntype::Memory_port_stride == 11) {
+      in_pin.del_sink();
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string check_sram_arrays(const hhds::Graph& graph, uint64_t min_bits, bool drop_contents) {
   std::string errors;
   for (const auto mem : graph.body().nodes()) {
     if (gu::type_op_of(mem) != Ntype_op::Memory) {
       continue;
     }
-    auto shape = shape_of(mem);
+    auto shape = shape_of(mem, drop_contents);
     if (shape.bits && shape.size && min_bits && shape.size <= (min_bits - 1) / shape.bits) {
       continue;
     }

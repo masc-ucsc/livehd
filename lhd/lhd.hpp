@@ -2372,7 +2372,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "Assert at power-up and release before the first clock. Requires matching clear/preset cells"},
     {"drop_init", "false", Synth_set_option::Kind::boolean,
      "map a resetless register with a power-on `initial` value to a plain DFF cell and drop the value (what Yosys does "
-     "for an ASIC), instead of keeping it on a native flop that cannot be placed"},
+     "for an ASIC), instead of keeping it on a native flop that cannot be placed. Also drop the power-on contents of an "
+     "array that the design writes when they alone keep it from being an SRAM macro (synth.memory=sram); a ROM keeps them"},
     {"released_outputs", "keep", Synth_set_option::Kind::file,
      "keep|drive: top outputs that can release (high impedance). keep prints an assign with 1'bz for each of them, with a "
      "warning, and synth.place refuses the design. drive builds gates that always drive: the netlist loses the drive mask, "

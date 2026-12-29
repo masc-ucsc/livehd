@@ -879,6 +879,10 @@ struct Whole_store_collector : public slang::ast::ASTVisitor<Whole_store_collect
   }
 };
 
+// Loop iterations one `initial` block can have: as many as the bits of the
+// largest contents that are kept (carries_contents).
+constexpr int64_t kInitial_loop_iterations = int64_t{1} << 20;
+
 // Every variable that running a statement can change: assignment targets (an
 // output argument is one), `++`/`--` operands, and what a called task writes.
 struct Initial_write_collector : public slang::ast::ASTVisitor<Initial_write_collector, slang::ast::VisitFlags::AllGood> {
@@ -2909,6 +2913,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
   // SystemVerilog initializes every static variable before any `initial` block
   // starts, so a block overrides a declaration wherever the two sit.
   body_drives_.reset();
+  body_refs_.reset();
   initial_written_.clear();
   Initial_write_collector initial_writes;
   std::vector<const slang::ast::ValueSymbol*> partial_decl_inits;  // some x/z bits in the initializer
@@ -2952,12 +2957,16 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
           pbs.getBody().visit(initial_writes);
         } else if (!plusarg_blocks_.contains(&pbs)) {
           initial_harvest_cur_ = &initial_harvest_[&pbs];
+          initial_loop_budget_ = kInitial_loop_iterations;
           collect_initial_values(pbs.getBody());
           initial_harvest_cur_ = nullptr;
           if (std::exchange(initial_jump_, Initial_jump::none) != Initial_jump::none) {
             Initial_write_collector writes;  // what the jump skipped is not known
             pbs.getBody().visit(writes);
             forget_inits(writes.written);
+          }
+          for (const auto* sym : std::exchange(initial_scratch_, {})) {
+            eval_ctx_->deleteLocal(sym);
           }
         }
       }
@@ -3347,10 +3356,12 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
 // program-order forwarding).
 // Walk an `initial` block body, recording constant scalar-register and
 // `mem[const]` assignments. Direct assignments and constant-bounded for loops
-// are captured. Anything else is skipped: the first thing skipped is noted
-// (note_initial_dropped) for the block's `initial-ignored` warning, and what it
-// writes has no known power-on value any more. Keeping the value from before
-// it would state contents the source replaces.
+// are captured, and so is the value of a plain variable that only `initial`
+// blocks use (is_initial_scratch), for the statements after it. Anything else
+// is skipped: the first thing skipped is noted (note_initial_dropped) for the
+// block's `initial-ignored` warning, and what it writes has no known power-on
+// value any more. Keeping the value from before it would state contents the
+// source replaces.
 void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
   using slang::ast::ExpressionKind;
   using slang::ast::StatementKind;
@@ -3360,12 +3371,40 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
     stmt.visit(writes);
     forget_inits(writes.written);
   };
+  // An operand that itself writes scratch (`m[n++] = 1`) can be evaluated more than once here.
+  const auto writes_scratch = [&](std::initializer_list<const slang::ast::Expression*> operands) {
+    if (initial_scratch_.empty()) {
+      return false;
+    }
+    Initial_write_collector writes;
+    for (const auto* operand : operands) {
+      operand->visit(writes);
+    }
+    return std::ranges::any_of(writes.written, [&](const auto* sym) { return initial_scratch_.contains(sym); });
+  };
   switch (stmt.kind) {
-    case StatementKind::Empty              :
-    case StatementKind::VariableDeclaration: return;  // no effect of its own (a for header declares its counter so)
+    case StatementKind::Empty              : return;
+    case StatementKind::VariableDeclaration: {
+      // `automatic int x = 4 * i;` sets x each time control gets here. (A for
+      // header declares its counter so too: the loop binds it again.)
+      const auto& var = stmt.as<slang::ast::VariableDeclStatement>().symbol;
+      if (var.lifetime == slang::ast::VariableLifetime::Automatic && is_initial_scratch(var)) {
+        const auto* init = var.getInitializer();
+        const auto value = init == nullptr ? std::optional<slang::ConstantValue>(slang::ConstantValue()) : try_eval(*init);
+        if (value) {
+          initial_scratch_.insert(&var);
+          eval_ctx_->createLocal(&var, *value);
+        } else {
+          forget_inits({&var});
+        }
+      }
+      return;
+    }
     case StatementKind::Conditional: {
       const auto& branch = stmt.as<slang::ast::ConditionalStatement>();
-      if (const auto taken = const_cond_value(branch)) {
+      if (std::ranges::any_of(branch.conditions, [&](const auto& c) { return writes_scratch({c.expr}); })) {
+        drop(stmt.sourceRange, "a conditional initializer whose guard writes a variable");
+      } else if (const auto taken = const_cond_value(branch)) {
         if (*taken) {
           collect_initial_values(branch.ifTrue);
         } else if (branch.ifFalse) {
@@ -3436,20 +3475,39 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
         }
         return;
       }
-      // The body of a loop writes the counter of a loop around it.
+      // The body of a loop writes the counter of a loop around it, or a
+      // statement updates scratch (`n += 2`, `n[3:0] = 5`).
       const slang::ast::Expression* target = nullptr;
-      if (const auto* assign = e.as_if<slang::ast::AssignmentExpression>()) {
+      const auto* assign = e.as_if<slang::ast::AssignmentExpression>();
+      if (assign != nullptr) {
         target = &assign->left();
       } else if (const auto* unary = e.as_if<slang::ast::UnaryExpression>(); unary != nullptr && slang::ast::OpInfo::isLValue(unary->op)) {
         target = &unary->operand();
       }
-      if (target != nullptr && target->kind == ExpressionKind::NamedValue && eval_ctx_
-          && eval_ctx_->findLocal(&target->as<slang::ast::NamedValueExpression>().symbol) != nullptr) {
-        if (!try_eval(e)) {
-          drop(e.sourceRange, "a write to a loop counter that is not a constant");
-          initial_jump_ = Initial_jump::block;  // what the loops store after it is not known
+      // A nonblocking write takes effect after the statements that follow it.
+      if (assign != nullptr && assign->isNonBlocking()) {
+        Initial_write_collector writes;
+        writes.target(*target);
+        if (std::ranges::any_of(writes.written, [&](const auto* sym) { return is_initial_scratch(*sym); })) {
+          drop(e.sourceRange, "a nonblocking write to a variable that is not a register");
+          return;
         }
-        return;
+      }
+      if (const auto* written = target != nullptr && eval_ctx_ ? lhs_base_symbol(*target) : nullptr;
+          written != nullptr && eval_ctx_->findLocal(written) != nullptr) {
+        if (initial_scratch_.contains(written)) {
+          if (!try_eval(e)) {
+            drop(e.sourceRange, absl::StrCat("a value for '", written->name, "' that is not a known constant"));
+          }
+          return;
+        }
+        if (target->kind == ExpressionKind::NamedValue) {
+          if (!try_eval(e)) {
+            drop(e.sourceRange, "a write to a loop counter that is not a constant");
+            initial_jump_ = Initial_jump::block;  // what the loops store after it is not known
+          }
+          return;
+        }
       }
       // `x += 1` reads the power-on value it would define: not an initializer.
       if (e.kind != ExpressionKind::Assignment || e.as<slang::ast::AssignmentExpression>().isCompound()) {
@@ -3458,6 +3516,10 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
       }
       const auto& as = e.as<slang::ast::AssignmentExpression>();
       const auto& lhs = as.left();
+      if (writes_scratch({&lhs, &as.right()})) {
+        drop(e.sourceRange, "an assignment whose operands write a variable");
+        return;
+      }
       std::optional<slang::ConstantValue> value;
       if (lhs.kind == ExpressionKind::NamedValue && !is_entry_array(*lhs.type)) {
         value = try_eval_const_net(as.right());
@@ -3502,6 +3564,7 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
           break;
         }
         eval_ctx_->createLocal(lv, init);
+        initial_scratch_.erase(lv);  // a counter now
         locals.push_back(lv);
       }
       if (valid && loop.loopVars.empty()) {
@@ -3522,16 +3585,16 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
             break;
           }
           eval_ctx_->createLocal(&sym, *cv);
+          initial_scratch_.erase(&sym);
           locals.push_back(&sym);
         }
       }
 
-      int iterations = 0;
+      // Only values come out of this loop, no logic, so a memory with more
+      // entries than unroll_limit is walked too.
+      int64_t iterations = 0;
+      bool too_long = false;
       while (valid) {
-        if (iterations++ >= options_.unroll_limit) {
-          valid = false;
-          break;
-        }
         if (loop.stopExpr != nullptr) {
           auto stop = try_eval(*loop.stopExpr);
           if (!stop) {
@@ -3541,6 +3604,12 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
           if (!stop->isTrue()) {
             break;
           }
+        }
+        --initial_loop_budget_;
+        if (iterations++ >= options_.unroll_limit && initial_loop_budget_ < 0) {
+          valid = false;
+          too_long = true;
+          break;
         }
         collect_initial_values(loop.body);
         if (initial_jump_ != Initial_jump::none) {  // what the jump skips is not known
@@ -3565,7 +3634,8 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
         // Never retain a partial loop initialization -- for the SCALAR register
         // values too, or an over-unroll_limit loop leaves a register holding the
         // last walked iteration's value as its power-on/reset state.
-        drop(stmt.sourceRange, "a for loop whose bounds or steps do not fold to constants");
+        drop(stmt.sourceRange, too_long ? absl::StrCat("a for loop past the ", kInitial_loop_iterations, " iterations that a block can have")
+                                        : "a for loop whose bounds or steps do not fold to constants");
       }
       if (initial_jump_ == Initial_jump::loop) {
         initial_jump_ = Initial_jump::none;
@@ -3636,6 +3706,13 @@ void Slang_context::harvest_initial_store(const slang::ast::Expression& lhs, con
       // harvest): do not turn `initial q = 'x` into a reset to `?`.
       if (value && value->isInteger() && !value->integer().hasUnknown()) {
         reg_init_vals_[sym] = const_text(value->integer());
+      } else {
+        drop(absl::StrCat("a value for ", named(sym), " that is not a known constant"));
+      }
+    } else if (is_initial_scratch(*sym)) {
+      if (value && value->isInteger() && (sym->getType().isFourState() || !value->integer().hasUnknown())) {
+        initial_scratch_.insert(sym);
+        eval_ctx_->createLocal(sym, *value);
       } else {
         drop(absl::StrCat("a value for ", named(sym), " that is not a known constant"));
       }
@@ -3726,12 +3803,54 @@ void Slang_context::set_entry_init(const slang::ast::ValueSymbol& sym, int64_t e
 // value, rather than the one an earlier initializer gave them.
 void Slang_context::forget_inits(const absl::flat_hash_set<const slang::ast::ValueSymbol*>& syms) {
   for (const auto* sym : syms) {
+    if (eval_ctx_) {
+      eval_ctx_->deleteLocal(sym);  // scratch, or the counter of a loop: that loop then drops
+    }
     reg_init_vals_.erase(sym);
     if (is_entry_array(sym->getType())) {
       mem_init_vals_.erase(sym);
       array_init_unknown_.insert(sym);
     }
   }
+}
+
+// A plain variable of this module that nothing but its `initial` blocks names:
+// it only carries a value from one of their statements to the next, so the
+// hardware never shows it.
+bool Slang_context::is_initial_scratch(const slang::ast::ValueSymbol& sym) {
+  if (initial_scratch_.contains(&sym)) {
+    return true;
+  }
+  if (!eval_ctx_ || body_ == nullptr || sym.kind != SymbolKind::Variable || !sym.getType().isIntegral() || is_entry_array(sym.getType())
+      || reg_syms_.contains(&sym) || input_syms_.contains(&sym) || output_syms_.contains(&sym) || plusarg_vars_.contains(&sym)) {
+    return false;
+  }
+  const auto* scope = sym.getParentScope();
+  while (scope != nullptr && scope != body_) {
+    scope = scope->asSymbol().getParentScope();
+  }
+  if (scope == nullptr) {
+    return false;  // a package's
+  }
+  if (!body_refs_) {
+    struct Refs : public slang::ast::ASTVisitor<Refs, slang::ast::VisitFlags::AllGood> {
+      absl::flat_hash_set<const slang::ast::ValueSymbol*> named;
+      void handle(const slang::ast::ValueExpressionBase& e) { named.insert(&e.symbol); }
+      void handle(const slang::ast::InstanceSymbol& inst) { inst.visitExprs(*this); }
+      void handle(const slang::ast::ProceduralBlockSymbol& block) {
+        if (block.procedureKind != slang::ast::ProceduralBlockKind::Initial) {
+          visitDefault(block);
+        }
+      }
+    } refs;
+    body_->visit(refs);
+    body_refs_ = std::move(refs.named);
+  }
+  if (body_refs_->contains(&sym)) {
+    return false;
+  }
+  const auto exports = xmr_exports_.find(body_);  // what other modules read of this one
+  return exports == xmr_exports_.end() || std::ranges::none_of(exports->second, [&](const auto& path) { return path.find(sym.name) != std::string::npos; });
 }
 
 // Contents that ride a memory's `initial=` keep an x bit as `?`.

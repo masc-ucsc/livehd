@@ -236,7 +236,8 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
   m.add_label_optional("drop_init",
                        "true|false map a resetless register with a power-on `initial` value to a plain DFF cell and drop the "
                        "value (what Yosys does for an ASIC), instead of keeping it on a native flop that cannot be placed "
-                       "(false, the default)",
+                       "(false, the default). Also drop the power-on contents of an array that the design writes when they "
+                       "alone keep it from being an SRAM macro",
                        "false");
   m.add_label_optional("derived_clock",
                        "true|false map a register clocked by region-internal logic that is not a recognized clock gate (a "
@@ -1162,7 +1163,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // Memories first: their lowering reads the shapes that feed the ports (a cprop `cond * lanes` enable, a constant lane
   // pattern), which a ware extraction would turn into an opaque instance.
   std::vector<livehd::synth::Memory_row> memory_table;
-  const auto memory_modules = livehd::synth::build_memory_modules(scratch_graphs, opts.memory_fold, opts.memory_max_bits, &memory_table);
+  const auto memory_modules = livehd::synth::build_memory_modules(scratch_graphs, opts.memory_fold, opts.memory_max_bits, opts.drop_init, &memory_table);
   const auto ware_modules = extract_ware();
   resolve_graphs.insert(resolve_graphs.end(), ware_modules.begin(), ware_modules.end());
   resolve_graphs.insert(resolve_graphs.end(), memory_modules.begin(), memory_modules.end());

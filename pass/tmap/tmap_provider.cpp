@@ -138,7 +138,7 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   if (*memory_mode != synth::Memory_fold::Never) {
     // Constant-0 enable lanes / address bits enter the
     // module as constants and unread dout bits are cleared, so the mapper drops their write and read-mux logic.
-    const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, nullptr,
+    const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, request.drop_init, nullptr,
                                                      [&](std::string_view name, const hhds::Node_class& memory, const hhds::Node_class& source) {
                                                        register_file = true;  // a lowered array, not an SRAM macro
                                                        return generator && generator->claim(name, memory, source);
