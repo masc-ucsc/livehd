@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <stdexcept>
 #include <vector>
 
 namespace livehd::placement {
@@ -13,12 +14,14 @@ struct Edge {
   double weight;
 };
 
-void relax_axis(DreamPlace::native::Design& d, bool horizontal, bool move_macros, double clock_cohesion) {
+void relax_axis(DreamPlace::native::Design& d, bool horizontal, bool move_macros, double clock_cohesion, std::span<const std::uint8_t> anchors) {
   auto& pos = horizontal ? d.node_x : d.node_y;
   const auto& offset = horizontal ? d.pin_offset_x : d.pin_offset_y;
   const auto& width = horizontal ? d.node_size_x : d.node_size_y;
   const int n = d.num_movable;
-  const auto movable = [&](int cell) { return !d.legalization_fixed(cell) && (move_macros || d.node_macro.empty() || !d.node_macro[cell]); };
+  const auto movable = [&](int cell) {
+    return !d.legalization_fixed(cell) && (anchors.empty() || !anchors[cell]) && (move_macros || d.node_macro.empty() || !d.node_macro[cell]);
+  };
   const auto at = [&](int pin) { return pos[d.pin2node[pin]] + offset[pin]; };
   std::vector<Edge> edges;
   edges.reserve(d.flat_net2pin.size());
@@ -133,10 +136,13 @@ void relax_axis(DreamPlace::native::Design& d, bool horizontal, bool move_macros
 }
 }  // namespace
 
-void quadratic_seed(DreamPlace::native::Design& design, unsigned rounds, bool move_macros, double clock_cohesion) {
+void quadratic_seed(DreamPlace::native::Design& design, unsigned rounds, bool move_macros, double clock_cohesion, std::span<const std::uint8_t> anchors) {
+  if (!anchors.empty() && anchors.size() != static_cast<size_t>(design.num_movable)) {
+    throw std::invalid_argument("quadratic seed anchor mask must cover the movable nodes");
+  }
   for (unsigned round = 0; round < rounds; ++round) {
-    relax_axis(design, true, move_macros, clock_cohesion);
-    relax_axis(design, false, move_macros, clock_cohesion);
+    relax_axis(design, true, move_macros, clock_cohesion, anchors);
+    relax_axis(design, false, move_macros, clock_cohesion, anchors);
   }
 }
 }  // namespace livehd::placement

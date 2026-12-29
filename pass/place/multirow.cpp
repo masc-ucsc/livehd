@@ -176,6 +176,10 @@ Multirow_report anchor_multirow_cells(const ph::Technology& tech, ph::Floorplan&
     }
     return std::tie(cb.place.width, ca.name, a) < std::tie(ca.place.width, cb.name, b);
   });
+  if (!options.domains.empty()) {
+    // Reserve held anchor sites before nearby movable anchors can claim them.
+    std::stable_partition(cells.begin(), cells.end(), [&](size_t i) { return options.domains[i].hold; });
+  }
   auto proposal = fp;
   Packer packer(tech, proposal, options);
   for (size_t cell : cells) {

@@ -71,9 +71,9 @@ def prepare(args):
         command.extend(['--gui', '--gui-no-open'])
         flags['synth.place.gui.tbreak'] = 'macro'
         if args.flow:
-            flags['synth.place.explore.scorer'] = Path(__file__).resolve().with_name('placereason_score.py')
-            flags['synth.place.explore.flow'] = args.flow.resolve()
-            flags['synth.place.explore.openroad'] = args.openroad
+            flags['synth.place.gui.explore.scorer'] = Path(__file__).resolve().with_name('placereason_score.py')
+            flags['synth.place.gui.explore.flow'] = args.flow.resolve()
+            flags['synth.place.gui.explore.openroad'] = args.openroad
     for key, value in flags.items():
         command.extend(['--set', f'{key}={value}'])
     command.extend(['--', '--std', '1364-2005'])

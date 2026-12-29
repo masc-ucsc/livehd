@@ -2,6 +2,7 @@
 #include "terminal_legalize.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -56,6 +57,13 @@ struct Model {
   const ph::Signal_metal_rules* drc() const { return route_rules ? &*route_rules : nullptr; }
   Capacity_bins grid;
   std::vector<Row> rows;
+  // Chunk packing processes equal widths together. Index only the starts
+  // that fit the current width, so tiny fragments never enter a search.
+  struct Row_starts {
+    int64_t width = 0;
+    std::map<int64_t, int64_t> ranges;  // half-open intervals of start sites
+  };
+  std::vector<Row_starts> row_starts;
   std::vector<std::vector<size_t>> bin_rows;
   std::vector<Ann_place> original, preferred;
   std::vector<bool> movable, installed, critical, compact;
@@ -219,6 +227,52 @@ struct Model {
     return best;
   }
 
+  // Global whitespace cannot compensate for an overfull chunk. Group cells
+  // sharing a footprint envelope (restore the master dimensions subtracted
+  // from the legal-origin bounds), then bound the usable area in each bin.
+  // A bin crossing a fence can contribute its entire remaining density
+  // allowance, but at most the area of its free sites inside the envelope.
+  void check_chunk_capacity() const {
+    if (!options.hard_exclusions || options.domains.empty()) {
+      return;
+    }
+    std::map<std::array<double, 4>, double> demand;
+    for (size_t i = 0; i < movable.size(); ++i) {
+      const auto& b = options.domains[i].origins;
+      if (movable[i] && b) {
+        const auto& p = original[i];
+        demand[{b->xl, b->yl, b->xh + p.width, b->yh + p.height}] += double(p.width) * p.height;
+      }
+      // Individual ECO windows can produce a distinct envelope per cell.
+      // Leave those to the normal search instead of rescanning all rows.
+      if (demand.size() * demand.size() > movable.size()) {
+        return;
+      }
+    }
+    std::vector<double> free_area(grid.bins.size());
+    for (const auto& [edges, area] : demand) {
+      const ph::Rect home{edges[0], edges[1], edges[2], edges[3]};
+      for (const auto& r : rows) {
+        if (r.y >= home.yh || r.y + r.height <= home.yl) {
+          continue;
+        }
+        for (const auto& [a, b] : r.free) {
+          grid.each(gap_rect(r, a, b).intersection(home), [&](size_t bin, double available) { free_area[bin] += available; });
+        }
+      }
+      double capacity = 0;
+      grid.each(home, [&](size_t i, double) {
+        const auto& bin = grid.bins[i];
+        capacity += std::min(free_area[i], std::max(0., options.max_density * bin.capacity - bin.after + epsilon));
+        free_area[i] = 0;
+      });
+      if (area > capacity + std::max(epsilon, 1e-12 * area)) {
+        throw Terminal_legalize_unfit("terminal legalization: chunk CORE area " + std::to_string(area) + " exceeds available capacity "
+                                      + std::to_string(capacity) + " DBU^2 under the hard bin density cap");
+      }
+    }
+  }
+
   Model(const ph::Technology& technology, ph::Floorplan& frame, const Terminal_legalize_options& controls)
       : tech(technology), fp(frame), options(controls), edge_rules(tech, fp.dbu) {
     if (options.route_vias && !options.route_drc) {
@@ -279,8 +333,8 @@ struct Model {
     bin_rows.resize(size_t(options.bins_x) * options.bins_y);
     auto row_controls = occupancy_controls(options);
     row_controls.refine_patterns = true;
-    auto occupancy = row_occupancy(tech, fp, row_controls, "terminal legalization",
-                                   /*hard_exclusions=*/false, [&](size_t bin, size_t row, double) { bin_rows[bin].push_back(row); });
+    auto occupancy = row_occupancy(tech, fp, row_controls, "terminal legalization", options.hard_exclusions,
+                                   [&](size_t bin, size_t row, double) { bin_rows[bin].push_back(row); });
     rows = std::move(occupancy.rows);
     grid = std::move(occupancy.grid);
     for (const auto& r : rows) {
@@ -320,6 +374,7 @@ struct Model {
     if (!grid.within_cap(options.max_density)) {
       throw Terminal_legalize_unfit("terminal legalization: input fixed cells exceed a bin's hard density capacity");
     }
+    check_chunk_capacity();
     for (size_t i : obstacles) {
       grid.each(box(fp.components[i].place).expanded(obstruction_margins[i]), [&](size_t b, double) { bin_obstacles[b].push_back(i); });
     }
@@ -413,8 +468,7 @@ struct Model {
     return !options.domains.empty() && options.domains[cell].origins ? &*options.domains[cell].origins : nullptr;
   }
   bool origin_allowed(size_t cell, double x, double y) const {
-    const auto* b = origin_bounds(cell);
-    return !b || (x >= b->xl && x <= b->xh && y >= b->yl && y <= b->yh);
+    return options.domains.empty() || options.domains[cell].allows(x, y);
   }
   bool has_pair_rules(size_t cell) const {
     return (!implants.empty() && !implants[cell]->empty()) || (!edge_rules.empty() && edge_rules.has_edges(fp.components[cell]));
@@ -588,8 +642,9 @@ struct Model {
       const auto chosen = std::clamp(wanted, a, b);
       if (dense_menu || !pack_from_gaps) {
         const auto usable = candidate(cell, row, chosen, result, limit, !dense_menu, complete_menu);
-        if (!usable && !dense_menu && (has_pair_rules(cell) || r.step != fp.rows[r.source].step)) {
-          // Implant keepouts may end inside the free interval. Try each direction
+        const bool irregular = !options.domains.empty() && !options.domains[cell].regions.empty();
+        if (!usable && !dense_menu && (irregular || has_pair_rules(cell) || r.step != fp.rows[r.source].step)) {
+          // A chunk edge or implant keepout may end inside the interval. Try each direction
           // up to its first usable site, before considering the far end of the row.
           for (auto left = chosen; left > a;) {
             if (candidate(cell, row, --left, result, limit, true)) {
@@ -626,6 +681,112 @@ struct Model {
       }
     }
   }
+  // The connectivity-free chunk pass minimizes Manhattan displacement.
+  // Visit rows in increasing vertical distance and probe only the two gaps
+  // bracketing the target in each allowed interval. The ordinary candidate
+  // check still enforces orientation, capacity and technology rules.
+  bool nearest_chunk_site(size_t cell, const Ann_place& anchor, const ph::Rect& bounds, std::vector<Candidate>& result, double limit) {
+    if (row_starts.empty()) {
+      row_starts.resize(rows.size());
+    }
+    const int64_t pad = padding(cell);
+    double best = INFINITY;
+    int64_t best_y = 0, best_x = 0, best_start = 0;
+    size_t best_row = rows.size();
+    auto above = std::ranges::lower_bound(rows, std::clamp(double(anchor.y), bounds.yl, bounds.yh), {}, &Row::y);
+    auto below = above;
+    for (;;) {
+      const double up = above == rows.end() || above->y > bounds.yh ? INFINITY : std::abs(double(above->y) - anchor.y);
+      const double down = below == rows.begin() || std::prev(below)->y < bounds.yl ? INFINITY : std::abs(double(std::prev(below)->y) - anchor.y);
+      const double dy = std::min(up, down);
+      if (!std::isfinite(dy) || dy > best) {
+        break;
+      }
+      const auto it = down <= up ? --below : above++;
+      const size_t row = it - rows.begin();
+      const auto& r = *it;
+      if (r.free.empty() || r.height != original[cell].height || r.x > bounds.xh || r.x + r.step * r.count <= bounds.xl) {
+        continue;
+      }
+      auto& index = row_starts[row];
+      const int64_t width = (original[cell].width + r.step - 1) / r.step + 2 * pad;
+      if (index.width != width) {
+        index.width = width;
+        index.ranges.clear();
+        for (const auto& [lo, hi] : r.free) {
+          if (hi - lo >= width) {
+            index.ranges.emplace_hint(index.ranges.end(), lo, hi - width + 1);
+          }
+        }
+      }
+      if (index.ranges.empty()) {
+        continue;
+      }
+      const auto search = [&](const ph::Rect& b) {
+        if (r.y < b.yl || r.y > b.yh) {
+          return;
+        }
+        const double lo = std::max(b.xl, double(r.x + (index.ranges.begin()->first + pad) * r.step));
+        const double hi = std::min(b.xh, double(r.x + (index.ranges.rbegin()->second - 1 + pad) * r.step));
+        if (lo > hi || dy + std::max({lo - anchor.x, anchor.x - hi, 0.}) > best) {
+          return;
+        }
+        const int64_t minimum = std::ceil((lo - r.x) / r.step) - pad;
+        const int64_t maximum = std::floor((hi - r.x) / r.step) - pad;
+        if (minimum > maximum) {
+          return;
+        }
+        const int64_t target = std::clamp<int64_t>(std::llround((double(anchor.x) - r.x) / r.step) - pad, minimum, maximum);
+        const auto score = [&](int64_t start) {
+          const int64_t x = r.x + (start + pad) * r.step;
+          const double cost = dy + std::abs(double(x) - anchor.x);
+          if (std::tie(cost, r.y, x) < std::tie(best, best_y, best_x) && compatible(cell, row)) {
+            best = cost;
+            best_y = r.y;
+            best_x = x;
+            best_row = row;
+            best_start = start;
+          }
+        };
+        const auto consider = [&](const auto& gap) {
+          const auto first = std::max(minimum, gap.first), last = std::min(maximum, gap.second - 1);
+          if (first > last) {
+            return;
+          }
+          const auto start = std::clamp(target, first, last);
+          if (!pack_from_gaps || start == first || start == last) {
+            score(start);
+            return;
+          }
+          // The last packing retry uses gap/bin endpoints. If the target
+          // lies inside a gap, its column contains the two nearest edges.
+          const double x = r.x + (start + pad) * r.step;
+          const auto column = std::clamp(int(std::floor((x - grid.bounds.xl) / grid.dx)), 0, int(grid.nx) - 1);
+          const auto& bin = grid.bins[grid.index(column, 0)].bounds;
+          const int64_t left = std::ceil((bin.xl - r.x) / r.step) - pad;
+          const int64_t right = std::floor((std::nextafter(bin.xh, bin.xl) - r.x) / r.step) - pad;
+          score(std::clamp(left, first, start));
+          score(std::clamp(right, start, last));
+        };
+        const auto right = index.ranges.upper_bound(target);
+        if (right != index.ranges.begin()) {
+          consider(*std::prev(right));
+        }
+        if (right != index.ranges.end()) {
+          consider(*right);
+        }
+      };
+      const auto& regions = options.domains[cell].regions;
+      if (regions.empty()) {
+        search(bounds);
+      } else {
+        for (const auto& region : regions) {
+          search(bounds.intersection(region));
+        }
+      }
+    }
+    return best_row != rows.size() && candidate(cell, best_row, best_start, result, limit, true);
+  }
   std::vector<Candidate> menu(size_t cell, const Ann_place& anchor, bool local, double limit = -1, bool complete_local = false) {
     std::vector<Candidate> result;
     if (installed[cell]) {
@@ -647,12 +808,21 @@ struct Model {
       // A direct destination search avoids repeated pushes. Rings have no
       // fixed radius: the last ring covers every bin in the core.
       const int reach = std::max(grid.nx, grid.ny);
+      const auto* bounds = origin_bounds(cell);
+      if (bounds && options.hard_exclusions && fp.nets.empty() && options.max_density == 1 && !wire_active
+          && nearest_chunk_site(cell, anchor, *bounds, result, limit)) {
+        return result;
+      }
       for (int ring = 0; ring < reach; ++ring) {
         grid.each_ring(cx, cy, ring, [&](size_t bin) {
           if (!grid.has_room(bin, options.max_density)) {
             return;
           }
           const auto& b = grid.bins[bin];
+          if (bounds && (b.bounds.xh <= bounds->xl || b.bounds.xl > bounds->xh || b.bounds.yh <= bounds->yl
+                         || b.bounds.yl >= bounds->yh + original[cell].height)) {
+            return;
+          }
           for (size_t r : bin_rows[bin]) {
             row_candidates(cell, r, anchor, b.bounds.xl, std::nextafter(b.bounds.xh, b.bounds.xl), result, limit, false);
           }
@@ -689,6 +859,11 @@ struct Model {
     }
     fp.components[cell].place = candidate.place;
     subtract_gaps(rows[candidate.row].free, candidate.start, candidate.end);
+    if (!row_starts.empty()) {
+      auto& index = row_starts[candidate.row];
+      // A cached start s conflicts iff [s,s+width) overlaps the new cell.
+      subtract_gaps(index.ranges, candidate.start - index.width + 1, candidate.end);
+    }
     grid.deposit(candidate.place, true);
     installed[cell] = true;
     stages[cell] = stage;
@@ -1829,6 +2004,7 @@ struct Model {
     const auto saved_obstacles = obstacles.size();
     const auto restore_remainder = [&] {
       rows = saved_rows;
+      row_starts.clear();
       grid.bins = saved_bins;
       obstacles.resize(saved_obstacles);
       for (auto& bin : bin_obstacles) {
@@ -1964,7 +2140,7 @@ Terminal_legalize_report terminal_legalize(const physical::Technology& tech, phy
         throw std::invalid_argument("terminal legalization requires finite ordered origin bounds");
       }
       const auto& p = fp.components[i].place;
-      if ((domain.hold || frame_role(tech, fp.components[i]) != Frame_role::movable) && (p.x < b.xl || p.x > b.xh || p.y < b.yl || p.y > b.yh)) {
+      if ((domain.hold || frame_role(tech, fp.components[i]) != Frame_role::movable) && !domain.allows(p.x, p.y)) {
         throw std::invalid_argument("terminal legalization held component is outside its origin bounds");
       }
     }

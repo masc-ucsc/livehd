@@ -52,12 +52,17 @@ graph['nets'][0][1] = 'u.b'
 graph['terminals'] = [dict(name='external', object='u.b', xy_dbu=[200, 70])]
 run(meta)
 rec = json.loads(out.read_text())[0]
-assert len(rec['chunks']) == 1 and rec['chunks'][0]['ports'] == [dict(net='external', net_index=2, xy_dbu=[200, 70])]
+assert len(rec['chunks']) == 1
+key = rec['chunks'][0]['ports'][0]['endpoint_key']
+assert isinstance(key, int)
+assert rec['chunks'][0]['ports'] == [dict(net='external', net_index=2, xy_dbu=[200, 70], endpoint_key=key)]
 graph['terminals'][0]['xy_dbu'] = [0, 130]
 run(meta + [rec])
 changed = json.loads(out.read_text())[0]
 assert changed['input_key'] != rec['input_key']
-assert changed['chunks'][0]['ports'] == [dict(net='external', net_index=2, xy_dbu=[0, 130])]
+moved_key = changed['chunks'][0]['ports'][0]['endpoint_key']
+assert isinstance(moved_key, int) and moved_key != key
+assert changed['chunks'][0]['ports'] == [dict(net='external', net_index=2, xy_dbu=[0, 130], endpoint_key=moved_key)]
 graph['terminals'][0]['xy_dbu'] = [50, 50]
 assert 'not on the block edge' in run(meta, False).stderr
 

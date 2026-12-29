@@ -44,10 +44,12 @@
 #include "attrs.hpp"
 #include "buffering/checkpoint.hpp"
 #include "cell_criticality.hpp"
+#include "chunk_legalize.hpp"
 #include "chunk_measure.hpp"
 #include "chunk_refine.hpp"
 #include "clock_model.hpp"
 #include "color_centroids.hpp"
+#include "color_density.hpp"
 #include "core/diag.hpp"
 #include "core/file_utils.hpp"
 #include "core/job_manager.hpp"
@@ -185,6 +187,24 @@ std::optional<std::array<double, 4>> chunk_bounds(const Clock_chunk_homes& homes
 void gui_apply_positions(dp::Design& physical, const gui::Edits& edits);                                              // place_gui.cpp
 dp::Result gui_native_place(dp::Design& design, const dp::Options& control, const Options& options,
                             const std::function<bool()>& idle_pulls = {});  // place_gui.cpp
+using Final_input = std::function<Options(Result&, const std::string&, int&)>;
+// True when a usable comparison or a saved lesson decided the start. False leaves the ordinary flow to the caller.
+bool learn_placement(hhds::Graph& source, Options& options, const Final_input& final_input = {});
+void promote_arrangement(const std::string& dir, const std::string& candidate, const std::string& backup);
+void isolate_trial(Options& options);
+struct Explore_scope {
+  const std::function<void(bool)>& hook;
+  explicit Explore_scope(const Options& options) : hook(options.arrangement_search_scope) {
+    if (hook) {
+      hook(true);
+    }
+  }
+  ~Explore_scope() {
+    if (hook) {
+      hook(false);
+    }
+  }
+};
 Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, const Options& requested, const std::function<void()>& release_source,
                           bool& notify_after_stage);  // place.cpp
 
@@ -389,6 +409,13 @@ struct Input_row_frame {
   std::vector<ph::Rect> routing_gaps;
 };
 struct View;
+struct Density_study {
+  std::vector<Density_color> colors;
+  std::vector<Density_group> groups;
+  std::vector<uint64_t> keys;
+  absl::flat_hash_map<Name, int> members;
+  void collect(const View&, const Options&, const Chunk_model&, const Chunk_plan&, std::span<const int> owner);
+};
 std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control, const Options& options);
 
 struct View {
@@ -479,9 +506,13 @@ struct View {
   std::vector<Refine_round> refine_rounds;
   std::map<Endpoint, Bus_bit> bus_names;
   std::string chunk_results;
+  std::vector<Name> chunk_learned;                // local macro and flop starts, stable across node reordering
   std::shared_ptr<const std::string> chunk_plan;  // shared with subsequent GUI scenes and the final metadata bundle
-  // Movable macros the user moved out of their chunk in the GUI: the origin box the chunk fence gives them from then on
-  std::map<size_t, dp::PositionBox> gui_rehomed;
+  std::shared_ptr<const Clock_chunk_homes> chunk_homes;                     // parse once per plan, including across timing snapshots
+  std::map<std::string, std::vector<Chunk_box>, std::less<>> home_windows;  // maximal rectangles inside stepped regions
+  absl::flat_hash_map<Name, std::string> inferred_chunk_owners;             // uncolored cells inserted after partitioning
+  void set_chunk_plan(std::shared_ptr<const std::string> plan);
+  bool partitioned() const { return chunk_homes && chunk_homes->regions.size() > 1; }
   ph::Floorplan fp;
   // Solver rows span a rectangle; exports retain the imported row segments.
   std::shared_ptr<const Input_row_frame> original_row_frame;
@@ -625,7 +656,12 @@ std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& 
                                                                     double wy, int64_t hx, int64_t hy, const std::vector<Macro_keepout>& keep, bool complete,
                                                                     std::string& why,
                                                                     const std::vector<std::array<double, 4>>* regions = nullptr);  // place.cpp
-std::optional<dp::PositionBox> chunk_fence_box(const View& v, const Clock_chunk_homes& homes, size_t i);                           // place_gui.cpp
+// One home per physical cell, borrowing its text from homes. Masks have no owner.
+std::vector<std::string_view> chunk_membership(const View& v, const Clock_chunk_homes& homes);
+std::vector<std::string_view> chunk_membership(View& v, const Clock_chunk_homes& homes);
+std::vector<Chunk_regions> chunk_regions(const View& v, const Clock_chunk_homes& homes, const ph::Floorplan& frame);
+std::vector<Chunk_box> chunk_windows(Chunk_regions regions);
+std::optional<dp::PositionBox> chunk_fence_box(const View& v, const Clock_chunk_homes& homes, size_t i, std::string_view home = {});  // place_gui.cpp
 std::vector<Macro_keepout> placed_keepouts(const View& v, size_t self);                                                            // place.cpp
 std::shared_ptr<Gui_map_env> gui_map_environment(const View& v, const ph::Technology& tech, const Options& options,
                                                  const dp::Options& control);  // place_gui.cpp

@@ -74,24 +74,183 @@ The automatic core search still runs when no starting value is available.
 
 ### Placement learning
 
-If placement, GR or DR fails without active learning, the final diagnostic
-suggests a probe. Intermediate retries that recover and runs already
-measuring the design do not issue that warning.
-
-Add these flags to a synthesis command with a named workdir, technology
-inputs and clock constraints. Omit the last pair for a complete route.
+The default `synth.place.learn=auto` compares short placements on the
+first fresh solve, even without a named workdir. The selected placement
+supplies macro and flop starting positions and the boundary contacts.
+The following command
+limits learning to three trials of up to 150 iterations per stage, then runs
+the requested placement and stops at the global router. Supply the usual
+source, technology and timing inputs.
 
 ```sh
---workdir W --set synth.place=true --set synth.route=true \
-  --set synth.place.learn=on --until global_router
+--workdir W --set synth.place=true --set synth.place.legalize=true \
+  --set synth.place.learn.trials=3 --set synth.place.learn.iterations=150 \
+  --until global_router
 ```
 
-The probe stops at the GR checkpoint and records a setup estimate and
-local routing demand. Remove `--until global_router` to run detailed routing.
-The default `synth.place.learn=auto` uses a compatible profile without
-requesting extra trials or rewriting the profile. Keep `on` for the full run
-to record detours, failures and the verified result. A full run can also
-start cold. Use `off` to ignore the profile. Hold never ranks trials.
+* The ordinary plan counts as the first trial. Automatic placement
+  normally uses two trials on small or very large designs, three on
+  medium designs and up to four with eight or more movable macros.
+  On a very large design a fixed bank proposal gets a third slot,
+  and a distinct movable bank start can get a fourth.
+  Runs shorter than 40 iterations and designs without an alternative
+  skip automatic trials.
+* `synth.place.learn.trials=2|3|4` sets the limit explicitly, including
+  on short solves. Zero disables the preliminary comparison. Each
+  probe stage gets at most `synth.place.learn.iterations` GP iterations
+  (default 200) and never more than its configured length. The full
+  solve keeps its own settings. These work limits are deterministic.
+* With global routing enabled, legalized frames of up to 30,000 components
+  get a bounded global route for the control and, when one qualifies, the
+  strongest challenger. This includes independently placed small chunks.
+  Larger frames use estimated demand during learning.
+  Short global routes use at most two rounds and cap the queue pops
+  per net at `synth.place.legroute.plan.route_net_pops` (default 2,000)
+  or the smaller positive plan limit. They skip the rescue pass.
+  No area retry gets another comparison budget.
+* Elapsed seconds are diagnostic only. The shared placement watchdog
+  (`synth.place.watchdog_s`, default 86,400 seconds, zero disables it)
+  fails the run with exit 124 and reports the active stage. Interrupted
+  trials cannot supply a winner. A watchdog setting never decides which
+  trials to admit or how to rank them.
+* Cell-only trials can drop the quadratic seed or increase the initial
+  density weight. An extra seeded control, when present, sets a floor
+  on the winning margin. An explicit setting protects the corresponding
+  choice. Explicit macro seeds, arrangement searches, GUI sessions,
+  restarts and separate optimization experiments retain their own flows.
+* With movable macros, the free plan supplies the control. The `fixed`
+  trial holds the same macros in place for a second solve. The `bank`
+  trial fixes two columns of SRAMs facing a common write channel. It
+  must beat both controls and reduce the bus span with enough tracks.
+* The `bank-movable` trial uses shared write data to group SRAMs at
+  compatible starting locations from the control. It runs macro GP
+  with the macros free to move and the usual alignment, snapping and
+  legalization settings. The final cell trial holds the resulting poses.
+  Compare `requested` with `macros` in the trial record to see which
+  macros moved. The result competes against the free control using
+  whole-design measurements. A two-trial budget can compare these two
+  directly. When both bank alternatives are available, four slots cover
+  the free control, fixed replay and both bank trials.
+* Trials use native row legalization and compare legal cell placements.
+  A truncated solve still above twice the target density overflow cannot
+  establish a winner. Setup deficit, wirelength and routing pressure guard
+  the choice. A tie or an unusable control keeps the ordinary plan.
+  A limited routing search failure is evidence of pressure. Only the
+  production global route supplies the final capacity verdict. Learning
+  stops at that stage.
+
+#### Learning density by color
+
+A color's placement density is its standard-cell area divided by its
+reserved area. Lowering the target gives that color more room. The control
+samples estimated routing demand divided by available tracks at each
+cell center. It uses the busier routing direction and keeps demand above
+capacity in the average. This RUDY estimate guides the experiment. Only a
+global route can establish whether the assembled placement routes.
+
+Each density experiment needs at least **2,000 standard cells per group**.
+A large color can stand alone. Smaller colors join neighbors in the same
+chunk, favoring shared nets and discounting high fanout. An undersized
+remainder joins a connected group or is skipped. Macros and the generated
+tie group have no density target. Every participating color retains its
+own identity and area reservation.
+
+| `synth.place.learn.color_density` | Area policy |
+|---|---|
+| `auto` | Try the local allocation first, then a distinct cross-chunk proposal if the trial budget permits. |
+| `local` | Redistribute area among colors in each chunk, keeping that chunk's total reservation. |
+| `replan` | Redistribute area across chunks while keeping the total reservation for the design. |
+| `off` | Skip the density experiments. |
+
+Each proposal changes a group's reservation by at most 5%. The placer
+balances the transfer after limiting each density to at most one. A
+pressure range below one percentage point warrants no transfer. With
+fewer than two eligible groups there is no area to exchange. In a dense
+macro home where the planner cannot cut a rectangle for every member,
+the control leaves logic free across the home. The density proposal
+divides the home into soft logic seed rectangles independent of the
+macro shelves. These are initial positions. Hard macro footprints and
+chunk boundaries still constrain legalization. The planner
+keeps compatible cut nets together when the endpoints, chunk shapes and
+perimeter locations still match. It recomputes contacts on changed cuts.
+Explicit floorplan guidance takes precedence.
+
+These trials use the same budget and acceptance checks as other placement
+choices. Inspect `color_density` in a run in `place_lessons.json` for the
+membership, group size, pressure, previous advice and winning targets.
+A trial's `density_targets` and `chunk_boxes` show the proposal. The
+`changed_colors` count in each chunk reports how many proposed windows
+actually moved or resized on the site grid. A proposal that leaves all
+windows unchanged cannot win. The `color_pressure` map gives the measured demand ratio after the trial. A
+matching color's earlier win can bias a new measurement by at most half
+a step. The key covers its mapped members, incident endpoints, technology
+and routing settings. After an edit, the current design still has to win
+the placement comparison.
+
+#### From a trial to production placement
+
+With `synth.place.fp=auto`, the existing memory model and
+`lhd.ram_budget_gb` determine how many chunks to form. The control
+compares local starting positions within each multi-chunk plan. A local
+solve holds the cut pins in place, tries up to the configured trial count
+and spends at most 24 GP iterations per candidate. It ranks local
+wirelength with a density penalty. A chunk with fewer than two movable
+hard macros skips local macro optimization. A chunk with no flops and
+at most one movable macro has no local seed comparison to run.
+
+An accepted chunk boundary is hard for placement, including when learning
+is disabled. A cell or macro can touch its chunk edge. Its entire footprint
+must fit inside the chunk, including on stepped outlines. Global placement
+restricts legal origins, the track and row legalizers enforce the outline,
+and the final handoff checks the placed rectangles. A chunk that runs out
+of space must be replanned before any of its members can use another
+chunk's space.
+
+The winning legal cell trial supplies the flop positions. Hard macros
+take their positions and orientations from that trial's macro frame.
+The quadratic initializer holds these seeds while relaxing the other
+cells. The normal GP then releases the flop and macro anchors.
+
+* With multiple hard macros, production runs full macro placement with
+  the usual alignment, snap and legalization options. Even a fixed
+  learning trial supplies movable starts. The full cell solve fixes
+  the resulting SRAM locations and starts from the macro solve's cell
+  positions.
+* A block with no hard macro or a single hard macro goes directly to full
+  cell placement. A lone macro stays at its legal learned location.
+* The selected IO coordinates stay fixed during GP. Saved chunk contacts
+  are applied together when the homes, cut nets and perimeter positions
+  match. A changed interface can be planned again. Final pin preparation
+  still checks routing geometry.
+
+The result recipe includes the count and choice even without a workdir,
+for example `pass.place.learn.trials=2.selected=control`. If a core search
+restores the learned point, it also restores its starting geometry.
+
+A named workdir keeps the last eight measurements in
+`W/place_lessons.json`, including unfinished attempts. The journal records
+the choices, costs, legal poses, routing bottlenecks, changes from the
+control and the selected plan's production outcome. `seed_def` stores the
+selected macro, flop and pin coordinates. For a partitioned design,
+`chunk_trials` records local choices and `chunk_plan` stores membership
+and contacts. Inspect `learned_seed.json` in the active stage directory
+for the counts used in production. A compatible automatic rerun reuses
+the seed and skips the comparison. A changed design can use matching
+bank connectivity and geometry to prioritize a fresh comparison. A failed
+global route disqualifies the stored seed. Use
+`synth.place.learn=on` with a named workdir to measure again.
+`synth.place.learn=off` ignores the journal and calibration.
+`lhd.incremental=false` starts with no prior observations.
+
+#### Area and routing calibration
+
+The separate `W/place_calibration.json` profile records setup, area and
+routing pressure by color. To request a fresh measurement through global
+routing, add `--set synth.place.learn=on --until global_router` to a
+placement run with a named workdir. Automatic mode reads a compatible
+calibration without starting an extra area sweep. If the caller also
+requests a full route, calibration can record its detailed results.
+Hold never ranks trials.
 
 * On generated cores with automatic utilization, learning starts from
   the best compatible measured target. A detailed result takes precedence
@@ -425,6 +584,10 @@ and pin-plan comparisons on o, and slightly favored FQ over the default on c. Se
 therefore uses measured slack.
 
 ### Other arrangements inside the macro plan (`synth.place.macro.arrangement_search`)
+
+When the preliminary comparison handles the macro plan, its budget also
+covers the generators. An explicit `true` or `false` selects the standalone
+policy described here and bypasses the preliminary comparison.
 
 The macro plan can try both generators itself. It keeps its own (free) arrangement unless a generator's has wires that are
 at least `margin_pct` shorter at the handoff. Each generator costs another macro-stage GP. The default `auto` spends that

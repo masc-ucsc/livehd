@@ -181,9 +181,32 @@ ph::Floorplan area_fit_fence(const ph::Floorplan& fp, const ph::Rect& region) {
 }
 
 namespace {
+// RUDY and the global router both use X-major grids. Recover dimensions
+// from LEF because DEF components can arrive without explicit sizes.
+template <typename Pressure>
+void sample_pressure(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Rect& bounds, int cols, int rows, Pressure pressure,
+                     std::vector<double>& result) {
+  result.assign(fp.components.size(), 0);
+  if (cols <= 0 || rows <= 0 || bounds.empty()) {
+    return;
+  }
+  const double bw = (bounds.xh - bounds.xl) / cols, bh = (bounds.yh - bounds.yl) / rows;
+  for (size_t i = 0; i < fp.components.size(); ++i) {
+    const auto& c = fp.components[i];
+    const auto m = tech.macros.find(c.macro);
+    if (m == tech.macros.end() || c.place.status == ph::Status::UNPLACED || ph::placement_mask(c, tech) != ph::Placement_mask::none) {
+      continue;
+    }
+    const auto [w, h] = extent(m->second, c, fp.dbu);
+    const int x = std::clamp(int((c.place.x + .5 * w - bounds.xl) / bw), 0, cols - 1);
+    const int y = std::clamp(int((c.place.y + .5 * h - bounds.yl) / bh), 0, rows - 1);
+    result[i] = pressure(size_t(x) * rows + y);
+  }
+}
+
 // RUDY (Spindler & Johannes): each net spreads its bounding-box wirelength uniformly over the box, H and V demand
 // apart, against the track capacity of the routing layers of each direction. Pins at the cell centers.
-Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp, std::string_view route_layers) {
+Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp, std::string_view route_layers, std::vector<double>* component_pressure) {
   Area_fit_route out;
   out.oracle = "rudy";
   const auto core = area_fit_core(tech, fp);
@@ -270,11 +293,19 @@ Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp, s
   // Zero total capacity has no finite normalized overflow. Keep the JSON finite;
   // capacity_valid carries the rejection instead of disguising it as a clean route.
   out.overflow = total > 0 ? over / total : 0;
+  if (component_pressure) {
+    const auto ratio = [](double wire, double capacity, double span) {
+      return capacity > 0 ? wire / capacity : wire > 0 ? 1 + wire / span : 0;
+    };
+    const auto pressure = [&](size_t k) { return std::max(ratio(dh[k], cap_h, bw), ratio(dv[k], cap_v, bh)); };
+    sample_pressure(tech, fp, bounds, bins_x, bins_y, pressure, *component_pressure);
+  }
   return out;
 }
 }  // namespace
 
-Area_fit_route area_fit_route(const ph::Technology& tech, ph::Floorplan fp, const Area_fit_options& options, std::string_view route_layers) {
+Area_fit_route area_fit_route(const ph::Technology& tech, ph::Floorplan fp, const Area_fit_options& options, std::string_view route_layers,
+                              std::vector<double>* component_pressure) {
   const auto start = std::chrono::steady_clock::now();
   std::string error;
   if (options.oracle == "legroute") {
@@ -286,7 +317,13 @@ Area_fit_route area_fit_route(const ph::Technology& tech, ph::Floorplan fp, cons
       lopt.capacity_share = .5;
       lopt.reserved_tracks = 1;
       lopt.global_pattern = options.pattern;
-      const auto plan = legroute_plan(tech, fp, timing::Feedback{}, lopt, {}, ph::detect_tech_profile(tech), options.net_pops);
+      Legroute_congestion map;
+      const auto plan = legroute_plan(tech, fp, timing::Feedback{}, lopt, {}, ph::detect_tech_profile(tech), options.net_pops, component_pressure ? &map : nullptr);
+      if (component_pressure) {
+        // plan.component_pressure is an inflation factor, floored at one and propagated along entire nets.
+        const auto pressure = [&](size_t k) { return std::max(map.horizontal[k], map.vertical[k]); };
+        sample_pressure(tech, fp, map.bounds, map.cols, map.rows, pressure, *component_pressure);
+      }
       Area_fit_route out;
       out.oracle = "legroute";
       out.signals = plan.signals;
@@ -301,7 +338,7 @@ Area_fit_route area_fit_route(const ph::Technology& tech, ph::Floorplan fp, cons
       std::fprintf(stderr, "place.area: legroute oracle failed (%s); RUDY estimate instead\n", e.what());
     }
   }
-  auto out = rudy_route(tech, fp, route_layers);
+  auto out = rudy_route(tech, fp, route_layers, component_pressure);
   out.error = error;
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   return out;

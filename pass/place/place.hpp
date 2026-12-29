@@ -155,7 +155,40 @@ int serve_frozen_owner(int socket, int parent, uint64_t native_identity = 0);
 class Session;  // pass/place/gui/gui_session.hpp
 }  // namespace gui
 using Clock_driver_pins = std::set<std::pair<Name, Name>>;
+namespace place_impl {
+struct Density_study;
+}
+// Shared by the outer synthesis attempts. Only the first fresh placement can
+// spend the probe budget. No solver state or verdict is shared with a trial.
+struct Learn_phase {
+  unsigned trials = 4;
+  int iterations = 200;
+  bool force = false, refresh = false, incremental = false;
+  bool quadratic = true, density_weight = true, repeat_seed = true, generators_only = false;
+  std::string file, identity;
+  std::map<std::string, std::string> macro_colors;
+  std::string color_density = "auto";
+  std::map<std::string, double> density_targets;
+  bool started = false, reused = false, pending = false;
+  bool restore = false;  // The core search is returning to its winning point.
+  unsigned attempted = 0;
+  // A core search may restore the chosen trial without repeating probes.
+  std::shared_ptr<const physical::Floorplan> seed;
+  std::shared_ptr<const std::string> chunk_plan;
+  std::string selected, journal;
+  void observe(const Result& placed, const physical::Technology& tech);
+};
+
 struct Options {
+  std::shared_ptr<Learn_phase> learn;
+  // Sparse starting geometry. Only macro and flop positions plus boundary pins.
+  std::shared_ptr<const physical::Floorplan> learned_seed;
+  unsigned chunk_learn_trials = 0;
+  std::shared_ptr<place_impl::Density_study> density_study;  // control membership shared by the bounded trials
+  std::map<std::string, double> learned_density;
+  std::shared_ptr<const std::string> density_reference;  // fixed cut pins where the experiment retains the interface
+  bool learning_probe = false;                           // Short GP followed by native legalization, without detailed placement.
+  bool probe_lef_tracks = false;                         // The probe's pins are handed to a routed run: use the same LEF track grid.
   std::shared_ptr<Calibration> calibration;
   // Interactive session (lhd synth --gui): live frames, stage gates, pins. Null: batch.
   std::shared_ptr<gui::Session> gui;

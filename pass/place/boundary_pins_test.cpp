@@ -103,6 +103,26 @@ TEST(BoundaryPins, CellWhoseNetsLeaveThroughOneSideMovesAcross) {
   both.node_x[1] = 20;
   EXPECT_EQ(move_dipping_cells(both, boxes, 10), 0u);
 }
+TEST(BoundaryPins, CrossingTheMeshPreservesTheOriginalFootprintFence) {
+  auto d = fixture();
+  d.node_size_x[0] = 6;
+  d.node_x[0] = 43;
+  d.node_boxes.assign(d.node_x.size(), {0, 0, 100, 100});
+  // Proposed origin 50 is inside the home, but its right edge 56 overhangs by one.
+  d.node_boxes[0] = {20, 10, 55 - d.node_size_x[0], 30};
+  EXPECT_EQ(move_dipping_cells(d, boxes, 10), 0u);
+  EXPECT_EQ(d.node_x[0], 43);
+  EXPECT_EQ(d.node_boxes[0].xh, 49);
+
+  // A home can span a mesh boundary. Exact fits can cross without rewriting the fence.
+  d.node_boxes[0].xh = 50;
+  EXPECT_EQ(move_dipping_cells(d, boxes, 10), 1u);
+  EXPECT_EQ(d.node_x[0], 50);
+  EXPECT_EQ(d.node_boxes[0].xl, 20);
+  EXPECT_EQ(d.node_boxes[0].xh, 50);
+  EXPECT_EQ(d.node_boxes[0].yl, 10);
+  EXPECT_EQ(d.node_boxes[0].yh, 30);
+}
 TEST(BoundaryPins, MaskedControlNetworksAreNeverSplit) {
   auto d = fixture();
   d.net_mask[0] = 0;

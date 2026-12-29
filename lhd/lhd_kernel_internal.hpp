@@ -382,6 +382,7 @@ inline constexpr std::string_view kRetiredPlaceOptions[] = {
 };
 // Placement options that set a wall-clock limit (owner rule 2026-12-02): --set refuses each with retired_set_hint.
 inline constexpr std::string_view kRetiredPlaceTimeOptions[] = {
+    "place.learn.seconds",
     "place.satlegalize.milliseconds",
     "place.preroute.budget_ms",
     "place.preroute.stage_budget_ms",
@@ -513,6 +514,9 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
   }
   // Placement wall-clock limits retired by the owner rule of 2026-12-02 (deterministic counters, one loud watchdog).
   if (method == "synth" && std::ranges::find(kRetiredPlaceTimeOptions, flag) != std::end(kRetiredPlaceTimeOptions)) {
+    if (flag == "place.learn.seconds") {
+      return "bound learning with synth.place.learn.trials and synth.place.learn.iterations. Use synth.place.watchdog_s only to fail a stalled run";
+    }
     return flag == "place.satlegalize.milliseconds"
                ? "the wall-clock SAT slice was retired (results changed with machine load): each solve is bounded by "
                  "synth.place.satlegalize.conflicts alone (default 10,000: 50 ms at the fastest measured rate); synth.place.watchdog_s only fails a "

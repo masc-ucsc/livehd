@@ -10,9 +10,9 @@
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a><a href="#depth">Trial depth</a><a href="#banks">SRAM banks</a><a href="#bank-lessons">Bank lessons</a><a href="#reuse">After an edit</a><a href="#measure">Evaluation</a><a href="#released">Released layouts</a><a href="#questions">Open questions</a></nav>
 <main>
 <h1><strong class="item-id">2l</strong> Learn placement choices across design edits</h1>
-<p><span class="status">Draft</span> Remember which placement choices helped, where they helped and why alternatives failed.
+<p><span class="status">In progress</span> Remember which placement choices helped, where they helped and why alternatives failed.
 Learn from more than the macro step. Take trials through cell placement, and take the congested parts of the design
-through global routing, or detailed routing if needed.
+through global routing. A passing global route is sufficient routing evidence for learning.
 Start with SRAM banks that share a write bus, then revisit only the decisions affected by each edit.</p>
 
 <h2>Depends on</h2>
@@ -42,7 +42,7 @@ only after its status and timing checks pass, then deletes the trial directory b
 <li>Attach later timing and routing measurements to the exact candidate that produced them. Preserve a losing alternative
 when it shows where a channel ran out of tracks, a pin had no escape or a clock buffer could not fit.
 If several choices changed together, retry one change against the control before attributing the failure to it.</li>
-<li>Give the control the same second pass as the trial. A trial holds its SRAMs fixed from the first step, while the ordinary plan
+<li>Give the control the same second pass as the trial. A fixed bank trial holds its SRAMs fixed from the first step, while the ordinary plan
 moves them during the solve. Rerun the control with its own SRAM positions fixed, and credit the trial only with what it gains over that run.
 In the <a href="#bank-lessons">bank comparison below</a>, this rerun alone recovered the whole timing gain.</li>
 <li>Record how far the result moves by itself. Repeat the control with a few values of <code>synth.place.gp_seed</code>, and save a win only when
@@ -52,7 +52,7 @@ it exceeds that spread. On one block, small changes to the setup moved wirelengt
 <li id="depth"><strong>B — Take each part of the design as far as its answer requires.</strong>
 <ul>
 <li>Continue a full run from the best compatible handoff already computed. A probe ending at <code>global_router</code>
-can seed the next run. Keep its estimates separate from detailed results, including a later failure of that same plan.</li>
+can seed the next run. Keep trial estimates separate from the final capacity check.</li>
 <li>Do not reject an arrangement on the macro handoff alone. In the
 <a href="../../pass/place/README.md#measuring-and-reusing-a-macro-seed">NVDLA partition p comparison</a>, the free plan led at the
 handoff (−1302 ps against −2478 ps WNS) and lost after final placement (−42 ps against +13 ps). Carry the control and every
@@ -67,7 +67,6 @@ placement leaves the answer open:</li>
 <tr><td>Macro handoff</td><td>Every candidate</td><td>Drop illegal plans and plans that cannot fit. Record the estimates without choosing a winner from them.</td></tr>
 <tr><td>Final cell placement</td><td>The control and the remaining alternatives, over every chunk affected by the decision</td><td>Timing, wirelength and local pressure. This is the normal end of a trial.</td></tr>
 <tr><td>Global routing</td><td>The control and the best alternatives after placement, only in congested areas. Cut each area out as a chunk with a margin around it.</td><td>Track shortage, detours and timing with routed wire lengths.</td></tr>
-<tr><td>Detailed routing</td><td>The few chunks where global routing cannot settle the choice, such as pin access or a nearly full channel</td><td>Actual opens and rule violations.</td></tr>
 </tbody>
 </table>
 <ul>
@@ -77,14 +76,7 @@ colors and macros that feed them. Reuse a physical chunk from <a class="xref" hr
 wires that only pass through. Without them, a chunk can look routable alone and fail in the full design.</li>
 <li>Add a global route for one chunk. Today <code>--until global_router</code> covers the whole design and
 <code>lhd synth chunk validate</code> covers the assembled one. <code>lhd route chunk</code> already runs detailed routing by chunk.</li>
-<li>Global routing should be well calibrated against the final detailed route, which makes it the preferred source of feedback in
-congested areas. Check that on every full run by comparing its overflow and wire delay with the detailed result for the
-same tiles. Where they disagree, record it and use detailed routing for that kind of area.</li>
-<li>SRAM channels are a likely place for them to disagree. On one released block the global router reported no overflow for two arrangements
-whose first detailed pass left 142 and 328 open nets. Failures also cluster. In one of those routes, 31 of 140 failed searches fell
-in a single window 5% of the die wide.</li>
-<li>Try a cheap probe between the two stages: one detailed pass over the bank’s chunk, without repairs. Count the failures per SRAM pin face.
-Use the count to rank arrangements and locate the shortage. It does not predict the final number of opens.</li>
+<li>Stop at global routing. A pass is sufficient. Preserve the measured overflow and unresolved nets when a plan fails.</li>
 <li>Record each early estimate next to the later result. Allow pruning at an earlier stage only after enough
 pairs show that the stage predicts the winner for that kind of decision.</li>
 <li>Compare candidates at the same stage and over the same area. Share the trial budget across chunks and stages, and spend it first where
@@ -125,10 +117,10 @@ with no prior history. Then give the same candidates to two policies that rememb
 Keep an ordinary incremental run as the reference throughout.</li>
 <li>Keep one workdir per policy across edits. Match the outline, constraints, seeds and compute budget.
 Run a cold start, an unchanged rerun, a local logic edit, a bus membership edit and a change across a chunk boundary.
-Repeat on a held-out banked design. A design with no qualifying group should spend no extra placement trial.</li>
+Repeat on a held-out banked design. A design with no qualifying group should spend no extra bank trial.</li>
 <li>Measure what the extra depth buys. Run the same candidates with trials ending at the macro handoff, at final placement,
-and at final placement plus global routing of the congested chunks. Report how often each choice matches the winner after a full
-detailed route, and the time spent per stage.</li>
+and at final placement plus global routing of the congested chunks. Report how often each choice matches the winner at the production
+global router, and the time spent per stage.</li>
 <li>Compare legalized positions only. <code>synth.place.legalize</code> is off by default, and unlegalized results overstated the gains in the bank comparison.</li>
 <li>Freeze the method before testing it on held-out designs, then rerun the earlier wins. In the Agentic-EDA paper, the version that added
 bus-driven SRAM banks cut the violations on one held-out design from 33,346 to 170 and raised them on the other from 24,350 to 26,682.</li>
@@ -140,7 +132,27 @@ cost if it never does.</li>
 </ul>
 
 <h2>Subtasks — landed</h2>
-<p>None yet.</p>
+<ul>
+<li><a href="../../pass/place/README.md#placement-learning">Cold placement learning</a> compares two to four legal cell placements with
+deterministic trial, iteration and global search limits. The placement watchdog only fails a stalled run.
+Only the first fresh solve spends the budget. The selected positions seed a full macro and cell solve.
+Quadratic initialization anchors flops and macros and relaxes the other cells. GP releases the anchors.
+With zero or one macro, the block goes directly to cell placement with any lone macro fixed.</li>
+<li>Automatic partitioning follows the memory budget. Local trials hold chunk contacts fixed and compare
+macro and flop seeds using wirelength and density. Production reuses compatible partitions and boundary contacts.
+The entire placed footprint of each member must fit within its accepted chunk.</li>
+<li><a href="../../pass/place/README.md#learning-density-by-color">Color density experiments</a> combine neighboring small colors
+within a chunk until each sample has at least 2,000 cells. Measured routing pressure guides bounded transfers of reserved
+area within or between chunks. A changed interface gets new cut pins. Compatible local lessons guide later trials.</li>
+<li>The <a href="../../pass/place/bank_plan.cpp">shared write bank candidate</a> uses mapped write pins, compatible master geometry,
+a fixed replay of the control and a track check on the channel between inward pin faces.</li>
+<li>The <code>bank-movable</code> trial starts related SRAMs together, then lets macro placement move, align and
+legalize them. The journal records the starting and final positions. This trial competes with ordinary free placement.</li>
+<li><a href="../../pass/place/learn.cpp">Placement lessons</a> preserve legal poses and local pressure, correlate the winner with
+its global routing outcome and reuse compatible starts. Changed designs can prioritize matching bank groups.</li>
+<li>Small physical frames get a short global route for the control and at most one qualifying challenger.
+Local cutouts from a larger physical frame, independent bank choices for multiple groups and the full edit-sequence comparison remain open.</li>
+</ul>
 
 <h2>Design notes</h2>
 <h3 id="banks">First experiment — face SRAM banks across a shared write channel</h3>

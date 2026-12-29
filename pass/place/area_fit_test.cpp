@@ -236,6 +236,56 @@ TEST(AreaFit, RudyGrowsWithCompaction) {
   EXPECT_GT(packed.peak, spread.peak);
 }
 
+TEST(AreaFit, ComponentPressureSamplesLocalDemandInFrameOrder) {
+  Frame f;
+  f.tech.routing_layers = {"M2", "M3"};
+  f.tech.layers.at("M3").pitch_x = .1;
+  auto& inv = f.tech.macros.at("INV");
+  inv.site = "s";
+  inv.pins["A"].direction = "INPUT";
+  inv.pins["Y"].direction = "OUTPUT";
+  f.add("source", "INV", 20000, 20000);
+  f.add("quiet", "INV", 160000, 160000);
+  f.add("under_wire", "INV", 40000, 20000);
+  f.add("sink", "INV", 70000, 20000);
+  ph::Net net;
+  net.name = "link";
+  net.connections = {{"source", "Y"}, {"sink", "A"}};
+  f.fp.nets.push_back(net);
+  pl::Area_fit_options options;
+  std::vector<double> pressure{99};
+  const auto routed = pl::area_fit_route(f.tech, f.fp, options, "M2:M3", &pressure);
+  ASSERT_EQ(routed.oracle, "legroute") << routed.error;
+  ASSERT_EQ(routed.unrouted, 0u);
+  ASSERT_EQ(pressure.size(), f.fp.components.size());
+  EXPECT_EQ(pressure[1], 0);
+  EXPECT_GT(pressure[2], 0);
+  EXPECT_LT(pressure[2], 1);
+
+  // A coarse horizontal pitch overloads the bin on the wire. The unrelated
+  // cell in that bin sees the same pressure even without any connected pins.
+  options.oracle = "rudy";
+  f.tech.layers.at("M2").pitch_y = 4;
+  const auto baseline = pl::area_fit_route(f.tech, f.fp, options, "M2:M3");
+  const auto estimated = pl::area_fit_route(f.tech, f.fp, options, "M2:M3", &pressure);
+  ASSERT_EQ(pressure.size(), f.fp.components.size());
+  EXPECT_EQ(estimated.peak, baseline.peak);
+  EXPECT_EQ(estimated.overflow, baseline.overflow);
+  EXPECT_EQ(pressure[1], 0);
+  EXPECT_GT(pressure[2], 1);
+  EXPECT_LE(pressure[2], estimated.peak);
+  const auto local = pressure[2];
+
+  // A failed global route must replace prior measurements with the fallback's.
+  f.add("missing", "unknown", 40000, 20000);
+  options.oracle = "legroute";
+  const auto fallback = pl::area_fit_route(f.tech, f.fp, options, "M2:M3", &pressure);
+  ASSERT_EQ(fallback.oracle, "rudy");
+  ASSERT_EQ(pressure.size(), f.fp.components.size());
+  EXPECT_EQ(pressure[2], local);
+  EXPECT_EQ(pressure.back(), 0);
+}
+
 TEST(AreaFit, RudyRejectsDemandWithoutHorizontalVerticalOrEitherCapacity) {
   pl::Area_fit_options options;
   options.oracle = "rudy";
@@ -262,7 +312,11 @@ TEST(AreaFit, RudyRejectsDemandWithoutHorizontalVerticalOrEitherCapacity) {
     if (missing & 2) {
       f.tech.layers.at("M3").pitch_x = 0;
     }
-    const auto invalid = pl::area_fit_route(f.tech, f.fp, options);
+    std::vector<double> pressure;
+    const auto invalid = pl::area_fit_route(f.tech, f.fp, options, {}, &pressure);
+    ASSERT_EQ(pressure.size(), f.fp.components.size());
+    EXPECT_TRUE(std::isfinite(pressure[0]));
+    EXPECT_GT(pressure[0], 1);
     EXPECT_EQ(invalid.signals, 1u);
     EXPECT_GT(invalid.overflow_edges, 0u);
     EXPECT_FALSE(invalid.capacity_valid);

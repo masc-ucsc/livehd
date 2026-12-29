@@ -77,7 +77,11 @@ struct Area_fit_route {
   double peak = 0;      // rudy: the highest bin demand / capacity
   double seconds = 0;
 };
-Area_fit_route area_fit_route(const physical::Technology&, physical::Floorplan, const Area_fit_options&, std::string_view route_layers = {});
+// Optional pressure in input component order, sampled at each oriented body center. The worse of horizontal and
+// vertical demand / capacity (RUDY bin wirelength or global route incident edge tracks). Above one means overloaded.
+// Demand without capacity reports 1 + demanded tracks. Unplaced, unknown and placement mask components get zero.
+Area_fit_route area_fit_route(const physical::Technology&, physical::Floorplan, const Area_fit_options&, std::string_view route_layers = {},
+                              std::vector<double>* component_pressure = nullptr);
 // A probe passes against the full-core reference (null: absolute, no unrouted/overflow above the floor).
 bool area_fit_routable(const Area_fit_route& probe, const Area_fit_route* reference, const Area_fit_options&);
 // A fresh final placement must satisfy the same frozen-reference acceptance rule as its selected probe.

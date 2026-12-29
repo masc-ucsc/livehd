@@ -3611,7 +3611,8 @@ std::string synth_fingerprint(const Options& opts, const Result& res, bool physi
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session, bool placement_area_resume,
                         unsigned legroute_area_restarts_used, livehd::timing::fast::Clock_plan* forecast = nullptr,
                         std::shared_ptr<const livehd::timing::fast::Clock_plan> clock_plan = {},
-                        const std::shared_ptr<livehd::placement::Calibration>& area_feedback = {});
+                        const std::shared_ptr<livehd::placement::Calibration>& area_feedback = {},
+                        const std::shared_ptr<livehd::placement::Learn_phase>& learn_phase = {});
 }  // namespace
 
 // A cached checkpoint carries the same verdict as the original run.
@@ -3765,7 +3766,43 @@ static void synth_command_flow(Options& opts, Result& res) {
   unsigned extra = 0;
   const bool can_measure = !opts.workdir.empty() && !opts.workdir_scratch && truthy(synth_set(opts, "place", "false"));
   const bool can_reuse = opts.incremental && can_measure;
-  // Cold auto runs retain ordinary placement, including its cache and core search.
+  std::shared_ptr<livehd::placement::Learn_phase> learn_phase;
+  const bool step_restart = active_steps && active_steps->restarting();
+  if (truthy(synth_set(opts, "place", "false"))) {
+    const auto color_density = synth_set(opts, "place.learn.color_density", "auto");
+    if (color_density != "auto" && color_density != "off" && color_density != "local" && color_density != "replan") {
+      throw Lhd_error{"usage", "synth.place.learn.color_density must be auto, off, local or replan", ""};
+    }
+    const auto trials = placement_number(opts, "place.learn.trials", "4");
+    const auto iterations = placement_number(opts, "place.learn.iterations", "200");
+    if (trials < 0 || trials == 1 || trials > 4 || trials != std::trunc(trials)) {
+      throw Lhd_error{"usage", "synth.place.learn.trials must be 0 or an integer from 2 to 4", ""};
+    }
+    if (iterations < 1 || iterations > 10000 || iterations != std::trunc(iterations)) {
+      throw Lhd_error{"usage", "synth.place.learn.iterations must be an integer from 1 to 10000", ""};
+    }
+    const auto automatic = [&](std::string_view key) { return std::ranges::none_of(opts.sets, [&](const auto& item) { return item.first == key; }); };
+    if (learn != "off" && trials && !opts.gui && synth_set(opts, "place.gui.replay", "").empty() && synth_set(opts, "place.chunk.run", "flow") == "flow"
+        && synth_set(opts, "place.macro.seed_method", "auto") == "auto" && synth_set(opts, "place.macro.arrangement_search", "auto") == "auto"
+        && !truthy(synth_set(opts, "clock.preview", "false"))) {
+      learn_phase = std::make_shared<livehd::placement::Learn_phase>();
+      learn_phase->trials = static_cast<unsigned>(trials);
+      learn_phase->color_density = color_density;
+      learn_phase->iterations = static_cast<int>(iterations);
+      learn_phase->force = !automatic("synth.place.learn.trials");
+      // A restart must repeat the recorded placement, so it takes that run's lesson whatever the reuse mode.
+      learn_phase->refresh = measure && !step_restart;
+      learn_phase->incremental = can_reuse || step_restart;
+      learn_phase->quadratic = automatic("synth.place.quadratic_seed_rounds") && automatic("synth.place.quadratic_seed_macro");
+      learn_phase->density_weight = automatic("synth.place.initial_density_weight");
+      learn_phase->repeat_seed = automatic("synth.place.gp_seed");
+      learn_phase->generators_only = !automatic("synth.place.macro.arrangement_search.candidates");
+      if (can_measure) {
+        learn_phase->file = (fs::path(opts.workdir) / "place_lessons.json").string();
+      }
+    }
+  }
+  // Calibration remains opt-in. The cold budget does not start an area sweep.
   if (!(active_steps && active_steps->restarting()) && (measure || (learn == "auto" && tune != "on" && can_reuse && fs::is_regular_file(profile)))) {
     if (!can_measure) {
       throw Lhd_error{"usage", "synth.place.learn=on needs synth.place=true and a named --workdir", ""};
@@ -3825,6 +3862,7 @@ static void synth_command_flow(Options& opts, Result& res) {
   }
   const double tolerance = std::stod(synth_set(opts, "place.area_search.tolerance", "0.02"));
   std::optional<Placement_trial> winner;
+  bool learned_winner = false;
   const auto start_index = opts.sets.size();
   if (search) {
     if (dense || seeded || calibration) {
@@ -3923,7 +3961,7 @@ static void synth_command_flow(Options& opts, Result& res) {
       area_feedback->begin();
     }
     if (!truthy(synth_set(opts, "backsynth.clock_feedback", "false"))) {
-      synth_command_once(opts, res, placement_session, placement_area_resume, growths, nullptr, {}, area_feedback);
+      synth_command_once(opts, res, placement_session, placement_area_resume, growths, nullptr, {}, area_feedback, learn_phase);
       return;
     }
     if (opts.workdir.empty() || lhd::steps::current()) {
@@ -3950,7 +3988,7 @@ static void synth_command_flow(Options& opts, Result& res) {
         throw Lhd_error{"unsupported", "PCRS could not produce a clock prediction before routing", ""};
       }
     }
-    synth_command_once(opts, res, nullptr, false, growths, nullptr, std::move(plan), area_feedback);
+    synth_command_once(opts, res, nullptr, false, growths, nullptr, std::move(plan), area_feedback, learn_phase);
     // The pilot is a second BSYN search, even when the final placement
     // hits its cache. Keep its counters separate from the selected map.
     if (!pilot_bsyn.empty() && !res.qor_json.empty()) {
@@ -3960,6 +3998,7 @@ static void synth_command_flow(Options& opts, Result& res) {
   };
   for (unsigned restarts = 0;; ++restarts) {
     std::optional<Placement_trial> attempt;
+    const bool can_learn = learn_phase && !learn_phase->started;
     try {
       run_attempt(legroute_area_restarts_used);
       if (!search && !calibration) {
@@ -4033,6 +4072,7 @@ static void synth_command_flow(Options& opts, Result& res) {
       }
       if (!winner || (calibration ? calibration->prefer(point(trial), point(*winner)) : trial.rank() > winner->rank())) {
         winner = trial;
+        learned_winner = can_learn && learn_phase->started;
       }
     }
     std::fprintf(stderr, "lhd synth: core search: %s %.4f %s; WNS %s ps, routable up to %.4f, upper bound %.4f\n", variable, cur,
@@ -4064,6 +4104,11 @@ static void synth_command_flow(Options& opts, Result& res) {
         }
         cur = winner->point;
         set_point(cur, 0, "core search: restore best routed point");
+        if (learned_winner) {
+          learn_phase->restore = true;
+          learn_phase->started = false;
+          learn_phase->pending = false;
+        }
         run_attempt(0);
         const Placement_trial restored(cur, res, calibration && detailed);
         record(restored);
@@ -4146,8 +4191,10 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
       const auto it = std::ranges::find_if(kSynthSetOptions, [&](const auto& o) { return o.name == flag; });
       // Keep mapper-specific defaults in the manifest, including across a change to a BSYN default.
       // An explicit 0.5 seeds automatic placement, while an omitted target follows utilization.
-      if (flag != "place.density" && flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.cone_target"
-          && flag != "backsynth.critical_band_percent" && it != std::end(kSynthSetOptions) && it->default_value == v) {
+      if (flag != "place.density" && flag != "place.learn.trials" && flag != "place.gp_seed" && flag != "place.initial_density_weight"
+          && flag != "place.quadratic_seed_rounds" && flag != "place.quadratic_seed_macro" && flag != "place.macro.arrangement_search.candidates"
+          && flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.cone_target" && flag != "backsynth.critical_band_percent"
+          && it != std::end(kSynthSetOptions) && it->default_value == v) {
         continue;
       }
     }
@@ -4890,7 +4937,8 @@ std::string synth_fingerprint(const Options& opts, const Result& res, bool physi
     const auto& key = kv.first;
     return key == "lhd.stats"
            || (physical_history
-               && (key == "synth.place.tune" || key == "synth.place.learn" || key == "synth.place.learn.extra" || key == "synth.place.virtual_buffers.learn"
+               && (key == "synth.place.tune" || key == "synth.place.learn" || key == "synth.place.learn.extra" || key == "synth.place.watchdog_s"
+                   || key == "synth.place.learn.iterations" || key == "synth.place.learn.trials" || key == "synth.place.virtual_buffers.learn"
                    || key == "synth.place.legroute.plan.learn"));
   });
   std::string buf = compute_run_id(base);
@@ -5582,7 +5630,8 @@ void choose_unknown_nets(const Eprp_var& var, const std::string& liberty) {
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session, bool placement_area_resume,
                         unsigned legroute_area_restarts_used, livehd::timing::fast::Clock_plan* forecast,
                         std::shared_ptr<const livehd::timing::fast::Clock_plan> clock_plan,
-                        const std::shared_ptr<livehd::placement::Calibration>& area_feedback) {
+                        const std::shared_ptr<livehd::placement::Calibration>& area_feedback,
+                        const std::shared_ptr<livehd::placement::Learn_phase>& learn_phase) {
   // A core search can invoke this flow repeatedly in the same process. The
   // published cover must outlive all placement handles, then release its
   // path so the next attempt can compare covers in the same directory.
@@ -5964,7 +6013,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     gc.source_identity = std::format("{:016x}", hash);
     for (const auto& [key, value] : opts.sets) {
-      if (key == "lhd.jobs" || key.starts_with("synth.place.gui.") || key.starts_with("synth.place.explore.")) {
+      if (key == "lhd.jobs" || key.starts_with("synth.place.gui.")) {
         continue;
       }
       hash = lh::woothash64(key.data(), key.size(), hash);
@@ -6009,11 +6058,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // Repair, the legalize gate and edit mode work on legal cell sites (synth.place.legalize=true).
       gc.repair_available
           = place_options.full && place_options.final_cells && run_sta && !place_options.unresolved_def_nets && !place_options.route_handoff;
-      gc.heavy_jobs = std::clamp(std::atoi(synth_set(opts, "place.explore.heavy_jobs", "1").c_str()), 0, 128);
-      gc.explore_timeout = std::max(1, std::atoi(synth_set(opts, "place.explore.timeout", "600").c_str()));
-      gc.explore_worker = synth_set(opts, "place.explore.worker", "auto");
+      gc.heavy_jobs = std::clamp(std::atoi(synth_set(opts, "place.gui.explore.heavy_jobs", "1").c_str()), 0, 128);
+      gc.explore_timeout = std::max(1, std::atoi(synth_set(opts, "place.gui.explore.timeout", "600").c_str()));
+      gc.explore_worker = synth_set(opts, "place.gui.explore.worker", "auto");
       if (gc.explore_worker != "auto" && gc.explore_worker != "replay" && gc.explore_worker != "snapshot") {
-        throw Lhd_error{"usage", "place.explore.worker expects auto, snapshot or replay", ""};
+        throw Lhd_error{"usage", "place.gui.explore.worker expects auto, snapshot or replay", ""};
       }
       gc.snapshot_available = gc.target == "main" && run_sta && synth_set(opts, "timing.engine", "fast") == "fast";
       // auto -> 0 (inherit); an explicit value is a positive integer.
@@ -6029,41 +6078,41 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         return static_cast<int>(value);
       };
-      gc.worker_memory_bytes = size_limit(opts, "place.explore.memory_gb", "auto");
+      gc.worker_memory_bytes = size_limit(opts, "place.gui.explore.memory_gb", "auto");
       if (opts.gui_worker_id.empty()) {
-        const auto limit = size_limit(opts, "place.explore.session_memory_gb", "auto");
+        const auto limit = size_limit(opts, "place.gui.explore.session_memory_gb", "auto");
         gc.session_root_pid = ::getpid();
         gc.session_memory_bytes = limit != 0 ? limit : livehd::host_resources().ram / 2;
       }
-      gc.worker_disk_bytes = size_limit(opts, "place.explore.disk_gb", "4");
-      gc.history_result_bytes = size_limit(opts, "place.explore.history_gb", "0.015625");
+      gc.worker_disk_bytes = size_limit(opts, "place.gui.explore.disk_gb", "4");
+      gc.history_result_bytes = size_limit(opts, "place.gui.explore.history_gb", "0.015625");
       for (const std::string tier : {"T1", "T2", "T3", "T4", "foreground", "region"}) {
         auto key = tier;
         if (key[0] == 'T') {
           key[0] = 't';
         }
-        const auto seconds = explore_auto("place.explore.timeout." + key);
+        const auto seconds = explore_auto("place.gui.explore.timeout." + key);
         if (seconds > 0) {
           gc.tier_timeout[tier] = seconds;
         }
       }
-      gc.explore_queue = std::clamp(std::atoi(synth_set(opts, "place.explore.queue", "8").c_str()), 1, 1024);
-      gc.explore_open = std::clamp(std::atoi(synth_set(opts, "place.explore.open", "12").c_str()), 1, 1024);
-      const auto worker_threads = std::atoi(synth_set(opts, "place.explore.threads", "1").c_str());
+      gc.explore_queue = std::clamp(std::atoi(synth_set(opts, "place.gui.explore.queue", "8").c_str()), 1, 1024);
+      gc.explore_open = std::clamp(std::atoi(synth_set(opts, "place.gui.explore.open", "12").c_str()), 1, 1024);
+      const auto worker_threads = std::atoi(synth_set(opts, "place.gui.explore.threads", "1").c_str());
       if (worker_threads < 1) {
-        throw Lhd_error{"usage", "place.explore.threads requires a positive thread count", ""};
+        throw Lhd_error{"usage", "place.gui.explore.threads requires a positive thread count", ""};
       }
       const auto ceiling = livehd::Job_manager::global().ceiling();
       gc.explore_threads = std::min(unsigned(worker_threads), std::max(1u, ceiling - 1));
-      gc.explore_jobs = std::clamp(std::atoi(synth_set(opts, "place.explore.jobs", "2").c_str()), 0, 128);
+      gc.explore_jobs = std::clamp(std::atoi(synth_set(opts, "place.gui.explore.jobs", "2").c_str()), 0, 128);
       if (opts.gui_worker_id.empty()) {
-        const auto scorer = synth_set(opts, "place.explore.scorer", "");
+        const auto scorer = synth_set(opts, "place.gui.explore.scorer", "");
         if (!scorer.empty()) {
           const std::filesystem::path floorplan = mapped_def.empty() ? std::filesystem::path{} : std::filesystem::absolute(mapped_def);
-          const auto flow = synth_set(opts, "place.explore.flow", "");
+          const auto flow = synth_set(opts, "place.gui.explore.flow", "");
           const auto name = floorplan.filename().string();
           if (mapped_def.empty() || flow.empty() || (name != "1_1_u60_floorplan.def" && name != "2_1_floorplan.def")) {
-            throw Lhd_error{"usage", "T4 validation needs a PlaceReasoner-Bench mapped DEF and synth.place.explore.flow", ""};
+            throw Lhd_error{"usage", "T4 validation needs a PlaceReasoner-Bench mapped DEF and synth.place.gui.explore.flow", ""};
           }
           gc.invocation_start_s = gui_invocation_start_s;
           gc.validation_args = {"python3",
@@ -6074,7 +6123,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                 "--aspect",
                                 name == "2_1_floorplan.def" ? "2:1" : "1:1",
                                 "--openroad",
-                                synth_set(opts, "place.explore.openroad", "openroad")};
+                                synth_set(opts, "place.gui.explore.openroad", "openroad")};
         }
         // Reconstruct normalized inputs; emit slots, result paths and mutable
         // caches are outputs of the parent and never enter the replay recipe.
@@ -10388,6 +10437,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // later replaced synth/net with the placed one), the in-memory IO store and the mapper options the IO flow remaps
   // with. A restart there puts the netlist back into synth/net; the result is restored where the flow reaches the step.
   const bool io_resume = flow_steps && flow_steps->resumes_at("fp_plan.boundary_resynth");
+  // The lesson this placement would record or reuse, empty when it does not learn. The fp_plan entries keep it: a restart
+  // has no core-search point among its options, so it could not compute the same identity again.
+  std::optional<std::string> learn_id;
+  const auto learn_identity = [&]() -> const std::string& {
+    if (!learn_id) {
+      if (!learn_phase || learn_phase->started || learn_phase->file.empty()) {
+        learn_id.emplace();
+      } else {
+        learn_id = learn_phase->restore ? learn_phase->identity : synth_fingerprint(opts, res, true) + physical_design_digest(lg_dir);
+      }
+    }
+    return *learn_id;
+  };
+  const auto restore_learn_identity = [&](const rapidjson::Value& state) {
+    learn_id = state.HasMember("learn_identity") ? state["learn_identity"].GetString() : "";
+    if (learn_phase && learn_id->empty()) {
+      learn_phase->started = true;  // the recorded placement did not learn
+    }
+  };
   rapidjson::Document io_entry_state;
   if (io_resume) {
     const auto loaded = flow_steps->load_entry("fp_plan.boundary_resynth");
@@ -11005,8 +11073,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // place_resume: the restart enters before fp_plan.frame (IO resynthesis, buffer cleanup and the timing seed are skipped;
     // the IO flow is rebuilt from its checkpoint)
     const bool place_resume = flow_steps && flow_steps->resumes_at("fp_plan.frame");
-    const bool can_restore = physical_cache && !learn_realization && !place_options.legroute_options.history && tile_learning != "on"
-                             && place_options.chunk_manifest.empty() && !steps_resume && !steps_rerun;
+    const bool can_restore = physical_cache && !(learn_phase && learn_phase->refresh) && !learn_realization && !place_options.legroute_options.history
+                             && tile_learning != "on" && place_options.chunk_manifest.empty() && !steps_resume && !steps_rerun;
     if (can_restore) {
       Phase_timer phase(res, "physical_cache.lookup");
       const auto restored_net = root + "/repaired_net";
@@ -11781,6 +11849,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           steps_evaluations = io_entry_state["evaluations"].GetInt64() - int64_t(detailed_count());
           steps_restore_place_cache(place_options.cache_dir, root, io_entry_state["dir"].GetString());
           steps_restore_result(res, io_entry_state["result"]);
+          restore_learn_identity(io_entry_state);
           if (io_entry_state.HasMember("binary_differs")) {
             res.recipe_steps.emplace_back("steps: the fp_plan.boundary_resynth entry was written by another binary");
           }
@@ -11817,6 +11886,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           w.EndObject();
           w.Key("evaluations");  // the shared trial budget counts every detailed evaluation of the run
           w.Int64(int64_t(detailed_count()));
+          w.Key("learn_identity");
+          w.String(learn_identity().c_str());
           w.Key("result");
           const auto snapshot = steps_result_snapshot(res);
           w.RawValue(snapshot.data(), snapshot.size(), rapidjson::kObjectType);
@@ -12133,6 +12204,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           place_options.utilization = s["utilization"].GetDouble();
           place_options.density = s["density"].GetDouble();
+          restore_learn_identity(s);
           steps_read_growth(s, place_options);
           if (s.HasMember("pcrs_depth") && place_options.pcrs_depth) {
             const auto& d = s["pcrs_depth"];
@@ -12218,6 +12290,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           w.Double(place_options.utilization);
           w.Key("density");
           w.Double(place_options.density);
+          w.Key("learn_identity");
+          w.String(learn_identity().c_str());
           w.Key("evaluations");
           w.Int64(int64_t(detailed_count()));
           steps_write_growth(w, place_options);
@@ -13276,6 +13350,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           for (;;) {
             livehd::placement::flow_trace::enter("fp_plan");  // a placement that runs again starts over
             try {
+              if (learn_phase && !learn_phase->started) {
+                if (!learn_phase->file.empty()) {
+                  learn_phase->identity = learn_identity();
+                }
+                place_options.learn = learn_phase;
+              } else if (learn_phase) {
+                place_options.learn.reset();
+                learn_phase->pending = false;  // No later retry can claim the first handoff's measurements.
+              }
               placed = livehd::placement::place(*placement_input, *generation, place_options, [&] {
                 // The last stage has copied all declarations and provenance. Do
                 // not carry the seed/cleanup graph through GP and its RC peaks.
@@ -13283,6 +13366,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 seed_library.reset();
                 prepared_libraries.clear();
               });
+              if (place_options.learn && learn_phase->started) {
+                res.recipe_steps.emplace_back(learn_phase->reused ? "pass.place.learn.reuse" : "pass.place.learn");
+                res.recipe_steps.emplace_back(std::format("pass.place.learn.trials={}.selected={}", learn_phase->attempted, learn_phase->selected));
+                if (!learn_phase->file.empty() && fs::is_regular_file(learn_phase->file)) {
+                  res.outputs.push_back(learn_phase->file);
+                }
+              }
+              place_options.learn.reset();
               if (placed.channel_halo) {
                 place_options.cell_halo = placed.channel_halo;
                 place_options.legroute_options.macro_halos = placed.macro_halos;
@@ -14821,6 +14912,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (audit_def && placed.graph && gr_checkpoint) {
         recount(placed.floorplan, false);
       }
+      if (!gr_checkpoint && learn_phase && learn_phase->pending) {
+        learn_phase->observe(placed, place_options.technology().lef);
+      }
       if (flow_steps) {
         if (gr_checkpoint && !placed.qor.empty()) {
           rapidjson::Document checkpoint;
@@ -14836,6 +14930,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
             checkpoint.Accept(writer);
             placed.qor = buffer.GetString();
+          }
+          if (learn_phase && learn_phase->pending) {
+            learn_phase->observe(placed, place_options.technology().lef);
           }
           res.routing_failed = routing_failed(checkpoint);
           res.qor_json = std::format(R"({{"schema_version":1,"kind":"synth","top":"{}","place":{}}})", json_escape_min(top), placed.qor);

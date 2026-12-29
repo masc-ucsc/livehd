@@ -64,6 +64,8 @@ struct Multirow_options {
   // removed bottom row does not flip every start's parity; a site absent here
   // counts from its lowest row in the frame.
   std::map<std::string, int64_t> core_origins;
+  // Same per-component origin limits used in the following single-row solve.
+  std::vector<Terminal_legalize_domain> domains{};
 };
 struct Multirow_anchor {
   size_t component;  // index into Floorplan::components

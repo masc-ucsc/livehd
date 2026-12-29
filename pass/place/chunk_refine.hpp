@@ -19,11 +19,21 @@ namespace livehd::placement {
 struct Chunk_refine_decision {
   std::string id, action;  // solved, reused, refined or deferred
   bool stored = false, shape_same = false, ports_same = false;
+  unsigned trials = 0;
+  std::string selected;
+  size_t macro_seeds = 0, flop_seeds = 0;
 };
 struct Chunk_refine_stats {
   size_t solved = 0, reused = 0, refined = 0, deferred = 0;
   size_t persisted = 0;  // chunks whose seed came from the persistent store (reused or refined from it)
   std::vector<Chunk_refine_decision> decisions;
+  std::vector<int> learned;  // Parent node indices. Anchor these only during the initial quadratic relaxation.
+};
+struct Chunk_learning {
+  unsigned trials = 0;
+  std::span<const std::uint8_t> flops{};  // Parent node order, same as owners.
+  bool snap = true;
+  unsigned quadratic_rounds = 1;
 };
 // A persistent store of finished local chunk placements, for `synth.place.chunk.seed_cache`. An entry is keyed by what the
 // chunk contains (partition, implementation, and a hash of its member names, sizes and net structure) and holds the
@@ -61,10 +71,12 @@ private:
   bool dirty_ = false;
   std::map<Key, Entry> entries_;
 };
-// Seed the downstream placer one chunk at a time. Physical inputs, macro proposals and cut pins are fixed context.
+// Seed the downstream placer one chunk at a time. Physical inputs and cut pins are fixed context.
+// Learning releases the macro proposals only in homes with multiple movable hard macros.
 // Identical local problems reuse a GP seed; a changed boundary starts from that seed and refines.
 Chunk_refine_stats refine_chunk_seeds(DreamPlace::native::Design&, const Chunk_model&, const Chunk_plan&, std::span<const int> owners,
                                       std::span<const std::string> local_names, int iterations, int threads,
                                       const std::function<void(size_t, Chunk_job&)>& export_job = {}, std::optional<size_t> only = {},
-                                      Chunk_seed_store* store = nullptr, const std::function<void(std::string_view, int)>& progress = {});
+                                      Chunk_seed_store* store = nullptr, const std::function<void(std::string_view, int)>& progress = {},
+                                      Chunk_learning learning = {});
 }  // namespace livehd::placement

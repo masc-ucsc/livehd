@@ -3972,6 +3972,29 @@ sh_test(
     ],
 )
 
+sh_test(
+    name = "lhd_place_learn_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_place_learn_smoke.py"],
+    data = [
+        "//tech/lhdfake2n:base",
+        "//lhd",
+    ],
+)
+
+[sh_test(
+    name = "lhd_color_density" + suffix + "_smoke",
+    args = [mode],
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_color_density_smoke.py"],
+    data = [
+        "//tech/lhdfake2n:base",
+        "//lhd",
+    ],
+) for suffix, mode in [("", "replan"), ("_reuse", "local")]]
+
 [sh_test(
     name = "lhd_route_legal_verdict_smoke" + suffix,
     args = [group],

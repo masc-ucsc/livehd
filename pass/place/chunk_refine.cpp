@@ -7,11 +7,13 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <tuple>
 
 #include "fnv1a.hpp"
+#include "quadratic_seed.hpp"
 
 namespace livehd::placement {
 namespace dp = DreamPlace::native;
@@ -25,6 +27,64 @@ struct Local_net {
   std::vector<int> pins;
   std::optional<Point> port;
 };
+
+// Retain coordinates only. The local netlist, contact positions and obstacles
+// are identical across every trial and can be much larger than the coordinates.
+bool learn_home(dp::Design& local, dp::Options options, Chunk_learning learning, Chunk_refine_decision& decision) {
+  options.legalize = options.macro_only_legalize = decision.macro_seeds > 1;
+  options.macro_snap = options.legalize && learning.snap;
+  options.filler_max_count = std::max(local.num_movable, 4 * options.bins_x * options.bins_y);
+  const auto initial_x = local.node_x, initial_y = local.node_y;
+  std::vector<double> best_x, best_y;
+  double best = std::numeric_limits<double>::infinity();
+  // One local relaxation round keeps even large homes inexpensive. Score only
+  // after GP, accounting for a wire reduction bought by piling cells together.
+  for (unsigned trial = 0; trial < 4 && decision.trials < learning.trials; ++trial) {
+    const bool relax = trial & 1, spread = trial & 2;
+    if (relax && !learning.quadratic_rounds) {
+      continue;
+    }
+    auto probe = options;
+    if (spread) {
+      probe.initial_density_weight *= 2;
+    }
+    local.node_x = initial_x;
+    local.node_y = initial_y;
+    if (relax) {
+      quadratic_seed(local, 1, true);
+    }
+    ++decision.trials;
+    try {
+      dp::place(local, probe);
+    } catch (const std::invalid_argument& error) {
+      // A legal physical body can have a halo wider than this home.
+      if (std::string_view(error.what()).find("does not fit core") != std::string_view::npos) {
+        return false;
+      }
+      throw;
+    } catch (const std::runtime_error& error) {
+      const std::string_view why(error.what());
+      if (why.find("fit") != why.npos || why.find("legaliz") != why.npos) {
+        continue;
+      }
+      throw;
+    }
+    const double overflow = dp::density_overflow(local, probe.bins_x, probe.bins_y, probe.target_density);
+    const double score = dp::detail::density_price(dp::hpwl(local), std::max(0., overflow - probe.stop_overflow), probe.stop_overflow);
+    if (score < best) {
+      best = score;
+      best_x = local.node_x;
+      best_y = local.node_y;
+      decision.selected = spread ? (relax ? "quadratic-spread" : "spread") : (relax ? "quadratic" : "control");
+    }
+  }
+  if (decision.selected.empty()) {
+    return false;
+  }
+  local.node_x = std::move(best_x);
+  local.node_y = std::move(best_y);
+  return true;
+}
 }  // namespace
 namespace {
 constexpr char kSeedMagic[8] = {'L', 'H', 'C', 'S', 'E', 'E', 'D', '1'};
@@ -167,7 +227,7 @@ bool Chunk_seed_store::save() {
 Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, const Chunk_plan& plan, std::span<const int> owners,
                                       std::span<const std::string> names, int iterations, int threads,
                                       const std::function<void(size_t, Chunk_job&)>& export_job, std::optional<size_t> only, Chunk_seed_store* store,
-                                      const std::function<void(std::string_view, int)>& progress) {
+                                      const std::function<void(std::string_view, int)>& progress, Chunk_learning learning) {
   Chunk_refine_stats stats;
   if (!export_job && (plan.chunks.size() < 2 || iterations <= 0)) {
     return stats;
@@ -175,8 +235,18 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
   std::vector<std::vector<int>> nodes(plan.chunks.size());
   std::vector<std::vector<Local_net>> nets(plan.chunks.size());
   std::vector<int> idx(owners.size(), -1), home(owners.size(), -1);
+  const bool learn = !export_job && learning.trials >= 2;
+  if (!export_job && (learning.trials == 1 || learning.trials > 4 || (learn && !learning.flops.empty() && learning.flops.size() != owners.size()))) {
+    throw std::invalid_argument("invalid local placement learning budget or flop mask");
+  }
+  std::vector<int> macro_count(plan.chunks.size());
+  std::vector<Point> learned_xy;
+  auto flop = [&](int i) { return learn && !learning.flops.empty() && learning.flops[i]; };
   auto movable = [&](int i) {
     const auto& object = model.objects[owners[i]];
+    if (learn) {
+      return !d.legalization_fixed(i) && (!object.macro || macro_count[home[i]] > 1);
+    }
     return (export_job && object.worker_memory) || (i < d.num_movable && (export_job || !object.macro));
   };
   for (size_t i = 0; i < owners.size(); ++i) {
@@ -184,6 +254,9 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       home[i] = plan.home[owners[i]];
       if (!only || size_t(home[i]) == *only) {
         nodes[home[i]].push_back(i);
+        if (learn && model.objects[owners[i]].macro && !d.legalization_fixed(i)) {
+          ++macro_count[home[i]];
+        }
       }
     }
   }
@@ -297,6 +370,9 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     excluded[j].insert(excluded[j].end(), c.exclusions.begin(), c.exclusions.end());
     const double w = b[2] - b[0], h = b[3] - b[1];
     auto& ids = nodes[j];
+    if (learn && macro_count[j] < 2 && std::ranges::none_of(ids, [&](int i) { return movable(i) && flop(i); })) {
+      continue;  // No seed to learn. Leave the ordinary cells to the parent quadratic solve.
+    }
     std::sort(ids.begin(), ids.end(), [&](int i, int k) {
       if (movable(i) != movable(k)) {
         return movable(i);
@@ -307,6 +383,7 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       continue;
     }
     Chunk_job job;
+    Chunk_refine_decision decision{.id = c.id};
     auto& local = job.physical;
     local.layout = {0, 0, w, h, d.layout.site_width, d.layout.row_height};
     // `context` is the local problem (shape); `port_context` is where the boundary contacts of the cut nets are.
@@ -325,6 +402,11 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       const double sx = d.node_size_x[i], sy = d.node_size_y[i];
       if (movable(i)) {
         add(d.node_x[i] - b[0], d.node_y[i] - b[1], sx, sy, model.objects[owners[i]].macro);
+        if (learn) {
+          decision.macro_seeds += local.node_macro.back();
+          decision.flop_seeds += flop(i) && !local.node_macro.back();
+          key = mix(mix(key, flop(i)), local.node_macro.back());
+        }
         if (export_job) {
           job.names.push_back(names[i]);
           job.source_nodes.push_back(i);
@@ -353,6 +435,8 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       }
     }
     for (int i : obstacles) {
+      // Owned nodes are already present exactly once in local, including
+      // the movable macros. Only the outside bodies can add obstacles.
       if (static_cast<size_t>(i) < home.size() && home[i] == int(j)) {
         continue;
       }
@@ -413,10 +497,9 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       local.flat_net2pin_start.push_back(local.pin2node.size());
     }
     std::vector<Local_net>().swap(nets[j]);
-    if (export_job) {
-      job.multirow = multirow;
-      // In the seed path macros are fixed. Independent jobs place their own movable
-      // macros and retain the physical halo and supplied pin coordinates.
+    const bool compare = decision.macro_seeds || decision.flop_seeds;
+    if (export_job || decision.macro_seeds) {
+      // Carry the physical halos of any macros released in the local frame.
       for (auto [dst, src] : {
                std::pair{&local.node_halo_x, &d.node_halo_x},
                std::pair{&local.node_halo_y, &d.node_halo_y}
@@ -425,11 +508,27 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
           dst->resize(local.node_x.size());
           for (int i = 0; i < local.num_movable; ++i) {
             (*dst)[i] = (*src)[ids[i]];
+            if (compare) {
+              context = number(context, (*dst)[i]);
+            }
           }
         }
       }
+    }
+    if (export_job) {
+      job.multirow = multirow;
       export_job(j, job);
       continue;
+    }
+    if (compare) {
+      key = mix(mix(mix(key, learning.trials), learning.snap), learning.quadratic_rounds);
+      if (decision.macro_seeds && learning.snap && !d.node_snap_class.empty()) {
+        local.node_snap_class.resize(local.node_x.size(), -1);
+        for (int i = 0; i < local.num_movable; ++i) {
+          local.node_snap_class[i] = d.node_snap_class[ids[i]];
+          context = mix(context, local.node_snap_class[i]);
+        }
+      }
     }
     auto family = std::tuple{c.partition, c.implementation, key};
     auto cached = representatives.find(family);
@@ -455,7 +554,7 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       }
     }
     const uint64_t full_context = number(context, port_context);
-    Chunk_refine_decision decision{c.id, "", stored != nullptr, false, false};
+    decision.stored = stored != nullptr;
     if (cached != representatives.end()) {
       decision.shape_same = decision.ports_same = cached->second.context == full_context;
     } else if (stored) {
@@ -482,7 +581,14 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
         };
       }
       try {
-        dp::place(local, opts);
+        if (!compare) {
+          dp::place(local, opts);
+        } else if (!learn_home(local, opts, learning, decision)) {
+          ++stats.deferred;
+          decision.action = "deferred";
+          stats.decisions.push_back(decision);
+          continue;
+        }
       } catch (const std::runtime_error& error) {
         auto why = std::string_view(error.what());
         if (why.find("fit") == why.npos) {
@@ -525,9 +631,25 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     }
     stats.decisions.push_back(decision);
     for (int i = 0; i < local.num_movable; ++i) {
+      if (compare) {
+        if (!local.node_macro[i] && !flop(ids[i])) {
+          continue;
+        }
+        stats.learned.push_back(ids[i]);
+        learned_xy.push_back({local.node_x[i] + b[0], local.node_y[i] + b[1]});
+        continue;
+      }
       d.node_x[ids[i]] = local.node_x[i] + b[0];
       d.node_y[ids[i]] = local.node_y[i] + b[1];
     }
+  }
+  // A cut without an explicit port projects the exterior pin centroid onto
+  // the home boundary. Freeze that exterior, and any intersecting obstacles,
+  // until all independently solved homes have chosen their seeds.
+  for (size_t k = 0; k < stats.learned.size(); ++k) {
+    const auto i = stats.learned[k];
+    d.node_x[i] = learned_xy[k][0];
+    d.node_y[i] = learned_xy[k][1];
   }
   if (store && store->dirty()) {
     store->save();

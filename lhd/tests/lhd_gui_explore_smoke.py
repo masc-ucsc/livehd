@@ -23,7 +23,7 @@ work = root/'W'
 argv = ['lhd/lhd_gui_fixture', 'synth', str(dut), '--top', 'chip', '--workdir', str(work), '--gui-interactive', '--gui-no-open',
         '--set', f'synth.sdc={sdc}', '--set', f'synth.liberty={tech}/sky130hd.lib', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef',
         '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.timing=true','--set','synth.place.resize=false', '--set', 'synth.place.timing_driven=false',
-        '--set', 'synth.place.explore.history_gb=0.0009765625', '--set', 'synth.place.gui.break=final,edit','--set','synth.place.iterations=20','--set','synth.place.grid.density=8']
+        '--set', 'synth.place.gui.explore.history_gb=0.0009765625', '--set', 'synth.place.gui.break=final,edit','--set','synth.place.iterations=20','--set','synth.place.grid.density=8']
 native = '--native-gp' in sys.argv
 snapshot = '--snapshot' in sys.argv
 lifecycle = '--lifecycle' in sys.argv
@@ -50,7 +50,7 @@ endmodule
              '--set', 'synth.clock.tree.leaf_fanout=4',
              '--set', 'synth.place.legroute=false', '--set', 'synth.place.resynth=false',
              '--set', 'synth.place.wl_resynth=false', '--set', 'synth.place.virtual_buffers=false',
-             '--set', 'synth.place.explore.jobs=1',
+             '--set', 'synth.place.gui.explore.jobs=1',
              # The T3 capture trial needs a mapped logic cone at the flop's D pin.
              '--set', 'synth.ware.direct=false',
              # tile is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
@@ -88,11 +88,11 @@ END DESIGN
 ''')
     argv += ['--set', f'synth.input_mapped_def={physical}']
 if disk_limited:
-    argv += ['--set','synth.place.explore.disk_gb=0.001953125']
+    argv += ['--set','synth.place.gui.explore.disk_gb=0.001953125']
 if limited:
-    argv += ['--set','synth.place.explore.memory_gb=0.0009765625']
+    argv += ['--set','synth.place.gui.explore.memory_gb=0.0009765625']
 if session_limited:
-    argv += ['--set', 'synth.place.explore.session_memory_gb=0.0009765625']
+    argv += ['--set', 'synth.place.gui.explore.session_memory_gb=0.0009765625']
 if native:
     # Reopen a named solver poll, so the test cannot race the tiny placement.
     initial = root/'empty.jsonl'

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -43,6 +44,7 @@ struct Chunk_port {
   size_t net_index = 0;
   std::string role{};  // Stable local interface only when identifiable across instances.
   size_t copy_source_net = SIZE_MAX;
+  uint64_t endpoint_key = 0;  // Color/macro endpoints and terminal bounds, independent of density.
 };
 struct Interface_copy {
   std::string source, requested, orientation, matching;
@@ -106,6 +108,8 @@ struct Chunk_plan {
   double center_hpwl = 0, port_hpwl = 0;  // Includes external block terminals.
   unsigned pin_sweeps = 0;
   bool pins_converged = false;
+  bool learned_ports_restored = false;
+  size_t retained_nets = 0;  // Unchanged interfaces carried across a density trial.
   Chunk_predictor predictor;
   Memory_counts counts{};
   std::vector<Fp_chunk> chunks;
@@ -151,6 +155,11 @@ public:
   bool repeated_scopes = false;
   bool pack_scopes = false;  // group whole colors and macros across instance boundaries up to the worker budget
   bool connectivity = true;
+  bool replay_learned_ports = false;  // Production handoff only. Ordinary plan replay recomputes contacts.
+  // Trial targets use the normalized member IDs. Authored guidance takes
+  // precedence. The prior single plan record supplies compatible pins only.
+  std::map<std::string, double> learned_density;
+  std::shared_ptr<const std::string> prior_chunk_plan;
   std::vector<Chunk_object> objects;
   // Only mapped floorplans can identify the full set of physical pins on a cut.
   // Materialize keys on demand, never while planning a color-only design.

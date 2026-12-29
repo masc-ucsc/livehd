@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "quadratic_seed.hpp"
 
+#include <stdexcept>
+
 #include "gtest/gtest.h"
 
 namespace livehd::placement {
@@ -86,6 +88,37 @@ TEST(QuadraticSeed, MovesMovableMacrosOnlyWhenAsked) {
   EXPECT_NEAR(d.node_y[0], 400, 1);
   EXPECT_EQ(d.node_x[1], 600);
   EXPECT_EQ(d.node_y[1], 600);
+}
+TEST(QuadraticSeed, LearnedFlopsAndMacrosAnchorOnlyInitialization) {
+  DreamPlace::native::Design d;
+  d.layout.xh = d.layout.yh = 1000;
+  d.layout.site_width = 1;
+  d.num_movable = 3;
+  // An unseeded gate between a learned flop and a learned macro.
+  // A fixed terminal on the opposite edge pulls the flop on the next solve.
+  d.node_x = {100, 900, 100, 950};
+  d.node_y = {300, 50, 300, 950};
+  d.node_size_x.assign(4, 1);
+  d.node_size_y.assign(4, 1);
+  d.node_macro = {0, 0, 1, 0};
+  d.flat_net2pin = {0, 1, 2, 3, 4, 5};
+  d.flat_net2pin_start = {0, 2, 4, 6};
+  d.pin2node = {0, 1, 1, 2, 0, 3};
+  d.pin_offset_x.assign(6, 0);
+  d.pin_offset_y.assign(6, 0);
+  const std::vector<std::uint8_t> anchors{1, 0, 1};
+  EXPECT_THROW(quadratic_seed(d, 5, true, 0, std::span{anchors}.first(2)), std::invalid_argument);
+  quadratic_seed(d, 5, true, 0, anchors);
+  for (int i : {0, 2}) {
+    EXPECT_DOUBLE_EQ(d.node_x[i], 100);
+    EXPECT_DOUBLE_EQ(d.node_y[i], 300);
+    EXPECT_FALSE(d.legalization_fixed(i));
+  }
+  EXPECT_NEAR(d.node_x[1], 100, .001);
+  EXPECT_NEAR(d.node_y[1], 300, .001);
+  quadratic_seed(d, 5, true);
+  EXPECT_GT(d.node_x[0], 100);
+  EXPECT_GT(d.node_x[2], 100);
 }
 TEST(QuadraticSeed, ClockCohesionPullsMaskedSmallNetsOnly) {
   // Two flops, each with a data net to its own fixed pin at opposite edges, share a masked clock-gate net.

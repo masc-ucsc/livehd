@@ -134,6 +134,7 @@ inline void require_controls(const ph::Technology& tech, const ph::Floorplan& fp
               && o.padding_sites <= 128 && o.macro_halo_x_dbu >= 0 && o.macro_halo_y_dbu >= 0 && options.work && !(options.compact && options.window_only),
           "invalid multirow packing controls");
   require(fp.dbu > 0 && fp.dbu == tech.dbu, "multirow packing requires matching positive DBU units");
+  require(options.domains.empty() || options.domains.size() == fp.components.size(), "multirow packing domains must match the component count");
 }
 
 struct Packer {
@@ -250,7 +251,11 @@ struct Packer {
       return std::abs(band - nearest) <= options.window_rows;
     };
     std::vector<int64_t> order;
-    const auto begin_band = options.compact ? by_band.lower_bound(first_band[c.macro]) : by_band.begin();
+    // Equal masters can belong to different chunks. Only share the
+    // compact-search cursor when every start has the same domain.
+    const auto* domain = options.domains.empty() ? nullptr : &options.domains.at(cell);
+    const bool held = domain && domain->hold;
+    const auto begin_band = options.compact && !domain ? by_band.lower_bound(first_band[c.macro]) : by_band.begin();
     for (auto it = begin_band; it != by_band.end(); ++it) {
       if (!windowed || within_rows(it->first)) {
         order.push_back(it->first);
@@ -270,14 +275,23 @@ struct Packer {
         continue;
       }
       for (const size_t s : *span.front()) {
+        const auto& start = rows[s];
+        if (held && start.y != gp.y) {
+          continue;
+        }
+        if (domain && domain->origins && (start.y < domain->origins->yl || start.y > domain->origins->yh)) {
+          continue;
+        }
         spend(c);
         ++tally.starts;
-        const auto& start = rows[s];
         const auto orientation = fp.rows[start.source].orientation;
         Refusal refusal = Refusal::none;
         const auto* master = start_master(tech, rail_model, c.macro, k, size_t(band), orientation, span_orientations(start, span), options, refusal);
         if (!master) {
           ++(refusal == Refusal::symmetry ? tally.symmetry : refusal == Refusal::access ? tally.access : tally.rails);
+          continue;
+        }
+        if (held && (*master != c.macro || orientation != gp.orientation)) {
           continue;
         }
         const int64_t pad = options.occupancy.padding_sites * (declared_width / start.step);
@@ -292,6 +306,18 @@ struct Packer {
         for (const auto& [lo, hi] : common_gaps(start, span, reach_lo, reach_hi)) {
           // The cell starts at site j and occupies [j - pad, j + sites + pad).
           int64_t first = lo + pad, last = hi - sites - pad;
+          if (held) {
+            const int64_t held_site = (gp.x - start.x) / start.step;
+            if (start.x + held_site * start.step != gp.x) {
+              continue;
+            }
+            first = std::max(first, held_site);
+            last = std::min(last, held_site);
+          }
+          if (domain && domain->origins) {
+            first = std::max<int64_t>(first, std::ceil((domain->origins->xl - start.x) / start.step));
+            last = std::min<int64_t>(last, std::floor((domain->origins->xh - start.x) / start.step));
+          }
           if (windowed) {
             first = std::max(first, reach_lo + pad);
             last = std::min(last, reach_hi - sites - pad);
@@ -309,6 +335,9 @@ struct Packer {
               break;
             }
             spend(c);
+            if (domain && !domain->allows(x, start.y)) {
+              continue;
+            }
             ++report.candidates;
             Ann_place p = gp;
             p.x = x;

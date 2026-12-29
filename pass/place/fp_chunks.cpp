@@ -21,6 +21,162 @@
 namespace livehd::placement {
 namespace {
 using Point = std::array<double, 2>;
+
+std::optional<Point> saved_point(const Fp_chunk& c, const Chunk_port& port, const rapidjson::Value& tap, bool require_endpoints) {
+  if (!tap.IsObject() || !tap.HasMember("net_index") || !tap["net_index"].IsUint64() || tap["net_index"].GetUint64() != port.net_index || !tap.HasMember("net")
+      || !tap["net"].IsString() || std::string_view(tap["net"].GetString(), tap["net"].GetStringLength()) != port.net || !tap.HasMember("xy_dbu")
+      || !tap["xy_dbu"].IsArray() || tap["xy_dbu"].Size() != 2) {
+    return {};
+  }
+  if ((require_endpoints || tap.HasMember("endpoint_key"))
+      && (!tap.HasMember("endpoint_key") || !tap["endpoint_key"].IsUint64() || tap["endpoint_key"].GetUint64() != port.endpoint_key)) {
+    return {};
+  }
+  if (require_endpoints
+      && (tap.HasMember("copy_source_net") || tap.HasMember("role") != !port.role.empty()
+          || (!port.role.empty() && (!tap["role"].IsString() || tap["role"] != port.role.c_str())))) {
+    return {};
+  }
+  const auto& xy = tap["xy_dbu"];
+  if (!xy[0].IsNumber() || !xy[1].IsNumber()) {
+    return {};
+  }
+  const double x = xy[0].GetDouble(), y = xy[1].GetDouble();
+  const Point point{x, y};
+  const auto& b = c.box;
+  const bool on_box = ((x == b[0] || x == b[2]) && y >= b[1] && y <= b[3]) || ((y == b[1] || y == b[3]) && x >= b[0] && x <= b[2]);
+  if (!std::isfinite(x) || !std::isfinite(y) || (c.perimeter.empty() ? !on_box : c.project_port(point) != point)) {
+    return {};
+  }
+  return point;
+}
+
+// The saved-plan check already matched the core, home boxes and complete
+// membership. Check every cut in physical net order before changing either
+// endpoint. A renamed signal or stale point invalidates the entire interface.
+bool restore_learned_ports(Chunk_plan& plan, const rapidjson::Value& record) {
+  std::vector<Point> saved;
+  for (unsigned i = 0; i < plan.chunks.size(); ++i) {
+    const auto& c = plan.chunks[i];
+    const auto& home = record["chunks"][i];
+    if (!home.HasMember("ports") || !home["ports"].IsArray() || home["ports"].Size() != c.ports.size()) {
+      return false;
+    }
+    for (unsigned j = 0; j < c.ports.size(); ++j) {
+      const auto point = saved_point(c, c.ports[j], home["ports"][j], false);
+      if (!point) {
+        return false;
+      }
+      saved.push_back(*point);
+    }
+  }
+  auto it = saved.begin();
+  for (auto& c : plan.chunks) {
+    for (auto& port : c.ports) {
+      port.xy = *it++;
+    }
+  }
+  return true;
+}
+
+bool same_home(const Fp_chunk& c, const rapidjson::Value& home, const std::vector<Chunk_object>& objects) {
+  const auto same_box = [](const Chunk_box& box, const rapidjson::Value& saved) {
+    if (!saved.IsArray() || saved.Size() != 4) {
+      return false;
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+      if (!saved[i].IsNumber() || saved[i].GetDouble() != box[i]) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (!home.HasMember("box_dbu") || !same_box(c.box, home["box_dbu"]) || !home.HasMember("members") || !home["members"].IsArray()
+      || home["members"].Size() != c.objects.size() || home.HasMember("region_dbu") != !c.region.empty()) {
+    return false;
+  }
+  if (!c.region.empty()) {
+    const auto& tiles = home["region_dbu"];
+    if (!tiles.IsArray() || tiles.Size() != c.region.size()) {
+      return false;
+    }
+    for (unsigned i = 0; i < c.region.size(); ++i) {
+      if (!same_box(c.region[i], tiles[i])) {
+        return false;
+      }
+    }
+  }
+  std::set<std::tuple<bool, std::string_view, uint64_t>> members;
+  for (const auto& m : home["members"].GetArray()) {
+    if (!m.IsObject() || !m.HasMember("macro") || !m["macro"].IsBool() || !m.HasMember("id") || !m["id"].IsString() || !m.HasMember("cells")
+        || !m["cells"].IsUint64()) {
+      return false;
+    }
+    members.emplace(m["macro"].GetBool(), m["id"].GetString(), m["cells"].GetUint64());
+  }
+  return std::ranges::all_of(c.objects, [&](int i) { return members.contains({objects[i].macro, objects[i].id, objects[i].cells}); });
+}
+
+// A density trial can change some cuts without touching others. Reuse a net
+// only if every old and new tap matches, including the external terminal.
+// Reject old records without endpoint identities for this partial replay.
+size_t retain_compatible_ports(Chunk_plan& plan, const std::vector<Chunk_object>& objects, const std::string& prior, const std::string& design) {
+  rapidjson::Document old;
+  old.Parse<rapidjson::kParseFullPrecisionFlag>(prior.c_str());
+  if (!old.IsObject() || !old.HasMember("class") || old["class"] != chunk_plan_class || !old.HasMember("design") || old["design"] != design.c_str()
+      || !old.HasMember("chunks") || !old["chunks"].IsArray()) {
+    return 0;
+  }
+  struct Net {
+    size_t degree = 0;
+    bool valid = true;
+    std::vector<std::pair<Chunk_port*, Point>> contacts;
+  };
+  std::map<std::string_view, const rapidjson::Value*> homes;
+  std::map<size_t, Net> nets;
+  for (const auto& home : old["chunks"].GetArray()) {
+    if (!home.IsObject() || !home.HasMember("id") || !home["id"].IsString() || !home.HasMember("ports") || !home["ports"].IsArray()
+        || !homes.emplace(home["id"].GetString(), &home).second) {
+      return 0;
+    }
+    for (const auto& port : home["ports"].GetArray()) {
+      if (!port.IsObject() || !port.HasMember("net_index") || !port["net_index"].IsUint64()) {
+        return 0;
+      }
+      ++nets[port["net_index"].GetUint64()].degree;
+    }
+  }
+  for (auto& c : plan.chunks) {
+    std::map<size_t, const rapidjson::Value*> taps;
+    if (auto it = homes.find(c.id); it != homes.end() && same_home(c, *it->second, objects)) {
+      for (const auto& tap : (*it->second)["ports"].GetArray()) {
+        taps.emplace(tap["net_index"].GetUint64(), &tap);
+      }
+    }
+    for (auto& port : c.ports) {
+      auto& net = nets[port.net_index];
+      const auto it = taps.find(port.net_index);
+      if (it != taps.end()) {
+        if (const auto point = saved_point(c, port, *it->second, true)) {
+          net.contacts.emplace_back(&port, *point);
+          continue;
+        }
+      }
+      net.valid = false;
+    }
+  }
+  size_t count = 0;
+  for (const auto& [index, net] : nets) {
+    if (net.valid && net.degree && net.contacts.size() == net.degree) {
+      ++count;
+      for (const auto& [port, point] : net.contacts) {
+        port->xy = point;
+      }
+    }
+  }
+  return count;
+}
+
 struct Demand {
   double area = 0;
   Point minimum{};
@@ -573,6 +729,16 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
   std::erase_if(edits, [](const auto& op) { return !op.step.empty() || !op.regions.empty(); });
   const auto home_edits = read_home_edits(input, design);
   const auto copies = read_interface_copies(input, design);
+  // A user-supplied plan is authoritative. An accepted lesson needs its
+  // effective targets to validate the key even on ordinary geometry replay.
+  bool trial_density = !learned_density.empty();
+  if (trial_density && input && !replay_learned_ports) {
+    for (const auto* saved : input->select(chunk_plan_class, design)) {
+      trial_density = saved->HasMember("chunks") && (*saved)["chunks"].IsArray() && std::ranges::any_of((*saved)["chunks"].GetArray(), [](const auto& c) {
+                        return c.IsObject() && c.HasMember("density_source") && c["density_source"] == "learned";
+                      });
+    }
+  }
   Memory_counts counts{};
   uint64_t whole = predictor.baseline;
   const auto estimate = [&](const Chunk_object& o) { return predictor.variable(features(o)); };
@@ -861,6 +1027,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       }
       history = repartition(p.chunks, home_edits, objects, core, {site, row});
     }
+    bool changed_density = false;
     for (size_t j = 0; j < p.chunks.size(); ++j) {
       auto& c = p.chunks[j];
       c.bytes = predictor.baseline;
@@ -868,15 +1035,27 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       c.target_source = hints.values.contains({"chunk", c.id}) ? "chunk" : hints.values.contains({"partition", c.partition}) ? "partition" : "design";
       Point xy{};
       Demand d;
-      double logic = 0, macro = 0, total = 0;
+      double logic = 0, macro = 0, total = 0, learned_logic = 0, learned_space = 0, inherited_space = 0;
       for (int i : c.objects) {
         p.home[i] = j;
         const auto& o = objects[i];
         if (!o.macro && p.density_source[i] == "design") {
           p.density[i] = c.density;
           p.density_source[i] = c.target_source;
-          demands[i].area = o.area / c.density;
+          // Allocate whitespace after the partition is known. This keeps
+          // the cut stable and lets all four authored selector kinds win.
+          if (trial_density && c.target_source == "design") {
+            const auto it = learned_density.find(o.id);
+            if (it != learned_density.end() && it->second != c.density && it->second > 0 && it->second <= 1 && std::isfinite(o.area / it->second)) {
+              p.density[i] = it->second;
+              p.density_source[i] = "learned";
+              learned_logic += o.area;
+              learned_space += o.area / it->second;
+            }
+          }
+          demands[i].area = o.area / p.density[i];
         }
+        inherited_space += p.density_source[i] == "learned" ? o.area / c.density : demands[i].area;
         c.bytes = add_bytes(c.bytes, estimate(o));
         include(d, demands[i]);
         // The independent solver expands a movable macro by its halo before legalization.
@@ -894,6 +1073,19 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         }
       }
       d.occupied += total;
+      if (learned_logic > 0) {
+        c.target_source = "learned";
+        if (std::abs(learned_space - learned_logic / c.density) <= 1e-10 * learned_space) {
+          // A transfer inside the home uses exactly its former area. A
+          // rounding difference must not tip a tie between lattice cuts.
+          d.area = inherited_space;
+        } else {
+          // Fold only the learned shares into the inherited floor so
+          // denser colors can free space for another home.
+          c.density = std::min(1., logic / (learned_space + (logic - learned_logic) / c.density));
+          changed_density = true;
+        }
+      }
       c.reserved = d.area = std::max(d.area, macro + logic / c.density);
       c.allowance = budget ? std::max(budget, c.bytes) : 0;
       chunk_centers.push_back({xy[0] / total, xy[1] / total});
@@ -997,8 +1189,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       object_keys[i] = key;
       key = prior;
     }
-    uint64_t net_hash = 0;
-    for (const auto& e : edges) {
+    auto endpoint_key = [&](const Edge& e) {
       uint64_t sum = 0;
       for (int i : e.nodes) {
         sum += object_keys[i];
@@ -1019,7 +1210,11 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         sum ^= key;
         key = salt;
       }
-      net_hash += std::rotl(sum ^ (sum >> 27), int(e.nodes.size() % 64));
+      return std::rotl(sum ^ (sum >> 27), int(e.nodes.size() % 64));
+    };
+    uint64_t net_hash = 0;
+    for (const auto& e : edges) {
+      net_hash += endpoint_key(e);
     }
     mix(net_hash);
     mix(edges.size());
@@ -1108,13 +1303,15 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       }
       return true;
     };
-    bool replayed = false;
+    const rapidjson::Value* replayed = nullptr;
     if (input) {
       auto records = input->select(chunk_plan_class, design);
       if (records.size() > 1) {
         throw std::invalid_argument("multiple fp_plan records for the design");
       }
-      replayed = !records.empty() && compatible_record(*records.front());
+      if (!records.empty() && compatible_record(*records.front())) {
+        replayed = records.front();
+      }
     }
     if (exact_only && !replayed) {
       return {};
@@ -1172,7 +1369,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
           }
         }
       }
-      if (kept_frame || (!(have_boxes && hints.values.empty()) && tile(ids, core, {site, row}, chunk_demand, chunk_centers, boxes))) {
+      if (kept_frame || (!(have_boxes && hints.values.empty() && !changed_density) && tile(ids, core, {site, row}, chunk_demand, chunk_centers, boxes))) {
         // All boxes were set by tile.
       } else if (have_boxes) {
         for (size_t j = 0; j < boxes.size(); ++j) {
@@ -1248,6 +1445,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     };
     std::vector<std::vector<Piece>> pieces(p.chunks.size());
     std::vector<Interface_net> wires;
+    std::vector<uint64_t> endpoint_keys;
     // Track which local seed gets the final, standardized boundary contact.
     std::vector<std::vector<size_t>> piece_ids;
     for (const auto& edge : edges) {
@@ -1293,6 +1491,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         }
       }
       wires.push_back(std::move(wire));
+      endpoint_keys.push_back(endpoint_key(edge));
       piece_ids.push_back(std::move(indices));
     }
     auto rules = read_template_rules(input, design);
@@ -1337,7 +1536,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       const auto& w = wires[n_wire];
       for (size_t i = 0; i < w.contacts.size(); ++i) {
         const auto& tap = w.contacts[i];
-        p.chunks[tap.home].ports.push_back({w.name, tap.xy, w.index, tap.role, tap.copy_source_net});
+        p.chunks[tap.home].ports.push_back({w.name, tap.xy, w.index, tap.role, tap.copy_source_net, endpoint_keys[n_wire]});
         if (!replayed) {
           pieces[tap.home][piece_ids[n_wire][i]].port = tap.xy;
         }
@@ -1392,6 +1591,24 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       for (const auto& c : p.chunks) {
         if (!tile(c.objects, c.box, {site, row}, demands, local, p.seeds)) {
           seed_dense_home(c, objects, {site, row}, p.seeds);
+          // A macro shelf can leave disconnected whitespace. Keep the
+          // ordinary whole-home start as the control. A density proposal
+          // must still change the soft logic starts to test its allocation.
+          if (c.target_source != "learned") {
+            continue;
+          }
+          std::vector<int> logic;
+          for (int i : c.objects) {
+            if (!objects[i].macro && !objects[i].fixed) {
+              logic.push_back(i);
+            }
+          }
+          if (logic.size() > 1 && logic.size() < c.objects.size() && !tile(logic, c.box, {site, row}, demands, local, p.seeds)) {
+            // A failed recursive cut can have written a partial tree.
+            for (int i : logic) {
+              p.seeds[i] = c.box;
+            }
+          }
         }
       }
     }
@@ -1400,7 +1617,12 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       apply_chunk_step(p, *edit, objects, {site, row});
     }
     apply_chunk_regions(p, regions, objects, core, {site, row});
-    if (all_edits.size() != edits.size()) {
+    if (replayed && replay_learned_ports) {
+      p.learned_ports_restored = restore_learned_ports(p, *replayed);
+    } else if (!replayed && prior_chunk_plan && rules.empty() && copies.empty()) {
+      p.retained_nets = retain_compatible_ports(p, objects, *prior_chunk_plan, design);
+    }
+    if (all_edits.size() != edits.size() || p.learned_ports_restored || p.retained_nets) {
       std::vector<size_t> tap_index(p.chunks.size());
       for (auto& w : wires) {
         for (auto& tap : w.contacts) {
@@ -1552,6 +1774,9 @@ rapidjson::Document Chunk_model::record(const Chunk_plan& p, const std::string& 
   communication.AddMember("crossing_nets", uint64_t(p.crossing_nets), a)
       .AddMember("center_hpwl_dbu", p.center_hpwl, a)
       .AddMember("pin_hpwl_dbu", p.port_hpwl, a);
+  if (p.retained_nets) {
+    communication.AddMember("retained_nets", uint64_t(p.retained_nets), a);
+  }
   communication.AddMember("pin_sweeps", p.pin_sweeps, a).AddMember("pins_converged", p.pins_converged, a);
   rapidjson::Value anchors(rapidjson::kArrayType);
   for (const auto& [id, b] : p.fixed_contacts) {
@@ -1748,7 +1973,10 @@ rapidjson::Document Chunk_model::record(const Chunk_plan& p, const std::string& 
     for (const auto& port : c.ports) {
       rapidjson::Value contact(rapidjson::kObjectType), xy(rapidjson::kArrayType);
       xy.PushBack(port.xy[0], a).PushBack(port.xy[1], a);
-      contact.AddMember("net", str(port.net), a).AddMember("net_index", uint64_t(port.net_index), a).AddMember("xy_dbu", xy, a);
+      contact.AddMember("net", str(port.net), a)
+          .AddMember("net_index", uint64_t(port.net_index), a)
+          .AddMember("endpoint_key", port.endpoint_key, a)
+          .AddMember("xy_dbu", xy, a);
       if (port.copy_source_net != SIZE_MAX) {
         contact.AddMember("copy_source_net", uint64_t(port.copy_source_net), a);
       }

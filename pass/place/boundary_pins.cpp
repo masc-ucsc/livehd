@@ -135,11 +135,17 @@ unsigned move_dipping_cells(dp::Design& d, const Region_mesh& mesh, double max_m
     if (!to || *to == *home || std::abs(nx - x) + std::abs(ny - y) > max_move || load[*to] >= mesh.options.max_cells) {
       continue;
     }
-    d.node_x[c] = nx - w / 2;
-    d.node_y[c] = ny - h / 2;
+    // Crossing a refinement mesh edge cannot relax a placement fence.
+    // Its upper limits already account for the cell's full dimensions.
+    const double ox = nx - w / 2, oy = ny - h / 2;
     if (!d.node_boxes.empty()) {
-      d.node_boxes[c] = {d.node_x[c], d.node_y[c], d.node_x[c] + w, d.node_y[c] + h};
+      const auto& box = d.node_boxes[c];
+      if (ox < box.xl || ox > box.xh || oy < box.yl || oy > box.yh) {
+        continue;
+      }
     }
+    d.node_x[c] = ox;
+    d.node_y[c] = oy;
     --load[*home];
     ++load[*to];
     ++moved;

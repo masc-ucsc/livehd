@@ -12,7 +12,7 @@ std::shared_ptr<const gui::Scene> gui_scene(const View& v, const ph::Technology&
   if (v.chunk_plan) {
     scene->chunk_plan = *v.chunk_plan;
   }
-  const Clock_chunk_homes chunk_homes(v.chunk_plan);
+  const auto membership = v.chunk_homes ? chunk_membership(v, *v.chunk_homes) : std::vector<std::string_view>(v.cells.size());
   scene->chunk_results = v.chunk_results;
   const auto limits = dead_space_limits(v, tech, d, options.macro_dead_space.value_or(Dead_space_options{}));
   scene->dead_pitch = limits.pitch;
@@ -179,13 +179,8 @@ std::shared_ptr<const gui::Scene> gui_scene(const View& v, const ph::Technology&
       n.kind = gui::Kind::blockage;
       n.exclusion = d.placement_mask(i) == dp::PlacementMask::hard;
     }
-    if (!chunk_homes.members.empty() && i < v.cells.size() && n.kind != gui::Kind::blockage) {
-      const auto& cell = v.cells[i];
-      const bool macro = n.kind != gui::Kind::cell;
-      const auto key = macro ? cell.name.view() : gu::Color_group::has(cell.node) ? std::string_view(gu::Color_group::text(cell.node)) : cell.block.view();
-      if (const auto chunk = chunk_homes.member(macro, key); !chunk.empty()) {
-        scene->chunk_members[std::string(chunk)].push_back(int(i));
-      }
+    if (i < membership.size() && !membership[i].empty()) {
+      scene->chunk_members[std::string(membership[i])].push_back(int(i));
     }
     scene->nodes.push_back(std::move(n));
   }
@@ -828,10 +823,35 @@ int relax_scoped_cells(const dp::Design& design, const gui::Legalize_request& re
   }
   return req.iterations;
 }
+std::vector<Chunk_regions> gui_cell_regions(const View& view) {
+  if (!view.partitioned()) {
+    return {};
+  }
+  const auto& homes = *view.chunk_homes;
+  const auto owners = chunk_membership(view, homes);
+  std::vector<Chunk_regions> regions(owners.size());
+  for (size_t i = 0; i < owners.size(); ++i) {
+    if (!owners[i].empty()) {
+      regions[i] = homes.regions.at(std::string(owners[i]));
+    }
+  }
+  return regions;
+}
+
+std::string gui_chunk_error(const dp::Design& d, std::span<const Chunk_regions> regions) {
+  for (size_t i = 0; i < regions.size(); ++i) {
+    const double x = d.node_x.at(i), y = d.node_y.at(i);
+    if (!chunk_contains(regions[i], {x, y, x + d.node_size_x.at(i), y + d.node_size_y.at(i)})) {
+      return std::format("object {} extends outside its assigned chunk", i);
+    }
+  }
+  return {};
+}
+
 // Both replay and snapshot use this numerical boundary. Every node, including
 // pinless obstacles and IOs, stays in the design. The native solver accepts a
 // movable prefix, so permute the nodes and every reference together.
-gui::Legalize_result scoped_relax(const dp::Design& base, const gui::Legalize_request& req, double density) {
+gui::Legalize_result scoped_relax(const dp::Design& base, const gui::Legalize_request& req, double density, std::span<const Chunk_regions> regions) {
   const size_t n = base.node_x.size();
   if (req.x.size() != n || req.y.size() != n) {
     throw std::runtime_error("placement scope changed");
@@ -956,6 +976,11 @@ gui::Legalize_result scoped_relax(const dp::Design& base, const gui::Legalize_re
       result.moved.push_back({int(i), nx, ny});
     }
   }
+  result.error = gui_chunk_error(verified, regions);
+  if (!result.error.empty()) {
+    result.moved.clear();
+    return result;
+  }
   std::string why;
   if (!dp::is_legal(verified, &why)) {
     result.error = "infeasible placement in requested scope: " + why;
@@ -972,7 +997,7 @@ gui::Legalizer gui_legalizer(const View& view, const ph::Technology& tech, const
       throw std::runtime_error("legalizer scene changed");
     }
     if (req.scoped || req.iterations > 0) {
-      return scoped_relax(view.design, req, options.density);
+      return scoped_relax(view.design, req, options.density, gui_cell_regions(view));
     }
     View local = view;
     std::vector<bool> free(view.cells.size(), true);
@@ -1023,6 +1048,11 @@ gui::Legalizer gui_legalizer(const View& view, const ph::Technology& tech, const
         result.moved.push_back({int(i), double(pose.x), double(pose.y)});
       }
     }
+    result.error = gui_chunk_error(physical, gui_cell_regions(view));
+    if (!result.error.empty()) {
+      result.moved.clear();
+      return result;
+    }
     std::string why;
     if (!dp::is_legal(physical, &why)) {
       result.error = "infeasible placement in requested scope: " + why;
@@ -1060,61 +1090,229 @@ static std::optional<dp::PositionBox> origin_box(const dp::Design& d, size_t i, 
   }
   return b;
 }
+// GP represents each cell with a single box of lower-left origins. On
+// stepped homes use a maximal inscribed rectangle nearest the requested pose.
+static std::optional<dp::PositionBox> nearest_origin(const View& v, const Clock_chunk_homes& homes, size_t i, std::string_view home, double x, double y,
+                                                     double& best) {
+  const auto& regions = homes.regions.at(std::string(home));
+  Chunk_regions windows = regions;
+  std::vector<Chunk_box> scratch;
+  if (regions.size() > 1) {
+    if (&homes == v.chunk_homes.get()) {
+      windows = v.home_windows.at(std::string(home));
+    } else {
+      scratch = chunk_windows(regions);
+      windows = scratch;
+    }
+  }
+  std::optional<dp::PositionBox> fence;
+  for (const auto& area : windows) {
+    if (const auto box = origin_box(v.design, i, area)) {
+      const double distance = std::abs(x - std::clamp(x, box->xl, box->xh)) + std::abs(y - std::clamp(y, box->yl, box->yh));
+      if (distance < best) {
+        best = distance;
+        fence = box;
+      }
+    }
+  }
+  return fence;
+}
 }  // namespace
 namespace place_impl {
-// The chunk fence of movable macro i when the accepted plan has two or more chunks: its GUI re-home if the user moved
-// it out of its chunk, otherwise its chunk. None when it is unfenced.
-std::optional<dp::PositionBox> chunk_fence_box(const View& v, const Clock_chunk_homes& homes, size_t i) {
-  if (homes.regions.size() < 2 || i >= v.cells.size()) {
-    return std::nullopt;
+std::vector<Chunk_box> chunk_windows(Chunk_regions regions) {
+  if (regions.size() <= 1) {
+    return std::vector<Chunk_box>(regions.begin(), regions.end());
   }
-  if (const auto it = v.gui_rehomed.find(i); it != v.gui_rehomed.end()) {
-    return it->second;
+  std::vector<Chunk_box> windows;
+  for (const auto& b : inscribed_rectangles(regions)) {
+    windows.push_back({b.xl, b.yl, b.xh, b.yh});
   }
-  const auto area = chunk_bounds(homes, true, v.cells[i].name.view());
-  return area ? origin_box(v.design, i, *area) : std::nullopt;
+  return windows;
 }
-}  // namespace place_impl
-namespace {
-// A GUI drop outside the current fence uses a chunk that admits the drop, or the core as a fallback.
-// Apply the new origin box before the solver processes the move or hold.
-static std::vector<dp::NodeBoxUpdate> gui_macro_rehome(const gui::Edits& edits, View& v) {
-  std::vector<dp::NodeBoxUpdate> boxes;
-  if (!v.chunk_plan || (edits.moves.empty() && edits.pins.empty())) {
-    return boxes;
+
+void View::set_chunk_plan(std::shared_ptr<const std::string> plan) {
+  chunk_plan = std::move(plan);
+  chunk_homes = chunk_plan ? std::make_shared<const Clock_chunk_homes>(chunk_plan) : nullptr;
+  home_windows.clear();
+  inferred_chunk_owners.clear();
+  if (partitioned()) {
+    for (const auto& [home, regions] : chunk_homes->regions) {
+      home_windows.emplace(home, chunk_windows(regions));
+    }
   }
-  const Clock_chunk_homes homes(v.chunk_plan);
-  auto& d = v.design;
-  for (const auto* list : {&edits.moves, &edits.pins}) {
-    for (const auto& m : *list) {
-      const auto i = size_t(std::max(0, m.node));
-      if (m.node < 0 || m.node >= d.num_movable || i >= d.node_macro.size() || !d.node_macro[i]) {
-        continue;
+}
+
+static std::vector<std::string_view> resolve_chunk_membership(const View& v, const Clock_chunk_homes& homes, absl::flat_hash_map<Name, std::string>* inferred) {
+  const auto& d = v.design;
+  std::vector<std::string_view> owner(v.cells.size());
+  if (homes.regions.empty()) {
+    return owner;
+  }
+  // Match the original fp_plan color projection. Interning by spelling also
+  // avoids normalizing the same hierarchical name for each cell in a color.
+  absl::flat_hash_map<std::string_view, std::string_view> colors;
+  const auto color_home = [&](std::string_view key) {
+    auto [it, fresh] = colors.try_emplace(key);
+    if (fresh) {
+      it->second = homes.member(false, key);
+    }
+    return it->second;
+  };
+  std::vector<size_t> unassigned;
+  for (size_t i = 0; i < v.cells.size(); ++i) {
+    if (d.placement_mask(i) != dp::PlacementMask::none) {
+      continue;
+    }
+    const auto& c = v.cells[i];
+    if (i < d.node_macro.size() && d.node_macro[i]) {
+      owner[i] = homes.member(true, c.name.view());
+    } else {
+      if (!c.node.is_invalid() && gu::Color_group::has(c.node)) {
+        owner[i] = color_home(gu::Color_group::text(c.node));
       }
-      const auto admits_drop = [&](const dp::PositionBox& box) { return m.x >= box.xl && m.x <= box.xh && m.y >= box.yl && m.y <= box.yh; };
-      const auto fence = chunk_fence_box(v, homes, i);
-      if (!fence || admits_drop(*fence)) {
-        continue;
+      // A generated tie can acquire a default placement block when the
+      // netlist is rebuilt. Keep the original tie group across this change.
+      if (owner[i].empty() && v.constant_masters.contains(c.macro) && (c.name.starts_with("__place_tiehi_") || c.name.starts_with("__place_tielo_"))) {
+        owner[i] = color_home("__ties");
       }
-      const auto& l = d.layout;
-      auto box = origin_box(d, i, {double(l.xl), double(l.yl), double(l.xh), double(l.yh)});
-      if (!box) {
-        continue;
+      if (owner[i].empty()) {
+        owner[i] = color_home(c.block.view());
       }
-      const double cx = m.x + d.node_size_x[i] / 2, cy = m.y + d.node_size_y[i] / 2;
-      for (const auto& [home, regions] : homes.regions) {
-        if (std::ranges::any_of(regions, [&](const auto& r) { return cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3]; })) {
-          auto area = regions.front();
-          for (const auto& r : regions) {
-            area = {std::min(area[0], r[0]), std::min(area[1], r[1]), std::max(area[2], r[2]), std::max(area[3], r[3])};
-          }
-          if (const auto candidate = origin_box(d, i, area); candidate && admits_drop(*candidate)) {
-            box = candidate;
-            break;
+    }
+    if (owner[i].empty() && &homes == v.chunk_homes.get()) {
+      if (const auto it = v.inferred_chunk_owners.find(c.name); it != v.inferred_chunk_owners.end()) {
+        owner[i] = homes.regions.find(it->second)->first;
+      }
+    }
+    if (owner[i].empty()) {
+      unassigned.push_back(i);
+    }
+  }
+  auto missing = unassigned.size();
+  if (!missing) {
+    return owner;
+  }
+  // Buffers and replicated ties inserted after the cut may have no color.
+  // Walk outwards from assigned cells, visiting each net once. This resolves
+  // whole chains without making membership depend on the current GP iterate.
+  if (d.flat_node2pin_start.size() > v.cells.size() && !d.flat_net2pin_start.empty()) {
+    std::vector<int> queue;
+    queue.reserve(v.cells.size());
+    for (size_t i = 0; i < v.cells.size(); ++i) {
+      if (!owner[i].empty()) {
+        queue.push_back(i);
+      }
+    }
+    std::vector<bool> visited(d.flat_net2pin_start.size() - 1);
+    for (size_t k = 0; k < queue.size() && missing; ++k) {
+      const auto i = queue[k];
+      for (int p = d.flat_node2pin_start[i]; p < d.flat_node2pin_start[i + 1]; ++p) {
+        const int n = d.pin2net[d.flat_node2pin[p]];
+        if (visited[n] || (!d.net_mask.empty() && !d.net_mask[n])) {
+          continue;
+        }
+        visited[n] = true;
+        for (int q = d.flat_net2pin_start[n]; q < d.flat_net2pin_start[n + 1]; ++q) {
+          const auto j = size_t(d.pin2node[d.flat_net2pin[q]]);
+          if (j < owner.size() && owner[j].empty() && d.placement_mask(j) == dp::PlacementMask::none) {
+            owner[j] = owner[i];
+            queue.push_back(j);
+            --missing;
           }
         }
       }
-      v.gui_rehomed[i] = *box;
+    }
+  }
+  for (const size_t i : unassigned) {
+    if (owner[i].empty()) {
+      // Disconnected cells need a home that can accommodate the entire body.
+      double best = INFINITY;
+      for (const auto& [home, regions] : homes.regions) {
+        if (nearest_origin(v, homes, i, home, d.node_x[i], d.node_y[i], best)) {
+          owner[i] = home;
+        }
+      }
+      if (owner[i].empty()) {
+        throw std::runtime_error("no chunk can contain the footprint of " + v.cells[i].name);
+      }
+    }
+    if (inferred) {
+      inferred->try_emplace(v.cells[i].name, owner[i]);
+    }
+  }
+  return owner;
+}
+
+std::vector<std::string_view> chunk_membership(const View& v, const Clock_chunk_homes& homes) {
+  return resolve_chunk_membership(v, homes, nullptr);
+}
+
+std::vector<std::string_view> chunk_membership(View& v, const Clock_chunk_homes& homes) {
+  // On the first array bind, record inferred owners by stable instance name.
+  // Later binds may reorder cells and neither a drag nor an ECO may re-home them.
+  return resolve_chunk_membership(v, homes, &homes == v.chunk_homes.get() ? &v.inferred_chunk_owners : nullptr);
+}
+
+std::vector<Chunk_regions> chunk_regions(const View& v, const Clock_chunk_homes& homes, const ph::Floorplan& frame) {
+  std::vector<Chunk_regions> regions(frame.components.size());
+  const auto owner = chunk_membership(v, homes);
+  // The cell array is reordered after each rebind. A legalization frame may
+  // also contain physical-only taps and masks in addition to the logical cells.
+  for (size_t i = 0; i < frame.components.size(); ++i) {
+    const auto& c = frame.components[i];
+    const auto it = v.cell.find(c.name);
+    if (it != v.cell.end() && !owner[it->second].empty()) {
+      regions[i] = homes.regions.at(std::string(owner[it->second]));
+    }
+  }
+  return regions;
+}
+
+std::optional<dp::PositionBox> chunk_fence_box(const View& v, const Clock_chunk_homes& homes, size_t i, std::string_view home) {
+  if (homes.regions.size() < 2 || i >= v.cells.size()) {
+    return std::nullopt;
+  }
+  if (home.empty()) {
+    home = chunk_membership(v, homes)[i];
+  }
+  if (home.empty()) {
+    return std::nullopt;
+  }
+  double best = INFINITY;
+  const auto fence = nearest_origin(v, homes, i, home, v.design.node_x[i], v.design.node_y[i], best);
+  if (!fence) {
+    throw std::runtime_error(std::format("chunk {} cannot contain the footprint of {}", home, v.cells[i].name.view()));
+  }
+  return fence;
+}
+}  // namespace place_impl
+namespace {
+// A drag can switch GP windows within a stepped home. Keep the accepted
+// ownership and project a drop outside that home to the nearest valid origin.
+static std::vector<dp::NodeBoxUpdate> gui_fence_edits(gui::Edits& edits, View& v, gui::Session& session) {
+  std::vector<dp::NodeBoxUpdate> boxes;
+  if (!v.partitioned() || (edits.moves.empty() && edits.pins.empty())) {
+    return boxes;
+  }
+  const auto& homes = *v.chunk_homes;
+  const auto owner = chunk_membership(v, homes);
+  auto& d = v.design;
+  for (auto* list : {&edits.moves, &edits.pins}) {
+    for (auto& m : *list) {
+      const auto i = size_t(m.node);
+      if (m.node < 0 || m.node >= d.num_movable || i >= owner.size() || owner[i].empty()) {
+        continue;
+      }
+      double best = INFINITY;
+      const auto box = nearest_origin(v, homes, i, owner[i], m.x, m.y, best);
+      if (!box) {
+        throw std::runtime_error(std::format("chunk {} cannot contain the footprint of {}", owner[i], v.cells[i].name.view()));
+      }
+      if (best > 0) {
+        m.x = std::clamp(m.x, box->xl, box->xh);
+        m.y = std::clamp(m.y, box->yl, box->yh);
+        session.set_note(std::format("kept {} inside chunk {}", v.cells[i].name.view(), owner[i]));
+      }
       if (i < d.node_boxes.size()) {
         d.node_boxes[i] = *box;
       }
@@ -1135,6 +1333,7 @@ void gui_fixed_macro_moves(gui::Edits& edits, View& v, const ph::Technology& tec
   }
   const bool complete = std::ranges::none_of(
       v.cells, [&](const auto& c) { return c.place.status != Status::FIXED && c.place.status != Status::LOCKED && ph::hard_macro(tech.macros.at(c.macro)); });
+  const auto owner = v.partitioned() ? chunk_membership(v, *v.chunk_homes) : std::vector<std::string_view>{};
   std::vector<gui::Edit_pin> kept;
   for (auto move : edits.fixed_moves) {
     const auto i = size_t(std::max(0, move.node));
@@ -1144,7 +1343,8 @@ void gui_fixed_macro_moves(gui::Edits& edits, View& v, const ph::Technology& tec
       continue;
     }
     std::string why;
-    const auto pose = nearest_legal_macro_pose(v, tech, design, i, move.x, move.y, v.halo_x, v.halo_y, placed_keepouts(v, i), complete, why);
+    const auto* windows = owner.empty() || owner[i].empty() ? nullptr : &v.home_windows.at(std::string(owner[i]));
+    const auto pose = nearest_legal_macro_pose(v, tech, design, i, move.x, move.y, v.halo_x, v.halo_y, placed_keepouts(v, i), complete, why, windows);
     if (!pose) {
       session.set_note("macro move refused for " + v.cells[i].name.str() + ": " + why);
       continue;
@@ -1168,6 +1368,10 @@ void gui_fixed_macro_moves(gui::Edits& edits, View& v, const ph::Technology& tec
 // move must not end the run.
 template <class Pins>
 void gui_legal_macro_holds(dp::Design& physical, Pins& pins, const View& v, const ph::Technology& tech, gui::Session* session) {
+  if (pins.empty()) {
+    return;
+  }
+  const auto owner = v.partitioned() ? chunk_membership(v, *v.chunk_homes) : std::vector<std::string_view>{};
   std::vector<Macro_keepout> held;
   const int64_t hx = std::max(v.halo_x, v.plan_pad_x), hy = std::max(v.halo_y, v.plan_pad_y);  // as align_macro_geometry
   std::erase_if(pins, [&](auto& p) {
@@ -1179,7 +1383,8 @@ void gui_legal_macro_holds(dp::Design& physical, Pins& pins, const View& v, cons
     auto keep = placed_keepouts(v, i);
     keep.insert(keep.end(), held.begin(), held.end());
     std::string why;
-    const auto pose = nearest_legal_macro_pose(v, tech, physical, i, p.x, p.y, hx, hy, keep, false, why);
+    const auto* windows = owner.empty() || owner[i].empty() ? nullptr : &v.home_windows.at(std::string(owner[i]));
+    const auto pose = nearest_legal_macro_pose(v, tech, physical, i, p.x, p.y, hx, hy, keep, false, why, windows);
     if (!pose) {
       if (session) {
         session->set_note(v.cells[i].name.str() + " is not held where it was put (" + why + "): the legalizer places it");
@@ -1200,8 +1405,14 @@ void gui_apply_positions(dp::Design& physical, const gui::Edits& edits) {
   for (const auto* updates : {&edits.moves, &edits.pins}) {
     for (const auto& move : *updates) {
       if (move.node >= 0 && move.node < physical.num_movable) {
-        physical.node_x.at(move.node) = move.x;
-        physical.node_y.at(move.node) = move.y;
+        auto x = move.x, y = move.y;
+        if (!physical.node_boxes.empty()) {
+          const auto& box = physical.node_boxes.at(move.node);
+          x = std::clamp(x, box.xl, box.xh);
+          y = std::clamp(y, box.yl, box.yh);
+        }
+        physical.node_x.at(move.node) = x;
+        physical.node_y.at(move.node) = y;
       }
     }
   }
@@ -1236,6 +1447,7 @@ namespace {
 // conservative at an overlapping GP gate. Overlapping cells may still choose a smaller drive.
 std::map<std::string, double> scoped_sizing_widths(const View& v, const gui::Repair_scope& scope) {
   const auto& d = v.design;
+  const auto owner = v.partitioned() ? chunk_membership(v, *v.chunk_homes) : std::vector<std::string_view>{};
   std::map<int, double> limits;
   for (const auto& name : scope.nodes) {
     const int i = v.cell.at(name);
@@ -1249,6 +1461,18 @@ std::map<std::string, double> scoped_sizing_widths(const View& v, const gui::Rep
         throw std::invalid_argument("patched cell exceeds repair window: " + name);
       }
       right = std::min(right, b.xh);
+    }
+    if (!owner.empty() && !owner[i].empty()) {
+      double edge = d.node_x[i];
+      for (const auto& b : v.home_windows.at(std::string(owner[i]))) {
+        if (d.node_x[i] >= b[0] && d.node_y[i] >= b[1] && d.node_y[i] + d.node_size_y[i] <= b[3]) {
+          edge = std::max(edge, b[2]);
+        }
+      }
+      if (edge < d.node_x[i] + d.node_size_x[i]) {
+        throw std::invalid_argument("patched cell exceeds assigned chunk: " + name);
+      }
+      right = std::min(right, edge);
     }
     limits[i] = right - d.node_x[i];
   }
@@ -1451,8 +1675,8 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
   auto pending = std::make_shared<gui::Edits>(session->gate(phase, d.node_x.data(), d.node_y.data(), d.node_x.size(), start, &start_maps, &start_timing));
   session->set_orientation_provider({});
   gui_scoped_repair(*pending, v, d, tech, options, result, *env);
+  (void)gui_fence_edits(*pending, v, *session);
   gui_apply_positions(d, *pending);
-  (void)gui_macro_rehome(*pending, v);                        // a macro moved out of its chunk at this gate: the solve starts with its new fence
   gui_fixed_macro_moves(*pending, v, tech, d, *session, &d);  // moved at this gate: where the solve starts from
   control.interact_interval = std::max(1, session->config().poll);
   control.interact_centroids = !d.centroid_groups.empty();
@@ -1496,8 +1720,9 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
       auto end = session->gp_end(x.data(), y.data(), x.size(), st, &maps, &timing);
       gui_scoped_repair(end.edits, *vp, *view.design, *tp, *op, *rp, *env);
       gui_fixed_macro_moves(end.edits, *vm, *tp, *view.design, *session);
+      auto boxes = gui_fence_edits(end.edits, *vm, *session);
       auto update = gui_update(end.edits);
-      update.boxes = gui_macro_rehome(end.edits, *vm);
+      update.boxes = std::move(boxes);
       update.extend = end.extend;
       return update;
     }
@@ -1517,8 +1742,9 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
       edits.centroids.insert(edits.centroids.end(), all.centroids.begin(), all.centroids.end());
     }
     pending->pins.clear();
+    auto boxes = gui_fence_edits(edits, *vm, *session);
     auto update = gui_update(edits);
-    update.boxes = gui_macro_rehome(edits, *vm);
+    update.boxes = std::move(boxes);
     return update;
   };
   const auto prior = control.before_legalize;
@@ -1888,6 +2114,20 @@ gui::Fork_files gui_fork_build(const View& v, const ph::Technology& tech, const 
 // A move that crosses a region requests an explicit relaxation scope. The flow runs several final passes (restarts, region
 // experiments); the user edits once, and every later pass re-applies the recorded edits without blocking.
 using Named_edits = std::vector<std::pair<std::string, std::pair<double, double>>>;
+void check_gui_chunk_edits(const View& view, const ph::Floorplan& frame) {
+  if (!view.partitioned()) {
+    return;
+  }
+  const auto regions = chunk_regions(view, *view.chunk_homes, frame);
+  for (size_t i = 0; i < regions.size(); ++i) {
+    const auto& c = frame.components[i];
+    const auto& p = c.place;
+    if (!chunk_contains(regions[i], {double(p.x), double(p.y), double(p.x + p.width), double(p.y + p.height)})) {
+      throw std::runtime_error("edit extends outside assigned chunk for " + c.name);
+    }
+  }
+}
+
 void gui_apply_exact_edits(View& view, const ph::Technology& tech, const Options& options, const Named_edits& edits) {
   auto original = view.cells;
   try {
@@ -1918,6 +2158,7 @@ void gui_apply_exact_edits(View& view, const ph::Technology& tech, const Options
     for (const auto& cell : view.cells) {
       floorplan.components.push_back({cell.name, cell.macro, cell.place});
     }
+    check_gui_chunk_edits(view, floorplan);
     check_legality(tech, floorplan, options);
     make_arrays(view, tech);
     const auto& journal = options.gui->config().experiment_path;
@@ -2035,6 +2276,7 @@ bool gui_apply_edits(View& v, const ph::Technology& tech, const Options& options
     for (const auto& c : v.cells) {
       frame.components.push_back({c.name, c.macro, c.place});
     }
+    check_gui_chunk_edits(v, frame);
     check_legality(tech, frame, options);
     std::map<std::string, std::array<std::int64_t, 3>> legal;
     for (const auto& c : v.cells) {
@@ -2224,6 +2466,16 @@ int gui::serve_frozen_owner(int fd, int parent, uint64_t native_identity) {
     std::shared_ptr<Session> doc = Session::read_result_snapshot(document);
     std::string{}.swap(document);
     const auto scene = doc->scene();
+    const Clock_chunk_homes homes(scene && !scene->chunk_plan.empty() ? std::make_shared<const std::string>(scene->chunk_plan) : nullptr);
+    std::vector<Chunk_regions> regions;
+    if (homes.regions.size() > 1) {
+      regions.resize(frozen->design.node_x.size());
+      for (const auto& [home, nodes] : scene->chunk_members) {
+        for (int i : nodes) {
+          regions.at(i) = homes.regions.at(home);
+        }
+      }
+    }
     if (!single_owner_thread()) {
       throw std::runtime_error("timing initialization created worker threads");
     }
@@ -2323,7 +2575,7 @@ int gui::serve_frozen_owner(int fd, int parent, uint64_t native_identity) {
               };
               throw continuation;
             }
-            const Legalizer legalize = [&](const Legalize_request& req) { return scoped_relax(frozen->design, req, density); };
+            const Legalizer legalize = [&](const Legalize_request& req) { return scoped_relax(frozen->design, req, density, regions); };
             store(doc->run_frozen_timing(id, patch, score, maps, evaluate, relax, legalize));
             _exit(0);
           } catch (const std::exception& e) {

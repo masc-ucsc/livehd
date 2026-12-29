@@ -35,6 +35,45 @@ static Result place_single(hhds::Graph& source, hhds::GraphLibrary& library, con
   return result;
 }
 Result place(hhds::Graph& source, hhds::GraphLibrary& library, const Options& requested) { return place(source, library, requested, {}); }
+void place_impl::isolate_trial(Options& o) {
+  if (o.placement_session) {
+    o.placement_session = std::make_shared<Placement_session>();
+  }
+  if (o.growth_budget) {
+    o.growth_budget = std::make_shared<Growth_budget>(*o.growth_budget);
+  }
+  if (o.pcrs_depth) {
+    o.pcrs_depth = std::make_shared<pcrs::Depth_state>(*o.pcrs_depth);
+  }
+  o.gp_observer = {};
+  o.after_stage = {};
+  o.cache_dir.clear();
+  o.legroute_options.memo.reset();
+  o.legroute_plan.history_file.clear();
+  o.legroute_plan.save_history = false;
+  o.chunk_seed_cache = "off";
+  o.growth_remap = {};
+  o.learn.reset();
+  if (o.calibration) {
+    o.calibration = std::make_shared<Calibration>(*o.calibration);
+  }
+  if (o.repair_trials) {
+    o.repair_trials = std::make_shared<Options::Repair_trials>(*o.repair_trials);
+  }
+}
+void place_impl::promote_arrangement(const std::string& dir, const std::string& candidate, const std::string& backup) {
+  fs::create_directories(backup);
+  for (const auto& entry : fs::directory_iterator(dir)) {
+    if (entry.is_regular_file()) {
+      fs::rename(entry.path(), fs::path(backup) / entry.path().filename());
+    }
+  }
+  for (const auto& entry : fs::directory_iterator(candidate)) {
+    if (entry.is_regular_file()) {
+      fs::copy_file(entry.path(), fs::path(dir) / entry.path().filename(), fs::copy_options::overwrite_existing);
+    }
+  }
+}
 // synth.place.macro.arrangement_search=auto tries the other arrangements only when the wires of the free macro plan end more than this many
 // times as long as they were at their shortest. Its solve starts with all macros on one pile and pushes them out through the cells. In a full
 // core that doubles the wires at most, and other arrangements hardly ever have shorter ones. Much more means that it tore the netlist apart.
@@ -46,8 +85,7 @@ static constexpr double kTornWires = 3;
 // hpwl, smaller by more than margin_pct; or wns, larger by more than margin_ps), or, when eval_iterations lists GP
 // lengths, on a final-cell GP of that length from each handoff (the last listed). Every exploration run has its own
 // placement session and budgets: with free selected the flow continues exactly as without exploration.
-static void search_macro_arrangements(hhds::Graph& source, const Options& options, const Options& macro_options,
-                                      const std::function<Options(Result&, const std::string&, int&)>& final_input, Result& macro,
+static void search_macro_arrangements(hhds::Graph& source, const Options& options, const Options& macro_options, const Final_input& final_input, Result& macro,
                                       std::unique_ptr<hhds::GraphLibrary>& macro_library) {
   if (options.arrangement_search == "false" || !options.arrangement_search_evaluate || options.gui || options.macro_seed != "free" || options.macro_replay_poses
       || !options.macro_seed_state.empty() || !options.chunk_manifest.empty() || options.output_dir.empty() || options.arrangement_search_candidates.empty()) {
@@ -72,35 +110,9 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
     return;
   }
   // the shared evaluation budget comes back when the exploration ends, also on an early return or a throw
-  struct Explore_scope {
-    const std::function<void(bool)>& hook;
-    explicit Explore_scope(const std::function<void(bool)>& h) : hook(h) {
-      if (hook) {
-        hook(true);
-      }
-    }
-    ~Explore_scope() {
-      if (hook) {
-        hook(false);
-      }
-    }
-  } explore_scope(options.arrangement_search_scope);
+  Explore_scope explore_scope(options);
   const flow_trace::Step search_step("arrangement_search");
-  const flow_trace::Stages candidate_stages(false);  // a candidate's stages leave the flow in macro_plan
-  const auto isolate = [](Options& o) {
-    if (o.placement_session) {
-      o.placement_session = std::make_shared<Placement_session>();
-    }
-    if (o.growth_budget) {
-      o.growth_budget = std::make_shared<Growth_budget>(*o.growth_budget);
-    }
-    if (o.pcrs_depth) {
-      o.pcrs_depth = std::make_shared<pcrs::Depth_state>(*o.pcrs_depth);
-    }
-    o.gp_observer = {};
-    o.after_stage = {};
-    o.cache_dir.clear();
-  };
+  const flow_trace::Stages candidate_stages(false);
   using Slack = std::pair<double, double>;
   struct Score {
     unsigned iterations = 0;
@@ -126,7 +138,7 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
       Result m = candidate;
       int fixed = 0;
       auto o = final_input(m, mdir, fixed);
-      isolate(o);
+      isolate_trial(o);
       Score s;
       s.iterations = iterations ? iterations : unsigned(o.iterations);
       o.iterations = int(s.iterations);
@@ -199,7 +211,7 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
     const auto t0 = clock();
     const auto dir = root + "/" + name;
     auto o = macro_options;
-    isolate(o);
+    isolate_trial(o);
     o.output_dir = dir;
     o.macro_seed = name;
     if (options.arrangement_search_cell_iterations) {
@@ -232,18 +244,7 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
   }
   if (winner) {
     // The winner's stage reports replace the free plan's; the free plan's move beside the other candidates.
-    const auto keep = root + "/free";
-    fs::create_directories(keep);
-    for (const auto& entry : fs::directory_iterator(macro_options.output_dir)) {
-      if (entry.is_regular_file()) {
-        fs::rename(entry.path(), fs::path(keep) / entry.path().filename());
-      }
-    }
-    for (const auto& entry : fs::directory_iterator(root + "/" + selected)) {
-      if (entry.is_regular_file()) {
-        fs::copy_file(entry.path(), fs::path(macro_options.output_dir) / entry.path().filename(), fs::copy_options::overwrite_existing);
-      }
-    }
+    promote_arrangement(macro_options.output_dir, root + "/" + selected, root + "/free");
     macro = std::move(*winner);
     macro_library = std::move(winner_library);
   }
@@ -431,6 +432,44 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     }
     return place_single(source, library, macro_options, release_source);
   }
+  // One memory needs a legal location, but no relative macro arrangement.
+  // Count actual occurrences, not definition bodies in a repeated hierarchy.
+  bool singleton = false;
+  if (stage_macros && !options.fp_place && options.learn && !options.learn->started && !options.previous) {
+    const auto& tech = options.technology().lef;
+    auto policy = [&](const hhds::Instance_site& site) {
+      return tech.macros.contains(std::string(site.target_io().get_name())) ? hhds::Instance_action::opaque : hhds::Instance_action::descend;
+    };
+    const auto hierarchy = source.grouped_hierarchy(hhds::Hierarchy_policy{policy});
+    unsigned count = 0;
+    for (const auto& occurrence : hierarchy.nodes()) {
+      const auto node = occurrence.base_node();
+      if (auto io = node.get_subnode_io()) {
+        const auto m = tech.macros.find(std::string(io->get_name()));
+        if (m != tech.macros.end() && ph::soft_block(m->second)) {
+          count = 2;  // needs deferred cell legalization
+          break;
+        }
+        count += m != tech.macros.end() && ph::hard_macro(m->second);
+      } else if (gu::type_op_of(node) == Ntype_op::Memory) {
+        ++count;
+      }
+      if (count > 1) {
+        break;
+      }
+    }
+    singleton = count == 1;
+  }
+  if ((!stage_macros || singleton) && !options.fp_place && options.learn && !options.learn->started) {
+    auto chosen = options;
+    if (singleton && chosen.final_iterations) {
+      chosen.iterations = chosen.final_iterations;
+    }
+    if (learn_placement(source, chosen) && (!singleton || chosen.learned_seed)) {
+      chosen.completed_stage = Placement_stage::final;
+      return place_single(source, library, chosen, release_source);
+    }
+  }
   if ((!options.fp_place && !stage_macros) || (!options.final_cells && !screen) || !options.full || options.timing_seed || options.previous) {
     return place_single(source, library, options, release_source);
   }
@@ -548,9 +587,12 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     cell_options.iterations = options.final_iterations ? options.final_iterations : options.iterations;
     return cell_options;
   };
+  // Probe in scratch before the production macro solve. Only the selected
+  // sparse seed crosses this boundary. Production keeps its full GP budget.
+  const bool learned = learn_placement(source, macro_options, final_input);
   auto macro_library = std::make_unique<hhds::GraphLibrary>();
   auto macro = place_single(source, *macro_library, macro_options);
-  if (!macro.kept_macros) {
+  if (!macro.kept_macros && !learned) {
     search_macro_arrangements(source, options, macro_options, final_input, macro, macro_library);
   }
   const auto macro_end = std::chrono::steady_clock::now();
@@ -592,6 +634,9 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     cell_options.cell_halo = channels.cell_halo;
     cell_options.legroute_options.macro_halos = channels.macro_halos;
     cell_options = final_cell_options(cell_options);
+  }
+  if (options.learn && !options.learn->started && !macro.kept_macros && !fixed_macros) {
+    learn_placement((macro.fp_resized_cells || macro.fp_repair_edits) ? *macro.graph : source, cell_options);
   }
   if (fixed_macros && options.on_macro_handoff) {
     options.on_macro_handoff(cell_options);

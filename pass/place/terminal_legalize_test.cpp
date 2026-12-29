@@ -300,6 +300,55 @@ TEST(TerminalLegalize, NeighborhoodBoundsHoldOutsideCellsAndConstrainOriginNotFo
   EXPECT_EQ(report.bounded_cells, 2u);
 }
 
+TEST(TerminalLegalize, DenseChunkSearchMatchesNearestGapAcrossWidthsAndRegions) {
+  Fixture f(60, 8);
+  f.tech.macros["wide"] = f.tech.macros.at("cell");
+  f.tech.macros["wide"].width = 2;
+  f.options.padding_sites = 0;
+  f.options.max_density = 1;
+  f.options.remainder_wire_weight = 0;
+  f.options.hard_exclusions = true;
+  // All anchors point into the hole. Both pieces must fill exactly, and
+  // sites skipped for the wider cells must become available to narrow ones.
+  for (int i = 0; i < 112; ++i) {
+    const auto cell = f.cell(38, 2, i < 48 ? "wide" : "cell");
+    const double width = f.fp.components[cell].place.width;
+    auto& domain = f.options.domains.emplace_back();
+    domain.origins = physical::Rect{1000, 0, 6000 - width, 500};
+    domain.regions = {{1000, 200, 3000 - width, 500}, {4000, 0, 6000 - width, 300}};
+  }
+  auto reference = f.fp;
+  auto ordinary = f.options;
+  ordinary.hard_exclusions = false;  // identical free sites, ordinary search
+  ordinary.bins_x = ordinary.bins_y = 1;
+  terminal_legalize(f.tech, reference, f.timing, ordinary);
+  const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  f.check(report);
+  EXPECT_EQ(f.fp.components, reference.components);
+  EXPECT_EQ(report.candidate_checks, f.fp.components.size());
+  EXPECT_EQ(report.full_site_scans, 0u);
+  EXPECT_EQ(report.packing_retries, 0u);
+}
+
+TEST(TerminalLegalize, DenseChunkRestoresStartRangesForGapPackingRetry) {
+  Fixture f(12, 1);
+  f.options.bins_x = 2;
+  f.options.bins_y = 1;
+  f.options.max_density = 1;
+  f.options.remainder_wire_weight = 0;
+  f.options.hard_exclusions = true;
+  // With a padding site on each side, centering the first cell at 3
+  // leaves an unusable two-site fragment. Packing at bin edges fits all.
+  for (int i = 0; i < 4; ++i) {
+    f.cell(3, 0);
+    f.options.domains.emplace_back().origins = physical::Rect{0, 0, 1100, 0};
+  }
+  const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  f.check(report);
+  EXPECT_EQ(report.packing_retries, 2u);
+  EXPECT_EQ(f.fp.components.front().place.x, 100);
+}
+
 TEST(TerminalLegalize, ExhaustedNeighborhoodDoesNotEscapeOrCommitEvenWithFreeCoreSites) {
   Fixture f(12, 2);
   f.options.padding_sites = 0;

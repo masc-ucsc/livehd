@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -13,6 +14,18 @@
 #include "macro_halo.hpp"
 
 namespace livehd::placement {
+// Bounds on legal lower-left coordinates, shared by the single- and
+// multi-row packers. Rectangles may collapse to a single row or site.
+struct Terminal_legalize_domain {
+  bool hold = false;                      // retain the complete input pose and status
+  std::optional<physical::Rect> origins;  // inclusive outer search bounds
+  std::vector<physical::Rect> regions{};  // exact union for a nonrectangular home
+  bool allows(double x, double y) const {
+    const auto inside = [&](const physical::Rect& b) { return x >= b.xl && x <= b.xh && y >= b.yl && y <= b.yh; };
+    return (!origins || inside(*origins)) && (regions.empty() || std::ranges::any_of(regions, inside));
+  }
+};
+
 // Row occupancy model shared by terminal legalization and the multi-row
 // anchor packer: both build it with row_occupancy, so an obstacle or control
 // rule cannot reach only one of them.

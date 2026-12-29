@@ -216,6 +216,33 @@ TEST(FpChunks, DenseHomeKeepsMacroSeedsDisjointWhenLogicWhitespaceIsDisconnected
     EXPECT_GE(box[3] - box[1], o.height);
   }
 }
+TEST(FpChunks, DenseMacroHomeKeepsRelativeLogicReservations) {
+  Chunk_model model;
+  // With both macros side by side, only one 35 by 35 logic envelope
+  // fits the free rectangle above the shorter macro.
+  for (auto id : {"a", "b"}) {
+    model.add_summary({.id = id, .cells = 2000, .area = 1500, .width = 35, .height = 35});
+  }
+  const int left = model.cell("ram_a", "", "", true, 60, 60);
+  const int right = model.cell("ram_b", "", "", true, 40, 80);
+  const auto solve = [&] { return model.plan({0, 0, 100, 100}, 1, 1, 0, .6, nullptr, "top"); };
+  const auto base = solve();
+  model.learned_density["a"] = .6 / 1.04;
+  model.learned_density["b"] = .6 / .96;
+  const auto trial = solve();
+  const auto area = [](const Chunk_box& box) { return (box[2] - box[0]) * (box[3] - box[1]); };
+  EXPECT_EQ(base.seeds[left], trial.seeds[left]);
+  EXPECT_EQ(base.seeds[right], trial.seeds[right]);
+  EXPECT_EQ(base.seeds[0], base.chunks.front().box);
+  EXPECT_EQ(base.seeds[1], base.chunks.front().box);
+  EXPECT_EQ(area(trial.seeds[0]), 5200);
+  EXPECT_EQ(area(trial.seeds[1]), 4800);
+  std::swap(model.learned_density["a"], model.learned_density["b"]);
+  const auto reverse = solve();
+  EXPECT_EQ(area(reverse.seeds[0]), 4800);
+  EXPECT_EQ(area(reverse.seeds[1]), 5200);
+}
+
 TEST(FpChunks, MultiTerminalNetCountsFullSpanOnce) {
   Chunk_model model;
   std::vector<int> pins{model.cell("c", "", "", false, 1, 1)};
@@ -224,6 +251,217 @@ TEST(FpChunks, MultiTerminalNetCountsFullSpanOnce) {
   EXPECT_EQ(plan.crossing_nets, 1);
   EXPECT_EQ(plan.center_hpwl, 180);
   EXPECT_EQ(plan.port_hpwl, 180);
+}
+TEST(FpChunks, TrialDensityChangesSpaceAndKeepsTheCut) {
+  Chunk_model model;
+  model.target_homes = 2;
+  for (int i = 0; i < 8; ++i) {
+    model.cell("logic." + std::to_string(i), "", "", false, 10, 2);
+  }
+  const auto solve = [&](const metadata::Bundle* input) { return model.plan({0, 0, 240, 120}, 1, 1, 0, .6, input, "top"); };
+  const auto base = solve(nullptr);
+  ASSERT_EQ(base.chunks.size(), 2u);
+  model.learned_density["retired"] = .15;
+  EXPECT_EQ(solve(nullptr).input_key, base.input_key);
+  for (size_t i = 0; i < model.objects.size(); ++i) {
+    model.learned_density[model.objects[i].id] = base.home[i] == 0 ? .3 : .9;
+  }
+  const auto trial = solve(nullptr);
+  EXPECT_EQ(trial.home, base.home);
+  EXPECT_NE(trial.input_key, base.input_key);
+  EXPECT_NE(trial.chunks.front().box, base.chunks.front().box);
+  EXPECT_GT(trial.chunks[0].reserved, base.chunks[0].reserved);
+  EXPECT_LT(trial.chunks[1].reserved, base.chunks[1].reserved);
+  for (size_t i = 0; i < model.objects.size(); ++i) {
+    EXPECT_EQ(trial.density_source[i], "learned");
+    EXPECT_DOUBLE_EQ(trial.density[i], trial.home[i] == 0 ? .3 : .9);
+    EXPECT_DOUBLE_EQ(trial.chunks[trial.home[i]].density, trial.density[i]);
+  }
+  metadata::Bundle authored;
+  authored.replace(model.record(base, "top"));
+  EXPECT_EQ(solve(&authored).input_key, base.input_key);
+
+  metadata::Bundle saved;
+  saved.replace(model.record(trial, "top"));
+  EXPECT_EQ(solve(&saved).input_key, trial.input_key);
+  model.replay_learned_ports = true;
+  const auto replay = solve(&saved);
+  EXPECT_EQ(replay.input_key, trial.input_key);
+  EXPECT_EQ(replay.seeds, trial.seeds);
+  EXPECT_TRUE(replay.learned_ports_restored);
+  model.learned_density["logic.2"] = .51;
+  auto changed = solve(&saved);
+  EXPECT_NE(changed.input_key, trial.input_key);
+  EXPECT_FALSE(changed.learned_ports_restored);
+}
+
+TEST(FpChunks, TrialDensityDefersToAuthoredTargetsAndMacroFootprints) {
+  Chunk_model model;
+  for (std::string core : {"a", "b"}) {
+    for (std::string color : {"x", "y"}) {
+      model.cell(core + "." + color, core, "cpu", false, 10, 2);
+    }
+  }
+  std::vector<int> net{0, 1, 2};
+  model.net(net, true);
+  metadata::Bundle input(R"([{"class":"livehd.placement.chunk_guidance","design":"top","id":"targets","targets":[
+    {"kind":"partition","selector":"3:cpu0","density":0.55},{"kind":"chunk","selector":"1:a0","density":0.63},
+    {"kind":"template_color","selector":"3:cpux","density":0.4},{"kind":"color","selector":"a.x","density":0.2}]}])");
+  const auto solve = [&] { return model.plan({10, 20, 510, 320}, 1, 2, 30000, .6, &input, "top"); };
+  const auto base = solve();
+  model.learned_density = {
+      {"a.x", .8},
+      {"a.y", .8},
+      {"b.x", .8},
+      {"b.y", .8}
+  };
+  const auto trial = solve();
+  EXPECT_EQ(trial.input_key, base.input_key);
+  EXPECT_EQ(trial.density, (std::vector<double>{.2, .63, .4, .55}));
+  EXPECT_EQ(trial.density_source, (std::vector<std::string>{"color", "chunk", "template_color", "partition"}));
+  const int ram = model.cell("ram", "", "", true, 8, 8);
+  model.learned_density["ram"] = .1;
+  const auto one = model.plan({0, 0, 160, 120}, 1, 1, 0, .6, nullptr, "top");
+  EXPECT_DOUBLE_EQ(one.density[ram], 1.);
+  EXPECT_EQ(one.density_source[ram], "footprint");
+}
+
+TEST(FpChunks, DensityTrialRetainsOnlyCompleteUnchangedContacts) {
+  Chunk_model model;
+  model.target_homes = 2;
+  std::vector<int> pins;
+  for (int i = 0; i < 8; ++i) {
+    pins.push_back(model.cell("group." + std::to_string(i), "", "", false, 2, 2));
+  }
+  model.net(pins, true, {}, "cut0");
+  model.net(pins, true, {}, "cut1");
+  const auto solve = [&] { return model.plan({0, 0, 140, 100}, 1, 1, 100000000, .6, nullptr, "top"); };
+  const auto base = solve();
+  ASSERT_EQ(base.chunks.size(), 2u);
+  auto learned = base;
+  for (unsigned i : {0u, 1u}) {
+    auto& c = learned.chunks[i];
+    ASSERT_EQ(c.ports.size(), 2u);
+    for (auto& port : c.ports) {
+      port.xy = {c.box[2 * i], c.box[2 * i + 1]};
+    }
+  }
+  auto prior = model.record(learned, "top");
+  const auto compare = [&] {
+    model.prior_chunk_plan = std::make_shared<const std::string>(metadata::canonical(prior));
+    return solve();
+  };
+  // A balanced transfer changes color seeds but leaves the seam untouched.
+  for (const auto& c : learned.chunks) {
+    ASSERT_GE(c.objects.size(), 2u);
+    model.learned_density[model.objects[c.objects[0]].id] = .6 / 1.05;
+    model.learned_density[model.objects[c.objects[1]].id] = .6 / .95;
+  }
+  auto same = compare();
+  EXPECT_NE(same.input_key, base.input_key);
+  EXPECT_EQ(same.retained_nets, 2u);
+  for (unsigned i : {0u, 1u}) {
+    EXPECT_EQ(same.chunks[i].box, base.chunks[i].box);
+    EXPECT_EQ(same.chunks[i].reserved, base.chunks[i].reserved);
+  }
+  auto check_one = [&] {
+    const auto trial = compare();
+    EXPECT_EQ(trial.retained_nets, 1u);
+    for (unsigned i : {0u, 1u}) {
+      EXPECT_EQ(trial.chunks[i].ports[0].xy, learned.chunks[i].ports[0].xy);
+      EXPECT_EQ(trial.chunks[i].ports[1].xy, base.chunks[i].ports[1].xy);
+    }
+  };
+  auto& last = prior["chunks"][1]["ports"][1];
+  last["endpoint_key"].SetUint64(last["endpoint_key"].GetUint64() + 1);
+  check_one();
+  last["endpoint_key"].SetUint64(learned.chunks[1].ports[1].endpoint_key);
+  last["xy_dbu"][0].SetDouble(-1);
+  check_one();
+  prior["chunks"][0]["members"][0]["id"].SetString("stale");
+  EXPECT_EQ(compare().retained_nets, 0u);
+  prior = model.record(learned, "top");
+  prior["chunks"][0]["box_dbu"][2].SetDouble(-1);
+  EXPECT_EQ(compare().retained_nets, 0u);
+}
+
+TEST(FpChunks, DensityTrialRejectsRewiredEndpointAndMovedIO) {
+  const auto make = [](int endpoint, double y) {
+    Chunk_model m;
+    for (const char* name : {"a", "b"}) {
+      m.cell(name, "", "", false, 2, 1);
+    }
+    std::vector<int> pins{endpoint};
+    m.net(pins, true, std::array{0., y}, "io");
+    return m;
+  };
+  const auto solve = [](const Chunk_model& model) { return model.plan({0, 0, 100, 100}, 1, 1, 0, .6, nullptr, "top"); };
+  auto base = make(0, 30);
+  auto plan = solve(base);
+  plan.chunks.front().ports.front().xy = {0, 99};
+  auto prior = std::make_shared<const std::string>(metadata::canonical(base.record(plan, "top")));
+  const auto trial = [&](int endpoint, double y) {
+    auto m = make(endpoint, y);
+    m.prior_chunk_plan = prior;
+    return solve(m);
+  };
+  EXPECT_EQ(trial(0, 30).retained_nets, 1u);
+  EXPECT_EQ(trial(1, 30).retained_nets, 0u);
+  EXPECT_EQ(trial(0, 40).retained_nets, 0u);
+}
+
+TEST(FpChunks, LearnedContactsReplayOnlyAsACompleteMatchingInterface) {
+  Chunk_model model;
+  model.target_homes = 2;
+  std::vector<int> pins;
+  for (int i = 0; i < 8; ++i) {
+    pins.push_back(model.cell("group." + std::to_string(i), "", "", false, 2, 2));
+  }
+  model.net(pins, true, {}, "cut");
+  auto solve = [&](const metadata::Bundle* input) { return model.plan({0, 0, 140, 100}, 1, 1, 100000000, .6, input, "top"); };
+  const auto original = solve(nullptr);
+  ASSERT_EQ(original.chunks.size(), 2u);
+  auto learned = original;
+  for (unsigned i : {0u, 1u}) {
+    auto& c = learned.chunks[i];
+    ASSERT_EQ(c.ports.size(), 1u);
+    c.ports.front().xy = {c.box[2 * i], c.box[2 * i + 1]};
+    ASSERT_NE(c.ports.front().xy, original.chunks[i].ports.front().xy);
+  }
+  auto record = model.record(learned, "top");
+  auto replay = [&] {
+    metadata::Bundle input;
+    input.replace(record);
+    return solve(&input);
+  };
+  auto check_original = [&] {
+    const auto p = replay();
+    EXPECT_FALSE(p.learned_ports_restored);
+    EXPECT_EQ(p.port_hpwl, original.port_hpwl);
+    for (unsigned i : {0u, 1u}) {
+      EXPECT_EQ(p.chunks[i].ports.front().xy, original.chunks[i].ports.front().xy);
+    }
+  };
+  check_original();  // Ordinary metadata still recomputes the natural contacts.
+  model.replay_learned_ports = true;
+  const auto restored = replay();
+  EXPECT_TRUE(restored.learned_ports_restored);
+  const auto a = learned.chunks[0].ports.front().xy, b = learned.chunks[1].ports.front().xy;
+  EXPECT_EQ(restored.port_hpwl, std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]));
+  for (unsigned i : {0u, 1u}) {
+    EXPECT_EQ(restored.chunks[i].ports.front().xy, learned.chunks[i].ports.front().xy);
+    EXPECT_EQ(restored.chunks[i].incident_hpwl, restored.port_hpwl);
+  }
+  // Reject even a defect in the last home without partially applying the first.
+  auto& last = record["chunks"][1]["ports"][0];
+  last["net"].SetString("changed");
+  check_original();
+  last["net"].SetString("cut");
+  last["net_index"].SetUint64(9);
+  check_original();
+  last["net_index"].SetUint64(0);
+  last["xy_dbu"][0].SetDouble(-1);
+  check_original();
 }
 TEST(FpChunks, CrossRegionRetainsExteriorEdgesAndAllowsUnusedSites) {
   Chunk_plan original;

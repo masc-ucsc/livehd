@@ -23,10 +23,6 @@ struct Terminal_legalize_unfit : std::runtime_error {
 };
 // Final LiveHD placement operation. Locks exist only during this transaction;
 // successful output retains ordinary PLACED status for the OpenROAD handoff.
-struct Terminal_legalize_domain {
-  bool hold = false;                      // retain the complete input pose and status
-  std::optional<physical::Rect> origins;  // inclusive lower-left coordinate bounds, not footprint bounds
-};
 // Reference work of the retired 1,000 ms joint-SAT slice (docs/placer.html, legalization): CaDiCaL reached at most
 // ~200,000 conflicts per second on the reference (2026-12-02, opt build: 110k-200k/s over the first 1k-10k conflicts of
 // pigeonhole and random 3-SAT), so no call the second left uncut needs more; rounds assume >= 1 ms per lazy-cut round.
@@ -71,6 +67,7 @@ struct Terminal_legalize_options {
   // Permit checked pin-to-escape endpoint access with this technology profile's
   // layers; null disables it.
   const physical::Tech_profile* route_vias = nullptr;
+  bool hard_exclusions = false;  // also subtract hard placement blockages in chunk-constrained frames
 };
 struct Terminal_legalize_cell {
   size_t index = 0;

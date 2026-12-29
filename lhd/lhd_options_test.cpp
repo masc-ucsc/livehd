@@ -1204,7 +1204,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
 // Q19: an automatic value is spelled auto, never a numeric sentinel.
 TEST(LhdOptions, AutomaticValuesAreSpelledAuto) {
   const auto listed = lhd::list_set_options();
-  for (const auto* key : {"synth.place.explore.memory_gb", "synth.place.explore.session_memory_gb", "synth.place.explore.timeout.t1",
+  for (const auto* key : {"synth.place.gui.explore.memory_gb", "synth.place.gui.explore.session_memory_gb", "synth.place.gui.explore.timeout.t1",
                           "synth.place.fp.color_minimum", "synth.place.macro.filler_fraction", "synth.place.local_density_target",
                           "synth.place.region.boundarypins.pitch_um", "synth.place.preroute.hold_margin", "synth.block_size"}) {
     const auto option = std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == key; });
@@ -1220,24 +1220,24 @@ TEST(LhdOptions, SizeLimitsAreInGiB) {
     EXPECT_FALSE(option.name.ends_with("_mb")) << option.name;
   }
   for (const auto& [name, value] : std::map<std::string_view, std::string_view>{
-           {                "lhd.ram_max_gb",     "auto"},
-           {             "lhd.ram_budget_gb",        "8"},
-           {   "synth.place.explore.disk_gb",        "4"},
-           {"synth.place.explore.history_gb", "0.015625"},
-           {    "synth.place.gui.history_gb",     "0.25"},
+           {                    "lhd.ram_max_gb",     "auto"},
+           {                 "lhd.ram_budget_gb",        "8"},
+           {   "synth.place.gui.explore.disk_gb",        "4"},
+           {"synth.place.gui.explore.history_gb", "0.015625"},
+           {        "synth.place.gui.history_gb",     "0.25"},
   }) {
     const auto option = std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; });
     ASSERT_NE(option, listed.end()) << name;
     EXPECT_EQ(option->default_value, value) << name;
   }
   for (const auto& [method, flag] : std::vector<std::pair<std::string_view, std::string>>{
-           {  "lhd",                      "ram_max"},
-           {  "lhd",                   "ram_budget"},
-           {"synth",         "place.explore.memory"},
-           {"synth", "place.explore.session_memory"},
-           {"synth",           "place.explore.disk"},
-           {"synth",        "place.explore.history"},
-           {"synth",            "place.gui.history"},
+           {  "lhd",                          "ram_max"},
+           {  "lhd",                       "ram_budget"},
+           {"synth",         "place.gui.explore.memory"},
+           {"synth", "place.gui.explore.session_memory"},
+           {"synth",           "place.gui.explore.disk"},
+           {"synth",        "place.gui.explore.history"},
+           {"synth",                "place.gui.history"},
   }) {
     EXPECT_NE(lhd::retired_set_hint(method, flag + "_mb").find(flag + "_gb"), std::string_view::npos) << method << "." << flag;
   }
@@ -1475,6 +1475,13 @@ TEST(LhdOptions, RetiredPartitionSpellingsAreRefused) {
     EXPECT_EQ(lhd::retired_set_hint("synth", r.old_name), r.hint);
   }
   EXPECT_FALSE(lhd::retired_set_hint("synth", "place.mesh_variants").empty());
+  // Every background evaluator option moved under place.gui.
+  for (const auto& o : listed) {
+    if (o.name.starts_with("synth.place.gui.explore.")) {
+      const auto old = "place." + o.name.substr(std::string_view("synth.place.gui.").size());
+      EXPECT_NE(lhd::retired_set_hint("synth", old).find(o.name), std::string_view::npos) << old;
+    }
+  }
 }
 
 // The router experiments retired from the flow are refused with a hint, and none is listed.
@@ -1527,7 +1534,10 @@ TEST(LhdOptions, RetiredPlaceTimeLimitsAreRefused) {
   }
   EXPECT_NE(lhd::retired_set_hint("synth", "place.preroute.budget_ms").find("place.preroute.net_work"), std::string_view::npos);
   EXPECT_NE(lhd::retired_set_hint("synth", "place.satlegalize.milliseconds").find("place.satlegalize.conflicts"), std::string_view::npos);
-  for (const auto name : {"place.preroute.net_work", "place.preroute.stage_work", "place.satlegalize.conflicts", "place.watchdog_s"}) {
+  EXPECT_NE(lhd::retired_set_hint("synth", "place.learn.seconds").find("place.learn.trials"), std::string_view::npos);
+  EXPECT_NE(lhd::retired_set_hint("synth", "place.learn.seconds").find("place.learn.iterations"), std::string_view::npos);
+  for (const auto name : {"place.preroute.net_work", "place.preroute.stage_work", "place.satlegalize.conflicts", "place.watchdog_s", "place.learn.trials",
+                          "place.learn.iterations"}) {
     SCOPED_TRACE(name);
     EXPECT_TRUE(has(name));
     EXPECT_TRUE(lhd::retired_set_hint("synth", name).empty());

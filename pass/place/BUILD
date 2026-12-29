@@ -467,6 +467,8 @@ filegroup(
         "capacity_bins.hpp",
         "row_occupancy.cpp",
         "row_occupancy.hpp",
+        "chunk_legalize.cpp",
+        "chunk_legalize.hpp",
         "custom_cells.cpp",
         "custom_cells.hpp",
         "multirow.cpp",
@@ -493,9 +495,13 @@ filegroup(
         "macro_edge.hpp",
         "tile_spread.hpp",
         "macro_snap.cpp",
+        "bank_plan.cpp",
+        "color_density.cpp",
         "macro_tracks.cpp",
         "macro_snap.hpp",
         "macro_state.hpp",
+        "bank_plan.hpp",
+        "color_density.hpp",
         "macro_tracks.hpp",
         "magnet_report.cpp",
         "gui/gui_gp_options.hpp",
@@ -514,6 +520,7 @@ filegroup(
         "flow_trace.hpp",
         "place.cpp",
         "place_stages.cpp",
+        "learn.cpp",
         "place_channels.cpp",
         "calibration.cpp",
         "ware_macro.cpp",
@@ -960,7 +967,7 @@ cc_library(
     srcs = ["fp_chunks.cpp", "chunk_family.cpp", "chunk_regions.cpp", "chunk_geometry.cpp", "chunk_demand.cpp", "chunk_topology.cpp", "chunk_templates.cpp", "chunk_refine.cpp", "chunk_jobs.cpp", "chunk_measure.cpp", "chunk_memory.cpp"],
     hdrs = ["fp_chunks.hpp", "chunk_family.hpp", "io_spacing.hpp", "chunk_geometry.hpp", "chunk_demand.hpp", "chunk_topology.hpp", "chunk_templates.hpp", "chunk_refine.hpp", "chunk_jobs.hpp", "chunk_measure.hpp", "chunk_memory.hpp"],
     copts = COPTS,
-    deps = [":centroid_record", ":fp_repetition", "//core", "@rapidjson", "@dreamplace"],
+    deps = [":centroid_record", ":fp_repetition", ":quadratic_seed", "//core", "@rapidjson", "@dreamplace"],
 )
 
 cc_binary(
@@ -987,6 +994,35 @@ cc_test(
     deps = [":fp_chunks", "@googletest//:gtest_main"],
 )
 
+cc_test(
+    name = "chunk_refine_test",
+    srcs = ["chunk_refine_test.cpp"],
+    copts = COPTS,
+    deps = [":fp_chunks", "@googletest//:gtest_main"],
+)
+
+cc_library(
+    name = "chunk_legalize",
+    srcs = ["chunk_legalize.cpp"],
+    hdrs = ["chunk_legalize.hpp"],
+    copts = COPTS,
+    deps = [":multirow", ":row_occupancy", ":terminal_legalize", "//inou/lefdef:inou_lefdef"],
+)
+
+cc_test(
+    name = "chunk_legalize_test",
+    srcs = ["chunk_legalize_test.cpp"],
+    copts = COPTS,
+    deps = [":chunk_legalize", ":multirow", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "place_gui_test",
+    srcs = ["place_gui_test.cpp"],
+    copts = COPTS,
+    deps = [":place", "@googletest//:gtest_main"],
+)
+
 cc_library(
     name = "place",
     srcs = [
@@ -1005,6 +1041,8 @@ cc_library(
         "macro_edge.cpp",
         "tile_spread.cpp",
         "macro_snap.cpp",
+        "bank_plan.cpp",
+        "color_density.cpp",
         "macro_tracks.cpp",
         "magnet_report.cpp",
         "fp_repetition_graph.cpp",
@@ -1014,6 +1052,7 @@ cc_library(
         "flow_trace.cpp",
         "place.cpp",
         "place_stages.cpp",
+        "learn.cpp",
         "place_channels.cpp",
         "calibration.cpp",
         "ware_macro.cpp",
@@ -1065,6 +1104,8 @@ cc_library(
         "tile_spread.hpp",
         "macro_snap.hpp",
         "macro_state.hpp",
+        "bank_plan.hpp",
+        "color_density.hpp",
         "macro_tracks.hpp",
         "gui/gui_gp_options.hpp",
         "gui/gui_gp_reports.hpp",
@@ -1097,6 +1138,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         "//synth/ware:layout",
+        ":chunk_legalize",
         ":row_occupancy",
         ":work_budget",
         "//synth/xag:xag",
@@ -1552,6 +1594,22 @@ cc_test(
     srcs = ["satlegalize_test.cpp"],
     copts = COPTS,
     deps = ["//inou/lefdef:test_policy", ":prects_networks", ":satlegalize", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "color_density_test",
+    size = "small",
+    srcs = ["color_density_test.cpp"],
+    copts = COPTS,
+    deps = [":place", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "bank_plan_test",
+    size = "small",
+    srcs = ["bank_plan_test.cpp"],
+    copts = COPTS,
+    deps = [":place", "@googletest//:gtest_main"],
 )
 
 cc_test(

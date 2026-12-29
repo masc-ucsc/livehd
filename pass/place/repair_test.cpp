@@ -640,6 +640,15 @@ TEST_F(Buffer_repair, RealizedPinsSpreadLocallyAndRefreshRC) {
   EXPECT_GT(realized_frame_plan(placed, options, moves).pin_full_gcells, 0u);
   EXPECT_EQ(moves, 0u);
   placed.cells_legal = false;
+  // A second chunk has room, but the original pins occupy a home exactly
+  // one cell wide and tall. No cross-boundary spread or RC update is legal.
+  auto bounded = placed;
+  bounded.accepted_chunk_plan = std::make_shared<const std::string>(
+      R"({"chunks":[{"id":"C0","members":[],"box_dbu":[800,500,900,750]},{"id":"C1","members":[],"box_dbu":[900,0,3200,2000]}]})");
+  EXPECT_GT(realized_frame_plan(bounded, options, moves).pin_full_gcells, 0u);
+  EXPECT_EQ(moves, 0u);
+  EXPECT_EQ(bounded.floorplan.components, f.fp.components);
+  EXPECT_EQ(bounded.parasitics, old);
   const auto after = realized_frame_plan(placed, options, moves);
   EXPECT_GT(moves, 0u);
   EXPECT_EQ(after.pin_full_gcells + after.density_full_gcells + after.unrouted + after.overflow_tracks, 0u);
@@ -3810,6 +3819,41 @@ TEST_F(Buffer_repair, RejectsWorseTrialsAndRebuildsEveryFanoutBranch) {
   }
   EXPECT_TRUE(rejected_removal);
   EXPECT_TRUE(accepted_rebuild);
+}
+TEST_F(Buffer_repair, SizingChecksTheFullFootprintAgainstTheAssignedChunk) {
+  options.lefs = {"tech/lhdfake2n/base/tech.lef", "tech/lhdfake2n/base/cells.lef"};
+  options.liberty = "tech/lhdfake2n/base/cells.lib";
+  graph->get_output_pin("y").connect_driver(gate("I32", "root", graph->get_input_pin("a")));
+  auto state = place(*graph, flat, options);
+  auto root = state.graph->get_output_pin("y").get_driver_pin().get_master_node();
+  gu::Color_group::set(root, "logic");
+  const auto pose = state.floorplan.components.at(0).place;
+  const auto width = std::llround(options.technology().lef.macros.at("I09").width * state.floorplan.dbu);
+  ASSERT_GT(width, pose.width);
+  Timing_feedback before;
+  before.delay = 10;
+  before.area = 1;
+  before.pin("root:Y").load_ff = 12;
+  before.pin("root:Y").slack = -1;
+  const auto attempt = [&](int64_t span) {
+    const auto right = pose.x + span;
+    options.accepted_chunk_plan = std::make_shared<const std::string>(std::format(
+        R"({{"chunks":[{{"id":"C0","members":[{{"id":"logic","macro":false}}],"box_dbu":[{},{},{},{}]}},)"
+        R"({{"id":"C1","members":[],"box_dbu":[{},{},{},{}]}}]}})",
+        pose.x, pose.y, right, pose.y + pose.height, right, pose.y, right + width, pose.y + pose.height));
+    return resize_floorplan(
+        state, options, before,
+        [&](const Result&) {
+          auto after = before;
+          after.delay = 1;
+          return after;
+        },
+        [](Result&) {});
+  };
+  EXPECT_EQ(attempt(width - 1).proposed, 0U);
+  EXPECT_EQ(state.floorplan.components.at(0).place, pose);
+  EXPECT_EQ(attempt(width).accepted, 1U);
+  EXPECT_EQ(state.floorplan.components.at(0).place.width, width);
 }
 TEST_F(Buffer_repair, GrowthLimitRejectsSizingBeforeTimingAndPreservesTheOriginal) {
   add_allowed_buffer_variant();

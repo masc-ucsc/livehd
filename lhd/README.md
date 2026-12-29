@@ -819,7 +819,7 @@ Every completed invocation returns the standard result envelope. The `qor.comple
 
 Use `tune` for values of existing options. For example, a search can
 choose a density that you then set explicitly in another project.
-Use `learn` for hints tied to a design in a named `--workdir`. Keep the
+Use `learn` for hints tied to a design. A named `--workdir` preserves them. Keep the
 same workdir on subsequent runs. A hint guides the next solve. The
 current design still has to pass its routing or proof checks.
 
@@ -831,13 +831,35 @@ choices under each option keep their own types and defaults.
 |---|---|---|
 | `synth.tune` | ABC tries unpinned arithmetic options. `synth.tune.export` writes the selections as JSON. | Apply compatible options from metadata or the workdir. |
 | `synth.place.tune` | Repeat the automatic utilization or density search from the configured start. | Check the previous values in `place_search.txt` first and keep them if feasible. |
-| `synth.place.learn` | Measure setup, area and routing pressure by color. `synth.place.learn.extra` adds nearby trials. | Start from compatible measurements in `place_calibration.json`. |
+| `synth.place.learn` | Remeasure placement choices and calibrate setup, area and routing pressure. `synth.place.learn.extra` adds nearby area targets. | Compare short placements on a fresh run. Reuse compatible `place_lessons.json` and `place_calibration.json` observations. |
 | `synth.place.legroute.plan.learn` | Record the successful tile inflation stopping point. | Reuse a matching point and recheck capacity. |
 | `synth.place.virtual_buffers.learn` | Record buffer counts, flop positions and routing shortages after routing. | Use matching `realization.tsv` data for placement. |
 | `sim.learn` | Collect missing kernel counts. | Use existing counts for branch weights and JIT layout. |
 | `formal.lec.learn` | Derive fresh strategy and state-pair hints when a proof is needed. | Reuse eligible hints and remember successful decisions. |
 
-For [placement learning](../pass/place/README.md#placement-learning), add
+[Placement learning](../pass/place/README.md#placement-learning) normally
+compares two to four short legalized placements before full placement,
+including on a scratch run. Set `synth.place.learn.trials=2` to cap the
+comparison at two or `0` to disable it. Each stage has a GP cap of
+`synth.place.learn.iterations=200`. Trial count, solver iterations and
+routing search limits bound the work. Elapsed time is reported for
+diagnostics. The placement watchdog (`synth.place.watchdog_s`) fails
+a stalled run. No learning trial goes beyond global routing.
+
+With automatic floorplanning, `synth.place.learn.color_density=auto`
+can spend trial slots comparing area allocations. Each measurement
+covers at least 2,000 standard cells, grouping connected smaller colors
+in the same chunk. Use `local` to hold each chunk's area, `replan` to
+allow a different split across chunks, or `off` to skip these trials.
+The full footprint of each cell and macro must fit its assigned chunk.
+
+The winning trial supplies movable macro and flop seeds and fixed
+boundary pins. A sole macro stays at its learned location and the block
+goes directly to cell placement. Blocks with several macros get a full
+macro solve before cell placement. `synth.place.gui.explore.*` controls
+the separate interactive GUI workers.
+
+To refresh the placement journal and the area profile, add
 `--set synth.place.learn=on --until global_router` to a placed and routed
 synthesis command. Drop both options on the next run to use the measurements
 through detailed routing. The default `synth.place.macro.seed_method=auto`

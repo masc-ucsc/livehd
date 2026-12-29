@@ -25,6 +25,8 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "attrs.hpp"
+#include "chunk_legalize.hpp"
+#include "clock_model.hpp"
 #include "core/debug_env.hpp"
 #include "core/diag.hpp"
 #include "custom_cells.hpp"
@@ -1951,11 +1953,49 @@ void refresh_changed_parasitics(Result& placed, const physical::Floorplan& befor
   placed.preroute_design.reset();
 }
 
+static const auto& repair_plan(const Result& placed, const Options& options) {
+  return placed.accepted_chunk_plan ? placed.accepted_chunk_plan : options.accepted_chunk_plan;
+}
+
+// These edits bypass the placer. Preserve the accepted home, including stepped
+// boundaries, even when a master grows without changing its origin.
+static bool fits_repair_home(const Clock_chunk_homes& homes, Node node, const Ann_place& from, const Ann_place& to, bool macro = false) {
+  if (homes.regions.empty()) {
+    return true;
+  }
+  std::string_view owner;
+  if (!node.is_invalid()) {
+    if (macro) {
+      owner = homes.member(true, node.get_name());
+    } else {
+      if (gu::Color_group::has(node)) {
+        owner = homes.member(false, gu::Color_group::text(node));
+      }
+      if (owner.empty() && (node.get_name().starts_with("__place_tiehi_") || node.get_name().starts_with("__place_tielo_"))) {
+        owner = homes.member(false, "__ties");
+      }
+      if (owner.empty()) {
+        owner = homes.member(false, gu::Placement_block::text(node));
+      }
+    }
+  }
+  const auto body = [](const Ann_place& p) { return physical::Rect{double(p.x), double(p.y), double(p.x + p.width), double(p.y + p.height)}; };
+  if (!owner.empty()) {
+    return chunk_contains(homes.regions.at(std::string(owner)), body(to));
+  }
+  // An inserted cell without its own color already acquired a home in the
+  // last legal placement. A proposed move cannot choose a new one.
+  return std::ranges::any_of(homes.regions, [&](const auto& entry) {
+    return chunk_contains(entry.second, body(from)) && chunk_contains(entry.second, body(to));
+  });
+}
+
 // Both the clocked plan and the realized frame can overfill a tile. Use
 // the same placement feedback and accept only measured improvements.
 template <class Measure>
 static size_t spread_congested_tiles(Result& placed, const Options& options, Legroute_plan_report& report, Measure measure) {
   size_t moves = 0;
+  const Clock_chunk_homes homes(report.repairs.empty() ? nullptr : repair_plan(placed, options));
   const auto local_shortage = [](const auto& r) { return r.pin_full_gcells + r.density_full_gcells; };
   for (unsigned pass = 0; pass < options.legroute_repair_passes && local_shortage(report) && !report.repairs.empty(); ++pass) {
     // Wires that do not fit often start at an overfull tile: its pins take the tracks, and all its wires leave from there. So neither
@@ -1966,14 +2006,44 @@ static size_t spread_congested_tiles(Result& placed, const Options& options, Leg
     }
     // The measured plan excludes its generated cells from repairs. Multi-row cells and every routed
     // clock endpoint are fixed in the planning frame. Recompute RC and STA before scoring the new splits.
-    auto next = placed;
+    // Index only proposed cells. The graph's component order can change
+    // during buffer insertion and does not necessarily match the frame.
+    absl::flat_hash_map<std::string_view, Node> nodes;
     for (const auto& move : report.repairs) {
-      auto& location = next.floorplan.components.at(move.component).place;
+      nodes.try_emplace(placed.floorplan.components.at(move.component).name.view());
+    }
+    for (auto node : placed.graph->body().nodes()) {
+      if (auto it = nodes.find(node.get_name()); it != nodes.end()) {
+        it->second = node;
+      }
+    }
+    auto next = placed;
+    size_t applied = 0;
+    for (const auto& move : report.repairs) {
+      auto& cell = next.floorplan.components.at(move.component);
+      auto& location = cell.place;
       if (location.status == physical::Status::FIXED || location.status == physical::Status::LOCKED) {
         throw std::logic_error("global-route repair proposed moving a fixed cell");
       }
+      if (!homes.regions.empty()) {
+        const auto& master = options.technology().lef.macros.at(cell.macro);
+        const bool swap = physical::swaps_axes(location.orientation);
+        auto from = location;
+        from.width = std::llround((swap ? master.height : master.width) * next.floorplan.dbu);
+        from.height = std::llround((swap ? master.width : master.height) * next.floorplan.dbu);
+        auto to = from;
+        to.x = move.x;
+        to.y = move.y;
+        if (!fits_repair_home(homes, nodes.at(cell.name.view()), from, to, physical::hard_macro(master))) {
+          continue;
+        }
+      }
       location.x = move.x;
       location.y = move.y;
+      ++applied;
+    }
+    if (!applied) {
+      break;
     }
     next.cells_legal = false;
     refresh_changed_parasitics(next, placed.floorplan, options);
@@ -1984,19 +2054,16 @@ static size_t spread_congested_tiles(Result& placed, const Options& options, Leg
       break;
     }
     diag::outcome("synth.gr", "gr-local-spread", "time")
-        .msg("Moved {} cells on pass {}, local pin and density shortages fell from {} to {}", report.repairs.size(), pass + 1, local_shortage(report),
+        .msg("Moved {} cells on pass {}, local pin and density shortages fell from {} to {}", applied, pass + 1, local_shortage(report),
              local_shortage(trial))
         .emit();
-    moves += report.repairs.size();
+    moves += applied;
     // The graph keeps each cell's pose like the other late edits do: the accepted moves go back to their nodes.
-    std::map<Name, const physical::Component*> moved;
     for (const auto& move : report.repairs) {
       const auto& c = next.floorplan.components.at(move.component);
-      moved.emplace(c.name, &c);
-    }
-    for (auto node : next.graph->body().nodes()) {
-      if (const auto it = moved.find(Name(node.get_name())); it != moved.end()) {
-        node.attr(attrs::place).set(it->second->place);
+      auto node = nodes.at(c.name.view());
+      if (!node.is_invalid() && c.place != placed.floorplan.components.at(move.component).place) {
+        node.attr(attrs::place).set(c.place);
       }
     }
     placed = std::move(next);
@@ -2692,6 +2759,9 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
     Ann_place pose = from;
     pose.x = to_x;
     pose.y = to_y;
+    if (!fits_repair_home(Clock_chunk_homes(repair_plan(initial, options)), macro, from, pose, true)) {
+      throw std::invalid_argument("window edit would move " + edit.macro + " outside its floorplan chunk");
+    }
     macro.attr(attrs::place).set(pose);
   }
   const auto movable = [](const Ann_place& p) { return p.status != Ann_place::Status::FIXED && p.status != Ann_place::Status::LOCKED; };
@@ -2756,6 +2826,7 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
     }
   }
   auto trial_options = options;
+  trial_options.accepted_chunk_plan = repair_plan(initial, options);
   trial_options.cache_dir.clear();
   trial_options.legalize_cells = true;
   trial_options.previous = std::make_shared<physical::Floorplan>(frame);
@@ -3456,12 +3527,18 @@ static void size_realized_trees(Repair_result& result, const Options& options, c
     std::erase_if(net.connections, [&](const auto& contact) { return bypass.contains(contact.instance.str()); });
   }
   std::erase_if(frame.components, [&](const auto& c) { return bypass.contains(c.name.str()); });
+  const Clock_chunk_homes homes(repair_plan(placed, options));
   for (auto& c : frame.components) {
     if (const auto it = sizes.find(c.name.str()); it != sizes.end()) {
       auto node = nodes.at(it->first);
+      auto resized = c.place;
+      resized.width = std::llround(tech.macros.at(it->second->name).width * tech.dbu);
+      if (!fits_repair_home(homes, node, c.place, resized)) {
+        return;  // This batch can include a leaf bypass that requires the larger driver.
+      }
       change_master(node, *combinational(node, cells), *it->second);
       c.macro = it->second->name;
-      c.place.width = std::llround(tech.macros.at(c.macro).width * tech.dbu);
+      c.place = resized;
       node.attr(attrs::place).set(c.place);
     }
   }
@@ -3818,6 +3895,7 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
     return result;
   }
   auto trial_options = options;
+  trial_options.accepted_chunk_plan = repair_plan(result.placed, options);
   trial_options.legalize_cells = true;
   trial_options.cache_dir.clear();
   const auto directory = options.output_dir + "/virtual_buffers";
@@ -4076,6 +4154,7 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
   const auto& cells = library.cells;
   const auto protected_names = protected_buffers(*state.graph, cells, library.special, true, options.control_ports);
   const auto candidates = edits(*state.graph, cells, before, protected_names, state, options, tech, &library.drives, false, at_gr);
+  const Clock_chunk_homes homes(repair_plan(state, options));
   const auto saved = state.floorplan;
   struct Change {
     Node node;
@@ -4142,20 +4221,22 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
         continue;
       }
       const auto& master = tech.macros.at(edit.master);
+      auto resized = component->place;
+      resized.width = std::llround(master.width * tech.dbu);
+      resized.height = std::llround(master.height * tech.dbu);
       if (width_limits) {
         const auto limit = width_limits->find(edit.node);
-        if (limit == width_limits->end() || std::llround(master.width * tech.dbu) > limit->second) {
+        if (limit == width_limits->end() || resized.width > limit->second) {
           continue;
         }
       }
-      if (std::abs(master.height * tech.dbu - component->place.height) > 1e-6) {
+      if (std::abs(master.height * tech.dbu - component->place.height) > 1e-6 || !fits_repair_home(homes, node, component->place, resized)) {
         continue;
       }
       change_master(node, *from, to);
       changes.push_back({node, from, &to});
       component->macro = edit.master;
-      component->place.width = std::llround(master.width * tech.dbu);
-      component->place.height = std::llround(master.height * tech.dbu);
+      component->place = resized;
       selected.insert(edit.node);
       footprint_delta += (master.width - tech.macros.at(from->name).width) * master.height;
       if (at_gr && changes.size() >= gr_limit) {
@@ -4435,6 +4516,7 @@ Floorplan_resize repair_floorplan(Result& state, const Options& options, const T
 // no floorplan/macro/GP work, seeded from the current placement.
 static Options zero_gp_options(const Options& requested, const Result& initial) {
   auto options = final_cell_options(requested);
+  options.accepted_chunk_plan = repair_plan(initial, requested);
   // No GP is run here. Its requested target may equal/exceed the terminal
   // legalizer's hard bin cap (e.g. ORFS PLACE_DENSITY=.8). Give this internal
   // terminal solve a target strictly inside that cap without relaxing the cap
@@ -4983,6 +5065,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
           if (changed) {
             ++attempt;
             auto trial_options = options;
+            trial_options.accepted_chunk_plan = repair_plan(result.placed, options);
             trial_options.cache_dir.clear();
             trial_options.legalize_cells = true;
             trial_options.net_weights = std::move(draft_index.weights);
@@ -5298,6 +5381,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
           w.Uint64(tree->buffers.size());
         }
         auto trial_options = options;
+        trial_options.accepted_chunk_plan = repair_plan(result.placed, options);
         trial_options.cache_dir.clear();
         trial_options.legalize_cells = true;
         trial_options.net_weights = std::move(trial_index.weights);
