@@ -1219,7 +1219,7 @@ std::string applied_operations(std::span<const hhds::Node_class> nodes, const Dr
   defaults.Parse(encoded.c_str());
   for (const auto& node : nodes) {
     const auto op = gu::type_op_of(node);
-    const bool add = op == Ntype_op::Sum || op == Ntype_op::LT || op == Ntype_op::GT, mult = op == Ntype_op::Mult,
+    const bool add = op == Ntype_op::Sum || op == Ntype_op::Popcount || op == Ntype_op::LT || op == Ntype_op::GT, mult = op == Ntype_op::Mult,
                shift = op == Ntype_op::SHL || op == Ntype_op::SRA;
     if (!add && !mult && !shift) {
       continue;
@@ -2357,7 +2357,7 @@ void Region_driver::remember_ware(const livehd::partition::Region_body& rb, cons
       const auto v = synth_attr::get(hints, key);
       return !v.empty() && v != "auto";
     };
-    w.add |= options.auto_adder && !pinned("adder") && (op == Ntype_op::Sum || op == Ntype_op::LT || op == Ntype_op::GT);
+    w.add |= options.auto_adder && !pinned("adder") && (op == Ntype_op::Sum || op == Ntype_op::Popcount || op == Ntype_op::LT || op == Ntype_op::GT);
     w.mult |= options.auto_multiplier && !pinned("multiplier") && op == Ntype_op::Mult;
     w.barrel |= options.auto_barrel && !pinned("barrel") && (op == Ntype_op::SHL || op == Ntype_op::SRA);
   }

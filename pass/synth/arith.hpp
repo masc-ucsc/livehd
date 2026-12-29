@@ -420,7 +420,8 @@ inline void reduce_in_stages(Ops& ops, std::vector<Term_column<Bit>>& columns, s
         }
         auto sum = ops.zero(), carry = ops.zero();
         full_adder(ops, x.bit, y.bit, z.bit, sum, carry);
-        const auto level = std::max(y.level + 1, z.level);
+        // The third input passes one XOR less than the first two. A half adder has only that one XOR.
+        const auto level = half ? y.level : std::max(y.level + 1, z.level);
         push_term(output, sum, level + 1);
         push_term(next[i + 1], carry, level);
       }
@@ -584,6 +585,36 @@ inline std::vector<Bit> build_sum(Adder_kind kind, int block_size, Ops& ops, con
     return out;
   });
   return add_rows(kind, block_size, ops, row0, row1, carry_in);
+}
+
+// How many of `bits` are one: the single column of a multi-operand adder. It is reduced in stages, the shallowest bits
+// first, and only the last two rows meet in an adder. Adding the counts of neighbouring groups in pairs takes as many full
+// adders, but a carry chain in every level.
+template <class Bit, class Ops>
+inline std::vector<Bit> build_popcount(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& bits, int out_w) {
+  const size_t width = std::bit_width(bits.size());
+  std::vector<Term_column<Bit>> columns(width + 1);
+  for (const auto& bit : bits) {
+    if constexpr (requires { bit == ops.zero(); }) {
+      if (bit == ops.zero()) {
+        continue;
+      }
+    }
+    columns[0].push_back({bit, 0});
+  }
+  reduce_in_stages(ops, columns, width);
+  std::array<std::vector<Bit>, 2> rows;
+  for (auto& row : rows) {
+    row.assign(width, ops.zero());
+  }
+  for (size_t i = 0; i < width; ++i) {
+    for (size_t j = 0; j < columns[i].size(); ++j) {
+      rows[j][i] = columns[i][j].bit;
+    }
+  }
+  auto count = width == 0 ? std::vector<Bit>{} : add_rows(kind, block_size, ops, rows[0], rows[1], ops.zero());
+  count.resize(out_w, ops.zero());
+  return count;
 }
 
 // Restoring division. Operands have equal width; their signedness is
@@ -1025,6 +1056,45 @@ inline Bit balanced_reduce(std::vector<Bit>& level, Combine combine) {
     }
   }
   return level.front();
+}
+
+// Whether any of `bits` is one, and whether more than one is. That is what a power-of-two test asks, and it needs no carry.
+// Lay the bits out as a grid: two of them differ in their row or in their column, so more than one is set exactly when more
+// than one row or more than one column holds a one. Four lines or fewer are compared directly.
+template <class Bit>
+struct Any_many {
+  Bit any, many;
+};
+template <class Bit, class Ops>
+inline Any_many<Bit> build_any_many(Ops& ops, const std::vector<Bit>& bits) {
+  if (bits.size() <= 4) {
+    Any_many<Bit> all{ops.zero(), ops.zero()};
+    for (size_t i = 0; i < bits.size(); i += 2) {
+      const bool pair = i + 1 < bits.size();
+      const auto any = pair ? ops.or_(bits[i], bits[i + 1]) : bits[i];
+      const auto many = ops.or_(all.many, ops.and_(all.any, any));
+      all = {ops.or_(all.any, any), pair ? ops.or_(many, ops.and_(bits[i], bits[i + 1])) : many};
+    }
+    return all;
+  }
+  size_t columns = 1;
+  while (columns * columns < bits.size()) {
+    columns *= 2;
+  }
+  std::vector<std::vector<Bit>> row((bits.size() + columns - 1) / columns), column(columns);
+  for (size_t i = 0; i < bits.size(); ++i) {
+    row[i / columns].push_back(bits[i]);
+    column[i % columns].push_back(bits[i]);
+  }
+  const auto lines = [&](std::vector<std::vector<Bit>>& groups) {
+    std::vector<Bit> ored;
+    for (auto& group : groups) {
+      ored.push_back(balanced_reduce(group, [&](Bit x, Bit y) { return ops.or_(x, y); }));
+    }
+    return build_any_many(ops, ored);
+  };
+  const auto rows = lines(row), cols = lines(column);
+  return {rows.any, ops.or_(rows.many, cols.many)};
 }
 
 // All operands equal the first, bitwise (n-ary ==). Operands equal length.

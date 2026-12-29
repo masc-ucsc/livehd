@@ -87,6 +87,15 @@ public:
   // same op and attrs: that reader will absorb `cls` (see the flatten rule), so
   // absorbing a chain link by link would only leave dead intermediate banks.
   [[nodiscard]] virtual bool chain_inner(Class_id /*cls*/) const { return false; }
+  // How many nodes of the source graph read `cls` and were not rewritten themselves. Unlike single_use, the e-nodes that
+  // rules built do not count: more than one says that the logic is shared.
+  [[nodiscard]] virtual size_t source_readers(Class_id /*cls*/) const { return 0; }
+  // True when only the next `if (s) n = n + x` reads `cls`, as the n of both its mux and its sum. That one takes the whole
+  // run (see the guarded_sum rule).
+  [[nodiscard]] virtual bool inner_link(Class_id /*cls*/) const { return false; }
+  // Both for the original node being rewritten, whatever e-nodes the rules build for it.
+  [[nodiscard]] virtual bool in_chain_inner() const { return false; }
+  [[nodiscard]] virtual bool in_inner_link() const { return false; }
   // True when the graph is a lifted loop body whose new cells bitwidth will size (Options::guard_scope).
   [[nodiscard]] virtual bool guard_scope() const { return false; }
 };
@@ -108,6 +117,10 @@ public:
   Class_id make_bank(Ntype_op op, std::vector<Operand> ops);
   [[nodiscard]] bool single_use(Class_id cls) const { return builder_.single_use(cls); }
   [[nodiscard]] bool chain_inner(Class_id cls) const { return builder_.chain_inner(cls); }
+  [[nodiscard]] size_t source_readers(Class_id cls) const { return builder_.source_readers(cls); }
+  [[nodiscard]] bool inner_link(Class_id cls) const { return builder_.inner_link(cls); }
+  [[nodiscard]] bool in_chain_inner() const { return builder_.in_chain_inner(); }
+  [[nodiscard]] bool in_inner_link() const { return builder_.in_inner_link(); }
   [[nodiscard]] bool guard_scope() const { return builder_.guard_scope(); }
 
   // ---- reading ----

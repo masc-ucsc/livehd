@@ -31,7 +31,7 @@ pub comb dup(a:U8, b:U8, c:U8) -> (x:U18, y:U9, z:U8) {
 }
 PRP
 
-RULES_OFF=compile.aegraph.rules_disable=group:arith+group:div+group:mask+group:mux+group:shift
+RULES_OFF=compile.aegraph.rules_disable=group:arith+group:div+group:mask+group:mux+group:shift+group:count
 
 compile() {  # compile <tag> <src> <top> [--set k=v ...]
   local tag=$1 src=$2 top=$3

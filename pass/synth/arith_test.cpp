@@ -542,6 +542,46 @@ TEST(abc_arith, multiply_array) {
   EXPECT_EQ(from_bits(build_mul<B>(Mult_kind::array, Adder_kind::cla, 2, ops, to_bits(0xFF, 8), to_bits(0xFF, 8), 8)), 0x01u);
 }
 
+TEST(abc_arith, popcount_and_more_than_one) {
+  ByteOps ops;
+  const auto check = [&](const std::vector<B>& bits) {
+    const auto ones = static_cast<uint64_t>(std::ranges::count(bits, 1));
+    const auto some = build_any_many(ops, bits);
+    ASSERT_EQ(some.any, ones > 0) << bits.size() << " bits, " << ones << " set";
+    ASSERT_EQ(some.many, ones > 1) << bits.size() << " bits, " << ones << " set";
+    for (auto kind : {Adder_kind::rca, Adder_kind::cla, Adder_kind::brent, Adder_kind::prefix}) {
+      ASSERT_EQ(from_bits(build_popcount(kind, 0, ops, bits, 9)), ones) << bits.size() << " bits";
+    }
+    ASSERT_EQ(from_bits(build_popcount(Adder_kind::brent, 0, ops, bits, 3)), ones % 8) << "a truncated count";
+  };
+  for (int w = 0; w <= 10; ++w) {
+    for (uint64_t v = 0; v < (uint64_t{1} << w); ++v) {
+      check(to_bits(v, w));
+    }
+  }
+  // No bit, every bit, every pair of bits and a few denser words at odd and wide sizes.
+  uint32_t seed = 1;
+  for (int w : {17, 33, 64, 100, 129}) {
+    std::vector<B> bits(w, 0);
+    check(bits);
+    for (int i = 0; i < w; ++i) {
+      for (int j = i; j < w; ++j) {
+        bits[i] = bits[j] = 1;
+        check(bits);
+        bits[i] = bits[j] = 0;
+      }
+    }
+    for (int round = 0; round < 50; ++round) {
+      for (auto& bit : bits) {
+        seed = seed * 1664525 + 1013904223;
+        bit = (seed >> 24) & 1;
+      }
+      check(bits);
+    }
+    check(std::vector<B>(w, 1));
+  }
+}
+
 TEST(abc_arith, eq_nary) {
   ByteOps ops;
   EXPECT_NE(build_eq<B>(ops, {}), 0);                              // 0 operands -> true

@@ -294,7 +294,23 @@ line, what it does); it is the list. In short:
 | --- | --- | --- |
 | arith | `mult_pow2_shl`, `not_not`, `xor_bool_one` (30), `not_xor_alt` (5, an `alt` that ties) | `const_fold_bank` (100), `annihilate` (90), `ident_drop` (80), `single_operand` (70), `idempotent`, `xor_pair_cancel`, `sum_cancel` (60), `flatten` (50), `or_absorb`, `and_absorb`, `bool_complement` (40), `cmp_same`, `eq_bool_chain` (30), `and_mask_get_mask` (20) |
 | shift | `shl_shl`, `sra_sra`, `sext_sext`, `sext_getmask` (30) | `shift_zero` (40), `shift_compose` (30, the mixed SHL/SRA cases) |
-| mux | `mux_sel_arm`, `mux_sel_not` (30), the alt `mux_lane_vector` (20) | `mux_bool_const_arms`, `mux_const_arm_logic` (30), `mux_setmask_pair` (35), `mux_setmask_arm` (34), `mux_guard_accumulation` (25, loop bodies only), the alts `mux_oob_sel` (20) and `mux_priority_tree` (15) |
+| mux | `mux_sel_arm`, `mux_sel_not` (30), the alt `mux_lane_vector` (20) | `mux_bool_const_arms`, `mux_const_arm_logic` (30), `mux_setmask_pair` (35), `mux_setmask_arm` (34), `mux_guard_accumulation` (25, loop bodies only), `cmp_mux_consts` (34), the alts `mux_oob_sel` (20) and `mux_priority_tree` (15) |
+| count | | `guarded_sum` (24), `popcount_sum` (45), `popcount_fields` (46), `first_one_index` (23), the alts `popcount_below_two`, `popcount_is_one` (34), `popcount_one_of` (33) |
+
+The group `count` (`rules/count.cpp`) gives the bit counts of any width one spelling, `Popcount(word)`, whatever the source wrote:
+
+* `guarded_sum`: `if (s) n = n + x`, link after link, is one Sum of gated terms and not a chain of muxes and adders. A
+  register with fewer than four such adds keeps its muxes (its enable), and so does a sum of distinct powers of two (its bits
+  are already apart). `popcount_sum` then makes a Sum of eight or more single bits a Popcount.
+* `popcount_fields`: the shift-and-mask count (`v - ((v >> 1) & 0x55..)`, `(v & 0x33..) + ((v >> 2) & 0x33..)`, ..). It
+  follows the bits of the word through the fields and does not compare masks.
+* `popcount_below_two`, `popcount_is_one`, `popcount_one_of`: `(v & (v - 1)) == 0`, `(v ^ (v - 1)) > (v - 1)` and
+  `v != 0 && (v & (v - 1)) == 0` ask whether the count is below 2 or equal to 1. Synthesis answers a comparison with 0, 1 or 2
+  without a count (`build_any_many`, `pass/synth/arith.hpp`), which is faster than the borrow of `v - 1`.
+* `first_one_index`: a priority loop over 16 or more bits of one word with constant results (`for (..) if (v[i]) n = i;`) is
+  the OR of some bits of `h & -h`, `h` being the bits in the order of the loop.
+* `cmp_mux_consts` (group `mux`): a constant compared with a choice of two constants is the select, its complement or a
+  constant.
 
 For a truncated `count + up - down` with two Boolean controls, `counter_toggle`
 offers an XOR with carry and borrow tests on the low prefixes of the old
@@ -558,7 +574,7 @@ warning.
    staleness test.
 3. For an analysis-guarded or native rule also add an equiv fixture to the `prp-lec-*` tier: a base
    `inou/prp/tests/equiv/aeg_<rule>.prp` compiled with every rule group off
-   (`:set: compile.aegraph.rules_disable=group:arith+group:div+group:mask+group:mux+group:shift`) and a
+   (`:set: compile.aegraph.rules_disable=group:arith+group:div+group:mask+group:mux+group:shift+group:count`) and a
    header-only `aeg_<rule>_1.prp` with `:set: compile.aegraph.rules_disable=` (every rule on) and
    `:compile_grep: aegraph-rule <rule> .*extracted=[1-9]` (see `aeg_xor_bool_one*`,
    `aeg_mux_sel_not*`). No BUILD edit: the group is wired by file name.

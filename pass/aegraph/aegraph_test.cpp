@@ -1789,6 +1789,46 @@ TEST(Aegraph, AdjacentBitRunsOfAReductionTieUnderTheSynthProfileAndStayAsTheyAre
   EXPECT_EQ(count_op(g, Ntype_op::Or), 1u);
 }
 
+// `if (v[k]) n = n + 1;` for each bit: the muxes and adders become one count. A register keeps its few conditional adds, whose
+// muxes are its enable.
+TEST(Aegraph, GuardedIncrementsBecomeOneCountAndARegisterKeepsItsEnable) {
+  const auto build = [](hhds::GraphLibrary& lib, std::string_view name, int links, bool state) {
+    auto g = io_graph(lib, name, 2, 1);
+    auto n = konst(g, 0);
+    hhds::Node_class flop;
+    if (state) {
+      flop = gu::create_typed_node(*g, Ntype_op::Flop);
+      n = flop.create_driver_pin(0);
+      gu::set_ubits(n, 8);
+    }
+    for (int k = 0; k < links; ++k) {
+      auto bit = gu::create_get_mask(*g, g->get_input_pin(k < 8 ? "i0" : "i1"), k % 8).create_driver_pin(0);
+      gu::set_ubits(bit, 1);
+      auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
+      bit.connect_sink(mux.create_sink_pin(0));
+      n.connect_sink(mux.create_sink_pin(1));
+      binop(g, Ntype_op::Sum, n, konst(g, 1)).connect_sink(mux.create_sink_pin(2));
+      n = mux.create_driver_pin(0);
+      gu::set_ubits(n, 8);
+    }
+    if (state) {
+      n.connect_sink(gu::setup_sink_by_name(flop, "din"));
+    }
+    n.connect_sink(g->get_output_pin("o0"));
+    return g;
+  };
+  hhds::GraphLibrary lib_count, lib_state;
+  auto count = build(lib_count, "count_word", 16, false);
+  livehd::aegraph::optimize(count, {}, checked());
+  EXPECT_EQ(count_op(count, Ntype_op::Popcount), 1u);
+  EXPECT_EQ(count_op(count, Ntype_op::Mux), 0u);
+  EXPECT_EQ(count_op(count, Ntype_op::Sum), 0u);
+
+  auto state = build(lib_state, "count_state", 2, true);
+  livehd::aegraph::optimize(state, {}, checked());
+  EXPECT_EQ(count_op(state, Ntype_op::Mux), 2u);
+}
+
 // Q3 / P10: LGraph has no types, a string is a Dlop constant like any other. Mux(s, "str", s) is `s ? s : "str"`;
 // it is NOT `s` (classic once read a string arm as zero). The same Mux with a literal 0 arm is `s`.
 TEST(Aegraph, MuxWithAStringArmIsNotCollapsedToTheSelector) {

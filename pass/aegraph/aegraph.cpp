@@ -983,6 +983,9 @@ private:
   void pin_latch_holds();
   void mark_dead(const std::vector<hhds::Node_class>& producers_first);
   [[nodiscard]] size_t live_readers(const hhds::Node_class& node) const;
+  // True for a node that only the next conditional add reads: Mux(s, node, node + x..), the sum cut to its low bits or
+  // not, or the arms swapped.
+  [[nodiscard]] bool feeds_guarded_add(const hhds::Node_class& node) const;
   [[nodiscard]] bool is_pure_candidate(const hhds::Node_class& node) const;
   Class_id class_of(const hhds::Pin_class& pin);
   void ensure(Class_id cls) override;
@@ -1510,6 +1513,9 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
       }
     }
   }
+  if (readers == 2 && (op == Ntype_op::Mux || op == Ntype_op::Sum || op == Ntype_op::Get_mask)) {
+    inner_link_[raw] = feeds_guarded_add(node);
+  }
   if (fold.kind == Fold::Kind::value) {
     eg_.set_value(cls, fold.value);  // a three-valued value; never materialized (P7)
   }
@@ -1522,7 +1528,10 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
     cur_attrs_.proven = 0;
     current_rule_ = rt::kNoRule;
     depth_ = 0;
+    in_chain_inner_ = chain_inner_[raw] != 0;
+    in_inner_link_ = inner_link_[raw] != 0;
     final_cls = rewrite(cls, 0);
+    in_chain_inner_ = in_inner_link_ = false;
   }
   if (final_cls == cls) {
     return Built{cls, How::created};
@@ -1568,6 +1577,8 @@ void Rewriter::ensure(Class_id cls) {
   if (readers_.size() <= cls) {
     readers_.resize(cls + 1, 0);
     rule_readers_.resize(cls + 1, 0);
+    rewritten_readers_.resize(cls + 1, 0);
+    inner_link_.resize(cls + 1, 0);
     chain_inner_.resize(cls + 1, 0);
   }
 }
@@ -1623,6 +1634,7 @@ Class_id Rewriter::rewrite(Class_id cls, uint32_t depth) {
   const auto saved_depth = depth_;
   Class_id current = cls;
   uint32_t alts = 0;
+  bool replaced = false;
   const rt::Root root{node.op, attrs, std::span<const Operand>(ops.data(), ops.size()), cls};
 
   for (const auto id : ids) {
@@ -1711,6 +1723,7 @@ Class_id Rewriter::rewrite(Class_id cls, uint32_t depth) {
       }
     }
     if (subsumed) {
+      replaced = true;
       break;
     }
   }
@@ -1719,8 +1732,15 @@ Class_id Rewriter::rewrite(Class_id cls, uint32_t depth) {
   depth_ = saved_depth;
   if (current != cls) {
     ensure(current);
+    inner_link_[current] = inner_link_[cls] != 0 && readers_[current] == rule_readers_[current];
     readers_[current] += readers_[cls];
     rule_readers_[current] += rule_readers_[cls];
+    rewritten_readers_[current] += rewritten_readers_[cls];
+    if (depth == 0 && replaced) {
+      for (const auto& operand : ops) {
+        ++rewritten_readers_[operand.cls];
+      }
+    }
     eg_.set_alias(cls, current);
   }
   return current;
@@ -2221,7 +2241,9 @@ hhds::Pin_class Engine::realize(Class_id cls) {
 std::optional<std::pair<bool, int>> Engine::stamp_for(Class_id cls) const {
   const auto f = rt::facts_of(eg_, cls);
   if (!f.bounded()) {
-    return std::nullopt;
+    // An interval ends at 99 bits. The bit count of an unsigned value does not.
+    const auto bits = rt::unsigned_bits(eg_, cls);
+    return bits > 0 && bits <= (1 << 16) ? std::optional(std::pair{true, static_cast<int>(bits)}) : std::nullopt;
   }
   const auto bits_of_nonneg = [](rt::Wide v) {
     int n = 0;
@@ -2820,6 +2842,52 @@ size_t Engine::live_readers(const hhds::Node_class& node) const {
   return readers;
 }
 
+bool Engine::feeds_guarded_add(const hhds::Node_class& node) const {
+  const auto only_reader = [&](const hhds::Node_class& from) -> std::pair<hhds::Node_class, hhds::Port_id> {
+    std::pair<hhds::Node_class, hhds::Port_id> found;
+    size_t count = 0;
+    for (const auto& edge : from.out_edges()) {
+      const auto reader = edge.sink.get_master_node();
+      if (reader.is_invalid() || !dead_.contains(reader.get_class_index())) {
+        found = {reader, edge.sink.get_port_id()};
+        ++count;
+      }
+    }
+    return count == 1 ? found : std::pair<hhds::Node_class, hhds::Port_id>{};
+  };
+  // The width of the variable, and its sign.
+  const auto cut
+      = [](const hhds::Node_class& at) { return !at.is_invalid() && (gu::type_op_of(at) == Ntype_op::Get_mask || gu::type_op_of(at) == Ntype_op::Sext); };
+  hhds::Node_class mux, sum;
+  hhds::Port_id held = 0;
+  for (const auto& edge : node.out_edges()) {
+    auto reader = edge.sink.get_master_node();
+    if (reader.is_invalid() || dead_.contains(reader.get_class_index())) {
+      continue;
+    }
+    if (gu::type_op_of(reader) == Ntype_op::Mux) {
+      mux = reader;
+      held = edge.sink.get_port_id();
+      continue;
+    }
+    for (int step = 0; step < 2 && cut(reader); ++step) {
+      reader = only_reader(reader).first;
+    }
+    if (!reader.is_invalid() && gu::type_op_of(reader) == Ntype_op::Sum) {
+      sum = reader;
+    }
+  }
+  if (mux.is_invalid() || sum.is_invalid() || (held != 1 && held != 2) || !mux.try_get_sink_pin(3).is_invalid() || latch_holds_.contains(mux.get_class_index())
+      || !is_pure_candidate(mux) || gu::has_color(mux) != gu::has_color(node) || gu::has_proven(mux)) {
+    return false;
+  }
+  auto [reader, port] = only_reader(sum);
+  for (int step = 0; step < 2 && cut(reader); ++step) {
+    std::tie(reader, port) = only_reader(reader);
+  }
+  return !reader.is_invalid() && reader.get_class_index() == mux.get_class_index() && port == 3 - held;
+}
+
 // The latch contract (graph/latch_contract.hpp, rule B) lets a latch's D depend on its own Q only through its
 // own hold mux: a Mux that feeds the latch's din and takes the latch's Q as a DIRECT data arm. That Mux is a root
 // of the extraction. A rule that rebuilt it (lane factoring, a boolean spelling of a constant arm) would put logic
@@ -3087,6 +3155,7 @@ size_t remove_dead_chain(hhds::Node_class node) {
   while (!work.empty()) {
     auto cur = work.front();
     work.pop_front();
+    queued.erase(cur.get_class_index());  // one that is still read comes back when its next reader goes
     if (cur.is_invalid() || !is_dead_eligible(cur) || cur.has_out_edges()) {
       continue;
     }

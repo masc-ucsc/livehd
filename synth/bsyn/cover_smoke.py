@@ -70,13 +70,16 @@ shard, shards = int(os.environ.get("TEST_SHARD_INDEX", 0)), int(os.environ.get("
 if shards > 1:
     Path(os.environ["TEST_SHARD_STATUS_FILE"]).touch()
 
-multiplier = "input [5:0] a,b, output reg y); wire [11:0] p=a*b; always @(posedge clk) y<=p[7];"
+def multiplier(bit):  # a bit whose baseline cover is not the best one
+    return f"input [5:0] a,b, output reg y); wire [11:0] p=a*b; always @(posedge clk) y<=p[{bit}];"
+
+
 for key, body in (
     ("gate", "input [9:0] a,b, output reg [9:0] y); always @(posedge clk) y<=a^b;"),
     ("sum", "input [9:0] a,b, output reg [9:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
     ("carry", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),
-    ("mul", multiplier),
-    ("mul_xag", multiplier),
+    ("mul", multiplier(7)),
+    ("mul_xag", multiplier(8)),
 ):
     if int(key.startswith("mul")) % shards != shard:
         continue

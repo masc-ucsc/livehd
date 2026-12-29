@@ -78,10 +78,11 @@ constexpr std::array<std::string_view, 55> kAllowed = {
 
 constexpr std::string_view kAlt = "alt: needs extraction with a cost model (graph engine only)";
 constexpr std::string_view kNotImp = "matches a Mux, Set_mask, Concat or Rem node, which the tree never imports";
+constexpr std::string_view kCount = "the count needs a new named word, which the tree cannot emit";
 constexpr std::string_view kRange = "post-bitwidth range guard (upass README invariant #6)";
 constexpr std::string_view kLaneFits = "lane/fits native: guard reads widths the tree does not seed; pending audit";
 
-constexpr std::array<Excluded_rule, 93> kExcluded = {
+constexpr std::array<Excluded_rule, 101> kExcluded = {
     {
      {"or_factor_common", kAlt},
      {"or_consensus", kAlt},
@@ -152,6 +153,14 @@ constexpr std::array<Excluded_rule, 93> kExcluded = {
      {"eq_mux_clear_zero", kNotImp},
      {"getmask_concat_straddle", kNotImp},
      {"mux_guard_accumulation", kNotImp},
+     {"guarded_sum", kNotImp},
+     {"cmp_mux_consts", kNotImp},
+     {"first_one_index", kNotImp},
+     {"popcount_sum", kCount},
+     {"popcount_fields", kCount},
+     {"popcount_below_two", kAlt},
+     {"popcount_is_one", kAlt},
+     {"popcount_one_of", kAlt},
      {"setmask_zero_noop", kNotImp},
      {"mux_nonzero_sel", kNotImp},
      {"mux_zero_sel", kNotImp},

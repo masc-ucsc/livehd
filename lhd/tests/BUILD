@@ -3093,6 +3093,17 @@ sh_test(
     data = _FLOW_DATA,
 )
 
+# The bit counts, power-of-two tests and first-one loops of Verilog reach one Popcount or h & -h: the rules fire, LEC
+# proves the result, and the sums that gain nothing stay.
+sh_test(
+    name = "lhd_aegraph_count_test",
+    srcs = ["lhd_aegraph_count_test.sh"],
+    data = [
+        "aegraph_count.v",
+        "//lhd",
+    ],
+)
+
 # The e-graph engine folds EVERY fold site (livehd::fold_body): sim refolds, synthesis loop cleanup /
 # memory modules / state sweep, the satopt cleanup, the LEC preflight and compile.sweep -- each counted
 # through LHD_FOLD_BODY_LOG -- with the results PROVEN and the region cache keyed by cost profile.

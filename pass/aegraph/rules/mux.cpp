@@ -73,6 +73,50 @@ AEG_NATIVE_RULE(mux_priority_tree, alt, 15, Ntype_op::Mux) {
   out.add(priority_tree(arms.size() - 1, leaf, merge).value);
 }
 
+// A constant compared with a choice of two constants: 33 < (s ? 32 : 64) is Mux(s, 33 < 64, 33 < 32), which folds to a
+// function of s alone. The bound of a loop that counts a word or its low half is such a choice.
+AEG_NATIVE_RULE(cmp_mux_consts, simplify, 34, Ntype_op::LT, Ntype_op::GT, Ntype_op::EQ) {
+  if (root.ops.size() != 2) {
+    return;
+  }
+  const bool first = ctx.known(root.ops[0].cls) != nullptr;
+  const auto k = root.ops[first ? 0 : 1], choice = root.ops[first ? 1 : 0];
+  if (!ctx.small_int(k.cls)) {
+    return;
+  }
+  Class_id s = kNoClass, f = kNoClass, t = kNoClass;
+  ctx.each_member(choice.cls, [&](Class_id member) {
+    const auto* n = ctx.node_of(member);
+    if (n == nullptr || n->op != Ntype_op::Mux || n->n_operands != 3) {
+      return false;
+    }
+    const auto ops = ctx.operands_of(*n);
+    if (ops[0].bank != 0 || ops[1].bank != 1 || ops[2].bank != 2 || !ctx.small_int(ops[1].cls) || !ctx.small_int(ops[2].cls)) {
+      return false;
+    }
+    s = ops[0].cls;
+    f = ops[1].cls;
+    t = ops[2].cls;
+    return true;
+  });
+  if (s == kNoClass) {
+    return;
+  }
+  const auto compare = [&](Class_id arm) {
+    return first ? ctx.make(root.op,
+                            {
+                                k, Operand{choice.bank, arm}
+    })
+                 : ctx.make(root.op, {Operand{choice.bank, arm}, k});
+  };
+  const auto below = compare(f), above = compare(t);
+  out.subsume(ctx.make(Ntype_op::Mux, {
+                                          Operand{0,     s},
+                                          Operand{1, below},
+                                          Operand{2, above}
+  }));
+}
+
 // Mux(s, 1, 0) = EQ(s, 0), and Mux(s, 0, 1) = s for a 0/1 selector (a wider
 // selector must keep the Mux: it reads any nonzero value as true).
 AEG_NATIVE_BIT_RULE(mux_bool_const_arms, simplify, 30, Ntype_op::Mux) {

@@ -28,6 +28,7 @@
 (cost synth Xor (* 2 (- A 1) W))
 (cost synth Ror (max 0 (- Wsum 1)))
 (cost synth Rxor (* 2 (max 0 (- Wsum 1))))
+(cost synth (Popcount _ (k n)) (* 2 n) :doc "what a comparison with 0, 1 or 2 costs: a grid of ORs. A count that is used as a number has no other spelling to compete with")
 (cost synth Popcount (* 5 Wmax))
 
 ;; ---- arithmetic

@@ -204,6 +204,58 @@ public:
   }
 };
 
+// A comparison that asks a Popcount only whether no, one or more bits are set. The word answers that without a count.
+struct Small_count_test {
+  hhds::Pin_class count;
+  enum Is { none, any, one, at_most1, many } is;
+};
+inline std::optional<Small_count_test> small_count_test(const hhds::Node_class& node) {
+  const auto op = blast_gu::type_op_of(node);
+  if ((op != Ntype_op::EQ && op != Ntype_op::LT && op != Ntype_op::GT) || node.attr(livehd::attrs::synth_policy).has()) {
+    return {};
+  }
+  hhds::Pin_class count;
+  std::optional<int64_t> bound;
+  bool count_first = false;
+  int operands = 0;
+  for (const auto& sink : node.inp_sorted_pins()) {
+    const auto pin = sink.get_driver_pin();
+    if (++operands > 2 || pin.is_invalid()) {
+      return {};
+    }
+    if (pin.is_const()) {
+      const auto& value = blast_gu::const_of(pin);
+      if (value.has_unknowns() || !value.is_just_i64()) {
+        return {};
+      }
+      bound = value.to_just_i64();
+    } else if (!blast_gu::is_graph_input_pin(pin) && blast_gu::type_op_of(pin.get_master_node()) == Ntype_op::Popcount
+               && !pin.get_master_node().attr(livehd::attrs::synth_policy).has()) {
+      // A count kept in fewer bits than it needs is another value.
+      if (const int width = blast_gu::bits_of(pin); width > 0 && width < 31 && (int64_t{1} << width) <= blast_gu::reduction_count(pin.get_master_node())) {
+        return {};
+      }
+      count = pin;
+      count_first = op == Ntype_op::EQ || Ntype::sink_bank(op, sink.get_port_id()) == 0;
+    }
+  }
+  if (operands != 2 || count.is_invalid() || !bound) {
+    return {};
+  }
+  if (op == Ntype_op::EQ) {
+    if (*bound == 0) {
+      return Small_count_test{count, Small_count_test::none};
+    }
+    return *bound == 1 ? std::optional(Small_count_test{count, Small_count_test::one}) : std::nullopt;
+  }
+  const bool below = (op == Ntype_op::LT) == count_first;  // count < bound, else count > bound
+  const auto k = below ? *bound : *bound + 1;              // count < k, else count >= k
+  if (k == 1) {
+    return Small_count_test{count, below ? Small_count_test::none : Small_count_test::any};
+  }
+  return k == 2 ? std::optional(Small_count_test{count, below ? Small_count_test::at_most1 : Small_count_test::many}) : std::nullopt;
+}
+
 // What the operators of a region know of each other.
 template <class Bit>
 struct Region_view {
@@ -396,39 +448,30 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
   } else if (op == Ntype_op::Rxor || op == Ntype_op::Popcount) {
     const auto input = gu::get_driver_of_sink_name(n, "a");
     const int count = gu::reduction_count(n);
-    std::vector<std::vector<Bit>> level;
-    for (int bit = 0; bit < count; ++bit) {
-      level.push_back({abc_eff_bit(input, bit)});
-    }
-    while (level.size() > 1) {
-      std::vector<std::vector<Bit>> next;
-      for (size_t i = 0; i < level.size(); i += 2) {
-        if (i + 1 == level.size()) {
-          next.push_back(std::move(level[i]));
-          continue;
-        }
-        const auto& a = level[i];
-        const auto& b = level[i + 1];
-        if (op == Ntype_op::Rxor) {
-          next.push_back({abc_bin(a[0], b[0], '^')});
-          continue;
-        }
-        const int width = std::min(out_bits, static_cast<int>(std::max(a.size(), b.size())) + 1);
-        std::vector<Bit> sum;
-        auto carry = abc_const_bit(false);
-        for (int bit = 0; bit < width; ++bit) {
-          const auto x = bit < static_cast<int>(a.size()) ? a[bit] : abc_const_bit(false);
-          const auto y = bit < static_cast<int>(b.size()) ? b[bit] : abc_const_bit(false);
-          const auto xy = abc_bin(x, y, '^');
-          sum.push_back(abc_bin(xy, carry, '^'));
-          carry = abc_bin(abc_bin(x, y, '&'), abc_bin(xy, carry, '&'), '|');
-        }
-        next.push_back(std::move(sum));
+    if (op == Ntype_op::Popcount && view && !preserve_output && !view->observed(out_pin)) {
+      const auto edges = out_pin.out_edges();
+      if (edges.begin() != edges.end() && std::ranges::all_of(edges, [&](const auto& e) {
+            const auto reader = e.sink.get_master_node();
+            return region.contains(reader) && small_count_test(reader).has_value();
+          })) {
+        return;  // every reader looks at the word itself
       }
-      level = std::move(next);
     }
-    for (int bit = 0; bit < out_bits; ++bit) {
-      slots[bit] = !level.empty() && bit < static_cast<int>(level[0].size()) ? level[0][bit] : abc_const_bit(false);
+    std::vector<Bit> level;
+    for (int bit = 0; bit < count; ++bit) {
+      level.push_back(abc_eff_bit(input, bit));
+    }
+    if (op == Ntype_op::Rxor) {
+      slots[0] = level.empty() ? abc_const_bit(false) : reduce(level, '^');
+      for (int bit = 1; bit < out_bits; ++bit) {
+        slots[bit] = abc_const_bit(false);
+      }
+    } else {
+      const auto kind = out_bits >= opts_.sum_adder_min_width ? sum_adder : opts_.adder;
+      const auto ones = arith::build_popcount(kind, opts_.block_size, ops, level, out_bits);
+      for (int bit = 0; bit < out_bits; ++bit) {
+        slots[bit] = ones[bit];
+      }
     }
   } else if (op == Ntype_op::Ror) {
     std::vector<Bit> level;
@@ -699,6 +742,25 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     auto acc = arith::build_sum(kind, bs, ops, operands, out_bits);
     for (int b = 0; b < out_bits; ++b) {
       slots[b] = acc[b];
+    }
+  } else if (const auto test = small_count_test(n); test && region.contains(test->count.get_master_node())) {
+    const auto counter = test->count.get_master_node();
+    const auto input = gu::get_driver_of_sink_name(counter, "a");
+    std::vector<Bit> bits;
+    for (int bit = 0; bit < gu::reduction_count(counter); ++bit) {
+      bits.push_back(abc_eff_bit(input, bit));
+    }
+    const auto ones = arith::build_any_many(ops, bits);
+    const auto none = ops.inv(ones.any), few = ops.inv(ones.many);
+    switch (test->is) {
+      case Small_count_test::none    : slots[0] = none; break;
+      case Small_count_test::any     : slots[0] = ones.any; break;
+      case Small_count_test::one     : slots[0] = ops.and_(ones.any, few); break;
+      case Small_count_test::at_most1: slots[0] = few; break;
+      case Small_count_test::many    : slots[0] = ones.many; break;
+    }
+    for (int b = 1; b < out_bits; ++b) {
+      slots[b] = abc_const_bit(false);
     }
   } else if (op == Ntype_op::LT || op == Ntype_op::GT) {
     // Every cross-bank pair must satisfy the relation. Comparing just the

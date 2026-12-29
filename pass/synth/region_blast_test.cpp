@@ -2,6 +2,7 @@
 // Products and the sums that read them against integer arithmetic: every input value of small regions, and samples of wide ones.
 #include "region_blast.hpp"
 
+#include <bit>
 #include <functional>
 #include <random>
 
@@ -209,6 +210,41 @@ TEST(RegionBlast, AProductNarrowerThanItsFactorsAndASquareKeepTheirLowBits) {
     Expression e({4, 3, 1}, sign);
     e.check({e.low(e.times(e.x, e.y, 7, sign), 3), e.low(e.times(e.low(e.x, 6), e.low(e.x, 6), 12, false), 6)},
             [](auto x, auto y, auto) { return std::vector{cut(x * y, 3), cut(x * x, 6)}; });
+  }
+}
+
+// Whether no, one or more bits are set takes no count, unless something else reads it.
+TEST(RegionBlast, ACountComparedWithASmallConstantIsNotBuilt) {
+  for (const auto op : {Ntype_op::EQ, Ntype_op::LT, Ntype_op::GT}) {
+    for (const int first : {0, 1}) {  // the side of the count; EQ takes both on one bank
+      for (int64_t bound = -1; bound <= 4; ++bound) {
+        size_t gates[2];
+        for (const bool shared : {false, true}) {
+          Expression e({10, 1, 1}, false);
+          const auto count = e.node(Ntype_op::Popcount,
+                                    {
+                                        {           e.x, 0},
+                                        {e.constant(10), 1}
+          },
+                                    4, false);
+          const int side = op == Ntype_op::EQ ? 0 : 1;
+          const auto test = first ? e.node(op,
+                                           {
+                                               {e.constant(bound),    0},
+                                               {            count, side}
+          },
+                                           1, false)
+                                  : e.node(op, {{count, 0}, {e.constant(bound), side}}, 1, false);
+          gates[shared] = e.check(shared ? std::vector{test, count} : std::vector{test}, [&](auto x, auto, auto) {
+            const int64_t ones = std::popcount(static_cast<uint64_t>(x)), a = first ? bound : ones, b = first ? ones : bound;
+            return std::vector{int64_t{op == Ntype_op::EQ ? a == b : op == Ntype_op::LT ? a < b : a > b}, ones};
+          });
+        }
+        if (bound == 1) {
+          EXPECT_LT(2 * gates[0], gates[1]);
+        }
+      }
+    }
   }
 }
 
