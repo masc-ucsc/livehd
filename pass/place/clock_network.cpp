@@ -659,7 +659,11 @@ std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const libe
       continue;
     }
     if (!invert) {
-      (cell.clock_buffer || options.clock_tree_cells.contains(cell.name) ? clocks : drivers).push_back(std::move(driver));
+      const bool clock = cell.clock_buffer || options.clock_tree_cells.contains(cell.name);
+      if (!clock && options.clock_unmarked_cells) {
+        clocks.push_back(driver);  // and it stays one for the data paths
+      }
+      (clock ? clocks : drivers).push_back(std::move(driver));
       continue;
     }
     // A fallback stage is a pair. Charge the first inverter for driving the second, then
@@ -1330,6 +1334,7 @@ Clock_planning_model clock_planning_model(const Options& options, const liberty:
   limits.source_buffer = options.clock_source_buffer;
   limits.source_root_um = options.clock_source_root_um;
   limits.trunk_fanout = options.clock_trunk_fanout;
+  limits.fast_trunk = options.clock_fast_trunk;
   limits.pad_limit_ps = options.clock_pad_limit_ps;
   limits.split_scheduled_leaves
       = (options.clock_balance || options.clock_balance_unverified || options.clock_split_scheduled_leaves) && !options.clock_leaf_schedule.empty();
@@ -2043,11 +2048,48 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     }
     return pins;
   };
+  // At a gate the clock arrives for every pin behind it.
+  const auto weigh_pins = [&] {
+    std::unordered_multimap<Pin_label, size_t> behind;
+    for (size_t i = 0; i < plans.size(); ++i) {
+      if (!plans[i].merged_into) {
+        for (auto& pin : source_clock_pins(plans[i])) {
+          behind.emplace(std::move(pin), i);
+        }
+      }
+    }
+    std::vector<double> pins(plans.size(), -1);
+    const auto count = [&](auto&& self, size_t index) -> double {
+      auto& d = plans[index];
+      if (pins[index] < 0) {
+        pins[index] = 0;  // also ends a cycle of gates
+        double sum = 0;
+        for (auto* loads : {&d.loads, &d.source_model.direct}) {
+          for (auto& sink : *loads) {
+            const auto [begin, end] = behind.equal_range(sink.name);
+            sink.weight = begin == end ? 1 : 0;
+            for (auto it = begin; it != end; ++it) {
+              sink.weight += self(self, it->second);
+            }
+            sum += sink.weight;
+          }
+        }
+        pins[index] = sum;
+      }
+      return pins[index];
+    };
+    for (size_t i = 0; i < plans.size(); ++i) {
+      count(count, i);
+    }
+  };
   const auto plan = [&](const auto& requested, std::vector<pcrs::Clock_plan_cache>& cache) {
     auto unmatched_schedule = requested.drive_steps;
     auto remaining = limits;
     remaining.balance = requested.balance;
     buffers.clear();
+    if (limits.fast_trunk) {
+      weigh_pins();  // a trial can move pins from one gate to another
+    }
     // Follow only characterized clock arcs and the recognized clock pin of
     // a discrete gate. Its enable can be driven by an unrelated data path.
     std::unordered_multimap<Pin_label, size_t> downstream_domains;

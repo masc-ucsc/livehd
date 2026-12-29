@@ -2430,9 +2430,11 @@ cell reverses the local row order. The automatic boundary-pin and bus-order
 mesh yields to multi-row anchoring and records the reason in diagnostics.
 
 `synth.clock.tree.cells` optionally restricts CTS to a comma-separated list
-of Liberty master names. Row eligibility, pin access, characterization and
-usage restrictions still apply. With only inverting drivers available, CTS
-uses pairs to deliver the original polarity.
+of Liberty master names. By default CTS uses the buffers that the libraries
+mark for clocks when there are any, however small these are, and
+`synth.clock.tree.cells=all` adds the ordinary ones. Row eligibility, pin
+access, characterization and usage restrictions still apply. With only
+inverting drivers available, CTS uses pairs to deliver the original polarity.
 
 For a pre-detail checkpoint, use `--set synth.route=true --until global_router`.
 In `--result-json`, `steps.stopped_after` records the completed stage.

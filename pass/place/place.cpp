@@ -640,6 +640,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   for (const auto& name : o.clock_tree_cells) {
     h = hash_text("clock-cell:" + name, h);
   }
+  if (o.clock_unmarked_cells) {  // absent at the default
+    h = hash_text("clock-unmarked-cells", h);
+  }
   if (o.clock_tree) {
     if (o.clock_tree_nets) {
       h = hash_text("mapped-clock-leaf-edges-v1", h);
@@ -730,6 +733,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text(std::format("clock-source-fanout:{}", o.clock_source_fanout), h);
     if (o.clock_trunk_fanout > 0) {
       h = hash_text(std::format("clock-trunk-fanout:{}", o.clock_trunk_fanout), h);
+    }
+    if (o.clock_fast_trunk) {  // absent at the default
+      h = hash_text("clock-fast-trunk-v1", h);
     }
     for (const auto& [pin, steps] : o.clock_leaf_schedule) {
       h = hash_text(std::format("{}:{}:{}", pin.size(), pin, steps), h);

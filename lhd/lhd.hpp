@@ -1246,8 +1246,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.tree.trunk_drive_steps", "all", Synth_set_option::Kind::file,
      "faster legal drivers for each native clock stage above the leaves: all (as many as help), or 0 to 64 (0 keeps the smallest)"},
     {"clock.tree.cells", "", Synth_set_option::Kind::file,
-     "comma-separated Liberty buffer or inverter masters that the clock tree may use (empty: the buffers that the libraries mark for "
-     "clocks, or every eligible buffer when they mark none)"},
+     "comma-separated Liberty buffer or inverter masters that the clock tree may use, or all for every eligible buffer (empty: the "
+     "buffers that the libraries mark for clocks, or every eligible buffer when they mark none)"},
     {"clock.tree.layers", "auto", Synth_set_option::Kind::file,
      "routing layers whose RC, averaged by direction, is the native clock wire RC: auto (the two highest layers the wire_rc file characterizes), a range like M6-M7, a list like M4,M6, or empty for the platform's set_wire_rc -clock"},
     {"clock.tree.max_slew_ps", "400", Synth_set_option::Kind::file,
@@ -1275,6 +1275,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.tree.trunk_fanout", "0", Synth_set_option::Kind::file,
      "most children of a native clock stage above the leaves, 2 to 30 (0: clock.tree.leaf_fanout). A trunk stage with the "
      "leaf limit drives up to leaf_fanout leaves spread over the die on one net"},
+    {"clock.tree.fast_trunk", "false", Synth_set_option::Kind::boolean,
+     "choose the places and drivers of all native clock stages above the leaves, and the drivers of the leaves (up to "
+     "clock.tree.leaf_drive_steps), together: for the least mean arrival of the clock at its pins and a price on the area of the buffers. "
+     "A branch then gets a stage of its own where the pins behind the other branches gain more than it loses. A tree that is balanced "
+     "(clock.tree.balance) does not use it. false: a stage stands only where the limits of a driver or the reach of a wire ask for one, "
+     "and every leaf gets the same drive steps"},
     {"clock.tree.nets", "true", Synth_set_option::Kind::boolean,
      "keep placement edges on synthesized buffer and inverter clock branches up to clock.tree.leaf_fanout, and on the "
      "installed native clock tree, so clock buffers stay with their loads"},

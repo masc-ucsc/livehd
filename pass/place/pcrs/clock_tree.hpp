@@ -52,6 +52,7 @@ struct Clock_sink {
   // the ordinary class.
   Name leaf_class{};
   uint64_t leaf_part = 0;  // the same for sinks of different parts: it repeats the leaves of an earlier tree, and divides some
+  double weight = 1;       // what its arrival counts in the choice of a trunk: at a gate the clock pins that wait for it
   [[nodiscard]] bool valid_downstream() const {
     return std::isfinite(downstream_ps) && (!downstream_min_ps || (std::isfinite(*downstream_min_ps) && *downstream_min_ps <= downstream_ps));
   }
@@ -74,10 +75,15 @@ struct Clock_driver {
   };
   std::vector<Arc> arcs{};
   double reference_slew_ps = 0;
+  double slew_gain = 0;               // what a longer input transition adds to its delay, up to three times the reference
   double paired_input_delay_ps = -1;  // nonnegative for a polarity-preserving two-inverter stage
   double side_um = 0;                 // how much farther than the narrowest buffer its middle has to stay from an obstacle, horizontally
 };
 void characterize_clock_driver(Clock_driver& driver, const liberty::timing::Cell& cell, std::optional<double> input_slew_ps = {});
+struct Clock_drive {
+  double delay_ps = 0, slew_ps = 0;  // to its output, and the transition at the end of a wire that spreads an edge by `wire_ps`
+};
+[[nodiscard]] Clock_drive clock_drive(const Clock_driver& driver, double load_ff, double wire_ps);
 
 // Existing port or cell output that drives the root buffer. An unconstrained port
 // has zero output resistance, but still charges the distributed wire resistance.
@@ -154,6 +160,9 @@ struct Clock_limits {
   std::vector<Clock_obstacle> obstacles{};
   std::vector<Clock_obstacle> outside{};  // around the core, for the delay stages; `obstacles` has them too when a macro is in the way
   double delay_pitch_um = 0;              // from one delay stage of a leaf to the next; 0: all at the leaf
+  // With `outward`: choose the stages of the trunk together, for the least sum of the arrivals (clock_trunk.hpp). False: a stage stands
+  // only where the limits of a driver or the reach of a wire ask for one.
+  bool fast_trunk = false;
 };
 
 // Shortest positive delay of a legal clock buffer driving one copy of its own input at zero wire length.

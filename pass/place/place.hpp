@@ -382,6 +382,7 @@ struct Options {
   Boundary_pin_options boundarypins;
   bool automatic_boundary_mesh = false;
   std::set<std::string> clock_tree_cells;  // optional technology allowlist, exact Liberty names
+  bool clock_unmarked_cells = false;       // synth.clock.tree.cells=all: also the buffers that the libraries do not mark for clocks
   Cell_jump_options cell_jump;   // diagnostic: extend a supplied distance-one seed
   bool vanished_memory = false;  // final-GP centered memory growth and local-pressure ramp
   double vanished_memory_local_floor = 0;
@@ -555,6 +556,7 @@ struct Options {
   bool clock_trunk_replant = false;
   // synth.clock.tree.trunk_fanout: most children of a native clock stage above the leaves (0: the leaf fanout).
   size_t clock_trunk_fanout = 0;
+  bool clock_fast_trunk = false;         // synth.clock.tree.fast_trunk (pcrs::Clock_limits::fast_trunk)
   bool clock_enable_with_gate = true;    // a discrete gate's enable storage is balanced with the gate's clock pin
   bool clock_compact_gate_forks = true;  // synth.clock.tree.compact_gate_forks
   bool clock_score_half_cycle = false;   // score clock trials without the endpoints an inverted clock branch reaches

@@ -2803,8 +2803,12 @@ livehd::placement::Options placement_options(const Options& opts) {
       out.clock_leaf_rc_scale = scales("leaf");
       out.clock_trunk_rc_scale = scales("trunk");
     }
-    for (const auto name : absl::StrSplit(synth_set(opts, "clock.tree.cells", ""), ',', absl::SkipWhitespace())) {
-      out.clock_tree_cells.emplace(absl::StripAsciiWhitespace(name));
+    if (const auto cells = synth_set(opts, "clock.tree.cells", ""); cells == "all") {
+      out.clock_unmarked_cells = true;
+    } else {
+      for (const auto name : absl::StrSplit(cells, ',', absl::SkipWhitespace())) {
+        out.clock_tree_cells.emplace(absl::StripAsciiWhitespace(name));
+      }
     }
     // The searches that make a clock gate drive its leaf choose the drivers themselves.
     const bool gates_drive_leaves = out.clock_gated_leaves || out.clock_gate_leaf_trials || out.clock_gate_raise_trials;
@@ -2822,6 +2826,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     if (out.clock_trunk_fanout == 1 || out.clock_trunk_fanout > 30) {
       throw Lhd_error{"usage", "invalid synth.clock.tree.trunk_fanout", "0 (the leaf fanout) or 2 to 30"};
     }
+    out.clock_fast_trunk = truthy(synth_set(opts, "clock.tree.fast_trunk", "false"));
     out.clock_enable_with_gate = truthy(synth_set(opts, "clock.tree.enable_with_gate", "true"));
     out.clock_compact_gate_forks = truthy(synth_set(opts, "clock.tree.compact_gate_forks", "true"));
     out.clock_score_half_cycle = truthy(synth_set(opts, "clock.tree.score_half_cycle", "false"));

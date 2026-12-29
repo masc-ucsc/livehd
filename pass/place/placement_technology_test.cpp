@@ -185,6 +185,12 @@ TEST(PlacementTechnology, PreferAllowedClockDriversAndKeepDataBuffersForHold) {
   EXPECT_EQ(model.drivers.front().master, "Pulse");
   ASSERT_EQ(model.data_drivers.size(), 1u);
   EXPECT_EQ(model.data_drivers.front().master, "Wire");
+  auto open = options;
+  open.clock_unmarked_cells = true;
+  const auto both = clock_planning_model(open, *timing, {}, {});
+  EXPECT_EQ(both.drivers.size(), 2u);
+  ASSERT_EQ(both.data_drivers.size(), 1u);  // hold repair does not get the clock cells
+  EXPECT_EQ(both.data_drivers.front().master, "Wire");
   options.clock_tree_cells.insert("Wire");
   const auto limited = clock_planning_model(options, *timing, {}, {});
   ASSERT_EQ(limited.drivers.size(), 1u);

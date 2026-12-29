@@ -140,6 +140,34 @@ protected:
     return out;
   }
   static physical::Floorplan pair() { return physical::read_def("pass/place/tests/clock_gate_pair.def"); }
+  // The compact platform fixture contains one buffer. Add a second characterized
+  // size so that a launch or a trunk has a physically realizable timing move.
+  void add_fast_buffer(const std::string& width) {
+    auto lib = file_utils::read_file(opts.liberty).value();
+    lib.insert(lib.rfind('}'), R"lib(cell(clock_fast) { area : 5.0;
+    pin(A) { direction : input; capacitance : 0.002103; }
+    pin(X) { direction : output; function : "A"; max_capacitance : 0.13;
+      timing() { related_pin : "A"; timing_sense : positive_unate;
+        cell_rise(scalar) { values("0.005"); } cell_fall(scalar) { values("0.005"); }
+        rise_transition(scalar) { values("0.005"); } fall_transition(scalar) { values("0.005"); }
+      }
+    }
+  })lib");
+    auto lef = file_utils::read_file(opts.lefs.at(1)).value();
+    const std::string master = buffer_master;
+    const auto start = lef.find("MACRO " + master);
+    ASSERT_NE(start, std::string::npos);
+    auto extra = lef.substr(start, lef.find("END " + master, start) + 4 + master.size() - start);
+    for (size_t i = 0; (i = extra.find(master, i)) != std::string::npos;) {
+      extra.replace(i, master.size(), "clock_fast");
+    }
+    const std::string size = "SIZE 1.380";
+    ASSERT_NE(extra.find(size), std::string::npos);
+    extra.replace(extra.find(size), size.size(), "SIZE " + width);
+    lef.insert(lef.rfind("END LIBRARY"), extra + "\n");
+    std::ofstream(opts.liberty) << lib;
+    std::ofstream(opts.lefs.at(1)) << lef;
+  }
   // Constrain a launch output and an independent hold input. The geographically
   // local gate copy has a measurable benefit on this pair with distributed RC.
   static constexpr auto copy_sdc
@@ -1059,29 +1087,7 @@ TEST_F(ClockGateMerge, ReducesJointDelayWhenACharacterizedStageWouldFailHold) {
 }
 
 TEST_F(ClockGateMerge, StuckPortPathDoesNotBlockImprovingAnotherClockLeaf) {
-  // The compact platform fixture contains one buffer. Add a second characterized
-  // size so the competing launch has a physically realizable timing move.
-  auto lib = file_utils::read_file(opts.liberty).value();
-  lib.insert(lib.rfind('}'), R"lib(cell(clock_fast) { area : 5.0;
-    pin(A) { direction : input; capacitance : 0.002103; }
-    pin(X) { direction : output; function : "A"; max_capacitance : 0.13;
-      timing() { related_pin : "A"; timing_sense : positive_unate;
-        cell_rise(scalar) { values("0.005"); } cell_fall(scalar) { values("0.005"); }
-        rise_transition(scalar) { values("0.005"); } fall_transition(scalar) { values("0.005"); }
-      }
-    }
-  })lib");
-  auto lef = file_utils::read_file(opts.lefs.at(1)).value();
-  const std::string master = buffer_master;
-  const auto start = lef.find("MACRO " + master);
-  ASSERT_NE(start, std::string::npos);
-  auto extra = lef.substr(start, lef.find("END " + master, start) + 4 + master.size() - start);
-  for (size_t i = 0; (i = extra.find(master, i)) != std::string::npos;) {
-    extra.replace(i, master.size(), "clock_fast");
-  }
-  lef.insert(lef.rfind("END LIBRARY"), extra + "\n");
-  std::ofstream(opts.liberty) << lib;
-  std::ofstream(opts.lefs.at(1)) << lef;
+  add_fast_buffer("1.380");
   auto fp = pair();
   auto blocked = fp.terminals.back();
   blocked.name = "fixed_out";
@@ -1283,6 +1289,49 @@ TEST_F(ClockGateMerge, CumulativeMergesRetireEarlierSurvivorsAndKeepTheOriginalA
       }
     }
   }
+}
+TEST_F(ClockGateMerge, AChosenTrunkCountsThePinsThatAMergeMoves) {
+  // Two gates far from the clock port. The one that stays had one flop, and gets the seven of the other one: they pay for more stages.
+  add_fast_buffer("4.140");
+  opts.clock_fast_trunk = true;
+  auto fp = pair();
+  constexpr int64_t sites = 10000;
+  fp.die.xh += sites * 460;
+  for (auto& row : fp.rows) {
+    row.count += sites;
+  }
+  for (auto& cell : fp.components) {
+    cell.place.x += sites * 460;
+  }
+  auto& few = std::ranges::find(fp.nets, "g0", &physical::Net::name)->connections;
+  auto& many = std::ranges::find(fp.nets, "g1", &physical::Net::name)->connections;
+  many.insert(many.end(), few.begin() + 2, few.end());
+  few.resize(2);
+  const auto trunk = [](const Run& run) {
+    std::vector<std::tuple<std::string, int64_t, int64_t>> stages;
+    for (const auto& network : run.report["networks"].GetArray()) {
+      if (std::string_view(network["source_instance"].GetString()) == "PIN") {
+        for (const auto& b : network["branches"].GetArray()) {
+          stages.emplace_back(b["master"].GetString(), b["planned_x_dbu"].GetInt64(), b["planned_y_dbu"].GetInt64());
+        }
+      }
+    }
+    return stages;
+  };
+  const std::string late = "set_input_delay -clock io_aclk 50 [get_ports {en d0 d1 d2 d3 d4 d5 d6 d7}]\n";
+  const auto merged = build(fp, 100, 1, 1, late);
+  const auto& trials = merged.report["gate_merge_trials"];
+  ASSERT_EQ(trials.Size(), 1u);
+  ASSERT_STREQ(trials[0]["decision"].GetString(), "accepted");
+  ASSERT_STREQ(trials[0]["drop"].GetString(), "b");
+  // The same gate, with all the flops from the start.
+  few.insert(few.end(), many.begin() + 1, many.end());
+  std::erase_if(fp.nets, [](const auto& net) { return net.name == "g1"; });
+  for (auto& net : fp.nets) {
+    std::erase_if(net.connections, [](const auto& pin) { return pin.instance == "b"; });
+  }
+  std::erase_if(fp.components, [](const auto& cell) { return cell.name == "b"; });
+  EXPECT_EQ(trunk(merged), trunk(build(fp, 100, 0, 1, late)));
 }
 TEST_F(ClockGateMerge, WantedArrivalPreservesCharacterizedMacroInsertion) {
   // Give the fixture's eight sequential loads a hard macro clock-path model.

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -716,6 +717,149 @@ TEST(PcrsClock, ASourceDrivesTheArmsOfItsTrunkWhenAllowed) {
   EXPECT_TRUE(direct.outward);
   EXPECT_GT(direct.roots.size(), 1u);
   EXPECT_LT(std::ranges::max(direct.arrival_ps) + direct.source_cell_delay_ps, std::ranges::max(one.arrival_ps) + one.source_cell_delay_ps);
+}
+
+TEST(PcrsClock, ASourceThatIsTooWeakForTheArmsOfAChosenTrunkGetsAStage) {
+  auto limits = outward_limits();
+  limits.allow_source_fork = limits.fast_trunk = true;
+  auto source = outward_source(0, 0);
+  source.driver = outward_drivers[1];
+  // Four leaves around the source, each this far from it in both directions. Returns how many stages the source drives.
+  const auto plan = [&](double um) {
+    std::vector<Clock_sink> sinks;
+    for (int i = 0; i < 32; ++i) {
+      sinks.push_back({std::to_string(i), (i / 8 % 2 ? um : -um) + i % 4, (i / 16 ? um : -um) + i % 8 / 4, 1});
+    }
+    const auto tree = plan_clock_tree(sinks, outward_drivers, limits, source);
+    std::vector<unsigned> parents(tree.branches.size());
+    for (const auto root : tree.roots) {
+      ++parents.at(root);
+    }
+    for (const auto& b : tree.branches) {
+      if (!b.leaf) {
+        for (const auto child : b.children) {
+          ++parents.at(child);
+        }
+      }
+    }
+    EXPECT_TRUE(std::ranges::all_of(parents, [](unsigned n) { return n == 1; }));
+    EXPECT_LE(tree.source_load_ff, source.driver.max_load_ff);
+    EXPECT_LE(tree.source_far_slew_ps, 100);
+    return tree.roots.size();
+  };
+  EXPECT_GT(plan(200), 2u);
+  source.driver.max_fanout = 2;
+  EXPECT_LE(plan(200), 2u);
+  source.driver.max_fanout = 1;
+  EXPECT_EQ(plan(200), 1u);
+  source.driver.max_fanout = 0;
+  // Wires that weigh much less where the trunk is chosen than on the net of the source.
+  limits.trunk_rc = {10, .02, 10, .02};
+  EXPECT_EQ(plan(200), 1u);
+  source.driver.max_load_ff = 30;
+  EXPECT_EQ(plan(40), 4u);
+  source.driver.max_load_ff = 15;  // enough for the leaves alone, where the trunk is chosen
+  EXPECT_EQ(plan(40), 1u);
+}
+
+TEST(PcrsClock, ATrunkChosenAsAWholeIsFaster) {
+  // Leaves in rows along the way to the far ones. Clusters of eight sinks 60 um apart, over 900 by 240 um.
+  std::vector<Clock_sink> sinks;
+  for (int column = 0; column < 16; ++column) {
+    for (int row = 0; row < 5; ++row) {
+      for (int i = 0; i < 8; ++i) {
+        sinks.push_back({std::format("s{}_{}_{}", column, row, i), 60. * column + i % 4, 60. * row + double(i / 4), 1});
+      }
+    }
+  }
+  auto limits = outward_limits();
+  limits.obstacles = {
+      {310, 70, 410, 170}
+  };
+  const auto mean = [](const Clock_tree& tree) { return std::accumulate(tree.arrival_ps.begin(), tree.arrival_ps.end(), 0.) / tree.arrival_ps.size(); };
+  const auto grown = plan_clock_tree(sinks, outward_drivers, limits, outward_source(0, 0));
+  limits.fast_trunk = true;
+  const auto chosen = plan_clock_tree(sinks, outward_drivers, limits, outward_source(0, 0));
+  EXPECT_TRUE(chosen.outward);
+  EXPECT_LT(mean(chosen), .95 * mean(grown));
+  EXPECT_LT(std::ranges::max(chosen.arrival_ps), .95 * std::ranges::max(grown.arrival_ps));
+  std::vector<unsigned> parents(chosen.branches.size());
+  for (const auto& b : chosen.branches) {
+    EXPECT_FALSE(b.x_um > 310.01 && b.x_um < 409.99 && b.y_um > 70.01 && b.y_um < 169.99) << b.x_um << ' ' << b.y_um;
+    EXPECT_LE(b.load_ff, outward_drivers[b.driver].max_load_ff);
+    EXPECT_LE(b.children.size(), limits.fanout);
+    EXPECT_LE(b.far_slew_ps, 100);
+    if (!b.leaf) {
+      for (const auto child : b.children) {
+        ++parents.at(child);
+      }
+    }
+  }
+  ASSERT_EQ(chosen.roots.size(), 1u);
+  ++parents.at(chosen.roots[0]);
+  EXPECT_TRUE(std::ranges::all_of(parents, [](unsigned n) { return n == 1; }));
+
+  // Padding does not move it, with or without anything to reuse.
+  Clock_plan_cache cache;
+  const auto baseline = plan_clock_tree(sinks, outward_drivers, limits, outward_source(0, 0), &cache);
+  EXPECT_EQ(baseline.arrival_ps, chosen.arrival_ps);
+  auto padded = sinks;
+  const auto& leaf = *std::ranges::find_if(baseline.branches, [](const auto& b) { return b.leaf; });
+  for (const auto i : leaf.children) {
+    padded[i].leaf_delay_ps = 40;
+  }
+  const auto trial = plan_clock_tree(padded, outward_drivers, limits, outward_source(0, 0), &cache);
+  EXPECT_GT(trial.schedule_buffers, 0u);
+  for (size_t i = 0; i < sinks.size(); ++i) {
+    const bool late = std::ranges::contains(leaf.children, i);
+    EXPECT_NEAR(trial.arrival_ps[i] - baseline.arrival_ps[i], late ? 40 : 0, late ? 10 : 1e-9) << i;
+  }
+  EXPECT_EQ(plan_clock_tree(padded, outward_drivers, limits, outward_source(0, 0)).arrival_ps, trial.arrival_ps);
+
+  // The pins behind a gate count at its clock pin.
+  auto gated = sinks;
+  gated.back().weight = 3000;
+  const auto first = plan_clock_tree(gated, outward_drivers, limits, outward_source(0, 0), &cache);
+  EXPECT_LT(first.arrival_ps.back(), chosen.arrival_ps.back() - 2);
+}
+
+TEST(PcrsClock, AFastTrunkGivesPinsFarApartLeavesOfTheirOwn) {
+  // Two groups of four clock gates each, with twenty pins behind every gate.
+  const auto gates = [](double apart) {
+    std::vector<Clock_sink> sinks;
+    for (int i = 0; i < 8; ++i) {
+      sinks.push_back({std::to_string(i), 100 + apart * (i / 4) + i % 4, 0, 1});
+      sinks.back().weight = 20;
+    }
+    return sinks;
+  };
+  auto limits = outward_limits();
+  const auto plan = [&](const std::vector<Clock_sink>& sinks, Clock_plan_cache* cache = nullptr) {
+    return plan_clock_tree(sinks, outward_drivers, limits, outward_source(0, 0), cache);
+  };
+  const auto leaves = [](const Clock_tree& tree) { return std::ranges::count_if(tree.branches, &Clock_branch::leaf); };
+  const auto far = gates(120);
+  const auto wide = plan(far);
+  EXPECT_EQ(leaves(wide), 1);
+  limits.fast_trunk = true;
+  Clock_plan_cache cache;
+  const auto divided = plan(far, &cache);
+  EXPECT_EQ(leaves(divided), 2);
+  EXPECT_LT(std::ranges::max(divided.arrival_ps), std::ranges::max(wide.arrival_ps));
+  EXPECT_EQ(plan(far, &cache).arrival_ps, divided.arrival_ps);
+  EXPECT_EQ(leaves(plan(gates(20))), 1);
+  // Few pins do not pay for the buffers.
+  auto light = far;
+  for (auto& gate : light) {
+    gate.weight = 1;
+  }
+  EXPECT_EQ(leaves(plan(light)), 1);
+  // What must share a driver still does.
+  auto fork = far;
+  for (auto& pin : fork) {
+    pin.coupled_group = "gate";
+  }
+  EXPECT_EQ(leaves(plan(fork)), 1);
 }
 
 TEST(PcrsClock, ArmsOfDifferentDirectionHaveTheReachOfTheirLayer) {
@@ -1687,6 +1831,29 @@ TEST(PcrsClock, ChecksTheLibertyTransitionAtTheSink) {
       {driver}, {});
   EXPECT_DOUBLE_EQ(tree.branches.at(0).far_slew_ps, 19);
   EXPECT_DOUBLE_EQ(tree.branches.at(0).delay_ps, 6);
+}
+
+TEST(PcrsClock, ALongInputTransitionDelaysADriver) {
+  const auto timing = liberty::timing::parse(R"(library(test) {
+    time_unit : "1ps"; capacitive_load_unit(1,ff);
+    lu_table_template(grid) {
+      variable_1 : input_net_transition; variable_2 : total_output_net_capacitance; index_1("10, 30, 50"); index_2("1, 9");
+    }
+    cell(buffer) {
+      pin(A) { direction : input; }
+      pin(Z) { direction : output; function : "A";
+        timing() { related_pin : A; timing_sense : positive_unate;
+          cell_rise(grid) { values("5, 7", "13, 15", "15, 17"); } cell_fall(grid) { values("1, 3", "3, 5", "50, 60"); }
+          rise_transition(scalar) { values("10"); } fall_transition(scalar) { values("10"); }
+        }
+      }
+    }
+  })");
+  Clock_driver driver{"buffer", "A", "Z", 1, 100, 1, 1, 100, 20};
+  characterize_clock_driver(driver, timing.cells.at(driver.master));
+  EXPECT_EQ(driver.reference_slew_ps, 10);
+  EXPECT_NEAR(driver.slew_gain, .4, 1e-9);  // from 10 to 30 ps, of the later edge
+  EXPECT_EQ(clock_drive(driver, 1, 0).delay_ps, 5);
 }
 
 TEST(PcrsClock, TransitionTargetSelectsAStrongerPlannedStageAndExemptsTheSource) {
