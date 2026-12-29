@@ -206,7 +206,28 @@ struct Clock_plan_cache::State {
   std::optional<Repeated_wire> wire;
   std::vector<std::pair<double, double>> way_ends;
   std::vector<Clock_place> ways;
+  // Whether the groups and the fits of one are right for the other.
+  [[nodiscard]] bool same_groups(const State& other) const {
+    return library == other.library && limits == other.limits && reuse_regions == other.reuse_regions && membership == other.membership;
+  }
 };
+void Clock_plan_cache::follow(Clock_plan_cache&& before) {
+  if (!state) {
+    state = before.state;
+  } else if (before.state && first->same_groups(*before.state)) {
+    grouping_hits += !before.state->top.empty();
+    first->fits.merge(before.state->fits);
+    const size_t both = before.state->fits.size();  // what `first` had fitted as well
+    fitted_stages -= both;
+    reused_stages += both;
+  }
+  if (before.first) {
+    first = before.first;
+  }
+  grouping_hits += before.grouping_hits;
+  reused_stages += before.reused_stages;
+  fitted_stages += before.fitted_stages;
+}
 namespace {
 enum class Plan_depth { leaves, tree };
 
@@ -253,22 +274,22 @@ public:
     }
     size_t first_leaf = 0;
     bool has_flops = false;
-    std::vector<Clock_sink> membership;
     if (cache) {
-      membership = sinks;
-      for (auto& sink : membership) {
+      auto wanted = std::make_shared<Clock_plan_cache::State>();
+      wanted->library = &drivers;
+      wanted->limits = limits;
+      wanted->limits.repeater_sites = 0;  // the buffers of other domains change it, and nothing below depends on it
+      wanted->reuse_regions = reuse_regions;
+      wanted->membership = sinks;
+      for (auto& sink : wanted->membership) {
         sink.drive_steps.reset();
         sink.leaf_delay_ps = 0;
       }
-      auto planned = limits;
-      planned.repeater_sites = 0;  // the buffers of other domains change it, and nothing below depends on it
-      if (!cache->state || cache->state->library != &drivers || cache->state->limits != planned || cache->state->membership != membership
-          || cache->state->reuse_regions != reuse_regions) {
-        cache->state = std::make_shared<Clock_plan_cache::State>();
-        cache->state->library = &drivers;
-        cache->state->limits = std::move(planned);
-        cache->state->reuse_regions = reuse_regions;
-        cache->state->membership = std::move(membership);
+      if (!cache->state || !cache->state->same_groups(*wanted)) {
+        cache->state = std::move(wanted);
+      }
+      if (!cache->first) {
+        cache->first = cache->state;
       }
     }
     if (cache && !cache->state->top.empty()) {

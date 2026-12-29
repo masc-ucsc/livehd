@@ -13756,6 +13756,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           clock_constraints = std::move(*contents);
         }
         auto clock_options = place_options;
+        // The searches for a clock tree are not DREAMPlace's work: they have the jobs of the command where the placer has one thread.
+        clock_options.threads = static_cast<int>(std::max(1u, livehd::Job_manager::global().ceiling()));
         if (!final) {
           clock_options.clock_split_scheduled_leaves = clock_options.clock_balance || clock_options.clock_balance_unverified;
           clock_options.clock_balance = false;

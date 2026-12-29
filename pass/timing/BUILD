@@ -4,6 +4,8 @@ load("//tools:regression.bzl", "cc_test", "py_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 
+exports_files(["test_library.hpp"], visibility = ["//pass/place:__pkg__"])
+
 filegroup(
     name = "target_sources",
     srcs = [

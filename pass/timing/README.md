@@ -337,6 +337,10 @@ driver, so its inputs connect in any order and its output last (the cone restruc
 `pass/place/resynthesize.cpp` adds multi-input cells this way). When the room between a driver and its nearest reader
 is used up, the new cell takes the next room among the later readers of that driver.
 
+The clock search times one whole layout after the other. It solves the wires itself, because it knows which nets did not
+change, and gives them to the engine (`Physical_ranker::evaluate_wires`). `Physical_ranker::twin()` is a second session
+for a search on another thread. The two share only what neither of them changes, such as the parsed libraries.
+
 A sky130hd ALU comparison using the same placement RC and a 1.5 ns clock with explicit zero output
 delay covered all 1,172 final pin labels. The final detailed OpenTimer and native setup WNS were
 −1334.5 ps and −1377.3 ps. Both reported +278.0 ps hold WNS. Median absolute arrival and slack

@@ -611,6 +611,8 @@ filegroup(
         "clock_clone.hpp",
         "clock_schedule.cpp",
         "clock_schedule.hpp",
+        "clock_trial_timer.cpp",
+        "clock_trial_timer.hpp",
         "rcx.cpp",
         "rcx.hpp",
         "clock_model.hpp",
@@ -1163,6 +1165,7 @@ cc_library(
         ":steiner_topology",
         ":clock_hold",
         ":clock_bounds",
+        ":clock_trial_timer",
         ":technology_rc",
         "//pass/timing:critical_targets",
         "//pass/timing:physical_rank",
@@ -1684,6 +1687,29 @@ cc_library(
     hdrs = ["clock_bounds.hpp"],
     copts = COPTS,
     deps = ["//core"],
+)
+
+cc_library(
+    name = "clock_trial_timer",
+    srcs = ["clock_trial_timer.cpp"],
+    hdrs = ["clock_trial_timer.hpp"],
+    copts = COPTS,
+    deps = [
+        ":technology_rc",
+        "//core",
+        "//inou/lefdef:inou_lefdef",
+        "//pass/timing:physical_rank",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
+    name = "clock_trial_timer_test",
+    size = "small",
+    srcs = ["clock_trial_timer_test.cpp", "//pass/timing:test_library.hpp"],
+    copts = COPTS,
+    deps = [":clock_trial_timer", "@googletest//:gtest_main"],
 )
 
 cc_library(

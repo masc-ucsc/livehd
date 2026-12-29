@@ -9,6 +9,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -1534,7 +1535,6 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   clock_wire.clock = Wire_rc(dominant_clock_rc(clock_wire, fp));  // the tree is planned with the clock nets' NDR spacing
   auto [drivers, wires, leaf_rc, trunk_rc, limits, gate_drivers, data_drivers] = clock_planning_model(options, timing, fp, clock_wire);
   Clock_rc_estimator estimate;
-  size_t rcx_fallbacks = 0;
   if (options.clock_rcx && (timer || forecast)) {
     // A common track grid keeps the same frame for all candidates. Recompute signal demand
     // on each trial, including moved enables and new gate copies. Clock nets retain their
@@ -1549,11 +1549,12 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
         physical::Pin_locations pins;
         auto rc = estimate_floorplan_rc(frame, tech.lef, wires, branches, {}, &pins);
         auto snapshot = rcx::placed(frame, rc, pins, capacity, early);
+        size_t fallbacks = 0;
         for (const auto& [reason, count] : snapshot.fallback) {
-          rcx_fallbacks += count;
+          fallbacks += count;
         }
         snapshot.apply(rc, physical::Parasitics::Stage::placement);
-        return rc;
+        return Clock_rc_estimate{std::move(rc), fallbacks};
       };
     } catch (const std::invalid_argument& e) {
       diag::warn("synth.rcx", "clock-rcx-capacity", "time").msg("Keeping nominal PCRS capacitance: {}", e.what()).emit();
@@ -2042,7 +2043,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     }
     return pins;
   };
-  const auto plan = [&](const auto& requested) {
+  const auto plan = [&](const auto& requested, std::vector<pcrs::Clock_plan_cache>& cache) {
     auto unmatched_schedule = requested.drive_steps;
     auto remaining = limits;
     remaining.balance = requested.balance;
@@ -2154,7 +2155,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
           source.direct = d.loads;
           d.tree = pcrs::plan_clock_tree({}, drivers, remaining, source);
         } else {
-          d.tree = pcrs::plan_clock_tree(d.loads, drivers, remaining, d.source_model, reuse_trial_plans ? &plan_cache[index] : nullptr);
+          d.tree = pcrs::plan_clock_tree(d.loads, drivers, remaining, d.source_model, reuse_trial_plans ? &cache[index] : nullptr);
         }
       } catch (const pcrs::Clock_infeasible& e) {
         if (!tolerate_infeasible) {
@@ -3035,8 +3036,10 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     if (!timer) {
       throw std::invalid_argument("PCRS clock optimization requires a timing session");
     }
-    const auto build = [&](const Clock_schedule& requested) {
-      plan(requested);
+    std::mutex planning;  // two searches can ask for their trees at the same time
+    const auto build = [&](const Clock_schedule& requested, std::vector<pcrs::Clock_plan_cache>& cache) {
+      const std::lock_guard lock(planning);
+      plan(requested, cache);
       Clock_trial_layout trial{fp, {}};
       trial.score_half_cycle = options.clock_score_half_cycle || options.clock_time_inverted_capture;
       if (options.clock_time_inverted_capture && sdc.clocks.size() == 1 && !sdc.clocks.front().generated) {
@@ -3170,7 +3173,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       reset_follow = reset_follow_sinks(fp, tech, timing, instances, stages);
     }
     useful_skew = choose_clock_schedule(schedule, options.clock_skew_rounds, options.clock_skew_period_fraction, hold_margin_ps, hold_repair, tech.lef, wires,
-                                        std::move(timer), build, resolve_sdc, &gate_search, options.clock_incremental_trials, &reset_follow, estimate);
+                                        std::move(timer), build, plan_cache, resolve_sdc, &gate_search, options.clock_incremental_trials, &reset_follow,
+                                        estimate, options.threads);
     if (options.clock_hold_area_um2 > 0 && options.mutation_policy().no_buffer_edits) {
       useful_skew->delay_stop = "buffer_edits_disabled";
       useful_skew->after_delays = useful_skew->selected;
@@ -3178,7 +3182,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     schedule = useful_skew->schedule;
   }
   tolerate_infeasible = true;
-  plan(schedule);
+  plan(schedule, plan_cache);
   tolerate_infeasible = false;
   for (const auto& [index, pose] : phases.poses) {
     auto& c = fp.components.at(index);
@@ -3363,10 +3367,10 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       writer.Key("placement_rcx");
       writer.Bool(bool(estimate));
       writer.Key("rcx_fallback_nets_total");
-      writer.Uint64(rcx_fallbacks);
+      writer.Uint64(useful_skew->rcx_fallbacks);
     }
-    writer.Key("journal_trials");
-    writer.Uint(useful_skew->journal_trials);
+    writer.Key("incremental_trials");
+    writer.Uint(useful_skew->incremental_trials);
     writer.Key("full_evaluations");
     writer.Uint(useful_skew->full_evaluations);
     writer.Key("timed_plans");
@@ -4306,11 +4310,11 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     for (const auto& edit : partitions) {
       forecast->copies.emplace(edit->cell.name.str(), edit->gate);
     }
-    const auto before = rcx_fallbacks;
-    forecast->parasitics = std::make_shared<physical::Parasitics>(estimate ? estimate(fp, branch_rc) : estimate_floorplan_rc(fp, tech.lef, wires, branch_rc));
-    if (options.clock_rcx && (!estimate || rcx_fallbacks != before)) {
+    auto estimated = estimate ? estimate(fp, branch_rc) : Clock_rc_estimate{estimate_floorplan_rc(fp, tech.lef, wires, branch_rc)};
+    if (options.clock_rcx && (!estimate || estimated.fallbacks)) {
       throw std::invalid_argument("incomplete placement RCX for PCRS clock forecast");
     }
+    forecast->parasitics = std::make_shared<physical::Parasitics>(std::move(estimated.rc));
   }
   std::filesystem::rename(pending.path, path);
   return {std::move(buffers), std::move(driver_pins)};

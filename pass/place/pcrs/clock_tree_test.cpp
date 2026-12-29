@@ -517,6 +517,65 @@ TEST(PcrsClock, PaddingALeafDoesNotMoveATrunkFromTheSource) {
   EXPECT_EQ(fresh.arrival_ps, trial.arrival_ps);
 }
 
+// Two searches that plan at the same time have a session each. The joined one goes on as a single session would, with its counts.
+TEST(PcrsClock, ASessionThatFollowsAnotherIsLikeOneSession) {
+  std::vector<Clock_sink> sinks;
+  for (int i = 0; i < 96; ++i) {
+    sinks.push_back({std::to_string(i), 40. * (i / 8 % 4) + i % 4, 50. * (i / 32) + i % 8 / 4, 1});
+  }
+  const auto limits = outward_limits();
+  const auto plan = [&](const std::vector<Clock_sink>& pins, Clock_plan_cache& session) {
+    return plan_clock_tree(pins, outward_drivers, limits, outward_source(0, 0), &session);
+  };
+  Clock_plan_cache scratch;
+  std::vector<std::vector<size_t>> leaves;
+  for (const auto& b : plan(sinks, scratch).branches) {
+    if (b.leaf) {
+      leaves.push_back(b.children);
+    }
+  }
+  ASSERT_GE(leaves.size(), 3u);
+  // A delayed leaf keeps the groups. With another place of one pin the session starts again.
+  const auto late = [&](std::vector<Clock_sink> pins, size_t leaf) {
+    for (const auto i : leaves[leaf]) {
+      pins[i].leaf_delay_ps = 40;
+    }
+    return pins;
+  };
+  auto other = sinks;
+  other.front().y_um += .5;
+  using Plans = std::vector<std::vector<Clock_sink>>;
+  struct Case {
+    Plans before, after;
+    bool shared;  // the second session makes something that the first one had made
+  };
+  for (const auto& [before, after, shared] : {
+           Case{{sinks, late(sinks, 0)},                        {late(sinks, 1)},  true},
+           Case{{sinks, late(sinks, 0)}, {late(sinks, 0), other, late(other, 2)},  true},
+           Case{         {sinks, other},        {late(sinks, 1), late(sinks, 2)}, false},
+           Case{                     {},                 {sinks, late(sinks, 1)}, false},
+           Case{{sinks, late(sinks, 1)},                                      {}, false},
+  }) {
+    Clock_plan_cache one, first, second;
+    for (const auto& pins : before) {
+      plan(pins, one);
+      plan(pins, first);
+    }
+    for (const auto& pins : after) {
+      plan(pins, one);
+      plan(pins, second);
+    }
+    EXPECT_EQ(first.fitted_stages + second.fitted_stages > one.fitted_stages, shared);
+    second.follow(std::move(first));
+    const auto counts = [](const Clock_plan_cache& session) { return std::array{session.grouping_hits, session.reused_stages, session.fitted_stages}; };
+    EXPECT_EQ(counts(second), counts(one));
+    for (const auto& pins : {late(sinks, 0), late(sinks, 2), late(other, 0)}) {
+      EXPECT_EQ(plan(pins, second).arrival_ps, plan(pins, one).arrival_ps);
+      EXPECT_EQ(counts(second), counts(one));
+    }
+  }
+}
+
 TEST(PcrsClock, ATrunkFromTheSourcePassesMacrosAndReachesWhatTheyEnclose) {
   const std::vector<Clock_sink> sinks{
       {"ram/CK", 200,  10, 2, true},

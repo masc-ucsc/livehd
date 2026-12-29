@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -113,6 +114,8 @@ public:
       bound_graph_.reset();  // resolve the new policy at the next evaluation, preserving the what-if session identity
     }
   }
+  // A session with the same constraints and models, for a search that runs beside this one. It has no graph yet, and shares the libraries.
+  [[nodiscard]] std::unique_ptr<Physical_ranker> twin() const;
   static std::unique_ptr<Physical_ranker> from_frozen_checkpoint(std::string_view);
   livehd::timing::Feedback evaluate_frozen(const std::vector<physical::Rc_net>& changed);
   ~Physical_ranker();
@@ -133,6 +136,11 @@ public:
   // the totals, as OpenTimer's detailed physical evaluation returns them.
   [[nodiscard]] livehd::timing::Feedback evaluate(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
                                                   const std::set<std::string>& cuts);
+
+  // The same evaluation of a graph that is bound anew, with wires that the caller solved: `fill` gives the capacitance of each net and the
+  // delay and slew of each sink, which are zero before. For a search that times one layout after the other, knows which nets did not
+  // change, and reads engine() and bound() itself. No feedback comes back, and whatif() needs an evaluate() first.
+  void evaluate_wires(const std::shared_ptr<hhds::Graph>& graph, const std::function<void(Wire_model&)>& fill);
 
   // Transient edits on top of the last evaluate(), answered incrementally by the engine (see Engine's edit
   // sessions). Valid after an evaluate(); the next rank() or evaluate() discards what is pending. Endpoint hold
@@ -212,7 +220,11 @@ private:
   bool mapping_valid(const physical::Parasitics& rc) const;
   void remap(const physical::Parasitics& rc);
   uint32_t resolve_label(const Pin_label& label) const;
+  Wire_model ideal_wires() const;
   Wire_model wire_model(const physical::Parasitics& rc);
+  void set_wires(Wire_model wire);
+  // engine_->evaluate(), the rounds of set_si, and what trace_worst_setup() asked for.
+  void evaluate_engine();
   void install_net(Wire_model&, const physical::Rc_net&, std::span<const uint32_t> pins, uint32_t root, uint32_t driver, Net_solver::Solved&);
   livehd::timing::Feedback ranking_feedback(const std::shared_ptr<const physical::Parasitics>& rc);
   void build_layout(Mapping& m, std::vector<std::pair<Pin_label, uint32_t>>& named, std::span<const Pin_label> labels, size_t nets);
@@ -221,11 +233,17 @@ private:
 
   std::vector<std::string> frozen_names_;
   std::unordered_map<std::string, uint32_t> frozen_cells_;
+  struct Liberty {
+    std::vector<std::string> texts;  // moved here from the options
+    Cell_types types;
+    Sdc_units units;
+  };
+  [[nodiscard]] static std::shared_ptr<const Liberty> read_liberty(Options& options);
+  Physical_ranker(std::shared_ptr<const Liberty> liberty, Options&& options);
+  std::shared_ptr<const Liberty> liberty_;
+  const Cell_types& types_;
   Options options_;
   bool trace_worst_setup_ = false;
-  std::vector<liberty::timing::Library> libraries_;
-  Cell_types types_;
-  Sdc_units sdc_units_;
   std::unique_ptr<Bound_graph> bound_;
   // Rejected placement trials can free their graph and reuse its address for the next trial.
   std::weak_ptr<hhds::Graph> bound_graph_;

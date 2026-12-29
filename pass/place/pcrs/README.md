@@ -48,14 +48,29 @@ Timed SPEF exports also enable this model. The default without an export
 is false. The model reuses the parent frame’s track capacities and prices
 signal wires from each trial’s pin positions and nearby parallel demand.
 Clock nets keep their calibrated branch and nondefault routing rules.
-For a move or resize, incremental timing compares the new RC trees of
-all nets to the last full evaluation and updates every changed load.
-Changing connectivity always rebuilds the timing graph.
 
-In `pcrs_clock.json`, `useful_skew.placement_rcx` reports whether a grid
+Trials mostly differ in the clock tree alone. A net keeps its wire from
+one trial to the next while its pins, their places and its wire model
+stay the same. With the placement RCX the signal nets load each other,
+so they keep their wires only when none of them changed. Each trial
+builds the timing graph and all arrivals anew, because any change of the
+tree moves the clock arrivals. With
+`synth.clock.tree.incremental_trials=false` nothing is kept, neither the
+wires nor the plans of the branches, and the trees are the same.
+
+With `synth.clock.tree.window_split` or `window_hold_loss` a second
+search tries longer waits. If `lhd.jobs` allows more than one thread, it
+runs beside the first one, with a timing session and planning sessions
+of its own. The trees and the report do not depend on the number of
+threads. Where the first search meets the period, the second one stops
+and leaves nothing in the report.
+
+In `pcrs_clock.json`, `useful_skew.incremental_trials` counts the timed
+trees that kept wires and `full_evaluations` the others.
+`useful_skew.placement_rcx` reports whether a grid
 was available. `rcx_fallback_nets_total` counts signal nets that kept
 nominal capacitance because their Steiner geometry could not be recovered,
-summed over trial extractions. The preview reports the RC identity in
+summed over the timed trees. The preview reports the RC identity in
 `clock_rc`. Final acceptance uses the delivered route. The
 [`clock-fallback --set synth.dr.spef=winner.spef` search](../../../lhd/README.md) rejects incomplete
 extraction and saves a separate detailed SPEF for each routed trial.

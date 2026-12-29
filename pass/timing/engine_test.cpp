@@ -6,6 +6,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -404,6 +405,63 @@ TEST(FastEngine, FlopToFlopSetupHoldAndTheWorstPath) {
   first_only.trace_worst_setup();
   EXPECT_EQ(first_only.path_corner(), 0u);
   EXPECT_TRUE(first_only.endpoint_path_covers_worst(d2));
+}
+
+TEST(FastEngine, TheWorstPathStartsWhereTheLimitingCheckSaysIt) {
+  // The data pin is checked against two clock pins behind different buffers, and each buffer also clocks one of the two launches.
+  // The launch behind the buffer of a check gets the credit of their common path there, so the checks name different launches.
+  const auto check = [](const char* clock) {
+    return std::format("timing() {{ related_pin : {}; timing_type : setup_rising; {} {} }} ", clock, fast::test::constant("rise_constraint", 10, 1),
+                       fast::test::constant("fall_constraint", 10, 1));
+  };
+  Bench b({1},
+          "cell(PAIR) { memory() { type : ram; address_width : 1; word_width : 1; } "
+          "pin(CK1) { direction : input; clock : true; capacitance : 1; } pin(CK2) { direction : input; clock : true; capacitance : 1; } "
+          "pin(D) { direction : input; capacitance : 1; "
+              + check("CK1") + check("CK2") + "} }");
+  const auto clk = b.netlist->add_input_port("clk");
+  const auto buf1 = b.cell("BUF"), buf2 = b.cell("BUF"), ff1 = b.cell("FF"), ff2 = b.cell("FF"), gate = b.cell("XOR2"), pair = b.cell("PAIR");
+  for (const auto buf : {buf1, buf2}) {
+    b.netlist->connect(b.port_pin(clk), b.pin(buf, "A"));
+    b.link(buf, "Y", buf == buf1 ? ff1 : ff2, "CLK");
+    b.link(buf, "Y", pair, buf == buf1 ? "CK1" : "CK2");
+  }
+  b.link(ff1, "Q", gate, "A");
+  b.link(ff2, "Q", gate, "B");
+  b.link(gate, "Y", pair, "D");
+  b.netlist->finalize();
+  auto c = single_clock(200);
+  c.clocks[0].propagated = true;
+  c.clock_derates.cell = {.5f, 1.5f};
+  const auto d = b.pin(pair, "D");
+  std::set<uint32_t> starts;
+  for (const float later : {-20.f, 20.f}) {  // the wire to the second clock pin, against that to the first one
+    fast::Wire_model wire;
+    wire.net_cap_ff.resize(b.netlist->nets());
+    wire.sink_slew_ps.resize(b.netlist->pins());
+    wire.sink_delay_ps.resize(b.netlist->pins());
+    wire.sink_delay_ps[b.pin(pair, "CK1")] = 30;
+    wire.sink_delay_ps[b.pin(pair, "CK2")] = 30 + later;
+    const auto slack = [&](const std::vector<uint32_t>& cut) {
+      auto one = c;
+      one.cut_pins = cut;
+      fast::Engine engine(*b.netlist, one);
+      engine.set_wire(wire);
+      engine.evaluate();
+      return engine.endpoint_setup_slack(d);
+    };
+    const float from1 = slack({b.pin(ff2, "Q")}), from2 = slack({b.pin(ff1, "Q")});
+    ASSERT_GT(std::abs(from1 - from2), 5);
+    fast::Engine engine(*b.netlist, c);
+    engine.set_wire(wire);
+    engine.evaluate();
+    EXPECT_NEAR(engine.endpoint_setup_slack(d), std::min(from1, from2), 1e-4);
+    const auto path = engine.worst_path(d);
+    ASSERT_FALSE(path.empty());
+    EXPECT_EQ(path.front().pin, b.pin(from1 < from2 ? ff1 : ff2, "CLK"));
+    starts.insert(path.front().pin);
+  }
+  EXPECT_EQ(starts.size(), 2u);
 }
 
 TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {

@@ -12,6 +12,8 @@
 #include "pass/timing/physical_rank.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/document.h"
+#include "rapidjson/stringbuffer.h"
+#include "rapidjson/writer.h"
 #include "repair.hpp"
 #include "technology_rc.hpp"
 
@@ -46,8 +48,44 @@ protected:
     rapidjson::Document report;
     timing::fast::Physical_ranker::Options timing;
   };
-  Run build(physical::Floorplan fp, double period, unsigned trials, double fraction = .05, const std::string& extra_sdc = {},
+  // The report, or only what it says about the trees: without the counts of what a trial kept from the ones before it.
+  static std::string text_of(const Run& run, bool counts) {
+    rapidjson::Document report;
+    report.CopyFrom(run.report, report.GetAllocator());
+    if (const auto search = report.FindMember("useful_skew"); !counts && search != report.MemberEnd() && search->value.IsObject()) {
+      for (const char* count : {"incremental_trials", "full_evaluations", "grouping_reuses", "trunk_fit_reuses", "trunk_fits"}) {
+        search->value.RemoveMember(count);
+      }
+    }
+    rapidjson::StringBuffer text;
+    rapidjson::Writer writer(text);
+    report.Accept(writer);
+    return text.GetString();
+  }
+  // Every tree is built with trials that keep what they do not change, with trials that start from nothing, and with a second thread.
+  Run build(const physical::Floorplan& fp, double period, unsigned trials, double fraction = .05, const std::string& extra_sdc = {},
             const std::map<std::string, std::string>& colors = {}, const std::string& history = {}, const std::string& waveform = {}) {
+    const auto once = [&](bool incremental, int threads) {
+      opts.clock_incremental_trials = incremental;
+      opts.threads = threads;
+      return build_once(fp, period, trials, fraction, extra_sdc, colors, history, waveform);
+    };
+    auto run = once(true, 1);
+    const auto whole = once(false, 1), threads = once(true, 2);
+    EXPECT_EQ(text_of(whole, false), text_of(run, false));
+    if (whole.report.HasMember("useful_skew")) {
+      EXPECT_EQ(whole.report["useful_skew"]["incremental_trials"].GetUint(), 0u);
+    }
+    EXPECT_EQ(text_of(threads, true), text_of(run, true));
+    for (const auto* other : {&whole, &threads}) {
+      EXPECT_EQ(other->buffers, run.buffers);
+      EXPECT_EQ(other->placed.floorplan.components, run.placed.floorplan.components);
+      EXPECT_EQ(other->placed.floorplan.nets, run.placed.floorplan.nets);
+    }
+    return run;
+  }
+  Run build_once(physical::Floorplan fp, double period, unsigned trials, double fraction, const std::string& extra_sdc,
+                 const std::map<std::string, std::string>& colors, const std::string& history, const std::string& waveform) {
     const auto& tech = opts.technology();
     Run out;
     auto& result = out.placed;
@@ -578,9 +616,9 @@ TEST_F(ClockGateMerge, ALeafWithBothEndsOfASlowPathBecomesTwo) {
   const double wait = urgent.report["useful_skew"]["window_max_ps"].GetDouble();
   EXPECT_GT(wait, last - first + 50);
   EXPECT_LE(wait, 2000 - urgent.report["useful_skew"]["unbalanced_setup_ps"].GetDouble());
-  // A path that is fast enough divides nothing.
+  // A path that is fast enough needs no search, and nothing is divided.
   const auto relaxed = run(6);
-  EXPECT_EQ(relaxed.report["useful_skew"]["window_splits"].GetUint(), 0u);
+  EXPECT_FALSE(relaxed.report["useful_skew"].HasMember("window_decision"));
   EXPECT_EQ(leaf(relaxed, "r6:CLK").first, leaf(relaxed, "r7:CLK").first);
 }
 
@@ -617,6 +655,39 @@ TEST_F(ClockGateMerge, TheGateInFrontOfALateLaunchLeavesItsLeaf) {
   EXPECT_EQ(readers(parted), 0u);
   EXPECT_LT(leaf(parted, "a:CLK").second, leaf(whole, "a:CLK").second);
   EXPECT_GT(parted.report["useful_skew"]["selected"]["worst_setup_ps"].GetDouble(), whole.report["useful_skew"]["selected"]["worst_setup_ps"].GetDouble() + 1);
+}
+
+// r0 behind a clock gate captures a late input, and r6 beside the gate launches a late output: the gate gets a leaf of its own, and r0 waits.
+// The trees of this search keep the wires of the nets they do not change, whether these depend on the other data nets or not.
+TEST_F(ClockGateMerge, AGateWithALateCaptureBehindItGetsALeafOfItsOwn) {
+  auto fp = pair();
+  auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
+  for (const auto* flop : {"r1", "r2", "r3", "r6", "r7"}) {
+    const physical::Connection clock{flop, "CLK"};
+    std::erase(net("g0").connections, clock);
+    std::erase(net("g1").connections, clock);
+    net("io_aclk").connections.push_back(clock);
+  }
+  opts.clock_windows = opts.clock_window_split = true;
+  for (const bool coupled : {false, true}) {
+    opts.clock_rcx = coupled;
+    const auto run = build(fp, 10, 0, .05,
+                           "set_input_delay -max -clock io_aclk 10.6 [get_ports d0]\n"
+                           "set_output_delay -max -clock io_aclk 9.45 [get_ports q6]\n");
+    const auto& search = run.report["useful_skew"];
+    EXPECT_EQ(search.HasMember("rcx_fallback_nets_total"), coupled);
+    EXPECT_STREQ(search["window_decision"].GetString(), "accepted");
+    EXPECT_GE(search["window_splits"].GetUint(), 1u);
+    EXPECT_GE(search["window_leaves"].GetUint(), 1u);
+    EXPECT_NE(leaf(run, "a:CLK").first, leaf(run, "r6:CLK").first);
+    EXPECT_GT(leaf(run, "a:CLK").second, leaf(run, "r6:CLK").second + 50);
+    EXPECT_GT(search["selected"]["worst_setup_ps"].GetDouble(), search["unbalanced_setup_ps"].GetDouble() + 100);
+    EXPECT_EQ(search["full_evaluations"].GetUint(), 1u);
+    EXPECT_EQ(search["incremental_trials"].GetUint(), search["window_rounds"].GetUint());
+    // The two searches count like one planning session that makes all trees one after the other.
+    EXPECT_EQ(search["grouping_reuses"].GetUint(), 27u);
+    EXPECT_EQ(search["trunk_fits"].GetUint(), 94u);
+  }
 }
 
 TEST_F(ClockGateMerge, BalancesThroughABufferAndADiscreteGate) {

@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "mapped_graph.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <set>
@@ -74,6 +75,55 @@ TEST(MappedGraph, ImportPreservesSignalConnectivityAndUnusedCells) {
   }
   EXPECT_TRUE(found);
   std::filesystem::remove_all(saved);
+}
+TEST(MappedGraph, CellsOfOneMacroHaveTheirOwnPins) {
+  Technology tech;
+  auto& pins = tech.macros["NAND2"].pins;
+  pins["A"].direction = pins["B"].direction = "INPUT";
+  pins["VDD"].direction = "INOUT";
+  pins["Y"].direction = "OUTPUT";
+  Floorplan fp;
+  for (const auto* name : {"none", "both", "a", "b"}) {
+    fp.components.push_back({name, "NAND2", {}});
+  }
+  Terminal input;
+  input.name = "in";
+  input.direction = "INPUT";
+  fp.terminals = {input};
+  fp.nets = {
+      {"in", {{"b", "B"}, {"PIN", "in"}, {"both", "B"}, {"a", "A"}, {"both", "A"}}}
+  };
+  hhds::GraphLibrary library;
+  for (const auto* design : {"first", "second"}) {  // the second one finds the macro in the library
+    fp.design = design;
+    const auto graph = mapped_graph(library, fp, tech);
+    std::set<std::string> open, driven;
+    for (auto node : graph->body().nodes()) {
+      const std::string name(node.get_name());
+      if (const auto unused = node.attr(livehd::attrs::physical_open_inputs); unused.has()) {
+        for (const auto& pin : unused.get()) {
+          open.insert(name + ":" + pin);
+        }
+      }
+      if (livehd::graph_util::is_type_sub(node)) {
+        for (const auto* pin : {"A", "B"}) {
+          if (std::ranges::contains(fp.nets.front().connections, Connection{name, pin})) {
+            const auto drivers = node.get_sink_pin(pin).get_driver_pins();
+            EXPECT_TRUE(drivers.size() == 1 && drivers.front() == graph->get_input_pin("in")) << name << ":" << pin;
+            driven.insert(name + ":" + pin);
+          }
+        }
+      }
+    }
+    EXPECT_EQ(open, (std::set<std::string>{"a:B", "b:A", "none:A", "none:B"}));
+    EXPECT_EQ(driven.size(), 4u);
+  }
+  fp.design = "power";
+  fp.nets.front().connections.push_back({"a", "VDD"});
+  EXPECT_THROW(mapped_graph(library, fp, tech), std::runtime_error);
+  fp.design = "unknown";
+  fp.nets.front().connections.back() = {"missing", "A"};
+  EXPECT_THROW(mapped_graph(library, fp, tech), std::out_of_range);
 }
 TEST(MappedGraph, UndrivenSignalNetIsRejectedInsteadOfDropped) {
   Floorplan fp;

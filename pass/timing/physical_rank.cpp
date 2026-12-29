@@ -340,7 +340,11 @@ void Physical_ranker::bind_port_drives() {
 
 void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
   const auto start = Steady::now();
+  // The old binding goes first, so that there are never two of them.
   engine_.reset();
+  names_.reset();
+  port_index_.clear();
+  bound_.reset();
   mapping_bound_ = false;
   const auto nodes = graph->body().nodes();
   const bool hierarchical = std::ranges::any_of(nodes, [](const auto& node) {
@@ -350,15 +354,13 @@ void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
   bound_ = std::make_unique<Bound_graph>(hierarchical ? bind_hier(*graph, types_) : bind_graph(*graph, types_));
   bound_graph_ = graph;
   bound_epoch_ = binding_epoch(*graph);
-  names_.reset();
-  port_index_.clear();
   const auto& netlist = *bound_->netlist;
   names_ = std::make_unique<Bound_names>(*bound_);
   for (const auto& port : netlist.ports()) {
     port_index_.emplace(port.name, netlist.pin(port.cell, 0u));
   }
   // The constraint file is run against this netlist: its object queries and its own checks see these names.
-  constraints_ = read_constraints(options_.sdc_text, sdc_units_, netlist, names_.get());
+  constraints_ = read_constraints(options_.sdc_text, liberty_->units, netlist, names_.get());
   complete_constraints(constraints_, netlist, options_.sdc_text.empty(), options_.default_constraints, options_.default_period_ps, options_.output_load_ff);
   if (options_.propagate_clocks) {
     for (auto& clock : constraints_.clocks) {
@@ -596,14 +598,20 @@ void Physical_ranker::fill_virtual(Wire_model& wire) const {
   }
 }
 
-Wire_model Physical_ranker::wire_model(const physical::Parasitics& rc) {
-  const auto start = Steady::now();
+Wire_model Physical_ranker::ideal_wires() const {
   const auto& netlist = *bound_->netlist;
   const size_t C = netlist.types().corners();
   Wire_model wire;
   wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
   wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
   wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
+  return wire;
+}
+
+Wire_model Physical_ranker::wire_model(const physical::Parasitics& rc) {
+  const auto start = Steady::now();
+  const auto& netlist = *bound_->netlist;
+  auto wire = ideal_wires();
   const auto& m = mapping_;
   Net_solver::Solved solved;
   for (size_t n = 0; n < rc.nets.size(); ++n) {
@@ -654,11 +662,7 @@ void Physical_ranker::remap_trees(const std::shared_ptr<const Tree_topology>& to
 Wire_model Physical_ranker::wire_model_trees(const Wire_trees& trees) {
   const auto start = Steady::now();
   const auto& netlist = *bound_->netlist;
-  const size_t C = netlist.types().corners();
-  Wire_model wire;
-  wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
-  wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
-  wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
+  auto wire = ideal_wires();
   const auto& m = mapping_;
   Net_solver::Solved solved;
   for (size_t n = 0; n < trees.node_start.size() - 1; ++n) {
@@ -735,7 +739,10 @@ void Physical_ranker::prepare(const std::shared_ptr<hhds::Graph>& graph, const s
   if (!engine_ || combined != engine_cuts_) {
     build_engine(cuts, *rc);
   }
-  auto wire = wire_model(*rc);
+  set_wires(wire_model(*rc));
+}
+
+void Physical_ranker::set_wires(Wire_model wire) {
   if (si_active()) {
     apply_si(wire);
   }
@@ -794,6 +801,29 @@ namespace livehd::timing::fast {
 livehd::timing::Feedback Physical_ranker::evaluate(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
                                                    const std::set<std::string>& cuts) {
   prepare(graph, rc, cuts);
+  evaluate_engine();
+  return detailed_feedback();
+}
+
+void Physical_ranker::evaluate_wires(const std::shared_ptr<hhds::Graph>& graph, const std::function<void(Wire_model&)>& fill) {
+  if (!graph) {
+    throw std::invalid_argument("fast timing requires a graph");
+  }
+  added_cells_.clear();
+  added_names_.clear();
+  rc_.reset();
+  bind(graph);
+  build_engine({}, {});
+  const auto start = Steady::now();
+  auto wire = ideal_wires();
+  fill(wire);
+  fill_virtual(wire);
+  set_wires(std::move(wire));
+  stats_.wire_seconds += since(start);
+  evaluate_engine();
+}
+
+void Physical_ranker::evaluate_engine() {
   const auto engine_start = Steady::now();
   run_engine(&Engine::evaluate);
   stats_.engine_seconds += since(engine_start);
@@ -805,8 +835,6 @@ livehd::timing::Feedback Physical_ranker::evaluate(const std::shared_ptr<hhds::G
     engine_->trace_worst_setup();
     stats_.engine_seconds += since(trace_start);
   }
-
-  return detailed_feedback();
 }
 
 void Physical_ranker::set_si(std::shared_ptr<const std::vector<Si_coupling>> couplings, Si_options options) {
@@ -1108,8 +1136,8 @@ public:
       }
     }
     binary_message::Encoder a;
-    binary_message::put(a, o_.options_.liberty_texts, o_.options_.corner_names, o_.options_.engine, names, types, links, engine().constraints(),
-                        engine().wire(), o_.mapping_.layout->labels, o_.mapping_.layout_pin);
+    binary_message::put(a, o_.liberty_->texts, o_.options_.corner_names, o_.options_.engine, names, types, links, engine().constraints(), engine().wire(),
+                        o_.mapping_.layout->labels, o_.mapping_.layout_pin);
     // Existing checkpoints end at layout_pin and contain ideal clocks only.
     std::vector<uint32_t> propagated;
     const auto& clocks = engine().constraints().clocks;
@@ -1566,26 +1594,40 @@ private:
   size_t by_driver_generation_ = ~size_t{0};
 };
 
-// Defined after Whatif_impl: the constructor's unwind path destroys whatif_, which needs the complete type.
-Physical_ranker::Physical_ranker(Options options) : options_(std::move(options)) {
-  if (options_.liberty_texts.empty()) {
+std::shared_ptr<const Physical_ranker::Liberty> Physical_ranker::read_liberty(Options& options) {
+  if (options.liberty_texts.empty()) {
     throw std::invalid_argument("Physical_ranker needs at least one Liberty corner");
   }
-  std::vector<const liberty::timing::Library*> pointers;
-  libraries_.reserve(options_.liberty_texts.size());
-  for (const auto& text : options_.liberty_texts) {
-    libraries_.push_back(liberty::timing::parse(text));
+  std::vector<liberty::timing::Library> libraries;
+  for (const auto& text : options.liberty_texts) {
+    libraries.push_back(liberty::timing::parse(text));
   }
-  for (const auto& library : libraries_) {
+  std::vector<const liberty::timing::Library*> pointers;
+  for (const auto& library : libraries) {
     pointers.push_back(&library);
   }
-  std::vector<std::string> names = options_.corner_names;
-  for (size_t i = names.size(); i < libraries_.size(); ++i) {
+  std::vector<std::string> names = options.corner_names;
+  for (size_t i = names.size(); i < libraries.size(); ++i) {
     names.push_back("corner" + std::to_string(i));
   }
-  types_ = Cell_types::build(pointers, names);
+  const Sdc_units units{libraries.front().time_unit_ps, libraries.front().capacitance_unit_ff};
+  return std::make_shared<const Liberty>(std::move(options.liberty_texts), Cell_types::build(pointers, names), units);
+}
+
+// Defined after Whatif_impl: the constructor's unwind path destroys whatif_, which needs the complete type.
+Physical_ranker::Physical_ranker(Options options) : Physical_ranker(read_liberty(options), std::move(options)) {}
+
+Physical_ranker::Physical_ranker(std::shared_ptr<const Liberty> liberty, Options&& options)
+    : liberty_(std::move(liberty)), types_(liberty_->types), options_(std::move(options)) {
   options_.engine.true_slack_in_rank = true;  // the placer's consumers read the slack's sign and size
-  sdc_units_ = {libraries_.front().time_unit_ps, libraries_.front().capacitance_unit_ff};
+}
+
+std::unique_ptr<Physical_ranker> Physical_ranker::twin() const {
+  std::unique_ptr<Physical_ranker> other(new Physical_ranker(liberty_, Options(options_)));
+  other->trace_worst_setup_ = trace_worst_setup_;
+  other->copy_virtual_model(*this);
+  other->set_si(si_couplings_, si_options_);
+  return other;
 }
 
 std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::string_view bytes) {

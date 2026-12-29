@@ -95,9 +95,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
 
   // RC names are already interned. Use their identity for lookup only,
   // keeping the ordered occurrence map below for deterministic slack ties.
-  struct Name_hash {
-    size_t operator()(const Name& name) const noexcept { return absl::Hash<const std::string*>{}(&name.str()); }
-  };
+  using Name_hash = Name::Identity_hash;
   struct Cell_index {
     uint32_t index;
     bool mapped;

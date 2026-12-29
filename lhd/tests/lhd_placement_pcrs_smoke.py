@@ -306,10 +306,10 @@ if part(1):
     assert manual['separate_leaf_pins'] == [scheduled_pin]
     assert any(b['children'] == [scheduled_pin] for n in manual['networks'] for b in n['branches'] if b['leaf'])
 
-    # Replay the same search with full graph binding and compare timing and physical decisions.
+    # Replay the same search with new wires in every trial and compare timing and physical decisions.
     run('clock_full', clock_opts + ['--set', 'synth.clock.tree.incremental_trials=false'])
     full = json.loads((root / 'clock_full/synth/place/pcrs_clock.json').read_text())
-    assert full['useful_skew']['journal_trials'] == 0
+    assert full['useful_skew']['incremental_trials'] == 0
     for field in ('baseline', 'selected', 'trials'):
         assert full['useful_skew'][field] == search[field], field
     assert full['networks'] == network['networks']

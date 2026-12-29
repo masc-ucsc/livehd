@@ -77,6 +77,10 @@ Net_wire_rc technology_net_wire_rc(const physical::Technology& tech, const std::
 // The clock model of the nondefault rule shared by the most USE CLOCK nets of the floorplan (the default rule wins a tie
 // and covers nets without a rule). Clock planning and placement price every clock net with this one model.
 const Wire_rc& dominant_clock_rc(const Net_wire_rc&, const physical::Floorplan&);
+// A net that estimate_floorplan_rc gives a wire: a signal with at least two pins.
+bool has_placed_wire(const physical::Net&);
+// The wire model of a net by its use and its routing rule.
+const Wire_rc& net_wire_rc(const physical::Floorplan&, const physical::Net&, const Net_wire_rc&);
 // Driver-aware clock/signal RC for a mapped physical timing checkpoint.
 physical::Parasitics estimate_floorplan_rc(const physical::Floorplan&, const physical::Technology&, const Net_wire_rc&);
 // Optional per-driver calibration for the native leaf and trunk wires in a placement trial.

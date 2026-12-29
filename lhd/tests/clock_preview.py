@@ -128,7 +128,7 @@ if group in ("rcx", "all"):
         search = read(extracted / "preview_keep/pcrs_clock.json")["useful_skew"]
         assert search["placement_rcx"] and not search["rcx_fallback_nets_total"]
         assert search["unbalanced_setup_ps"] != original["unbalanced_setup_ps"]
-        assert bool(search["journal_trials"]) == (incremental == "true")
+        assert bool(search["incremental_trials"]) == (incremental == "true")
         assert all(t["clock_rc"].startswith("rcx:placement_flute:") for t in estimates.values())
         assert routes["keep"]["reject"] == ["setup"]
         assert routes["short_feedback"]["hold_ps"] >= 10 and not routes["short_feedback"]["reject"]

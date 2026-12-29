@@ -213,7 +213,11 @@ struct Clock_tree {
 struct Clock_plan_cache {
   struct State;
   std::shared_ptr<State> state;
+  std::shared_ptr<State> first;  // what the first plan of the session made
   size_t grouping_hits = 0, reused_stages = 0, fitted_stages = 0;
+  // Two sessions planned at the same time, this one with nothing to start from. It now holds and counts what a single session would that
+  // made the plans of `before` first and then its own.
+  void follow(Clock_plan_cache&& before);
 };
 Clock_tree plan_clock_tree(const std::vector<Clock_sink>& sinks, const std::vector<Clock_driver>& drivers, const Clock_limits& limits,
                            const std::optional<Clock_source>& source = {}, Clock_plan_cache* cache = nullptr);

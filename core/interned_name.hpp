@@ -5,6 +5,7 @@
 #include <compare>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <functional>
 #include <ostream>
@@ -136,6 +137,14 @@ public:
     a.append(b.str());
     return std::move(a);
   }
+
+  // The identity of the name, without reading its text. For lookups only: the order of a container with this hash changes from run to run.
+  struct Identity_hash {
+    size_t operator()(const Name& name) const noexcept {
+      const auto h = reinterpret_cast<uintptr_t>(name.s_) * uintptr_t{0x9e3779b97f4a7c15};
+      return h ^ (h >> 32U);
+    }
+  };
 
   friend std::ostream& operator<<(std::ostream& os, const Name& name) { return os << name.str(); }
   // fmt finds this by argument-dependent lookup.

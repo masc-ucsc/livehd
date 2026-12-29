@@ -7,7 +7,7 @@ cc_library(
     hdrs = ["cell_edge_rules.hpp", "interval_occupancy.hpp", "route_store.hpp", "physical.hpp", "mapped_graph.hpp", "metal_properties.hpp", "routing_geometry.hpp", "routing_rules.hpp", "pin_access.hpp", "routing_occupancy.hpp", "routing_connectivity.hpp", "signal_via.hpp", "cut_rules.hpp", "via_checks.hpp", "tech_profile.hpp", "lef_writer.hpp", "row_access.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":index_union_find", "//core", "//graph", "//third_party/misc/lef/lef", "//third_party/misc/def/def", "@abseil-cpp//absl/container:inlined_vector", "@rapidjson", "@zlib//:zlib"],
+    deps = [":index_union_find", "//core", "//graph", "//third_party/misc/lef/lef", "//third_party/misc/def/def", "@abseil-cpp//absl/container:flat_hash_map", "@abseil-cpp//absl/container:inlined_vector", "@rapidjson", "@zlib//:zlib"],
 )
 cc_library(
     name = "index_union_find",

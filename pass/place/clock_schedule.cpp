@@ -4,15 +4,15 @@
 #include <cmath>
 #include <format>
 #include <ranges>
+#include <stop_token>
 
-#include "inou/lefdef/mapped_graph.hpp"
+#include "core/worker_pool.hpp"
 #include "pass/place/pcrs/clock_tree.hpp"
-#include "pass/timing/physical_rank.hpp"
 
 namespace livehd::placement {
 namespace {
 struct Clock_path_target {
-  std::string launch_pin, endpoint_pin;
+  Pin_label launch_pin, endpoint_pin;
   std::optional<Schedule_leaf> launch, capture;
   double delay_needed_ps = 0, delay_period_ps = 0;
 };
@@ -60,32 +60,6 @@ struct Measurement {
   bool constraints_supported() const { return unsupported_checks.empty(); }
   Tree_slack slack() const { return {score.setup, score.hold, score.setup_tns}; }
   size_t slew, cap, fanout;
-};
-// A timing pin is numeric within a bound graph. Only the pins compared across physical
-// trial graphs need a stable instance/port identity. Keep this binding through journal edits.
-class Clock_pin_binding {
-  std::unordered_map<uint32_t, Pin_label> labels;
-  std::unordered_map<uint32_t, Name> ports;
-
-public:
-  void bind(const timing::fast::Netlist& netlist) {
-    labels.clear();
-    ports.clear();
-    for (const auto& port : netlist.ports()) {
-      ports.emplace(port.cell, port.name);
-    }
-  }
-  Pin_label get(const timing::fast::Bound_graph& graph, uint32_t pin) {
-    if (const auto it = labels.find(pin); it != labels.end()) {
-      return it->second;
-    }
-    const auto& netlist = *graph.netlist;
-    const auto cell = netlist.cell_of(pin);
-    const Pin_label value
-        = graph.cell_node[cell].is_invalid() ? Pin_label(ports.at(cell)) : Pin_label(Name(graph.name(cell)), Name(netlist.pin_type(pin).name));
-    labels.emplace(pin, value);
-    return value;
-  }
 };
 // The timer uses the domain's rising edge for sequential pins. Mark the cones of inverted launches
 // and the captures that can use the primary clock's falling edge for both setup and hold.
@@ -218,11 +192,10 @@ std::array<bool, 2> active_edges(const timing::fast::Netlist& netlist, uint32_t 
   return active[0] || active[1] ? active : std::array{true, true};
 }
 
-Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layout& layout, Clock_pin_binding& binding, bool electrical_detail,
-                    bool schedule_paths, double hold_margin, bool pin_slacks, bool check_pulses, bool gate_edits) {
-  const auto& engine = *timer.engine();
-  const auto& bound = *timer.bound();
-  const auto& netlist = *bound.netlist;
+Measurement measure(Clock_trial_timer& timer, const Clock_trial_layout& layout, bool electrical_detail, bool schedule_paths, double hold_margin,
+                    bool pin_slacks, bool check_pulses, bool gate_edits) {
+  const auto& engine = timer.engine();
+  const auto& netlist = timer.netlist();
   Measurement result{};
   if (check_pulses) {
     result.pulses.emplace();
@@ -234,7 +207,7 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     }
   }
   result.port_source_pair = layout.port_source_pair;
-  const auto label = [&](uint32_t pin) { return binding.get(bound, pin); };
+  const auto label = [&](uint32_t pin) { return timer.label(pin); };
   uint32_t worst = timing::fast::no_index, worst_hold = timing::fast::no_index;
 
   const auto half_cycle = engine.report().unsupported_clock_phase && layout.score_half_cycle
@@ -435,7 +408,16 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
   }
   if (schedule_paths && (result.score.hold < 0 || result.score.setup < 0)) {
     result.ranked_paths = true;
-    std::vector<std::tuple<double, std::string, bool, uint32_t>> failing;
+    struct Failing_path {
+      double slack;
+      Clock_path_target path;
+      bool hold;
+      uint32_t pin;
+      bool operator<(const Failing_path& o) const {
+        return std::tie(slack, path.endpoint_pin, hold, pin) < std::tie(o.slack, o.path.endpoint_pin, o.hold, o.pin);
+      }
+    };
+    std::vector<Failing_path> failing;
     std::map<uint64_t, size_t> leaves;
     std::map<std::tuple<size_t, size_t, bool>, double> slacks;
     auto vertex = [&](const std::optional<Schedule_leaf>& group) -> size_t {
@@ -472,7 +454,7 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
           }
         }
         if (slack < 0 && pin != (hold ? worst_hold : worst)) {
-          failing.emplace_back(slack, path.endpoint_pin, hold, pin);
+          failing.push_back({slack, std::move(path), hold, pin});
         }
       }
     }
@@ -505,15 +487,14 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     for (const auto& [anchor, total] : sums) {
       result.leaf_arrival.emplace(anchor, total.first / double(total.second));
     }
-    std::ranges::sort(failing);
+    std::sort(failing.begin(), failing.end());
     std::set<std::tuple<bool, uint64_t, uint64_t>> pairs;
     const auto key = [](bool hold, const Clock_path_target& t) { return std::tuple{hold, t.launch ? t.launch->anchor : 0, t.capture ? t.capture->anchor : 0}; };
     pairs.insert(key(false, result.setup_path));
     pairs.insert(key(true, result.hold_path));
-    for (const auto& [slack, name, hold, pin] : failing) {
-      auto t = target(pin, hold);
-      if (pairs.insert(key(hold, t)).second) {
-        result.alternative_paths.emplace_back(std::move(t), hold);
+    for (auto& [slack, path, hold, pin] : failing) {
+      if (pairs.insert(key(hold, path)).second) {
+        result.alternative_paths.emplace_back(std::move(path), hold);
       }
     }
   }
@@ -743,126 +724,45 @@ void compensate_setup(std::vector<Proposal>& candidates, const Proposal& hold_pr
 
 Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsigned rounds, double period_fraction, double hold_margin_ps,
                                             const Hold_repair_options& hold_repair, const physical::Technology& tech, const Net_wire_rc& wires,
-                                            std::unique_ptr<timing::fast::Physical_ranker> ranker,
-                                            const std::function<Clock_trial_layout(const Clock_schedule&)>& build,
-                                            const std::function<void(Clock_trial_layout&)>& resolve_sdc, Clock_gate_search* gates, bool incremental,
-                                            const Reset_follow* reset_follow, const Clock_rc_estimator& estimate) {
-  // Keep the previous graph alive through the next bind. The ranker caches the
-  // graph address and epoch, and a fresh library can reuse both.
-  std::unique_ptr<hhds::GraphLibrary> library;
-  std::shared_ptr<hhds::Graph> graph;
-  auto timer = std::move(ranker);
-  timer->propagate_clocks();
-  Clock_schedule_result out{initial};
-  std::optional<physical::Floorplan> bound_floorplan;
-  std::shared_ptr<const physical::Parasitics> bound_rc;
-  std::map<std::string, Wire_rc> bound_branch_rc;
-  Clock_pin_binding pin_binding;
+                                            std::unique_ptr<timing::fast::Physical_ranker> ranker, const Clock_tree_builder& build_in,
+                                            std::vector<pcrs::Clock_plan_cache>& plans, const std::function<void(Clock_trial_layout&)>& resolve_sdc,
+                                            Clock_gate_search* gates, bool incremental, const Reset_follow* reset_follow, const Clock_rc_estimator& estimate,
+                                            int threads) {
+  Clock_trial_timer main_timer(std::move(ranker), tech, wires, estimate, incremental);
+  Clock_schedule_result out{{}, initial};
+  // What a search makes its trees with, and what it has made. Two searches that run at the same time share none of it.
+  struct Lane {
+    Clock_trial_timer& timer;
+    std::vector<pcrs::Clock_plan_cache>& plans;
+    Clock_trial_counts& counts;
+    std::stop_token stop{};  // nobody waits for the search any more
+  };
+  const Lane alone{main_timer, plans, out};
   const bool gate_edits
       = gates
         && (gates->check_pulses || gates->budget || gates->clone_budget || gates->leaf_candidates || !gates->leaves.empty() || !gates->partitions.empty());
-  const auto read_measurement = [&](const Clock_trial_layout& layout, bool rank_paths) {
-    auto result = measure(*timer, layout, pin_binding, hold_repair.area_um2 > 0 || (gates && gates->clone_candidates), rank_paths, hold_margin_ps,
+  const auto time_layout_in = [&](const Lane& lane, Clock_trial_layout& layout, bool rank_paths) {
+    resolve_sdc(layout);
+    ++(lane.timer.evaluate(layout.floorplan, layout.branch_rc) ? lane.counts.incremental_trials : lane.counts.full_evaluations);
+    lane.counts.rcx_fallbacks += lane.timer.fallbacks();
+    auto result = measure(lane.timer, layout, hold_repair.area_um2 > 0 || (gates && gates->clone_candidates), rank_paths, hold_margin_ps,
                           hold_repair.batch && hold_repair.area_um2 > 0, gates && gates->check_pulses, gate_edits);
     if (gates) {
       restore_gate_checks(result, gates->active);
     }
     return result;
   };
-  const auto time_layout = [&](Clock_trial_layout& layout, bool rank_paths = false) {
-    resolve_sdc(layout);
-    const auto& fp = layout.floorplan;
-    // Same physical instances and connectivity permit exact journal edits.
-    // Branch or gate insertion and deletion bind a fresh graph and establish a new baseline.
-    if (incremental && bound_floorplan && fp.components.size() == bound_floorplan->components.size() && fp.terminals == bound_floorplan->terminals
-        && fp.nets == bound_floorplan->nets && layout.branch_rc == bound_branch_rc) {
-      std::set<Name> changed;
-      std::vector<size_t> resize;
-      bool same = true;
-      for (size_t i = 0; i < fp.components.size(); ++i) {
-        const auto& a = bound_floorplan->components[i];
-        const auto& b = fp.components[i];
-        if (a.name != b.name) {
-          same = false;
-          break;
-        }
-        if (a.macro != b.macro) {
-          resize.push_back(i);
-        }
-        if (a.place != b.place || a.macro != b.macro) {
-          changed.insert(a.name);
-        }
-      }
-      if (same) {
-        auto& edits = timer->whatif();
-        const auto mark = edits.mark();
-        try {
-          for (auto i : resize) {
-            edits.resize(fp.components[i].name.str(), fp.components[i].macro.str());
-          }
-          if (estimate) {
-            // Coupling changes neighboring loads even on nets with no moved pins.
-            // Reprice the complete layout and journal all changes against the last full bind.
-            if (!changed.empty()) {
-              const auto rc = estimate(fp, layout.branch_rc);
-              if (rc.nets.size() != bound_rc->nets.size()) {
-                throw std::invalid_argument("changed PCRS RCX net set");
-              }
-              for (size_t i = 0; i < rc.nets.size(); ++i) {
-                if (rc.nets[i] != bound_rc->nets[i]) {
-                  edits.set_net(rc.nets[i]);
-                }
-              }
-            }
-          } else {
-            std::vector<size_t> touched_nets;
-            for (size_t i = 0; i < fp.nets.size(); ++i) {
-              if (std::ranges::any_of(fp.nets[i].connections, [&](const auto& pin) { return changed.contains(pin.instance); })) {
-                touched_nets.push_back(i);
-              }
-            }
-            const auto rc = estimate_floorplan_rc(fp, tech, wires, layout.branch_rc, std::span<const size_t>(touched_nets));
-            for (const auto& net : rc.nets) {
-              edits.set_net(net);
-            }
-          }
-          timer->evaluate_edits();
-          auto result = read_measurement(layout, rank_paths);
-          edits.rollback(mark);
-          ++out.journal_trials;
-          return result;
-        } catch (const std::domain_error&) {
-          edits.rollback(mark);
-        } catch (const std::invalid_argument&) {
-          edits.rollback(mark);
-        } catch (...) {
-          edits.rollback(mark);
-          throw;
-        }
-      }
+  const auto evaluate_in = [&](const Lane& lane, const Clock_schedule& schedule, bool rank_paths) {
+    if (lane.stop.stop_requested()) {
+      throw std::runtime_error("this clock search is not needed any more");
     }
-    auto lib = std::make_unique<hhds::GraphLibrary>();
-    auto g = physical::mapped_graph(*lib, fp, tech, nullptr, true);
-    auto rc = std::make_shared<physical::Parasitics>(estimate ? estimate(fp, layout.branch_rc) : estimate_floorplan_rc(fp, tech, wires, layout.branch_rc));
-    (void)timer->evaluate(g, rc, {});
-    pin_binding.bind(*timer->bound()->netlist);
-    graph = std::move(g);
-    library = std::move(lib);
-    if (incremental) {
-      bound_floorplan = fp;
-      bound_branch_rc = layout.branch_rc;
-      if (estimate) {
-        bound_rc = std::move(rc);
-      }
-    }
-    ++out.full_evaluations;
-    return read_measurement(layout, rank_paths);
+    auto layout = build_in(schedule, lane.plans);
+    ++lane.counts.timed;
+    return time_layout_in(lane, layout, rank_paths);
   };
-  const auto evaluate = [&](const Clock_schedule& schedule, bool rank_paths = false) {
-    auto layout = build(schedule);
-    ++out.timed;
-    return time_layout(layout, rank_paths);
-  };
+  const auto build = [&](const Clock_schedule& schedule) { return build_in(schedule, plans); };
+  const auto time_layout = [&](Clock_trial_layout& layout, bool rank_paths = false) { return time_layout_in(alone, layout, rank_paths); };
+  const auto evaluate = [&](const Clock_schedule& schedule, bool rank_paths = false) { return evaluate_in(alone, schedule, rank_paths); };
   auto nominal = initial;
   nominal.balance = false;
   auto current = evaluate(nominal, rounds > 0 || initial.windows);
@@ -1034,7 +934,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     }
     return slack;
   };
-  const auto share_slack = [&](Clock_schedule& schedule, Measurement& tree, bool long_waits) {
+  const auto share_slack = [&](const Lane& lane, Clock_schedule& schedule, Measurement& tree, bool long_waits) {
     Windows search;
     const auto unpadded = schedule;
     const auto base = tree.leaf_arrival;
@@ -1127,7 +1027,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       last = padded;
       ++search.rounds;
       try {
-        auto trial = evaluate(padded, true);
+        auto trial = evaluate_in(lane, padded, true);
         if (!trial.pulse_failure().empty() || !trial.constraints_supported()) {
           if (search.decision != "accepted") {
             search.decision = trial.pulse_failure().empty() ? "unsupported_constraints" : trial.pulse_failure();
@@ -1193,9 +1093,9 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       Measurement tree;
       size_t splits = 0;
     };
-    const auto search_windows = [&](bool long_waits) {
+    const auto search_windows = [&](const Lane& lane, bool long_waits) {
       Found found{{}, unpadded, unpadded_tree};
-      found.search = share_slack(found.schedule, found.tree, long_waits);
+      found.search = share_slack(lane, found.schedule, found.tree, long_waits);
       // What still limits the period may be leaves whose pins want different arrivals. Divided, they start from the tree without padding
       // again. False: that does not pay, and the leaves stay as they were.
       const auto divide = [&](Leaf_parts parted) {
@@ -1205,11 +1105,11 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         auto apart = unpadded;
         apart.leaf_part = std::move(parted.part);
         try {
-          auto tree = evaluate(apart, true);
+          auto tree = evaluate_in(lane, apart, true);
           if (!tree.pulse_failure().empty() || !tree.constraints_supported()) {
             return false;
           }
-          auto trial = share_slack(apart, tree, long_waits);
+          auto trial = share_slack(lane, apart, tree, long_waits);
           trial.rounds += found.search.rounds + 1;
           if (!leaf_delays_pay(charged(found.tree), charged(tree))) {
             found.search.rounds = trial.rounds;
@@ -1233,21 +1133,51 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       }
       return found;
     };
+    std::unique_ptr<Clock_trial_timer> second_timer;
+    struct Second_search {
+      std::stop_source stop;
+      Async_worker worker;
+      ~Second_search() { stop.request_stop(); }  // the worker, joined after this, need not finish what nobody will read
+    };
     const auto search_share = [&](double share) {
       hold_loss_ps = share > 0 && std::isfinite(period) ? share * period : 0;
       lowest_hold = std::min(0., unpadded_tree.score.hold) - hold_loss_ps;
-      auto best = search_windows(false);
-      if ((initial.split_windows || hold_loss_ps > 0) && best.tree.score.setup < 0) {
-        // Longer waits can also lead the rounds to a worse tree, so that both searches run.
-        auto longer = search_windows(true);
-        const auto timed_trees = best.search.rounds + longer.search.rounds;
-        const bool held = best.search.held || longer.search.held;
-        if (leaf_delays_pay(charged(best.tree), charged(longer.tree))) {
-          best = std::move(longer);
-        }
-        best.search.rounds = timed_trees;
-        best.search.held = held;
+      // Longer waits can also lead the rounds to a worse tree, so that both searches run: with a thread to spare at the same time. Where the
+      // short waits are enough, the other search was for nothing and nothing of it counts.
+      const bool both = initial.split_windows || hold_loss_ps > 0;
+      const bool beside = both && threads > 1;
+      if (beside && !second_timer) {
+        second_timer = main_timer.twin();
       }
+      std::vector<pcrs::Clock_plan_cache> own_plans(plans.size());
+      Clock_trial_counts counts;
+      std::optional<Found> longer;
+      Second_search second;
+      const auto search_longer = [&] { longer = search_windows({beside ? *second_timer : main_timer, own_plans, counts, second.stop.get_token()}, true); };
+      if (beside) {
+        second.worker.start(search_longer);
+      }
+      auto best = search_windows(alone, false);
+      if (!both || best.tree.score.setup >= 0) {
+        return best;
+      }
+      if (beside) {
+        second.worker.get();
+      } else {
+        search_longer();
+      }
+      for (size_t domain = 0; domain < plans.size(); ++domain) {
+        own_plans[domain].follow(std::move(plans[domain]));
+      }
+      plans = std::move(own_plans);
+      out.add(counts);
+      const auto timed_trees = best.search.rounds + longer->search.rounds;
+      const bool held = best.search.held || longer->search.held;
+      if (leaf_delays_pay(charged(best.tree), charged(longer->tree))) {
+        best = std::move(*longer);
+      }
+      best.search.rounds = timed_trees;
+      best.search.held = held;
       return best;
     };
     auto best = search_share(initial.window_hold_loss);

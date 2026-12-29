@@ -790,12 +790,13 @@ namespace {
 struct Floorplan_pins {
   const physical::Floorplan& fp;
   const physical::Technology& tech;
-  std::unordered_map<std::string_view, const physical::Component*> instances;
+  std::unordered_map<Name, const physical::Component*, Name::Identity_hash> instances;
   std::unordered_map<std::string_view, const physical::Terminal*> ports;
 
   Floorplan_pins(const physical::Floorplan& floorplan, const physical::Technology& technology) : fp(floorplan), tech(technology) {
+    instances.reserve(fp.components.size());
     for (const auto& c : fp.components) {
-      instances.emplace(c.name.view(), &c);
+      instances.emplace(c.name, &c);
     }
     for (const auto& t : fp.terminals) {
       ports.emplace(t.name, &t);
@@ -813,7 +814,7 @@ struct Floorplan_pins {
       y = t.y;
       output = t.direction == "INPUT";
     } else {
-      const auto& c = *instances.at(conn.instance.view());
+      const auto& c = *instances.at(conn.instance);
       const auto& master = tech.macros.at(c.macro);
       if (c.place.status == physical::Status::UNPLACED) {
         return std::nullopt;
@@ -832,7 +833,7 @@ std::optional<Wire_span> placed_wire_span(const physical::Floorplan& fp, const p
   Wire_span total{};
   bool found = false;
   for (const auto& net : fp.nets) {
-    if (net.connections.size() < 2 || net.use == "POWER" || net.use == "GROUND") {
+    if (!has_placed_wire(net)) {
       continue;
     }
     std::optional<physical::Rect> bounds;
@@ -855,6 +856,17 @@ physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const 
   return estimate_floorplan_rc(fp, tech, wire, {});
 }
 
+bool has_placed_wire(const physical::Net& net) { return net.connections.size() >= 2 && net.use != "POWER" && net.use != "GROUND"; }
+
+const Wire_rc& net_wire_rc(const physical::Floorplan& fp, const physical::Net& net, const Net_wire_rc& wire) {
+  if (net.use != "CLOCK") {
+    return wire.signal;
+  }
+  const auto rule = fp.snapshot_ndr.net_rules.find(net.name.view());
+  const auto spaced = rule == fp.snapshot_ndr.net_rules.end() ? wire.clock_by_rule.end() : wire.clock_by_rule.find(rule->second);
+  return spaced == wire.clock_by_rule.end() ? wire.clock : spaced->second;
+}
+
 physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const physical::Technology& tech, const Net_wire_rc& wire,
                                            const std::map<std::string, Wire_rc>& driver_rc, std::optional<std::span<const size_t>> subset,
                                            physical::Pin_locations* pin_locations) {
@@ -864,7 +876,7 @@ physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const 
   const size_t count = subset ? subset->size() : fp.nets.size();
   for (size_t i = 0; i < count; ++i) {
     const auto& net = fp.nets.at(subset ? (*subset)[i] : i);
-    if (net.connections.size() < 2 || net.use == "POWER" || net.use == "GROUND") {
+    if (!has_placed_wire(net)) {
       continue;
     }
     std::vector<std::pair<std::string, std::pair<double, double>>> pins;
@@ -891,17 +903,8 @@ physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const 
       throw std::invalid_argument("no physical driver on " + net.name);
     }
     const auto override = driver_rc.find(driver);
-    const auto* rc = &wire.signal;
-    if (override != driver_rc.end()) {
-      rc = &override->second;
-    } else if (net.use == "CLOCK") {
-      rc = &wire.clock;
-      const auto rule = fp.snapshot_ndr.net_rules.find(net.name.view());
-      if (rule != fp.snapshot_ndr.net_rules.end() && wire.clock_by_rule.contains(rule->second)) {
-        rc = &wire.clock_by_rule.at(rule->second);
-      }
-    }
-    result.nets.push_back(placement::steiner_rc(driver, pins, *rc, fp.dbu));
+    const auto& rc = override == driver_rc.end() ? net_wire_rc(fp, net, wire) : override->second;
+    result.nets.push_back(placement::steiner_rc(driver, pins, rc, fp.dbu));
   }
   return result;
 }

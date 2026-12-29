@@ -147,6 +147,76 @@ TEST(PhysicalRank, WireDelayLowersTheSlackOfTheEndpointItFeeds) {
   EXPECT_EQ(wire.ranking()->layout->net_pins.size(), 4u);
 }
 
+TEST(PhysicalRank, WiresThatTheCallerSolvedGiveTheSameTiming) {
+  Design design;
+  fast::Physical_ranker whole(options()), given(options());
+  for (auto* ranker : {&whole, &given}) {
+    ranker->set_virtual_default({"BUF", 16, {"BUF"}});  // for the load of the second net, which is too much for its driver
+  }
+  const auto compare = [&] {
+    const auto &a = *whole.engine(), &b = *given.engine();
+    ASSERT_EQ(whole.bound()->netlist->pins(), given.bound()->netlist->pins());
+    EXPECT_EQ(a.report().wns_ps, b.report().wns_ps);
+    for (uint32_t pin = 0; pin < whole.bound()->netlist->pins(); ++pin) {
+      EXPECT_EQ(a.slack(pin), b.slack(pin)) << pin;
+      EXPECT_EQ(a.hold_slack(pin), b.hold_slack(pin)) << pin;
+      for (unsigned t = 0; t < 2; ++t) {
+        EXPECT_EQ(a.arrival(pin, 0, t), b.arrival(pin, 0, t)) << pin;
+        EXPECT_EQ(a.slew(pin, 0, t), b.slew(pin, 0, t)) << pin;
+      }
+    }
+  };
+  const auto placed = std::make_shared<ph::Parasitics>(*rc(5, 2000));
+  placed->nets[1].nodes[1].capacitance_ff = 60;
+  (void)whole.evaluate(design.graph, placed, {});
+  given.evaluate_wires(design.graph, [&](fast::Wire_model& wire) {
+    const auto& netlist = *given.bound()->netlist;
+    const auto pin_of = [&](const livehd::Pin_label& label) {
+      for (uint32_t pin = 0; pin < netlist.pins(); ++pin) {
+        const auto cell = netlist.cell_of(pin);
+        if (given.bound()->cell_node[cell].is_valid() && label == std::format("{}:{}", given.bound()->name(cell), netlist.pin_type(pin).name)) {
+          return pin;
+        }
+      }
+      ADD_FAILURE() << label;
+      return fast::no_index;
+    };
+    fast::Net_solver solver;
+    fast::Net_solver::Solved solved;
+    for (const auto& net : placed->nets) {
+      const std::vector<uint32_t> pins{pin_of(net.nodes[0].pin), pin_of(net.nodes[1].pin)};
+      ASSERT_TRUE(solver.solve(netlist, net, pins, 0, pins[0], solved));
+      fast::set_wire(wire, netlist, pins, pins[0], solved);
+    }
+  });
+  compare();
+  const float with_wires = given.engine()->report().wns_ps;
+  // Every call starts from no wires at all.
+  given.evaluate_wires(design.graph, [](fast::Wire_model&) {});
+  (void)whole.evaluate(design.graph, rc(0, 0), {});
+  compare();
+  EXPECT_GT(given.engine()->report().wns_ps, with_wires + 10);
+}
+
+TEST(PhysicalRank, ATwinTimesTheSameWithoutTheOther) {
+  Design design;
+  auto first = std::make_unique<fast::Physical_ranker>(options());
+  first->set_virtual_default({"BUF", 16, {"BUF"}});
+  first->set_si(std::make_shared<std::vector<fast::Si_coupling>>(1, fast::Si_coupling{livehd::Pin_label("ua:Q"), livehd::Pin_label("inv:Y"), 4.f}), {3, 0.01f});
+  const auto placed = std::make_shared<ph::Parasitics>(*rc(5, 2000));
+  placed->nets[1].nodes[1].capacitance_ff = 60;
+  (void)first->evaluate(design.graph, placed, {});
+  const auto slack = first->engine()->report().wns_ps;
+  const auto rounds = first->si_statistics().first_rounds;
+  const auto twin = first->twin();
+  EXPECT_EQ(twin->engine(), nullptr);
+  first.reset();
+  (void)twin->evaluate(design.graph, placed, {});
+  EXPECT_EQ(twin->engine()->report().wns_ps, slack);
+  EXPECT_EQ(twin->si_statistics().resolved_pairs, 1u);
+  EXPECT_EQ(twin->si_statistics().first_rounds, rounds);
+}
+
 TEST(PhysicalRank, SharedTargetsUseOccurrenceIdentityAndOwnTheirValues) {
   Design design;
   auto policy = options();

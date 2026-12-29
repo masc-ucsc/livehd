@@ -10,12 +10,10 @@
 
 #include "clock_clone.hpp"
 #include "clock_hold.hpp"
+#include "clock_trial_timer.hpp"
 #include "pass/place/pcrs/clock_gate.hpp"
 #include "technology_rc.hpp"
 
-namespace livehd::timing::fast {
-class Physical_ranker;
-}
 namespace livehd::placement {
 struct Clock_schedule {
   std::map<uint64_t, unsigned> drive_steps;
@@ -172,7 +170,17 @@ struct Reset_follow_pin {
   std::vector<Pin_label> sinks;
 };
 using Reset_follow = std::vector<Reset_follow_pin>;
-struct Clock_schedule_result {
+struct Clock_trial_counts {
+  unsigned timed = 0, incremental_trials = 0, full_evaluations = 0;  // trees, those that kept the wires of the nets they did not change, and the others
+  size_t rcx_fallbacks = 0;                                          // the nets of all these trees that have no wire from the extraction
+  void add(const Clock_trial_counts& other) {
+    timed += other.timed;
+    incremental_trials += other.incremental_trials;
+    full_evaluations += other.full_evaluations;
+    rcx_fallbacks += other.rcx_fallbacks;
+  }
+};
+struct Clock_schedule_result : Clock_trial_counts {
   Clock_schedule schedule;
   std::optional<Clock_score> baseline, selected;
   unsigned offset_rejections = 0, hold_rejections = 0;
@@ -200,14 +208,15 @@ struct Clock_schedule_result {
   std::optional<Clock_score> after_delays;
   double selected_max_shift_ps = 0;
   std::vector<Clock_schedule_trial> trials;
-  unsigned timed = 0, infeasible = 0, accepted = 0;
-  unsigned journal_trials = 0, full_evaluations = 0;
+  unsigned infeasible = 0, accepted = 0;
 };
-using Clock_rc_estimator = std::function<physical::Parasitics(const physical::Floorplan&, const std::map<std::string, Wire_rc>&)>;
+// Plans and places the tree of a schedule. `plans` has the planning session of each domain.
+using Clock_tree_builder = std::function<Clock_trial_layout(const Clock_schedule&, std::vector<pcrs::Clock_plan_cache>& plans)>;
+// With more than one thread two searches can run at the same time. The result does not depend on `threads`.
 Clock_schedule_result choose_clock_schedule(const Clock_schedule&, unsigned rounds, double period_fraction, double hold_margin_ps,
                                             const Hold_repair_options& hold_repair, const physical::Technology&, const Net_wire_rc&,
-                                            std::unique_ptr<timing::fast::Physical_ranker>,
-                                            const std::function<Clock_trial_layout(const Clock_schedule&)>& build,
-                                            const std::function<void(Clock_trial_layout&)>& resolve_sdc, Clock_gate_search* gates = nullptr,
-                                            bool incremental = true, const Reset_follow* reset_follow = nullptr, const Clock_rc_estimator& estimate = {});
+                                            std::unique_ptr<timing::fast::Physical_ranker>, const Clock_tree_builder& build,
+                                            std::vector<pcrs::Clock_plan_cache>& plans, const std::function<void(Clock_trial_layout&)>& resolve_sdc,
+                                            Clock_gate_search* gates, bool incremental, const Reset_follow* reset_follow, const Clock_rc_estimator& estimate,
+                                            int threads);
 }  // namespace livehd::placement

@@ -3520,8 +3520,6 @@ float Engine::endpoint_requirement(size_t e, size_t s, unsigned t,
       return inf;
     }
   } else {
-    unsigned worst_edge = 0;
-    uint32_t worst_capture = no_index;
     const auto type = netlist_->type_of(cell);
     for (const auto &arc : types_.arcs_into(type, netlist_->local_of(pin))) {
       if (!arc_enabled(cell, arc)) {
@@ -3542,10 +3540,11 @@ float Engine::endpoint_requirement(size_t e, size_t s, unsigned t,
         continue;
       }
       const float budget = endpoint_budget(e, g, domain);
+      std::vector<Path_point> points;
       const float credit =
-          clock_spread_
-              ? setup_clock_credit(pin, s, t, clock_pin, arc.falling, nullptr)
-              : 0;
+          clock_spread_ ? setup_clock_credit(pin, s, t, clock_pin, arc.falling,
+                                             path ? &points : nullptr)
+                        : 0;
       const float check =
           budget - types_.lookup(table, query) + capture.arrival + credit -
           (options_.predict_gate_insertion
@@ -3553,15 +3552,13 @@ float Engine::endpoint_requirement(size_t e, size_t s, unsigned t,
                : 0.f);
       if (check < requirement) {
         requirement = check;
-        worst_edge = arc.falling;
-        worst_capture = clock_pin;
+        if (path) {
+          *path = std::move(points);
+        }
       }
     }
     if (requirement == inf) {
       return inf;
-    }
-    if (path && clock_spread_) {
-      setup_clock_credit(pin, s, t, worst_capture, worst_edge, path);
     }
   }
   requirement -= endpoint.unclocked ? 0.f : clock.uncertainty_ps;
