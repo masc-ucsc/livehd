@@ -10,6 +10,7 @@
 #include "clock_gate.hpp"  // //graph
 #include "hhds/graph.hpp"
 #include "loop_cleanup.hpp"
+#include "memory_module.hpp"
 #include "preparation_budget.hpp"
 #include "reassoc.hpp"
 #include "register_merge.hpp"
@@ -102,6 +103,7 @@ public:
   std::unique_ptr<Prepared_design> prepare(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry, std::string_view from_pass,
                                            bool specialize, Loop_reassoc reassociate_loops, const State_options& state);
   [[nodiscard]] unsigned reused() const { return reused_; }
+  Memory_lowering_memo memories;
 
 private:
   std::unique_ptr<Prepared_design> kept_;

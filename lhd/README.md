@@ -274,7 +274,7 @@ region delay budget, since that region has no measured path yet.
 
 Hold repair starts with a 1% hold target and a 1% setup margin.
 `synth.dr.hold_setup_tolerance_percent` limits cumulative setup loss to
-0.1% of the path measured before repair. There is no fixed minimum loss.
+1% of the path measured before repair. There is no fixed minimum loss.
 Clock fallback checks each routed candidate against its own path delay.
 
 Spacing options ending in `_tracks` use the pitch perpendicular to the

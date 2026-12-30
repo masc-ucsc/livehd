@@ -1845,13 +1845,53 @@ TEST(Physical, DefUnsupportedRouteMustNotDisappear) {
                         << " + USE POWER ;\nEND SPECIALNETS\nEND DESIGN\n";
     return read_def(path.string());
   };
-  for (const std::string other : {"+ RECT M1 ( 0 0 ) ( 10 10 )", "+ POLYGON M1 ( 0 0 ) ( 10 0 ) ( 10 10 )", "+ SHIELD VSS M1 20 ( 0 0 ) ( 100 0 )"}) {
+  for (const std::string other : {"+ RECT M1 ( 0 0 ) ( 11 11 )", "+ MASK 1 + RECT M1 ( 0 0 ) ( 10 10 )", "+ POLYGON M1 ( 0 0 ) ( 10 0 ) ( 10 10 )",
+                                  "+ SHIELD VSS M1 20 ( 0 0 ) ( 100 0 )"}) {
     EXPECT_THROW(special(other + " " + rail), std::runtime_error) << other;
     EXPECT_THROW(special(rail + " " + other), std::runtime_error) << other;
+  }
+  const auto tech = read_lef({routing_lef().string()});
+  const std::string patch = "+ RECT M1 ( 0 0 ) ( 10 10 )";
+  for (const auto& route : {patch + " " + rail, rail + " " + patch}) {
+    const auto fp = special(route);
+    const auto shapes = route_geometry(tech, fp, fp.special_nets.at(0), true);
+    ASSERT_EQ(shapes.size(), 1502);
+    EXPECT_EQ(std::ranges::count(shapes,
+                                 Shape{
+                                     "M1", {0, 0, 10, 10}
+    }),
+              1);
   }
   const auto with_vias = special(rail + vias);  // more of them than the parser keeps: it hands over the net once more
   ASSERT_EQ(with_vias.special_nets.at(0).wires.size(), 1);
   EXPECT_EQ(with_vias.special_nets[0].wires[0].paths.size(), 1501);
+}
+TEST(Physical, SpecialRectanglesSurvivePartialCallbacksAndRoundTrip) {
+  std::string text
+      = "VERSION 5.8 ;\nDESIGN top ;\nUNITS DISTANCE MICRONS 1000 ;\nDIEAREA ( 0 0 ) ( 2000 5000 ) ;\n"
+        "SPECIALNETS 1 ;\n- supply ( * supply ) + USE POWER\n";
+  std::vector<Shape> expected;
+  for (int i = 0; i < 1001; ++i) {
+    text += std::format("+ RECT M1 ( 1 {} ) ( 98 {} )\n", 4 * i, 4 * i + 2);
+    expected.push_back({
+        "M1", {1, double(4 * i), 98, double(4 * i + 2)}
+    });
+  }
+  text += "+ FIXED + SHAPE STRIPE + RECT M1 ( 101 1 ) ( 111 98 ) ;\nEND SPECIALNETS\nEND DESIGN\n";
+  expected.push_back({
+      "M1", {101, 1, 111, 98}
+  });
+  const auto fp = read_def_text(text, "rectangles.def");
+  const auto tech = read_lef({routing_lef().string()});
+  const auto& net = fp.special_nets.at(0);
+  EXPECT_EQ(route_geometry(tech, fp, net, true), expected);
+  ASSERT_FALSE(net.wires.empty());
+  EXPECT_EQ(net.wires[net.wires.size() - 1].type, "FIXED");
+  EXPECT_EQ(net.wires[net.wires.size() - 1].paths.at(0).shape, "STRIPE");
+  const auto path = (std::filesystem::path(std::getenv("TEST_TMPDIR")) / "stripes.def").string();
+  write_def(fp, path);
+  const auto reread = read_def(path, &fp);
+  EXPECT_EQ(reread.special_nets, fp.special_nets);
 }
 namespace {
 Wire power_wire(const std::string& type, int paths, int64_t y) {

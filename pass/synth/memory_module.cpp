@@ -56,16 +56,28 @@ std::string memory_instance_key(const hhds::Node_class& mem) {
   return std::format("{:016x}", livehd::hash_util::fnv1a64(std::format("{}/{}", parent, gu::default_instance_name(mem))));
 }
 
+bool Memory_lowering_memo::restore(hhds::GraphLibrary& target, const std::string& name, const Key& key) const {
+  const auto it = keys_.find(name);
+  return it != keys_.end() && it->second == key && target.copy_from(definitions_, name);
+}
+
+void Memory_lowering_memo::remember(const hhds::GraphLibrary& source, const std::string& name, const Key& key) {
+  if (definitions_.copy_from(source, name)) {
+    keys_.insert_or_assign(name, key);
+  }
+}
+
 namespace {
 
 struct Scratch {
   fs::path path;
   // Local to one lowering invocation. Compare the complete generated RTL
   // (modulo its top name) and the transformations applied after import.
-  using Key = std::tuple<hhds::GraphLibrary*, std::string, std::string, bool, std::string, std::map<std::string, std::vector<bool>>>;
+  using Key = std::pair<hhds::GraphLibrary*, Memory_lowering_memo::Key>;
   std::map<Key, std::shared_ptr<hhds::Graph>> lowered;
+  Memory_lowering_memo* memo;
 
-  Scratch() {
+  explicit Scratch(Memory_lowering_memo* shared) : memo(shared) {
     // The system temporary directory (TMPDIR first), not a hard-coded /tmp: big designs lower many memories and a
     // tmpfs /tmp fills up.
     std::error_code ec;
@@ -810,12 +822,17 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       if (const auto pos = rtl->find(name); pos != std::string::npos) {
         rtl->erase(pos, name.size());
         const auto async = mem.attr(attrs::memory_async_reset);
-        key.emplace(lib, std::move(*rtl), reset_input_name, async.has() && async.get() != 0, init_const ? init_const->to_pyrope() : "", observed);
+        key.emplace(lib, Memory_lowering_memo::Key{std::move(*rtl), reset_input_name, async.has() && async.get() != 0,
+                                                   init_const ? init_const->to_pyrope() : "", observed});
         if (auto it = scratch->lowered.find(*key); it != scratch->lowered.end()) {
           std::vector<std::shared_ptr<hhds::Graph>> copies;
           auto copy = specialize::clone_definition(copies, it->second, name);
           copy->get_input_node().attr(attrs::specialization_origin).del();
           reused = true;
+        } else if (scratch->memo && scratch->memo->restore(*lib, name, key->second)) {
+          scratch->lowered.emplace(std::move(*key), lib->find_io(name)->get_graph());
+          reused = true;
+          diag::stat("pass.synth", "memory-lowering-reuse", "progress").msg("reused the lowered definition of {}", name).emit();
         }
       }
     }
@@ -1022,6 +1039,9 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     }
     imported.delete_graphio(name);
     if (key) {
+      if (scratch->memo) {
+        scratch->memo->remember(*lib, name, key->second);
+      }
       scratch->lowered.emplace(std::move(*key), lib->find_io(name)->get_graph());
     }
   } else if (!reused) {
@@ -1119,8 +1139,8 @@ std::shared_ptr<hhds::Graph> enclose_native_memory(hhds::Graph& parent, const hh
 }
 
 std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold pass_mode,
-                                                               uint64_t max_bits, bool drop_init, std::vector<Memory_row>* report,
-                                                               const Direct_memory& direct) {
+                                                               uint64_t max_bits, bool drop_init, std::vector<Memory_row>* report, const Direct_memory& direct,
+                                                               Memory_lowering_memo* memo) {
   std::vector<std::shared_ptr<hhds::Graph>> modules;
   std::unique_ptr<Scratch> scratch;
   fs::path rtl;
@@ -1328,7 +1348,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         continue;
       }
       if (map && !scratch) {
-        scratch = std::make_unique<Scratch>();
+        scratch = std::make_unique<Scratch>(memo);
         fs::create_directory_symlink(memory_rtl_dir(), scratch->path / "rtl");
         rtl = scratch->path / "rtl";
       }

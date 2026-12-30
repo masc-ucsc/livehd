@@ -121,7 +121,7 @@ struct Post_route_hold_io {
   unsigned route_attempts = 8;        // bounded local routes per timing round while findings eliminate fixes
   size_t protect_fanout = 0;          // preserve routed signals with at least this many loads (0: off)
   // Cumulative setup loss as a fraction of the critical path measured before repair.
-  double setup_tolerance_frac = 0.001;
+  double setup_tolerance_frac = 0.01;
   bool path_setup = false;            // synth.dr.hold_path_setup: chains at both ends of a path share its setup slack
   double max_area_frac = 0.05;        // delay cells add at most this share of the cell area (0: no cap)
   std::string buffer = "auto";        // delay cell master; auto: the smallest-area buffer the Liberty offers

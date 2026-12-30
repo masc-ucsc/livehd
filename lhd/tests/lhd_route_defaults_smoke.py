@@ -125,7 +125,7 @@ with ThreadPoolExecutor() as pool:
     loss = "synth.clock.tree.window_hold_loss"
     protected = pool.submit(run, "protected", f"{loss}=0")
     no_windows = pool.submit(run, "no_windows", "synth.clock.tree.windows=false")
-    assert plain.result()["options"][loss] == "0.2"
+    assert plain.result()["options"][loss] == "0.1"
     assert loss not in protected.result()["options"]
     assert loss not in no_windows.result()["options"]
     assert recorded(plain.result()) == in_effect(), recorded(plain.result())

@@ -11886,7 +11886,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // the placement and not after it.
   const auto hold_target = delay_option(opts, "dr.hold_target_percent", "1", true);
   const auto hold_setup_margin = delay_option(opts, "dr.hold_setup_margin_percent", "1");
-  const auto hold_setup_tolerance = delay_option(opts, "dr.hold_setup_tolerance_percent", "0.1");
+  const auto hold_setup_tolerance = delay_option(opts, "dr.hold_setup_tolerance_percent", "1");
   const auto hold_min_gain = delay_option(opts, "dr.hold_min_gain_percent", "0");
   const auto detour_slack = delay_option(opts, "dr.detour_slack_percent", "1%", true);
   const auto via_reduce_slack = delay_option(opts, "dr.via_reduce_slack_percent", "0", true);

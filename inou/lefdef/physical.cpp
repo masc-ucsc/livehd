@@ -1840,8 +1840,8 @@ int nondefault_cb(defrCallbackType_e, defiNonDefault *source,
 // Never silently drop a route feature: doing so could open a FIXED net or
 // erase a power-grid obstruction while leaving the handoff apparently valid.
 bool supported_routing(DefContext &c, const defiNet &net, bool special) {
-  if (!net.hasSubnets() && (!net.hasNonDefaultRule() || (c.snapshot && !special)) && !net.numPolygons() && !net.numRectangles() && !net.numShields()
-      && !net.numNoShields() && !net.numPaths()) {
+  if (!net.hasSubnets() && (!net.hasNonDefaultRule() || (c.snapshot && !special)) && !net.numPolygons() && (special || !net.numRectangles())
+      && !net.numShields() && !net.numNoShields() && !net.numPaths()) {
     return true;
   }
   c.error = "unsupported DEF routing geometry on net " + plain_divider_name(net.name());
@@ -1932,12 +1932,49 @@ const Shared_list<Wire> *known_wires(const DefContext &c, bool special, const st
   const size_t i = special ? c.fp.special_nets.size() : c.fp.nets.size();
   return i < known.size() && known[i].name == name ? &known[i].wires : nullptr;
 }
+// A standalone SPECIALNETS RECT has absolute coordinates. A special wire has
+// flush ends, so a stripe along either axis with an integral centerline gives
+// the exact same metal. Prefer the thinner stripe when both directions work.
+// The parser discards the rectangles on each partial or wire callback. The
+// last batch can also arrive with the completed net, without a wire.
+bool special_rectangles(DefContext& c, const defiNet& net) {
+  if (!net.numRectangles()) {
+    return true;
+  }
+  if (!c.special_wires) {
+    c.special_wires.emplace(known_wires(c, true, plain_divider_name(net.name())));
+  }
+  std::string_view previous;
+  for (int i = 0; i < net.numRectangles(); ++i) {
+    const std::string_view type = net.rectRouteStatus(i);
+    const int64_t xl = net.xl(i), yl = net.yl(i), xh = net.xh(i), yh = net.yh(i);
+    const int64_t dx = xh - xl, dy = yh - yl;
+    const bool horizontal = dy % 2 == 0 && (dy <= dx || dx % 2 != 0);
+    const int64_t width = horizontal ? dy : dx;
+    if (net.rectMask(i) || (type != "ROUTED" && type != "FIXED" && type != "COVER") || dx <= 0 || dy <= 0 || width % 2 || width > INT_MAX) {
+      c.error = "unsupported DEF special rectangle on net " + plain_divider_name(net.name());
+      return false;
+    }
+    if (type != previous) {
+      c.special_wires->start(std::string(type), 0);
+      previous = type;
+    }
+    const int64_t x = horizontal ? xl : xl + width / 2;
+    const int64_t y = horizontal ? yl + width / 2 : yl;
+    c.special_wires->add({
+        net.rectName(i), width, net.rectShapeType(i), {Route_point{x, y, {}}, Route_point{horizontal ? xh : x, horizontal ? y : yh, {}}},
+           {},
+           false
+    });
+  }
+  return true;
+}
 // The parser hands over a special net wire by wire, a long wire in several
 // parts, and frees each part afterwards: a second copy of a power grid would
 // take as much memory as all the rest of a frame.
 int special_wire_cb(defrCallbackType_e kind, defiNet *net, defiUserData data) {
   auto &c = *static_cast<DefContext *>(data);
-  if (!supported_routing(c, *net, true)) {
+  if (!supported_routing(c, *net, true) || !special_rectangles(c, *net)) {
     return 1;
   }
   if (!c.special_wires) {
@@ -1976,6 +2013,9 @@ int net_cb(defrCallbackType_e kind, defiNet *net, defiUserData data) {
     c.fp.snapshot_ndr.net_rules.emplace(n.name.str(), net->nonDefaultRule());
   }
   if (special) {
+    if (!special_rectangles(c, *net)) {
+      return 1;
+    }
     if (c.special_wires) {
       n.wires = c.special_wires->finish();
       c.special_wires.reset();

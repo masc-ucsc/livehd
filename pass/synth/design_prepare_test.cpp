@@ -129,6 +129,34 @@ TEST(DesignPrepare, MemoReusesAnUnchangedSourceAndGivesPrivateCopies) {
   ASSERT_TRUE(memo.prepare(sources, true, "pass.bsyn", true, Loop_reassoc::guarded, {}));
   EXPECT_EQ(memo.reused(), 2u);  // guarded arithmetic differs between mappers
 }
+TEST(DesignPrepare, RepeatedMappingsGetIndependentLoweredMemories) {
+  Preparation_memo memo;
+  hhds::GraphLibrary source, first, second;
+  auto graph = source.create_io("bank")->create_graph();
+  (void)graph_util::create_typed_node(*graph, Ntype_op::Not);
+  const Memory_lowering_memo::Key key{"body", "reset", false, "0", {{"q", {true, false}}}};
+  memo.memories.remember(source, "bank", key);
+  (void)graph->create_node();
+  ASSERT_TRUE(memo.memories.restore(first, "bank", key));
+  (void)first.find_io("bank")->get_graph()->create_node();
+  auto changed = key;
+  changed.observed["q"][1] = true;
+  EXPECT_FALSE(memo.memories.restore(second, "bank", changed));
+  changed = key;
+  changed.async_reset = true;
+  EXPECT_FALSE(memo.memories.restore(second, "bank", changed));
+  changed = key;
+  changed.rtl += "edited";
+  EXPECT_FALSE(memo.memories.restore(second, "bank", changed));
+  EXPECT_FALSE(second.find_io("bank"));
+  ASSERT_TRUE(memo.memories.restore(second, "bank", key));
+  size_t count = 0;
+  for (const auto node : second.find_io("bank")->get_graph()->body().nodes()) {
+    EXPECT_EQ(graph_util::type_op_of(node), Ntype_op::Not);
+    ++count;
+  }
+  EXPECT_EQ(count, 1u);
+}
 TEST(DesignPrepare, AdmissionRefusalIsStickyAndNeverPublishesAPartialPrivateCopy) {
   hhds::GraphLibrary library;
   auto opaque = library.create_io("opaque");

@@ -1352,7 +1352,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "shared again on the divided tree, as long as that pays, up to twelve times. All of this "
      "runs twice, with waits up to the spread of the clock arrivals and with waits up to the period that the slowest path needs, and the "
      "tree with the better setup slack is kept. synth.clock.tree.schedule includes it"},
-    {"clock.tree.window_hold_loss", "0.2", Synth_set_option::Kind::file,
+    {"clock.tree.window_hold_loss", "0.1", Synth_set_option::Kind::file,
      "with synth.clock.tree.windows, how much worse than the worst hold path of the tree without padding the padding may make a hold path, "
      "as a share of the shortest clock period (0 to 1): the hold repair after the route pays for the setup that this gains. Above 0 a leaf "
      "may also wait longer than the arrivals differ, up to the period that the slowest path needs (0: hold stays). auto starts with 0.2 "
@@ -2096,10 +2096,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "routes only what that opens"},
     {"dr.hold_keep_wns", "true", Synth_set_option::Kind::boolean,
      "with dr.hold_repair: every delayed pin keeps at least the design's setup WNS of before the repair (and the margin), so "
-     "the frequency the design reaches does not change; false: only the margin"},
+     "the frequency the design reaches changes by no more than dr.hold_setup_tolerance_percent allows; false: only the margin"},
     {"dr.hold_max_area_frac", "0.05", Synth_set_option::Kind::file,
      "with dr.hold_repair: the delay cells add at most this share of the placed standard-cell area (0: no cap)"},
-    {"dr.hold_setup_tolerance_percent", "0.1", Synth_set_option::Kind::file, "with dr.hold_repair: cumulative setup loss below the floor as a percentage of the initial critical path delay"},
+    {"dr.hold_setup_tolerance_percent", "1", Synth_set_option::Kind::file, "with dr.hold_repair: cumulative setup loss below the floor as a percentage of the initial critical path delay"},
     {"dr.hold_path_setup", "false", Synth_set_option::Kind::boolean,
      "with dr.hold_repair: a delay chain at the end of a path gets only the setup slack that the shared chain at its start leaves; false: "
      "each chain is planned on the slack of its own pins"},

@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -91,6 +92,28 @@ struct Memory_row {
 // mapped body and we retain the native boundary until partition.
 using Direct_memory = std::function<bool(std::string_view, const hhds::Node_class&, const hhds::Node_class&)>;
 
+// Repeated mappings of one source lower the same arrays. Keep one unmodified
+// definition per name before state sweeping and clock gating. Every mapping
+// receives its own copy, including the first one.
+class Memory_lowering_memo {
+public:
+  struct Key {
+    std::string rtl;  // emitted body without the module name
+    std::string reset_port;
+    bool async_reset;
+    std::string initializer;
+    std::map<std::string, std::vector<bool>> observed;
+    auto operator<=>(const Key&) const = default;
+  };
+
+  bool restore(hhds::GraphLibrary& target, const std::string& name, const Key& key) const;
+  void remember(const hhds::GraphLibrary& source, const std::string& name, const Key& key);
+
+private:
+  hhds::GraphLibrary definitions_;
+  std::map<std::string, Key> keys_;
+};
+
 // Replace memories selected for lowering with named child modules. Native
 // memories whose cgen form is an inline array are also enclosed in a module.
 // The returned definitions belong to the parents' scratch graph library.
@@ -99,7 +122,8 @@ using Direct_memory = std::function<bool(std::string_view, const hhds::Node_clas
 // A lowered memory's read port whose readers all take constant Get_mask windows of its word has every bit outside
 // those windows cleared at the module output, so the mapper drops the read mux logic of the bits nobody observes.
 std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold mode, uint64_t max_bits,
-                                                               bool drop_init, std::vector<Memory_row>* report = nullptr, const Direct_memory& direct = {});
+                                                               bool drop_init, std::vector<Memory_row>* report = nullptr, const Direct_memory& direct = {},
+                                                               Memory_lowering_memo* memo = nullptr);
 
 // The part of a `cgen_memory_*` module name that tells which memory it encloses: its definition and its name there, whatever region of
 // the definition holds it.
