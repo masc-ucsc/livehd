@@ -8832,10 +8832,6 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
         // The register of a split variable needs a value for the bits it
         // holds only, and those are known at the end too.
         const bool split = split_state_.contains(sym);
-        if (p.complete() && !split) {
-          reset_stores.emplace_back(sym, const_text(p.assemble()));
-          continue;
-        }
         auto& pending = split ? state_part(*sym)->reset : pending_async_resets_[sym];
         if (pending.parts.bits == 0) {
           pending.parts.bits = p.bits;
@@ -9070,17 +9066,8 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
         if (visible && rst_sym->getType().getBitWidth() == 1 && is_reset_like_name(rst_sym->name)) {
           Reset_arm arm;
           bool ok = harvest_reset_arm(cs->ifTrue, arm, /*allow_loads=*/false) && arm.loads.empty() && arm.bit_stores.empty();
-          // Fold the constant slices; unlike the async twin there is no
-          // cross-process queue here, so an incompletely covered register simply
-          // declines the peel (the uncovered bits would have to HOLD, which one
-          // reset value cannot express).
-          for (const auto& [sym, p] : arm.partials) {
-            if (!p.complete()) {
-              ok = false;
-              break;
-            }
-            arm.stores.emplace_back(sym, const_text(p.assemble()));
-          }
+          // No cross-process queue for synchronous resets. Leave incomplete writes in the data logic.
+          ok = ok && arm.partials.empty();
           for (const auto& [sym, value] : arm.stores) {
             (void)value;
             if (reset_attr_syms_.contains(sym) || split_state_.contains(sym) || mem_syms_.contains(sym)) {
@@ -9221,6 +9208,37 @@ bool Slang_module_state::Reset_slices::add(int64_t lo, int64_t width, const slan
   return true;
 }
 
+// Writes within one reset arm take effect in source order. Keep the untouched
+// ends of earlier writes, including their x/z bits, until the final fold.
+bool Slang_module_state::Reset_slices::write(int64_t lo, slang::SVInt value) {
+  const int64_t width = value.getBitWidth();
+  const auto hi = lo + width;
+  if (lo < 0 || width <= 0 || static_cast<uint64_t>(hi) > bits) {
+    return false;
+  }
+  for (size_t i = 0; i < slices.size();) {
+    const auto& old = slices[i];
+    const auto end = old.lo + old.width;
+    if (end <= lo || hi <= old.lo) {
+      ++i;
+      continue;
+    }
+    auto prior = std::move(slices[i]);
+    if (i + 1 != slices.size()) {
+      slices[i] = std::move(slices.back());
+    }
+    slices.pop_back();
+    if (prior.lo < lo) {
+      slices.push_back({prior.lo, lo - prior.lo, prior.value.slice(lo - prior.lo - 1, 0)});
+    }
+    if (hi < end) {
+      slices.push_back({hi, end - hi, prior.value.slice(prior.width - 1, hi - prior.lo)});
+    }
+  }
+  slices.push_back({lo, width, std::move(value)});
+  return true;
+}
+
 bool Slang_module_state::Reset_slices::complete() const {
   if (bits == 0 || slices.empty()) {
     return false;
@@ -9229,7 +9247,7 @@ bool Slang_module_state::Reset_slices::complete() const {
   for (const auto& sl : slices) {
     covered += static_cast<uint64_t>(sl.width);
   }
-  // add() already refused overlaps and out-of-range slices, so a full bit
+  // The slices are disjoint and in range, so a full bit
   // count is exact coverage of [0, bits).
   return covered == bits;
 }
@@ -9310,25 +9328,18 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
     it->second.insert_or_assign(entry, std::move(v));
     return true;
   };
-  // PARTIAL (bit-range) reset writes: `if (!rst_b) begin q[9:1] <= 0; q[0] <= 1; end`
-  // is one constant reset value spelled across several slices. Requiring a
-  // whole-reg NamedValue write rejected it, and the whole always block then
-  // demoted to a SYNCHRONOUS reset -- a real behaviour change (the reset no
-  // longer takes effect off the clock edge), which LEC refutes. Accumulate the
-  // slices per reg and fold them into one `initial=` value once every bit of
-  // the reg is covered; anything short of full coverage still demotes, because
-  // the uncovered bits would have to HOLD, which a reset value cannot express.
-  auto partial_of = [&](const slang::ast::ValueSymbol* sym) -> Reset_slices* {
-    for (auto& [s, p] : out.partials) {
-      if (s == sym) {
-        return &p;
-      }
-    }
-    out.partials.emplace_back(sym, Reset_slices{});
-    return &out.partials.back().second;
+  // Resolve selectors while the loop variables are live. Apply nonblocking
+  // writes after blocking writes, in source order within each group.
+  struct Reset_write {
+    const slang::ast::ValueSymbol* sym;
+    uint64_t bits;
+    int64_t lo;
+    slang::SVInt value;
+    bool in_loop;
   };
-  std::function<bool(const slang::ast::Expression&, const slang::SVInt&)> harvest_constant
-      = [&](const slang::ast::Expression& lhs, const slang::SVInt& value) -> bool {
+  std::vector<Reset_write> immediate, deferred;
+  std::function<bool(const slang::ast::Expression&, const slang::SVInt&, bool)> harvest_constant
+      = [&](const slang::ast::Expression& lhs, const slang::SVInt& value, bool nonblocking) -> bool {
     if (lhs.kind == ExpressionKind::Concatenation) {
       // Match assign_to: the rightmost destination receives the low bits.
       // Keep SVInt slices (rather than a host integer) so wide constants and
@@ -9348,7 +9359,7 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
         }
         auto part = packed.slice(offset + width - 1, offset);
         part.setSigned(dest.type->isSigned());
-        if (!harvest_constant(dest, part)) {
+        if (!harvest_constant(dest, part, nonblocking)) {
           return false;
         }
         offset += width;
@@ -9378,16 +9389,15 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
       }
       return true;
     }
-    if (lhs.kind == ExpressionKind::NamedValue && split) {
-      // Its registers have some of the bits each.
-      auto* p = partial_of(sym);
-      p->bits = static_cast<uint64_t>(tinfo(sym->getType()).bits);
-      return p->add(0, static_cast<int64_t>(p->bits), value);
+    auto& writes = nonblocking ? deferred : immediate;
+    const auto reg_bits = split || held_as_bits(*sym) ? static_cast<slang::bitwidth_t>(tinfo(sym->getType()).bits) : sym->getType().getBitWidth();
+    if (!reg_bits) {
+      return false;
     }
     if (lhs.kind == ExpressionKind::NamedValue) {
-      out.stores.emplace_back(sym, const_text(value));
-      if (is_tracked(*sym)) {
-        out.stores.emplace_back(&drive_symbol(*sym), const_text(drive_digits(value)));
+      writes.push_back({sym, reg_bits, 0, value.resize(reg_bits), false});
+      if (!split && is_tracked(*sym)) {
+        writes.push_back({&drive_symbol(*sym), reg_bits, 0, drive_digits(writes.back().value), false});
       }
       return true;
     }
@@ -9400,10 +9410,6 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
     if (!resolve_packed_lvalue(lhs, lv) || lv.base != sym || !lv.dyn_off.empty()) {
       return false;
     }
-    const uint64_t reg_bits = held_as_bits(*sym) ? static_cast<uint64_t>(tinfo(sym->getType()).bits) : sym->getType().getBitWidth();
-    if (reg_bits == 0) {
-      return false;
-    }
     // The bits outside the declared range are not written.
     const auto lo = std::max(lv.const_off, lv.reach_lo);
     const auto hi = std::min(lv.const_off + lv.width, lv.reach_hi + 1);
@@ -9413,16 +9419,9 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
     const auto placed = [&](const slang::SVInt& v) {
       return v.resize(static_cast<slang::bitwidth_t>(lv.width)).slice(static_cast<int32_t>(hi - lv.const_off - 1), static_cast<int32_t>(lo - lv.const_off));
     };
-    auto* p = partial_of(sym);
-    p->bits = reg_bits;
-    p->in_loop |= loop_depth > 0;
-    if (!p->add(lo, hi - lo, placed(value))) {
-      return false;
-    }
+    writes.push_back({sym, reg_bits, lo, placed(value), loop_depth > 0});
     if (is_tracked(*sym)) {
-      auto* drive = partial_of(&drive_symbol(*sym));
-      drive->bits = reg_bits;
-      return drive->add(lo, hi - lo, placed(drive_digits(value)));
+      writes.push_back({&drive_symbol(*sym), reg_bits, lo, placed(drive_digits(value)), loop_depth > 0});
     }
     return true;
   };
@@ -9495,7 +9494,7 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
           }
           return false;
         }
-        return harvest_constant(as.left(), cv->integer());
+        return harvest_constant(as.left(), cv->integer(), as.isNonBlocking());
       }
       case StatementKind::VariableDeclaration:
         // A header-declared counter (`for (int i = 0; ...)`): slang wraps the
@@ -9568,7 +9567,35 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
       default: return false;
     }
   };
-  return harvest(arm);
+  if (!harvest(arm)) {
+    return false;
+  }
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, Reset_slices> constants;
+  std::vector<const slang::ast::ValueSymbol*> order;
+  for (auto* writes : {&immediate, &deferred}) {
+    for (auto& w : *writes) {
+      auto& parts = constants[w.sym];
+      if (parts.slices.empty()) {
+        order.push_back(w.sym);
+        parts.bits = w.bits;
+      }
+      parts.in_loop |= w.in_loop;
+      if (!parts.write(w.lo, std::move(w.value))) {
+        return false;
+      }
+    }
+  }
+  // Emit exactly one value per complete register. Leave split state and
+  // partial coverage for the caller's per-process ownership checks.
+  for (const auto* sym : order) {
+    auto& parts = constants.at(sym);
+    if (split_state_.contains(sym) || !parts.complete()) {
+      out.partials.emplace_back(sym, std::move(parts));
+    } else {
+      out.stores.emplace_back(sym, parts.slices.size() == 1 ? const_text(parts.slices.front().value) : const_text(parts.assemble()));
+    }
+  }
+  return true;
 }
 
 void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std::string_view initial, std::string_view reset_ref, bool edge_pos,

@@ -9,7 +9,7 @@
 <body>
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">All tasks</a>
 <a href="#flow">Proposed flow</a><a href="#logic">Logic sizing</a><a href="#fix">Which fix</a><a href="#measured">Measured</a><a href="#clock">Clock arrival</a><a href="#retime">Retiming</a>
-<a href="#solve">Joint sizing</a><a href="#synth">Current synthesis</a>
+<a href="#solve">Joint sizing</a><a href="#synth">Current synthesis</a><a href="#ariane-sizing">Ariane runtime</a>
 <a href="#physical">Current physical flow</a><a href="#limits">Limits and logs</a><a href="#test">Evaluation</a></nav>
 <main>
 <h1><strong class="item-id">2d-sizing</strong> Size first, then choose between clock arrival, retiming and new logic</h1>
@@ -32,7 +32,8 @@ delivers what synthesis asks for.</p>
 <li>Carry the virtual data plan across synthesis, placement and global routing (GR). Compare its cost with
 the same plan materialized under identical RC.</li>
 <li>Try local gate strengths before BSYN chooses cones. Measure which cones leave or enter the
-<a href="#logic">critical window after sizing</a> and how much structural search this saves.</li>
+<a href="#logic">critical window after sizing</a> and how much structural search this saves.
+Track the <a href="#ariane-sizing">time spent sizing candidates that lose</a>.</li>
 <li>Report for each critical path <a href="#fix">which fix can work</a>, before any of the new fixes exists. A
 <a href="#measured">first measurement</a> with a separate tool shows how much G and H can gain.</li>
 <li>List the few loops and port paths that set the shortest period, and send BSYN there first. On the designs measured, at most 11 endpoints
@@ -506,6 +507,52 @@ master. Loaded outputs, virtual nets, insufficient margin or missing exact relat
 Full checks can revert the pass. <code>settle_design_fanout</code> can put mandatory buffers back. Count the
 published graph after that audit.</td></tr>
 </tbody></table>
+
+<h3 id="ariane-sizing">Where sizing time goes on Ariane with six jobs</h3>
+<p><strong>Sizing took 89% of elapsed time and averaged 1.06 busy cores.</strong> Regional mapping averaged
+3.95 busy cores. This snapshot spans the start of synthesis through the eighth candidate comparison.
+It excludes the ninth candidate in progress and all later work.</p>
+<table>
+<thead><tr><th>Phase</th><th>Wall time (s)</th><th>Share</th><th>Mean busy cores</th></tr></thead>
+<tbody>
+<tr><td>Setup and compilation through graph save</td><td>1.45</td><td>0.07%</td><td>—</td></tr>
+<tr><td>Memory optimization and coloring</td><td>5.93</td><td>0.30%</td><td>0.97</td></tr>
+<tr><td>Regional mapping · <code>pass.bsyn</code></td><td>154.10</td><td>7.83%</td><td>3.95</td></tr>
+<tr><td>Design sizing · <code>pass.tmap.size</code></td><td>1,750.32</td><td>88.97%</td><td>1.06</td></tr>
+<tr><td>Comparisons · <code>pass.tmap.backcover</code></td><td>34.85</td><td>1.77%</td><td>2.63</td></tr>
+<tr><td>Other driver work</td><td>20.74</td><td>1.05%</td><td>—</td></tr>
+<tr><td><strong>Through eight comparisons</strong></td><td><strong>1,967.39</strong></td><td>100%</td><td>—</td></tr>
+</tbody></table>
+<p><strong>Why sizing repeats.</strong> BSYN sizes each candidate before comparing it with the best mapping
+so far. Calls 2–5 spent 807.91 seconds sizing four rejected alternatives, including two retries.
+The first call alone selected 25,598 cells and ran 79,701 trials in eight sweeps without reaching its work
+limit. A sweep is part of a call.</p>
+<table>
+<thead><tr><th>Call</th><th>Candidate</th><th>Mapping (s)</th><th>Sizing (s)</th><th>Comparison (s)</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>First mapping</td><td>24.19</td><td>273.75</td><td>1.22</td></tr>
+<tr><td>2</td><td>Revised timing target</td><td>11.49</td><td>202.91</td><td>7.52</td></tr>
+<tr><td>3</td><td>Retry keeping 50 regions</td><td>7.55</td><td>253.15</td><td>7.22</td></tr>
+<tr><td>4</td><td>Join regions on critical paths</td><td>51.13</td><td>153.52</td><td>6.61</td></tr>
+<tr><td>5</td><td>Retry keeping 33 regions</td><td>5.24</td><td>198.33</td><td>6.32</td></tr>
+<tr><td>6</td><td>Critical cones in 23 of 535 regions</td><td>10.15</td><td>246.29</td><td>1.22</td></tr>
+<tr><td>7</td><td>Native seed</td><td>16.29</td><td>198.11</td><td>1.20</td></tr>
+<tr><td>8</td><td>Generated blocks (<code>ware</code>)</td><td>28.06</td><td>224.26</td><td>3.53</td></tr>
+</tbody></table>
+<p>Deferring buffers still leaves their delay to compute. In two 2-second samples of the first sizing call,
+668 of 686 main-thread stacks included <code>Engine::tns</code>. Checking slack after a trial propagates
+changed arrivals through the <a href="../../pass/timing/engine.cpp">timing engine</a>.
+Of the same 686 stacks, 602 included <code>virtual_sink</code> and 477 included interpolation of delay or
+slew tables. These counts overlap. They describe the sampled intervals only.</p>
+<p><strong>What to try first.</strong> Size the changed regions and their boundary cells first, then compare
+the resulting candidate ranking with full sizing. Record any winner that the cheaper check would discard.
+Count <code>Tree_delays::get</code> hits, misses and table lookups per trial, including rollback. Check that
+reusing a delay preserves endpoint slacks, accepted moves and the winning mapping.</p>
+<p>Measured on an Apple M5 Max with an optimized build, a fresh work directory, <code>--set lhd.jobs=6</code>,
+<code>--stats</code>, <code>--bench</code> and <code>--until pass.bsyn</code>. Placement was enabled for
+the handoff with data and clock buffer realization deferred. Another synthesis run was active. In Perfetto,
+filter <code>slice</code> on <code>category = 'phase'</code>. Same-named worker slices overlap.
+Divide summed CPU time by summed wall time for busy cores. Totals use unrounded times.</p>
 
 <h2 id="physical">Current placement and route</h2>
 <p>Check the recipe before attributing work to a stage. The normal late path needs full placement, timing, resize,

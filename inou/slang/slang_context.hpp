@@ -303,9 +303,9 @@ struct Slang_module_state {
     uint64_t bits = 0;     // the register's declared width
     bool in_loop = false;  // some slice is written by a `for` loop of the reset arm
 
-    // false when the slice overlaps one already collected: last-wins ordering
-    // is not modelled here.
+    // Processes have no mutual priority. Only writes within one arm are ordered.
     bool         add(int64_t lo, int64_t width, const slang::SVInt& value);
+    bool         write(int64_t lo, slang::SVInt value);
     // The slices cover [0, bits) exactly once.
     bool         complete() const;
     // The folded whole-register value, `bits` wide and unsigned. Only valid

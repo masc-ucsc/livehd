@@ -234,7 +234,12 @@ Key invariants the lowering maintains:
   `clock_pin`/`posclk` attrs; extracted async-reset rungs become
   `initial`/`reset_pin`/`sync`/`negreset` attrs. Constant reset assignments to
   concatenations split recursively by destination width and signedness;
-  packed slices use the same offsets as ordinary writes. Synchronous constant
+  packed slices use the same offsets as ordinary writes. Within a reset arm,
+  constant nonblocking writes to a packed register take effect in source order.
+  For example, `q <= '0; q.mode <= 2'b11;` sets only the mode bits and clears
+  the rest. The reader folds the final bits into one reset value. Slices from
+  separate processes still need disjoint ownership and a common reset control
+  to share a register. Synchronous constant
   reset conditionals also preserve these attributes when several independent
   nonblocking conditionals share one clocked block. Their original guards stay
   in the data logic; blocks with overlapping destinations or blocking writes
