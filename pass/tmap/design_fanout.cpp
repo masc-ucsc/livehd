@@ -1568,7 +1568,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary &library,
     const auto places_of =
         [&](const hhds::Pin_class &sink, int bit,
             uint32_t ctx) -> std::optional<std::vector<Place>> {
-      using Places = std::vector<Place>;
+      std::vector<Place> places;
       const auto node = sink.get_master_node();
       const auto op = gu::type_op_of(node);
       if (node.is_output_node()) {
@@ -1591,11 +1591,11 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary &library,
             io_of && io_of->has_output(name)
                 ? inst.try_get_driver_pin(io_of->get_output_port_id(name))
                 : hhds::Pin_class{};
-        return up.is_invalid()
-                   ? Places{}
-                   : Places{{up, bit,
-                             parent->second}}; // an instance need not use every
-                                               // output of its module
+        // An instance need not use every output of its module.
+        if (!up.is_invalid()) {
+          places.emplace_back(up, bit, parent->second);
+        }
+        return places;
       }
       if (op == Ntype_op::Sub && !node.is_loop_subnode() && has_body(node)) {
         for (const auto &d : node.get_subnode_io()->get_input_pin_decls()) {
@@ -1605,7 +1605,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary &library,
           const auto child = child_context(ctx, node);
           const auto inner = node.get_subnode_graph()->get_input_pin(d.name);
           if (child && !inner.is_invalid()) {
-            return Places{{inner, bit, *child}};
+            places.emplace_back(inner, bit, *child);
+            return places;
           }
         }
         return std::nullopt;
@@ -1672,11 +1673,10 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary &library,
         return std::nullopt; // a cell, a memory, wiring the walk does not
                              // follow
       }
-      Places places;
       if (first >= 0) {
         for (const auto &edge : node.out_edges()) {
           for (int lane = first; lane < std::max(last, first + 1); ++lane) {
-            places.push_back({edge.driver, lane, ctx});
+            places.emplace_back(edge.driver, lane, ctx);
           }
           break;
         }
