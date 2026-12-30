@@ -840,11 +840,19 @@ choices under each option keep their own types and defaults.
 [Placement learning](../pass/place/README.md#placement-learning) normally
 compares two to four short legalized placements before full placement,
 including on a scratch run. Set `synth.place.learn.trials=2` to cap the
-comparison at two or `0` to disable it. Each stage has a GP cap of
-`synth.place.learn.iterations=200`. Trial count, solver iterations and
+comparison at two or `0` to disable it. The default GP cap is 200
+iterations per stage. Large, densely connected macro banks trigger
+1,500 iterations unless `synth.place.learn.iterations` is set explicitly.
+Macro trials skip chunks with fewer than three movable hard macros.
+Trial count, solver iterations and
 routing search limits bound the work. Elapsed time is reported for
 diagnostics. The placement watchdog (`synth.place.watchdog_s`) fails
 a stalled run. No learning trial goes beyond global routing.
+Independent probes can run together under `lhd.jobs`. Check
+`peak_batch` in `place_lessons.json` for concurrency and
+`extension_candidate` for a short comparison that improved timing
+and wirelength without increasing estimated routing overflow.
+This signal is advisory and never starts another run.
 
 With automatic floorplanning, `synth.place.learn.color_density=auto`
 can spend trial slots comparing area allocations. Each measurement

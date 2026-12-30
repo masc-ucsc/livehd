@@ -754,6 +754,43 @@ END STRAP
         self.assertEqual(result["violations"], {"verify_nets_without_wires": 1})
         self.assertEqual([r["net"] for r in result["first_failures"]], ["later"])
 
+    def test_targeted_repair_accepts_disconnected_wire(self):
+        # A net with existing wire can be absent from the worker's mutable cohort.
+        # The verifier sees both the disconnected wire and the bare net.
+        frame = self.frame([f"- {name} BUF + FIXED ( {x} 270 ) N ;"
+                            for name, x in [("a", 108), ("b", 324), ("c", 216), ("d", 432)]],
+                           ["- n ( a Z ) ( b A )\n      + ROUTED M2 ( 586 414 0 ) ( 650 * 0 ) ;",
+                            "- later ( c Z ) ( d A ) ;"])
+        (self.root / "targets").write_text("n\n")
+        for folder, report in (("readback", []), ("reported", ["--verify-report", "findings.tsv"])):
+            with self.subTest(folder=folder):
+                self.run_router(frame, "--limit", "0", "--report", "feedback.tsv", *report, output="routed.def")
+                repair = subprocess.run([FEEDBACK, "--lhd", ROUTER, "--targets", "targets", "--out", folder,
+                                         ".", "tech.lef", "cells.lef"],
+                                        cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(repair.returncode, 0, repair.stderr)
+                result = json.loads(repair.stdout)
+                self.assertEqual((result["targeted_unrouted"], result["previous_unrouted"]), (1, 2))
+                self.assertEqual(result["violations"], {"verify_nets_without_wires": 1})
+                self.assertEqual([r["net"] for r in result["first_failures"]], ["later"])
+                self.assertEqual(json.loads((self.root / folder / "released.json").read_text()), ["n"])
+
+    def test_targeted_repair_keeps_unselected_disconnected_wire(self):
+        # The repair worker never sees the second disconnected net. The merged report must still list it.
+        frame = self.frame([f"- {name} BUF + FIXED ( {x} 270 ) N ;"
+                            for name, x in [("a", 108), ("b", 324), ("c", 216), ("d", 432)]],
+                           ["- n ( a Z ) ( b A )\n      + ROUTED M2 ( 586 414 0 ) ( 650 * 0 ) ;",
+                            "- later ( c Z ) ( d A )\n      + ROUTED M2 ( 586 522 0 ) ( 650 * 0 ) ;"])
+        (self.root / "targets").write_text("n\n")
+        self.run_router(frame, "--limit", "0", "--report", "feedback.tsv", output="routed.def")
+        repair = subprocess.run([FEEDBACK, "--lhd", ROUTER, "--targets", "targets", "--out", "focus",
+                                 ".", "tech.lef", "cells.lef"],
+                                cwd=self.root, capture_output=True, text=True, timeout=10)
+        self.assertEqual(repair.returncode, 0, repair.stderr)
+        result = json.loads(repair.stdout)
+        self.assertEqual((result["targeted_unrouted"], result["previous_unrouted"]), (1, 2))
+        self.assertEqual([(r["net"], r["why"]) for r in result["first_failures"]], [("later", "disconnected")])
+
     def test_repair_reads_back_nets_omitted_from_worker_report(self):
         self.with_vias()
         (self.root / "cohort").write_text("")

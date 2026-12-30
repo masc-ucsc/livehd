@@ -3811,6 +3811,7 @@ static void synth_command_flow(Options& opts, Result& res) {
       learn_phase->trials = static_cast<unsigned>(trials);
       learn_phase->color_density = color_density;
       learn_phase->iterations = static_cast<int>(iterations);
+      learn_phase->automatic_iterations = automatic("synth.place.learn.iterations");
       learn_phase->force = !automatic("synth.place.learn.trials");
       // A restart must repeat the recorded placement, so it takes that run's lesson whatever the reuse mode.
       learn_phase->refresh = measure && !step_restart;
@@ -4131,7 +4132,16 @@ static void synth_command_flow(Options& opts, Result& res) {
           learn_phase->started = false;
           learn_phase->pending = false;
         }
-        run_attempt(0);
+        try {
+          run_attempt(0);
+        } catch (const livehd::placement::Placement_area_restart& restart) {
+          // The replay can produce a different mapping. Its request for more
+          // space is a failed physical result, even though search is over.
+          record(std::nullopt);
+          fail_physical(opts, {"unroutable", std::format("the restored placement requires a larger core (requested utilization {:.4f})",
+                                                        restart.utilization),
+                               "inspect the final placement report or lower synth.place.utilization"});
+        }
         const Placement_trial restored(cur, res, calibration && detailed);
         record(restored);
         if (!restored.complete) {
@@ -4213,9 +4223,9 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
       const auto it = std::ranges::find_if(kSynthSetOptions, [&](const auto& o) { return o.name == flag; });
       // Keep mapper-specific defaults in the manifest, including across a change to a BSYN default.
       // An explicit 0.5 seeds automatic placement, while an omitted target follows utilization.
-      if (flag != "place.density" && flag != "place.learn.trials" && flag != "place.gp_seed" && flag != "place.initial_density_weight"
-          && flag != "place.quadratic_seed_rounds" && flag != "place.quadratic_seed_macro" && flag != "place.macro.arrangement_search.candidates"
-          && flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.cone_target" && flag != "backsynth.critical_band_percent"
+      if (flag != "place.density" && flag != "place.learn.trials" && flag != "place.learn.iterations" && flag != "place.gp_seed"
+          && flag != "place.initial_density_weight" && flag != "place.quadratic_seed_rounds" && flag != "place.quadratic_seed_macro"
+          && flag != "place.macro.arrangement_search.candidates" && flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.cone_target" && flag != "backsynth.critical_band_percent"
           && it != std::end(kSynthSetOptions) && it->default_value == v) {
         continue;
       }

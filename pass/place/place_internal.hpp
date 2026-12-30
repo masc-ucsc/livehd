@@ -206,7 +206,8 @@ struct Explore_scope {
   }
 };
 Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, const Options& requested, const std::function<void()>& release_source,
-                          bool& notify_after_stage);  // place.cpp
+                          bool& notify_after_stage, const Options* probe_source = nullptr);  // place.cpp
+void limit_probe(Options& trial, const Options& source, int cap);  // learn.cpp
 
 struct Tie_cell {
   liberty::Constant_cell cell;

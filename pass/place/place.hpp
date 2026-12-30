@@ -161,6 +161,13 @@ struct Density_study;
 // Shared by the outer synthesis attempts. Only the first fresh placement can
 // spend the probe budget. No solver state or verdict is shared with a trial.
 struct Learn_phase {
+  static constexpr size_t large_frame = 150000;
+  static constexpr size_t min_bank = 8;
+  static constexpr int deep_iterations = 1500;
+  bool automatic_iterations = false;
+  bool macro_comparison = true;  // The control plan can rule out every local arrangement.
+  size_t affinity_macros = 0, affinity_pairs = 0;
+  bool deepen(size_t components, size_t macros, size_t pairs);
   unsigned trials = 4;
   int iterations = 200;
   bool force = false, refresh = false, incremental = false;

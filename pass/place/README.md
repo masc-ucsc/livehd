@@ -98,8 +98,31 @@ source, technology and timing inputs.
 * `synth.place.learn.trials=2|3|4` sets the limit explicitly, including
   on short solves. Zero disables the preliminary comparison. Each
   probe stage gets at most `synth.place.learn.iterations` GP iterations
-  (default 200) and never more than its configured length. The full
+  and never more than its configured length. The full
   solve keeps its own settings. These work limits are deterministic.
+* With no explicit iteration cap, start with 200 iterations. A fresh
+  macro control can increase that budget to 1,500 before its first
+  IO or macro GP. This requires at least 150,000 components, at least
+  eight movable macros and dataflow affinity between at least half of
+  all possible macro pairs. The journal records `depth_reason`,
+  `affinity_macros` and `affinity_pairs` when this happens. Turning
+  off macro affinity disables that trigger. Explicit caps, including
+  `synth.place.learn.iterations=200`, take precedence.
+* Independent single-threaded placement probes share `lhd.jobs`.
+  The free macro solve comes first. Independent challengers can then
+  overlap its cell placement. Density proposals wait for control
+  pressure. Timing, comparisons and seed selection keep plan order.
+  Centroid placement, explicit chunk memory checks and insufficient
+  CPU or memory headroom keep probes serial. `peak_batch` in each
+  new `place_lessons.json` run counts probes admitted together.
+* `extension_candidate` names the first successful challenger whose
+  setup WNS improves, HPWL drops and estimated routing overflow does
+  not increase when either placement is still settling. A repeat of
+  the control is excluded. This is evidence to consider a longer
+  comparison. It neither awards a win nor spends more iterations.
+  Missing timing or pressure data cannot trigger the signal.
+  To remeasure a saved comparison, set `synth.place.learn=on`
+  with a larger `synth.place.learn.iterations` value.
 * With global routing enabled, legalized frames of up to 30,000 components
   get a bounded global route for the control and, when one qualifies, the
   strongest challenger. This includes independently placed small chunks.
@@ -194,9 +217,13 @@ With `synth.place.fp=auto`, the existing memory model and
 compares local starting positions within each multi-chunk plan. A local
 solve holds the cut pins in place, tries up to the configured trial count
 and spends at most 24 GP iterations per candidate. It ranks local
-wirelength with a density penalty. A chunk with fewer than two movable
-hard macros skips local macro optimization. A chunk with no flops and
-at most one movable macro has no local seed comparison to run.
+wirelength with a density penalty. For macro comparisons, both the
+control and challengers skip local trials in chunks with fewer than
+three movable hard macros. Fixed obstacles never count toward this
+minimum. Skipped chunks keep their coordinates and still supply
+external pins and obstacles. Their journal entries show zero trials.
+Cell and density comparisons can still study flop seeds. Full-design
+placement, timing, routing and legality checks still cover every chunk.
 
 An accepted chunk boundary is hard for placement, including when learning
 is disabled. A cell or macro can touch its chunk edge. Its entire footprint

@@ -17,7 +17,7 @@ namespace livehd::placement {
 // What happened to one chunk and why: `stored` is whether its seed came from the persistent store (else from a sibling in the
 // run), and shape/ports say whether the local problem and the boundary contacts matched the seed's.
 struct Chunk_refine_decision {
-  std::string id, action;  // solved, reused, refined or deferred
+  std::string id, action;  // solved, reused, refined, deferred or skipped
   bool stored = false, shape_same = false, ports_same = false;
   unsigned trials = 0;
   std::string selected;
@@ -31,10 +31,12 @@ struct Chunk_refine_stats {
   std::vector<int> learned;  // Parent node indices. Anchor these only during the initial quadratic relaxation.
 };
 struct Chunk_learning {
+  static constexpr int min_macros = 3;
   unsigned trials = 0;
   std::span<const std::uint8_t> flops{};  // Parent node order, same as owners.
   bool snap = true;
   unsigned quadratic_rounds = 1;
+  bool macro_only = false;  // Only homes with at least min_macros movable hard macros enter arrangement trials.
 };
 // A persistent store of finished local chunk placements, for `synth.place.chunk.seed_cache`. An entry is keyed by what the
 // chunk contains (partition, implementation, and a hash of its member names, sizes and net structure) and holds the

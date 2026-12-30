@@ -51,8 +51,9 @@ struct Homes {
     }
   }
 
-  Chunk_refine_stats run(unsigned trials, unsigned quadratic = 1, Chunk_seed_store* store = nullptr) {
-    return refine_chunk_seeds(d, model, plan, owners, names, 4, 1, {}, {}, store, {}, {.trials = trials, .flops = flops, .quadratic_rounds = quadratic});
+  Chunk_refine_stats run(unsigned trials, unsigned quadratic = 1, Chunk_seed_store* store = nullptr, bool macro_only = false) {
+    return refine_chunk_seeds(d, model, plan, owners, names, 4, 1, {}, {}, store, {},
+                              {.trials = trials, .flops = flops, .quadratic_rounds = quadratic, .macro_only = macro_only});
   }
 };
 
@@ -116,10 +117,64 @@ TEST(ChunkRefine, LearnOnlyFlopsAndGroupedMemories) {
   EXPECT_EQ(h.d.node_y, same.d.node_y);
 }
 
+TEST(ChunkRefine, MacroTrialsRequireThreeMovableMemoriesPerHome) {
+  Homes small;
+  const auto before = small.d;
+  const auto skipped = small.run(3, 1, nullptr, true);
+  EXPECT_EQ(skipped.peak_batch, 0u);
+  EXPECT_TRUE(skipped.learned.empty());
+  ASSERT_EQ(skipped.decisions.size(), 3u);
+  for (const auto& home : skipped.decisions) {
+    EXPECT_EQ(home.action, "skipped");
+    EXPECT_EQ(home.trials, 0u);
+  }
+  EXPECT_EQ(small.d.node_x, before.node_x);
+  EXPECT_EQ(small.d.node_y, before.node_y);
+
+  for (bool indexed : {true, false}) {
+    Homes control;
+    // Turn the last home's ordinary cell into a third movable memory.
+    control.d.node_macro[6] = 1;
+    control.model.objects[control.owners[6]].macro = true;
+    control.d.node_snap_class[6] = 1;
+    control.plan.chunks[2].ports.clear();  // Use the skipped neighbor's flop as the exterior contact.
+    control.d.build_maps();
+    if (!indexed) {
+      control.d.flat_node2pin_start.clear();
+    }
+    Homes challenger = control;
+    const auto initial = challenger.d;
+    const auto all = control.run(3);
+    auto result = challenger.run(3, 1, nullptr, true);
+    ASSERT_EQ(all.decisions.size(), 3u);
+    ASSERT_EQ(result.decisions.size(), 3u);
+    EXPECT_EQ(result.decisions[0].trials, 0u);
+    EXPECT_EQ(result.decisions[1].trials, 0u);
+    EXPECT_EQ(result.decisions[2].trials, 3u);
+    EXPECT_EQ(result.decisions[2].macro_seeds, 3u);
+    EXPECT_EQ(result.peak_batch, 1u);
+    std::ranges::sort(result.learned);
+    EXPECT_EQ(result.learned, (std::vector<int>{5, 6, 7, 8}));
+    for (size_t i = 0; i < challenger.names.size(); ++i) {
+      const auto& expected = i >= 5 && i <= 8 ? control.d : initial;
+      EXPECT_EQ(challenger.d.node_x[i], expected.node_x[i]);
+      EXPECT_EQ(challenger.d.node_y[i], expected.node_y[i]);
+    }
+  }
+  Homes ordinary;
+  EXPECT_EQ(ordinary.run(0, 1, nullptr, true).decisions.size(), 3u);
+}
+
 TEST(ChunkRefine, ContactChangesRefineOnlyAffectedHomes) {
   Chunk_seed_store store(testing::TempDir() + "home-contact-test", Chunk_seed_store::Mode::exact);
   Homes h;
   auto cold = h.run(2, 0, &store);
+  Homes unchanged;
+  auto warm = unchanged.run(2, 0, &store);
+  EXPECT_EQ(warm.reused, 3u);
+  EXPECT_EQ(warm.peak_batch, 0u);
+  EXPECT_EQ(unchanged.d.node_x, h.d.node_x);
+  EXPECT_EQ(unchanged.d.node_y, h.d.node_y);
   for (const auto& review : cold.decisions) {
     EXPECT_EQ(review.trials, 2u);
     EXPECT_TRUE(review.selected == "control" || review.selected == "spread");

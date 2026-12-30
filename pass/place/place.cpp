@@ -5002,9 +5002,15 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
         flop_mask[i] = owner[i] >= 0 && flops.contains(v.cells[i].macro);
       }
     }
-    const Chunk_learning learning{options.chunk_learn_trials, flop_mask, options.macro_snap, unsigned(options.quadratic_seed_rounds)};
+    // Compare arrangements on the same eligible homes in the control
+    // and its challengers. Density and cell studies have their own goals.
+    const bool macro_only = options.learning_probe && options.completed_stage == Placement_stage::macro && options.learned_density.empty();
+    const Chunk_learning learning{options.chunk_learn_trials, flop_mask, options.macro_snap, unsigned(options.quadratic_seed_rounds), macro_only};
     const auto detail = refine_chunk_seeds(d, model, plan, owner, local_names, options.iterations, options.threads, {}, std::nullopt,
                                            seeds.enabled() ? &seeds : nullptr, progress, learning);
+    if (macro_only && options.learn) {
+      options.learn->macro_comparison = std::ranges::any_of(detail.decisions, [](const auto& decision) { return decision.action != "skipped"; });
+    }
     for (const auto i : detail.learned) {
       v.chunk_learned.push_back(v.cells[i].name);
     }
@@ -5214,11 +5220,9 @@ std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& 
 }  // namespace place_impl
 namespace {
 // synth.place.macro.affinity (macro_affinity.hpp): optimizer-only pair anchors between the movable macros of the
-// macro-stage GP, traced from the netlist's macro-to-macro dataflow. Replaces v.design.pair_anchors and writes
-// macro_affinity.json. Returns the number of anchors installed.
-size_t install_macro_affinity(View& v, const Options& options) {
-  const auto started = std::chrono::steady_clock::now();
-  auto& d = v.design;
+// macro-stage GP, traced from the netlist's macro-to-macro dataflow.
+Macro_affinity_report trace_macro_affinity(const View& v, const Options& options) {
+  const auto& d = v.design;
   std::set<Name> sequential;
   const auto& library = options.technology().cells;
   for (const auto* family : {&library.dffs, &library.async_dffs, &library.latches}) {
@@ -5241,7 +5245,13 @@ size_t install_macro_affinity(View& v, const Options& options) {
   for (size_t n = 0; n < nets && n < v.drivers.size(); ++n) {
     undirected[n] = v.undirected_edges.contains(v.drivers[n]);
   }
-  const auto report = macro_affinity(d, kind, undirected, options.macro_affinity);
+  return macro_affinity(d, kind, undirected, options.macro_affinity);
+}
+
+size_t install_macro_affinity(View& v, const Options& options) {
+  const auto started = std::chrono::steady_clock::now();
+  auto& d = v.design;
+  const auto report = trace_macro_affinity(v, options);
   d.pair_anchors = macro_affinity_anchors(report);
   const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
   if (!options.output_dir.empty()) {
@@ -5879,12 +5889,12 @@ static bool defer_timing_checkpoint(const Options& options, unsigned done, bool 
 }
 namespace place_impl {
 Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, const Options& requested, const std::function<void()>& release_source,
-                          bool& notify_after_stage) {
+                          bool& notify_after_stage, const Options* probe_source) {
   // The netlist view and its frame (die, core, rows, IO pins, macros, ties), up to the placement cache.
   flow_trace::Step frame_step("frame");
   std::optional<Options> automatic_options;
   // A frame this run does not size (a fixed core, an imported floorplan) may need its GP target density resolved too.
-  if (requested.halo_x == -1 || requested.halo_y == -1 || !requested.die.empty() || !requested.core.empty() || !requested.floorplan.empty()
+  if (probe_source || requested.halo_x == -1 || requested.halo_y == -1 || !requested.die.empty() || !requested.core.empty() || !requested.floorplan.empty()
       || !requested.seed_file.empty()) {
     automatic_options = requested;
     // Resolving geometry must not clone the caller's stateful callbacks.
@@ -6735,7 +6745,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     env += std::format(":groups:{:016x}", membership);
   }
   if (options.fp_chunks && !options.fp_place) {
-    env += std::format(":chunks4:{}:{}:{}", options.chunk_memory_bytes, options.explicit_chunk_gate, options.chunk_seed_detail);
+    // A cache hit locks cell positions before plan_color_chunks builds the new fences.
+    // A different partition or interface needs a fresh placement even if every cell is unchanged.
+    env += std::format(":chunks5:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}", options.chunk_memory_bytes, options.explicit_chunk_gate,
+                       options.chunk_seed_detail, options.chunk_target, options.chunk_repeated_scopes, options.chunk_pack_scopes, options.chunk_shape_rank,
+                       options.chunk_area_weight, options.chunk_connectivity, options.chunk_learn_trials, options.chunk_route_layers.size(),
+                       options.chunk_route_layers);
     if (options.chunk_seed_cache != "off") {
       env += ":seedcache:" + options.chunk_seed_cache;  // the seeds change with it; the default keeps the old identity
     }
@@ -8302,6 +8317,15 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     }
   }
   const bool chunk_seeded = chunk_stage && plan_color_chunks(v, options, hint_scopes, hint_design, tech, cache.reused != 0, result);
+  // Choose the cold control budget before the IO prototype or GP runs.
+  // Use the whole design here, even if a bank occupies a single small home.
+  // Tracing is read-only. The IO prototype must never see GP pair anchors.
+  if (probe_source && options.learn && options.learn->macro_comparison && options.macro_affinity.enabled && v.cells.size() >= Learn_phase::large_frame) {
+    const auto affinity = trace_macro_affinity(v, options);
+    if (options.learn->deepen(v.cells.size(), affinity.macros, affinity.pairs.size())) {
+      limit_probe(*automatic_options, *probe_source, options.learn->iterations);
+    }
+  }
   // Keep the chosen interface fixed through GP, including the terminal metal
   // and direction. Restore its original mobility at the normal handoff.
   std::map<std::string, Status> learned_pin_status;

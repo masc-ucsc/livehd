@@ -923,7 +923,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.learn.trials", "4", Synth_set_option::Kind::integer,
      "maximum pre-placement trials including the control (2..4, 0 disables). Set explicitly to include short solves"},
     {"place.learn.iterations", "200", Synth_set_option::Kind::integer,
-     "GP iteration cap per learning stage (1..10000), also bounded by the requested stage length"},
+     "GP cap per learning stage (1..10000). Unset uses 1500 for large densely connected macro banks, otherwise 200. Stage limits still apply"},
     {"place.learn.color_density", "auto", Synth_set_option::Kind::file,
      "auto tries per-color density within the trial budget. local keeps each chunk's area, replan redistributes area across chunks, off skips both"},
     {"place.learn.area_um2", "0", Synth_set_option::Kind::file,

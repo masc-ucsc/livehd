@@ -242,6 +242,8 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     throw std::invalid_argument("invalid local placement learning budget or flop mask");
   }
   std::vector<int> macro_count(plan.chunks.size());
+  const bool macro_only = learn && learning.macro_only;
+  std::vector<uint8_t> active(plan.chunks.size(), true);
   std::vector<Point> learned_xy;
   auto flop = [&](int i) { return learn && !learning.flops.empty() && learning.flops[i]; };
   auto movable = [&](int i) {
@@ -256,21 +258,42 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       home[i] = plan.home[owners[i]];
       if (!only || size_t(home[i]) == *only) {
         nodes[home[i]].push_back(i);
-        if (learn && model.objects[owners[i]].macro && !d.legalization_fixed(i)) {
-          ++macro_count[home[i]];
+        if (learn && model.objects[owners[i]].macro) {
+          macro_count[home[i]] += !d.legalization_fixed(i);
         }
       }
     }
   }
   std::vector<std::map<size_t, Point>> planned_ports(plan.chunks.size());
+  std::vector<size_t> selected;
   for (size_t j = 0; j < plan.chunks.size(); ++j) {
     if (only && j != *only) {
       continue;
     }
+    if (macro_only) {
+      // Fixed obstacles constrain every solve but offer no arrangement choice.
+      stats.decisions.push_back({.id = plan.chunks[j].id, .action = "skipped"});
+      if (macro_count[j] < Chunk_learning::min_macros) {
+        active[j] = false;
+        continue;
+      }
+    }
+    selected.push_back(j);
     for (const auto& port : plan.chunks[j].ports) {
       planned_ports[j].emplace(port.net_index, port.xy);
     }
   }
+  if (selected.empty()) {
+    return stats;
+  }
+  // Keep the report in plan order, including zero-trial homes.
+  const auto record = [&](size_t j, const Chunk_refine_decision& decision) {
+    if (macro_only) {
+      stats.decisions[only ? 0 : j] = decision;
+    } else {
+      stats.decisions.push_back(decision);
+    }
+  };
   // Each worker excludes the other owner's half of every shared strip. Choose
   // complementary halves from their centers once, so even a ring cannot award
   // the same area to two independent local detailed solves.
@@ -319,7 +342,8 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       size_t count = 0;
       for (int j = d.flat_net2pin_start[n]; j < d.flat_net2pin_start[n + 1]; ++j) {
         int pin = d.flat_net2pin[j], i = d.pin2node[pin];
-        if (i < int(home.size()) && home[i] >= 0 && (!owner || size_t(home[i]) == *owner)) {
+        // Pins in a skipped home still contribute to the exterior centroid.
+        if (i < int(home.size()) && home[i] >= 0 && (owner ? size_t(home[i]) == *owner : active[home[i]])) {
           split[home[i]].push_back(pin);
         }
         // An unplanned cut in an indexed, non-learning pass uses the updated
@@ -381,32 +405,41 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
   std::vector<Job_slot> slots;
   if (!only && !progress && !export_job) {
     auto& jobs = Job_manager::global();
-    const auto count = std::min<size_t>(plan.chunks.size(), jobs.ceiling());
-    uint64_t bytes = 0;
-    for (const auto& chunk : plan.chunks) {
-      bytes = std::max(bytes, chunk.bytes);
+    const auto count = std::min<size_t>(selected.size(), jobs.ceiling());
+    // Whole placement probes share this job class and predict their memory per
+    // node. Report homes in the same unit, or one home prices a probe out.
+    uint64_t bytes = 0, units = 1;
+    for (size_t j : selected) {
+      bytes = std::max(bytes, plan.chunks[j].bytes);
+      units = std::max<uint64_t>(units, nodes[j].size());
     }
-    slots = jobs.try_batch(Job_class::place_explore, count, 1, bytes, 0);
+    slots = jobs.try_batch(Job_class::place_explore, count, units, bytes, 0);
   }
   std::vector<Solve> batch;
   batch.reserve(std::max<size_t>(1, slots.size()));
+  std::vector<size_t> pending;
+  pending.reserve(batch.capacity());
   flush = [&] {
     if (batch.empty()) {
       return;
     }
+    pending.clear();
+    for (size_t k = 0; k < batch.size(); ++k) {
+      if (!batch[k].seed_fits) {
+        pending.push_back(k);
+      }
+    }
     const auto solve = [&](size_t k) {
       auto& [j, local, decision, family, context, port_context, have_seed, seed_fits] = batch[k];
-      if (seed_fits) {
-        decision.action = "reused";
-        return;
-      }
       const auto& c = plan.chunks[j];
       local.build_maps();
       dp::Options opts;
       opts.max_iterations = std::min(!have_seed ? 24 : 8, iterations);
       opts.min_iterations = std::min(opts.min_iterations, opts.max_iterations);
       opts.target_density = c.density;
-      opts.num_threads = batch.size() == 1 ? threads : 1;
+      // A dependency or a cache hit can leave just one home in an admitted batch.
+      // Its solver still has a reservation for only one CPU.
+      opts.num_threads = slots.empty() ? threads : 1;
       opts.bins_x = opts.bins_y = 8;
       opts.legalize = opts.detailed_place = false;
       if (progress) {
@@ -433,13 +466,13 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       }
       decision.action = have_seed ? "refined" : "solved";
     };
-    stats.peak_batch = std::max(stats.peak_batch, batch.size());
-    if (batch.size() == 1) {
-      solve(0);
-    } else {
-      run_workers(batch.size(), [&](size_t k) {
+    stats.peak_batch = std::max(stats.peak_batch, pending.size());
+    if (pending.size() == 1) {
+      solve(pending.front());
+    } else if (!pending.empty()) {
+      run_workers(pending.size(), [&](size_t k) {
         slots[k].attach();
-        solve(k);
+        solve(pending[k]);
         slots[k].detach();
       });
     }
@@ -452,7 +485,7 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       const auto full_context = number(context, port_context);
       if (decision.action == "deferred") {
         ++stats.deferred;
-        stats.decisions.push_back(decision);
+        record(j, decision);
         continue;
       }
       if (!seed_fits) {
@@ -485,7 +518,7 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
         stats.persisted += decision.stored;
         decision.action = "reused";
       }
-      stats.decisions.push_back(decision);
+      record(j, decision);
       for (int i = 0; i < local.num_movable; ++i) {
         if (decision.macro_seeds || decision.flop_seeds) {
           if (!local.node_macro[i] && !flop(ids[i])) {
@@ -501,10 +534,7 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     }
     batch.clear();
   };
-  for (size_t j = 0; j < plan.chunks.size(); ++j) {
-    if (only && j != *only) {
-      continue;
-    }
+  for (size_t j : selected) {
     const auto& c = plan.chunks[j];
     if (progress) {
       progress(c.id, 0);
@@ -675,7 +705,7 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     }
     auto family = std::tuple{c.partition, c.implementation, key};
     // A sibling may consume a seed written by an earlier solve in this batch.
-    if (std::ranges::any_of(batch, [&](const Solve& pending) { return pending.family == family; })) {
+    if (std::ranges::any_of(batch, [&](const Solve& queued) { return queued.family == family; })) {
       flush();
     }
     auto cached = representatives.find(family);

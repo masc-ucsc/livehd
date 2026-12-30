@@ -382,9 +382,9 @@ def main():
     with (args.previous / "feedback.tsv").open() as src:
         failed = [r for r in csv.DictReader(src, delimiter="\t") if r["status"] != "routed"]
     report = args.previous / "findings.tsv"
-    if not failed:
-        # A worker reports only the nets in its cohort. Read back the whole DEF with
-        # the supplied LEFs before deciding that this checkpoint needs no work.
+    if not failed or (args.targets and not report.is_file()):
+        # A worker reports only its cohort. Check the whole DEF before declaring
+        # success or rejecting a target missing from an unverified worker report.
         report = folder / "findings.tsv"
         readback = subprocess.check_output(
             [*args.worker, "--verify-report", report, args.previous / "routed.def", "-", *args.lefs], text=True
@@ -395,10 +395,13 @@ def main():
         known = {r["net"] for r in failed}
         with report.open() as src:
             for row in csv.DictReader(src, delimiter="\t"):
-                if row["kind"] == "no-wires":
-                    if row["nets"] not in known:
-                        failed.append({"net": row["nets"], "fail_pin": "", "status": "unattempted", "why": "outside-cohort"})
-                        known.add(row["nets"])
+                if row["kind"] in ("no-wires", "open"):
+                    # An open finding includes a connectivity explanation after the net name.
+                    net = row["nets"].partition(" (")[0]
+                    if net not in known:
+                        why = "disconnected" if row["kind"] == "open" else "outside-cohort"
+                        failed.append({"net": net, "fail_pin": "", "status": "unattempted", "why": why})
+                        known.add(net)
                 elif row["kind"] not in ("cell-off-site", "cell-overlap"):
                     findings.append(row)
     previous = failed
@@ -506,7 +509,11 @@ def main():
             fields = rows.fieldnames
             reported = {row["net"] for row in rows}
         with (folder / "findings.tsv").open() as src:
-            bare = {r["nets"] for r in csv.DictReader(src, delimiter="\t") if r["kind"] == "no-wires"}
+            unrouted = {
+                r["nets"].partition(" (")[0]: "disconnected" if r["kind"] == "open" else "outside-cohort"
+                for r in csv.DictReader(src, delimiter="\t")
+                if r["kind"] in ("no-wires", "open")
+            }
         old_rows = {r["net"]: r for r in previous}
         with (folder / "feedback.tsv").open("a") as dst:
             writer = csv.DictWriter(
@@ -516,11 +523,11 @@ def main():
                 lineterminator="\n",
                 extrasaction="ignore",
             )
-            for net in sorted(bare - reported):
+            for net in sorted(unrouted.keys() - reported):
                 writer.writerow(
                     old_rows.get(
                         net,
-                        {"net": net, "status": "unattempted", "why": "outside-cohort"},
+                        {"net": net, "status": "unattempted", "why": unrouted[net]},
                     )
                 )
     result = dict(

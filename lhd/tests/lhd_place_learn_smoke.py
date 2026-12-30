@@ -193,15 +193,18 @@ disabled = root / "disabled"
 run(disabled, "synth.place.learn.trials=0")
 assert not (disabled / "place_lessons.json").exists()
 # A changed watchdog must leave the cold comparison and placement unchanged.
-def comparison(work, watchdog):
-    result = run(work, "synth.place.learn.trials=4", f"synth.place.watchdog_s={watchdog}")
+def comparison(work, watchdog, jobs):
+    result = run(work, "synth.place.learn.trials=4", f"synth.place.watchdog_s={watchdog}", f"lhd.jobs={jobs}")
     latest = check(work, 4)[-1]
     assert len(latest["trials"]) == 4, latest
+    assert 1 <= latest["peak_batch"] <= jobs, latest
     measures = [{k: v for k, v in t.items() if not k.endswith("seconds")} for t in latest["trials"]]
     return measures, latest["selected"], result["qor"]["place"]["hpwl_um"]
 
 
-assert comparison(root / "off", 0) == comparison(root / "guarded", 3600)
+serial = comparison(root / "off", 0, 1)
+assert serial == comparison(root / "guarded", 3600, 1)
+assert serial == comparison(root / "parallel", 3600, 4)
 run(root / "stalled", "synth.place.watchdog_s=0.000000001", watchdog=True)
 
 # The same eight independent SRAMs share all write bits. A second solve

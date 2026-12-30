@@ -46,6 +46,21 @@
 namespace livehd::placement {
 namespace gu = graph_util;
 
+TEST(Placement, DeepLearningNeedsAutomaticBudgetAndDenseMacroDataflow) {
+  Learn_phase phase;
+  phase.iterations = 200;
+  EXPECT_FALSE(phase.deepen(150000, 8, 28));  // Even an explicit 200 stays fixed.
+  phase.automatic_iterations = true;
+  EXPECT_FALSE(phase.deepen(149999, 8, 28));
+  EXPECT_FALSE(phase.deepen(150000, 7, 21));
+  EXPECT_FALSE(phase.deepen(150000, 8, 13));
+  EXPECT_EQ(phase.iterations, 200);
+  EXPECT_TRUE(phase.deepen(150000, 8, 14));
+  EXPECT_EQ(phase.iterations, 1500);
+  EXPECT_EQ(phase.affinity_macros, 8u);
+  EXPECT_EQ(phase.affinity_pairs, 14u);
+}
+
 TEST(Placement, TimingSeedHashesLongPhysicalPinNames) {
   // Exercise RC identity with hierarchical pin names longer than the formatter's 256-byte buffer.
   for (const size_t length : {size_t{255}, size_t{256}, size_t{512}, size_t{4096}}) {
@@ -6012,6 +6027,52 @@ TEST(Placement, HardBlockageRowIndexKeepsExactVerticalGeometryAndNestedIntervals
   fp.blockages.front().soft = false;
   fp.components.front().place.status = Ann_place::Status::FIXED;
   EXPECT_NO_THROW(check_legality(tech, fp));
+}
+
+TEST(Placement, ChangingChunkTargetInvalidatesPlacementCache) {
+  hhds::GraphLibrary source;
+  auto io = source.create_io("chunk_cache");
+  io->add_input("a", 0);
+  io->add_output("y", 0);
+  io->set_bits("a", 1);
+  io->set_bits("y", 1);
+  auto graph = io->create_graph();
+  auto buffer = source.create_io("B17");
+  buffer->add_input("A", 0);
+  buffer->add_output("Y", 0);
+  auto driver = graph->get_input_pin("a");
+  gu::set_bits(driver, 1);
+  for (int i = 0; i < 32; ++i) {
+    auto cell = gu::create_typed_node(*graph, Ntype_op::Sub);
+    cell.set_subnode(buffer);
+    cell.set_name("b" + std::to_string(i));
+    gu::Color_group::set(cell, i < 16 ? "left" : "right");
+    cell.create_sink_pin("A").connect_driver(driver);
+    driver = cell.create_driver_pin("Y");
+    gu::set_bits(driver, 1);
+  }
+  graph->get_output_pin("y").connect_driver(driver);
+  auto options = plain_options();
+  options.lefs = {"tech/lhdfake2n/base/tech.lef", "tech/lhdfake2n/base/cells.lef"};
+  options.output_dir = testing::TempDir() + "chunk_cache";
+  options.cache_dir = options.output_dir + "/cache";
+  std::filesystem::create_directories(options.output_dir);
+  options.fp_chunks = true;
+  options.iterations = 4;
+  options.bins = 8;
+  const auto run = [&](int target) {
+    hhds::GraphLibrary placed;
+    options.chunk_target = target;
+    const auto result = place(*graph, placed, options);
+    rapidjson::Document qor;
+    qor.Parse(result.qor.c_str());
+    return qor["incremental"]["hit"].GetBool();
+  };
+  EXPECT_FALSE(run(0));
+  EXPECT_TRUE(run(0));
+  EXPECT_FALSE(run(2));
+  EXPECT_TRUE(std::filesystem::is_regular_file(options.output_dir + "/chunk_refinement.json"));
+  EXPECT_TRUE(run(2));
 }
 
 TEST(Placement, IncrementalWindowKeepsDistantBlocksAndSeedsNewCells) {
