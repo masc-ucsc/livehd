@@ -4,7 +4,8 @@ These rounds are on by default. `--set synth.backsynth.cell_work=0` turns them
 off. The extra rounds run on the selected, sized and fanout-repaired
 netlist, so they can also see logic produced by arithmetic generators. They need
 an active backward search, at least one configured round and at least four
-remaining timer calls. They skip placement, DEF timing and replay-only or recovery runs.
+remaining timer calls. They can run before placement in the same synthesis
+invocation. They skip backward search with DEF feedback and replay-only or recovery runs.
 Under [relaxed setup](README.md#relaxed-setup) the backward search has no rounds. These
 rounds run there too: all of the slack can go into area.
 
@@ -124,8 +125,13 @@ on the design, including the existing endpoint setup and hold checks. Without `c
 keep or improve maximum endpoint arrival, WNS, TNS, cell area and electrical
 violation count, and pass the fanout check. An edit that breaks the fanout
 rules is found by bisection and dropped alone, so the other edits of its batch
-can still land. The search preserves distribution
-buffers and uses the wire scale of final STA.
+can still land. The search uses the wire scale of final STA.
+
+A distribution buffer can compete at other strengths. A window containing
+its driver can also replace both stages with a gate driving the readers
+directly. A cell still needed by other readers stays. The form index does
+not generate arbitrary new buffer trees. The fanout planner chooses the
+branches, and the whole-design sizer can move a sink or bypass a stage.
 
 The area sweep leaves the final buffer driving a loaded output port at
 the strength selected for delay. The critical path search can still

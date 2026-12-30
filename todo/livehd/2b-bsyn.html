@@ -45,14 +45,16 @@ the placement for the clock.
 clock buffer planned there ends up to 83 µm away. In <code>litepci</code> chains of small buffers then leave the channel sideways
 and come back, and the clock reaches some memories 1.6 ns late. Data repeaters may already stand in the outer part of a margin.</li>
 <li>A strip between a memory and the edge of the core is never widened, even when all wires of the memory's pins go through it.</li>
-<li>A new buffer plan is kept or dropped as a whole. Take the better tree of each net.</li>
+<li>Keep the gains of individual nets when another tree spoils a buffer plan. See <a class="xref" href="2d-sizing.html">2d</a>.</li>
 <li>Map again only where the wires differ a lot from the estimate, and raise X to 15%.</li>
-<li>Judge on routed designs whether the two sizing steps can replace the older resize and repair steps.</li>
-<li>Size the design once more after the buffers and the clock tree are built. Today nothing does.</li>
+<li>Compare the <a class="xref" href="2d-sizing.html#flow">proposed 2d flow</a> with the current sizing and repair steps.
+Keep data trees virtual through placement, size drivers and branches together at export or in global routing,
+and reopen affected decisions after a reroute.</li>
 <li>The search for the smallest core synthesizes the design again at every size. Keep the netlist, and only place it again.</li>
 <li>The wire estimate does not know the shape of the core, nor that memories are in the way.</li>
-<li><strong>To be decided by the owner:</strong> ports are timed against the ideal clock edge, while registers wait for the
-clock tree. So a path from a port gains the delay of the tree, and one to a port loses it.</li>
+<li><strong>Decided by the owner:</strong> ports stay on the ideal clock edge unless the SDC says otherwise. Registers wait for
+the clock tree, so a path from a port gains the delay of the tree, and one to a port loses it. <a class="xref"
+href="2d-sizing.html#ports">2d F</a> adds the missing SDC latency.</li>
 </ul></li>
 <li><strong>K — Let the last rounds finish.</strong>
 <ul>
@@ -79,7 +81,8 @@ third one. Add the operands of both sums at once, and correct the few top bits. 
 <li>A clock gate made of a falling-edge register and an AND leaves its enable half a period. Such enables end up setting the
 clock. As the latch of a clock-gate cell it has nearly the whole period. That changes a state element, so the equivalence
 check has to know it.</li>
-<li>LiveHD does not move registers. In both partitions most of the slowest registers have a short path behind them.</li>
+<li>LiveHD does not move registers. In both partitions most of the slowest registers have a short path behind them. See
+<a class="xref" href="2d-sizing.html#fix">2d</a> for clock arrival and retiming.</li>
 <li>A sizing pass is undone as a whole for one new electrical violation, or when the ones it started with get more than 1%
 worse in sum. Repair those nets, and keep the rest.</li>
 <li>The mapper counts on paths that are too short, since it does not know the buffers that come later. Longer times made

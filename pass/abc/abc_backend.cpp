@@ -83,9 +83,11 @@ namespace {
 // name correspondence post-synthesis LEC relies on), (b) loses the
 // din-cone source attribution, and (c) is a latency-visible transform the
 // frequency-optimization loop's cycle-accurate gate forbids. Opt in explicitly per run or
-// per region when that is understood: `--set pass.abc.flow="strash; &get -n;
-// &dc4; dretime; &dch -f; &nf {D}; &put"` (the read-back stays robust to
-// reshaped latches).
+// per region when that is understood: `--set pass.abc.flow="strash; dretime;
+// strash; &get -n; &dch -f; &nf {D}; &put"` (the read-back stays robust to
+// reshaped latches). `dretime` and `retime` work on the network that `&get`
+// copies, so they must come before it: between `&get` and `&put` their result
+// is overwritten and the flow retimes nothing.
 //
 // Built-in timing flow: ABC9 flow2 with 6-input LUT restructuring, followed
 // by standard-cell mapping. The mux encoding sweep selected this for delay;

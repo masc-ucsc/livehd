@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LiveHD 2d — Sizing, clock arrival and retiming</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">All tasks</a>
+<a href="#flow">Proposed flow</a><a href="#logic">Logic sizing</a><a href="#fix">Which fix</a><a href="#measured">Measured</a><a href="#clock">Clock arrival</a><a href="#retime">Retiming</a>
+<a href="#solve">Joint sizing</a><a href="#synth">Current synthesis</a>
+<a href="#physical">Current physical flow</a><a href="#limits">Limits and logs</a><a href="#test">Evaluation</a></nav>
+<main>
+<h1><strong class="item-id">2d-sizing</strong> Size first, then choose between clock arrival, retiming and new logic</h1>
+<p>During synthesis, size the gates that determine which cones need more work while keeping automatic data
+buffers virtual. Give a path that is still slow to the cheapest fix that can work: a different clock arrival, a moved
+register or new logic. At export or global routing, choose logic strengths and buffer trees together across the
+design, then revisit local decisions as routing changes the load. PCRS sizes the clock gates and clock buffers for
+the arrivals that the data paths need.</p>
+
+<h2>Depends on</h2>
+<p>None. This extends the physical work in <a class="xref" href="2b-bsyn.html#pending-i">2b I</a>. Ports follow the
+<a href="#ports">owner's decision</a>.</p>
+
+<h2 id="plan">Subtasks — pending</h2>
+<p>In order of work. F comes early because its first half needs no change in synthesis, and G needs a clock tree that
+delivers what synthesis asks for.</p>
+<ul class="subtasks">
+<li><strong>A — Size logic with virtual loads.</strong>
+<ul>
+<li>Carry the virtual data plan across synthesis, placement and global routing (GR). Compare its cost with
+the same plan materialized under identical RC.</li>
+<li>Try local gate strengths before BSYN chooses cones. Measure which cones leave or enter the
+<a href="#logic">critical window after sizing</a> and how much structural search this saves.</li>
+<li>Report for each critical path <a href="#fix">which fix can work</a>, before any of the new fixes exists. A
+<a href="#measured">first measurement</a> with a separate tool shows how much G and H can gain.</li>
+<li>List the few loops and port paths that set the shortest period, and send BSYN there first. On the designs measured, at most 11 endpoints
+would need faster logic for a period 10% shorter if the arrivals could move freely.</li>
+</ul></li>
+<li><strong>F — Size clock gates and clock buffers for the arrival each register needs.</strong>
+<ul>
+<li>Compute one <a href="#clock">schedule of clock arrivals</a> from the setup and hold slacks. Let it ask for earlier
+arrivals as well as later ones.</li>
+<li>Choose the cheapest clock gate (ICG) and buffers that meet it. Try a stronger ICG or buffer first, then a private ICG or
+a tap closer to the source. Include the gates that are not ICGs. In partitions c and o of the NVDLA, more than half are plain AND gates or
+similar cells.</li>
+<li>Build leaves from the bits that need the same arrival, also when they are only part of a register.</li>
+<li>Read the latency that an SDC gives to a clock, so that it can move the <a href="#ports">edge of the ports</a>.</li>
+<li>Report the requested and the built arrival of every pin that asked for one. Keep it behind an option that is off by default until routed
+results justify it.</li>
+</ul></li>
+<li><strong>B — Size the whole design at synthesis export.</strong>
+<ul>
+<li>On an export copy, select drivers and trees together on the winning mapping. Include gates without buffers.</li>
+<li>Compare with the current size, realize, entry sizing and final recovery sequence. Verify that an
+intermediate export leaves the placement input unchanged.</li>
+</ul></li>
+<li><strong>C — Realize incrementally in GR.</strong>
+<ul>
+<li>Feed PCRS the relevant data timing and clock pin loads. Reserve sites and routing resources before
+committing a branch.</li>
+<li>Size the affected data paths once more with the built clock tree and the real buffers. Before the route
+only <code>synth.place.path_size</code> does this today, and it is off by default.</li>
+<li>Replace repeated whole-plan trials with updates driven by affected nets and sites.</li>
+</ul></li>
+<li><strong>D — Follow detailed routing (DR) changes.</strong>
+<ul><li>Carry changed nets and affected neighbours out of route repair. Validate local changes against
+routed RC and the unmodified route.</li></ul></li>
+<li><strong>G — Let synthesis borrow time through the clock.</strong>
+<ul>
+<li>Give BSYN and the sizer a small, capped <a href="#credit">arrival credit</a> per small group of register bits. Hand the
+credits that they use to PCRS as requests.</li>
+<li>Keep the slack that a credit relies on out of area recovery.</li>
+</ul></li>
+<li><strong>H — Move registers where sizing and clock arrival are not enough.</strong>
+<ul>
+<li>Start with <a href="#retime">small, local moves</a>, off by default. Require a proof of every move.</li>
+<li>Start with pipelines such as NVDLA partition o. On the processor cores measured, a credit of ±10% already reaches the same
+period.</li>
+<li>Keep register names, resets, initial values and incremental reuse working.</li>
+</ul></li>
+<li><strong>E — Consolidate the old calls.</strong>
+<ul><li>Compare routed results and runtime at equal effort. Retain independent electrical, hold and routing
+verification. Test the new schedule separately before proposing any change to defaults.</li></ul></li>
+</ul>
+
+<h2>Subtasks — landed</h2>
+<p>None yet.</p>
+
+<h2 id="flow">Proposed flow</h2>
+<p><strong>Logic sizing can change the next synthesis decision.</strong> An undersized gate can make a good
+implementation look like a cone that needs restructuring. Try the local sizing fix before spending search
+work on that cone. Leave area choices on paths with slack for the whole-design selection.</p>
+<p>In a full run without an intermediate export, spread that whole-design selection across GR. A synthesis-only
+export uses the synthesis wire estimate. Intermediate reports and checkpoints retain virtual trees. PCRS owns
+clock networks, including the strength of each clock gate. Synthesis asks for arrivals and never builds them. The <a href="#synth">synthesis</a> and <a href="#physical">physical flow</a> audits below
+describe today's implementation.</p>
+
+<table>
+<thead><tr><th>Phase and RC</th><th>Logic cells</th><th>Automatic data buffers</th><th>Clock</th></tr></thead>
+<tbody>
+<tr><td><strong>1. Synthesis</strong><br>Liberty and estimated wires.</td>
+<td>Map initial strengths. <a href="#logic">Size locally before selecting cones</a>, including on the first
+mapping. Carry accepted strengths into subsequent search and placement.</td>
+<td>Price direct drive and virtual trees. Refresh affected predictions when logic changes. Keep buffers
+virtual even when a gate change eliminates a predicted stage.</td>
+<td>Ideal clock plus the <a href="#credit">credits</a> in use. Keep the smallest clock gate that is electrically legal.</td></tr>
+<tr><td><strong>2a. Placement</strong><br>Wire estimates from pin positions.</td>
+<td>Keep strengths fixed during ordinary placement. At GR entry, check critical paths and electrical
+outliers before PCRS if needed.</td>
+<td>Update predicted loads, delays and space requirements from geometry. Keep trees virtual.</td>
+<td>Recompute the schedule with placed distances. Drop credits that no clock tree can deliver, and size again there.</td></tr>
+<tr><td><strong>2b. GR</strong><br>Guides, lengths and estimated layer RC and coupling.</td>
+<td>Choose strengths jointly with the affected branches. Finish outstanding sizing decisions at GR
+export or DR entry.</td>
+<td>Realize branches as routes settle, prioritizing critical nets and nets being rerouted. Resolve the
+remaining trees at handoff.</td>
+<td>PCRS builds the tree and sizes clock gates and buffers for the schedule. Data sizing then uses the built arrivals.</td></tr>
+<tr><td><strong>3. DR</strong><br>Routed shapes, vias and extracted coupling where available.</td>
+<td>Revisit affected critical paths and electrical violations after significant RC changes. Verify the
+finished design without an unconditional area sweep.</td>
+<td>Reopen branches affected by repairs, including changes to GR guides. Use estimated RC on ripped-up
+segments and keep extracted RC elsewhere.</td>
+<td>Keep the tree. Check its extracted arrivals, and repair hold.</td></tr>
+</tbody></table>
+
+<h3 id="logic">Logic sizing before cone selection</h3>
+<p>Suppose cone A is slowest because one gate drives a large load. A stronger gate can take A out of the
+critical window and expose cone B, whose delay comes from logic depth. Commit the new strength on A and send
+B to structural optimization. A third cone C with ample slack can keep its initial gates until handoff.
+All three still use virtual buffers.</p>
+
+<ol>
+<li><strong>Start with the mapped design.</strong> Time each competing mapping under the same wire and
+virtual buffer model and give competing covers comparable sizing effort. Before ranking covers or selecting paths for
+<a href="../../synth/bsyn/backsynth.cpp">BSYN</a>, take the worst endpoints in each setup relation's
+<a href="#objective">timing window</a>. Trace their limiting paths. Include internal gates and direct nets
+as well as drivers of virtual trees. Share work on common gates.</li>
+<li><strong>Try a small number of strengths.</strong> Rank equivalent cells by estimated path gain, including
+the input load they add to the previous stage. Try a short group of adjacent gates together when their
+choices interact. Keep the logic function and connectivity fixed. Charge the gate area and the change in
+predicted buffer area. Replan only affected virtual nets, including those feeding the resized gates.</li>
+<li><strong>Measure before committing.</strong> Use incremental timing to check the candidate against the
+unchanged mapping at the same RC and timing target. Check sibling paths, shared instances, other setup
+relations, hold and electrical limits. Commit the winning logic strengths and their updated predictions
+together. Roll back both on rejection. Only accepted changes can take a cone out of consideration.</li>
+<li><strong>Choose the next cone from the updated timing.</strong> Refresh the window after an accepted
+batch and trace the paths again for affected endpoints. A different path can now limit the same endpoint.
+Include newly exposed endpoints even if their own arrival times stayed fixed. Apply the same bounded
+sizing check to those that reach the front of the queue.</li>
+</ol>
+
+<table>
+<thead><tr><th>Timing after the local check</th><th>What synthesis does next</th></tr></thead>
+<tbody>
+<tr><td>The last critical path through the cone leaves the window.</td><td>Keep the new strengths. Skip
+timing-driven restructuring there unless a path through that cone becomes critical again.</td></tr>
+<tr><td>The cone improves but still limits timing.</td><td>Keep a verified WNS or window-deficit gain
+within the area budget. Rank the remaining delay against other cones and <a href="#fix">choose the fix</a>.</td></tr>
+<tr><td>Not even the fastest strengths would be enough.</td><td>Skip the expensive strengths and choose the fix now. Large gates
+that do not close the path cost area and hide that it needs something else.</td></tr>
+<tr><td>No safe sizing gain, or the trial budget runs out.</td><td>Keep the last verified state and the
+cone's measured priority. Record untried choices separately from rejected ones.</td></tr>
+<tr><td>All paths through a gate already have ample slack.</td><td>Skip the trial. Defer discretionary
+sizing to handoff. Electrical violations still require attention.</td></tr>
+</tbody></table>
+
+<p><strong>Bound the work.</strong> Run this check when BSYN first needs a ranking. After a rewrite, revisit
+only changed paths and newly competitive paths. When the timing aim changes, update membership and reuse
+valid trials. Keep a record of the loads, slews, timing bounds and alternatives already tried. Charge accepted
+and rejected trials to the incremental work budget. Reserve time for structural search and handoff. Avoid a
+full sizing sweep per cover, aim or round.</p>
+
+<p><strong>Implementation detail.</strong> The current <a href="../../pass/tmap/design_sizer.cpp">design
+sizer</a> enables replanning of edited virtual trees when placement data is present. Extend that behaviour to
+synthesis with virtual loads. The <a href="../../pass/timing/engine.hpp">timer</a> can settle edits and
+select endpoints with <code>setup_window</code> without rebuilding every arc's criticality. Use fresh endpoint
+slacks and path traces for ranking. Refresh hold checks on shortlisted batches. If a relation cannot be
+evaluated exactly, keep its candidates eligible until verified.</p>
+
+<h3 id="fix">Which fix a slow path needs</h3>
+<p>Endpoint slack alone cannot tell a badly sized cone from one that needs a register moved. <strong>Bad sizing looks like a
+need for retiming, and a register in the wrong place looks like a need for large gates.</strong> So size first, then look at the paths
+before and after the slow one.</p>
+<table>
+<thead><tr><th>What the timing shows</th><th>Fix</th></tr></thead>
+<tbody>
+<tr><td>A small change of strength closes the path.</td><td>Size it. No credit, no retiming.</td></tr>
+<tr><td>Still slow. The next or the previous stage has time to spare, and the gap is within the credit.</td>
+<td>Change the clock arrival. The logic stays as it is, and so does its equivalence check.</td></tr>
+<tr><td>The neighbour has time to spare, but the gap is larger than the credit or hold does not allow it.</td>
+<td>Move a register, if its gates allow it. Otherwise restructure the logic.</td></tr>
+<tr><td>The slow path starts or ends at a memory.</td><td>Change the clock arrival of either end, or move the register at the other
+end. The memory itself stays, and no register moves through it.</td></tr>
+<tr><td>The slow path ends at an output.</td><td>Give the launching end an earlier clock, or move its register forward. The deadline does
+not move with our tree. From a memory to an output only the earlier clock is left.</td></tr>
+<tr><td>The path is slow on average around a whole loop of registers.</td><td>Size or restructure the logic of the loop. Neither clock
+arrival nor retiming can help.</td></tr>
+</tbody></table>
+<p><strong>Loops set the limit.</strong> Clock arrival and retiming only pass time between stages. Around a loop of registers, the
+shortest period is the total delay divided by the number of cycles. Take two stages of 130 and 90 ps in a loop. They run at 110 ps
+with the clock of one register 20 ps later, and nothing but faster logic goes below that. Compute this limit once per timing update,
+and again for chains between ports. Use it for the reachable aim too, so that a path which a neighbour can help does not relax the
+clock.</p>
+<p>Four rules keep the fixes from working against each other:</p>
+<ul>
+<li><strong>Spend each slack once.</strong> Clock arrival, retiming and area recovery all draw on the time that a stage can
+spare. Record what a credit uses at both ends, and let area recovery see only the rest.</li>
+<li><strong>Compare at equal sizing.</strong> Give the version with a moved register or a new arrival the same sizing effort as the
+version without it. Compare area × delay², including clock cells and hold buffers.</li>
+<li><strong>Take back what is no longer needed.</strong> When another fix closes a path, reconsider the gates that grew for it.</li>
+<li><strong>Look again when a fix disappears.</strong> If PCRS cannot deliver a credit, the path is slow again and goes back through this
+table.</li>
+</ul>
+
+<h3 id="measured">What the benchmarks say</h3>
+<p>Measured on netlists that BSYN synthesized for a clock they miss, before placement, with estimated wires and an ideal clock. The gates stay
+as they are. The table shows how much shorter the period gets when only the clock arrival changes, on the paths between registers and
+memories. The last column counts the endpoints that miss a period 10% shorter, and how many of them still need faster logic when arrivals may move by
+±5%, by ±10% or without a limit.</p>
+<table>
+<thead><tr><th>Design, clock</th><th>Reaches</th><th>Only later, up to 5%</th><th>±5%</th><th>±10%</th><th>No limit, or retiming</th>
+<th>±5%, whole registers</th><th>Endpoints at −10%</th></tr></thead>
+<tbody>
+<tr><td>picorv32, 200 ps</td><td>243 ps</td><td>4.0%</td><td>4.0%</td><td>4.0%</td><td>4.0%</td><td>0.0%</td><td>616: 61, 6, 6</td></tr>
+<tr><td>Rocket core, 300 ps</td><td>340 ps</td><td>3.1%</td><td>6.7%</td><td>6.8%</td><td>6.8%</td><td>0.4%</td><td>1,389: 71, 11, 11</td></tr>
+<tr><td>Rocket tile, 300 ps</td><td>345 ps</td><td>1.2%</td><td>3.5%</td><td>4.3%</td><td>4.3%</td><td>0.5%</td><td>1,930: 1,002, 645, 11</td></tr>
+<tr><td>Rocket tile with SRAMs, 300 ps</td><td>360 ps</td><td>2.8%</td><td>3.3%</td><td>3.3%</td><td>3.3%</td><td>1.0%</td><td>1,668: 280, 80, 11</td></tr>
+<!--ROWS-->
+<tr><td>NVDLA c, 200 ps</td><td>603 ps</td><td>4.8%</td><td>6.2%</td><td>6.2%</td><td>6.2%</td><td>4.5%</td><td>18,309: 34, 5, 5</td></tr>
+<tr><td>NVDLA o, 200 ps</td><td>913 ps</td><td>9.1%</td><td>14.7%</td><td>17.3%</td><td>32.3%</td><td>13.8%</td><td>85: 0, 0, 0</td></tr>
+</tbody></table>
+<ul>
+<li><strong>Size first.</strong> On the Rocket core at 400 ps, the smallest sizing budget (<code>synth.timing.work_per_pin=1</code>) misses by
+46 ps, the default by 26 ps and no limit by 23 ps. The area falls from 1,062 to 929 and 916. That is as much as the whole credit gains. On
+picorv32 the budget makes no difference.</li>
+<li><strong>A few loops set the limit.</strong> On four of the six it is a single register that feeds itself, such as a FIFO valid bit or a
+counter. Only faster logic helps there. The other paths do not need it.</li>
+<li><strong>Earlier arrivals are worth having.</strong> On the Rocket core and on the tile without SRAMs they double or triple what later
+arrivals alone give. Today's windows only delay.</li>
+<li><strong>Whole registers must not move together.</strong> The bits of a register often depend on each other, so on the cores a shared
+arrival gains 1% or less. Few bits have to move: 38 to 287 for the ±5% column. Large pipelines lose less.</li>
+<li><strong>Retiming pays on some pipelines.</strong> In NVDLA o it could take off about twice what ±10% does. Doing the same with the clock would
+need shifts of hundreds of ps, and hold fails by more than 500 ps with the schedule we tried. In the other designs it adds nothing until the loops
+are faster. After that, the last column shows what a ±5% credit leaves to it.</li>
+<li><strong>Hold is not in the way before placement.</strong> The worst hold slack did not change with the ±5% schedules we checked.</li>
+<li><strong>Ports can hide all of this.</strong> The Rocket core and the tile with SRAMs are limited by a path from an input
+straight to an output, with 20% of the period at each port. With the ports included, no arrival shortens their period.</li>
+</ul>
+<p>LiveHD's timer confirmed a sample of the schedules, read back as clock latencies, on five of the designs. The numbers are still bounds. Real leaves
+serve several pins, placement adds wire, and a register can only move in steps of a gate. The counts are upper limits from a greedy search. The runs and
+the tool are kept locally in <code>repros/2d-sizing</code>.</p>
+
+<h3>What constitutes a handoff</h3>
+<ul>
+<li><strong>Real netlist requested.</strong> At synthesis export, GR export or an explicit request to realize
+before writing, resolve all pending data trees and size the whole design jointly. Use the RC available at that
+point, including the same estimated wires as the synthesis proxy for a synthesis export. A winner may need no
+buffer at all. Publish the netlist, timing, area, fanout audit and any physical views from the same verified state.</li>
+<li><strong>Flow continues.</strong> A side export uses a private snapshot so requesting a synthesis netlist
+does not lock placement into estimated branches or change its initial masters. Keep the reusable virtual
+checkpoint separate from that delivered netlist. A GR export followed immediately by DR can share the
+accepted real state. Re-emitting an unchanged state needs no new optimization.</li>
+<li><strong>Partial realization.</strong> GR commits a branch or a batch against a feasible guide and reserved
+space. Serve every terminal exactly once. Replace the corresponding predicted loads, delay, wire cost, area
+and reservations with actual contributions in one transaction. Keep other branches virtual and re-evaluate
+their common driver. An explicitly instantiated or protected cell stays real throughout.</li>
+</ul>
+
+<h3>Before PCRS chooses the clock</h3>
+<p>Place the optional check at the boundary between final placement and GR, before the clock is committed.
+Today the clock can be built before a stable global route or on an accepted grid. Use the best available
+geometry in either order. Consider only critical launch or capture paths, electrical outliers and changes that
+affect clock pin capacitance or position. Skip the check if no such decision is pending. Account for wider
+cells and reserve room for likely repeaters before space disappears. Leave data trees virtual until GR.
+Give PCRS the resulting loads, positions, data timing and requested arrivals. Once it commits, protect the topology of the
+clock. Later data sizing works with the built arrivals. If it changes a clock pin's load, or needs an arrival that the tree does not
+have, retime that leaf and let PCRS change its cells only. A new topology needs a new clock build.</p>
+
+<h2 id="clock">Clock arrival in PCRS</h2>
+<p>Registers and memories tap the clock tree, and the delay up to each tap decides when they get the clock. Synthesis picks the
+clock gates and PCRS builds the rest, so both ends of this are ours.</p>
+
+<h3>Today</h3>
+<ul>
+<li>The arrivals of a real tree vary far more than any credit. In the newest saved run of 23 placed cases (NVDLA, Ariane, BlackParrot,
+Eyeriss, SHA3 and a TPU at various clocks), the earliest and the latest leaf are 3 to 131% of a period apart, 18% in the median. The windows moved leaves by more
+than 5% of the period in 20 of them and gained up to 68% of a period, 18% in the median. Part of that only repairs what the tree itself
+cost. All 23 still missed setup afterwards.</li>
+<li><code>synth.clock.tree.windows</code> (on) only delays leaves. <code>window_split</code> (off) can make a pin earlier by taking load off
+its leaf. A memory already has a leaf of its own, so this does nothing for it.</li>
+<li>Synthesis picks the strength of an ICG from its register and latch loads, one size up for each doubling above eight. Only the first level of
+buffers counts, so a wide gate keeps the smallest ICG in front of a buffer tree. It does not count memory
+pins or look at timing (<a href="../../pass/synth/region_writer.cpp">region_writer.cpp</a>). PCRS keeps that strength and
+only tries others for ICG copies, with <code>synth.clock.tree.gated_leaves</code> (off).</li>
+<li>Clock buffers lean towards speed: <code>trunk_drive_steps=all</code> and <code>leaf_drive_steps=4</code>. That costs power also where the
+paths have time to spare.</li>
+</ul>
+
+<h3>Proposed</h3>
+<ol>
+<li><strong>Solve for a schedule.</strong> A path from register <i>i</i> to <i>j</i> with setup slack <i>S</i> and hold slack <i>H</i> asks for
+<code>shift(i) − shift(j) ≤ S − setup margin</code> and <code>shift(j) − shift(i) ≤ H − hold margin</code>. A port has <a href="#ports">shift zero</a>. No pin can be
+earlier than the fastest route from the clock source allows, and a pin behind a gate cannot be earlier than its gate allows.</li>
+<li><strong>Then give each pin a tolerance.</strong> Two ends of a path cannot both use its slack. Split what the schedule leaves over
+between them. Now each leaf can be sized on its own.</li>
+<li><strong>Choose the cheapest cells within the tolerance.</strong> Price area and switched capacitance. Try in this order: a smaller ICG or
+buffer where the pin may be later, a stronger ICG or post-ICG buffer where it must be earlier, a private ICG, a tap closer to the source. Add
+delay buffers only for what sizing cannot give.</li>
+<li><strong>Time the built tree.</strong> Keep it when setup gains and hold stays within its budget, as the windows do now.</li>
+</ol>
+<ul>
+<li><strong>A stronger ICG is not always faster.</strong> It helps when load or wire dominates. Next to a single memory pin it may gain
+nothing and load the tree more. Take the delay from Liberty at the actual load.</li>
+<li><strong>An earlier ICG has less time for its enable.</strong> Include the enable check in the schedule. A faster buffer behind the ICG
+does not have this cost.</li>
+<li><strong>Setup into an earlier pin and hold out of it both get worse.</strong> Delaying the readers of a memory as well takes from the same
+hold slack a second time.</li>
+<li><strong>Slow is not free.</strong> A slower tree takes time from paths to outputs, and slow edges cost time in the
+registers. Keep the slew limits.</li>
+<li><strong>Do not send the schedule through <code>arrival_targets</code> as it is.</strong> With
+<code>synth.clock.tree.balance=auto</code>, targets make PCRS balance the tree, which pads the early arms.</li>
+</ul>
+
+<h3 id="ports">Ports</h3>
+<p><strong>Decided by the owner:</strong> ports are timed against the ideal clock edge unless the SDC overrides it. So the schedule never
+moves a port, and only the constraints decide how much a path to an output is worth.</p>
+<ul>
+<li>The usual override is a virtual clock for the ports with <code>set_clock_latency</code>. The
+<a href="../../pass/timing/README.md">SDC reader</a> takes virtual clocks, and latency on clock pins of registers. It reports latency
+on a clock as unsupported. Add that, with and without <code>-source</code>.</li>
+<li>A latency on the port clock makes inputs arrive and outputs due that much later. Do not add it again to an I/O delay marked
+<code>-network_latency_included</code> or <code>-source_latency_included</code>.</li>
+<li>Never derive a port latency from the built tree. Report the insertion delay of the tree next to failing outputs, so that a missing
+latency in the SDC is easy to see.</li>
+</ul>
+
+<h3 id="credit">Credit in synthesis</h3>
+<p>BSYN sees an ideal clock, so it can spend area on a path that a slightly later clock would fix. Two options, both off, already
+give it part of the real clock: <code>synth.backsynth.predict_clock</code> takes the delay behind a clock gate from the time of its enable, and
+<code>synth.backsynth.clock_feedback</code> plans one PCRS tree before the refinement. Build the credits on them. The timer already accepts an arrival per
+clock pin (<code>sink_latencies</code> in <a href="../../pass/timing/engine.hpp">engine.hpp</a>), so a credit needs no new
+timing model.</p>
+<ul>
+<li>Group the bits that ask for a similar arrival behind the same clock gate, whatever register they belong to. One credit for a
+whole register <a href="#measured">loses most of the gain</a> on processor cores. Keep a group large enough for a leaf, because single bits cannot count on an
+arrival of their own.</li>
+<li>Start with a cap of 5% of the period in both directions. More than 10% shortened the period only on NVDLA o. Set the cap later from the share of the credits that
+PCRS delivers.</li>
+<li>Give no credit across clocks, through ports or where hold has no room.</li>
+<li>A synthesis-only netlist has no clock tree that keeps the promise. Report its timing without credits.</li>
+</ul>
+
+<h2 id="retime">Retiming</h2>
+<p>LiveHD does not move registers. In two NVDLA partitions most of the slowest registers have a short path behind them
+(<a class="xref" href="2b-bsyn.html">2b N</a>), so there is something to gain. <a href="#measured">Measured</a>, that is up to 32% of the period in
+partition o. In partition c a credit of 5% already gets as far as the loops allow. This is about moving logic across existing registers. It adds no
+pipeline stage and changes no latency.</p>
+<ul>
+<li><strong>When.</strong> After local sizing and credits, and before the structural search spends work on the same path. Moves come
+in steps of a gate, so clock arrival takes up the rest.</li>
+<li><strong>Which moves.</strong> Move one register bank over a few gates at a time, forward or backward. All registers of a move need the
+same clock, edge, enable and reset. Count the registers that a move adds or removes, and the clock load.</li>
+<li><strong>What stays.</strong> Do not cross memories, ports, latches, clock gates, protected cells or clock domains. Leave
+<code>pipe</code> and <code>fluid</code> stages alone. They belong to <a class="xref" href="../pyrope/3f-fluid.html">3f-fluid</a>
+J.</li>
+<li><strong>Resets and initial values.</strong> A forward move computes the new value from the old ones. A backward move needs a value
+that produces the old one, and there may be none. Refuse the move then.</li>
+<li><strong>Proof.</strong> <code>lhd lec</code> pairs registers mostly by name, and state without a partner can leave the unbounded proof
+<a href="../../pass/lec/lec.md">undecided</a>. Record every move, and check it as a relation between the old and the new registers. A sampled
+check is not enough to turn this on by default.</li>
+<li><strong>Incremental runs.</strong> Keep comparing original logic, and store the moves with the color. An edit near a moved register
+redoes both sides of it.</li>
+<li><strong>Not through ABC.</strong> The built-in flows leave <code>dretime</code> out because it loses the names of the registers. It can
+serve as a reference for what retiming could gain.</li>
+</ul>
+
+<h2 id="solve">One joint sizing pass at realization</h2>
+<p><strong>Whole-design coverage means every eligible driver gets a decision at the handoff.</strong>
+Start from the current logic strengths, including changes accepted in synthesis and before PCRS. Reconsider
+them with the actual tree choices and available RC. Include direct nets, existing editable stages and already
+resolved GR branches. A single work queue spans partial realization and the handoff. A valid decision made
+earlier in GR counts toward coverage.
+The handoff visits outstanding or invalidated entries. Full timing validation is a separate operation.</p>
+
+<ol>
+<li><strong>Predict cheaply.</strong> Identify a tree by its source occurrence, final sinks and polarity. Cache
+the predicted input load, delay and slew to each sink group, area, legality and expected site demand.
+Use <a href="../../pass/timing/engine.hpp">the timer's virtual tree plan</a> for the common case. Preserve
+the predicted grouping of urgent and tolerant sinks even below the fanout cap. Keep estimates without
+allocating graph cells, splitting nets, legalizing or routing trial implementations.</li>
+<li><strong>Schedule once.</strong> Index the eligible drivers once per design. At GR, give priority to the
+nets currently being rerouted, mandatory repairs and the paths limiting timing. Reuse unchanged choices.
+Cover the remaining drivers with a cheap check for direct drive, collapse or a smaller strength. Allow
+local area savings to free space for a critical branch. Do not let optional tree search consume the work
+needed for a legal handoff.</li>
+<li><strong>Solve a driver and its loads together.</strong> Walk the affected tree from sinks toward the
+source once. Extend <a href="../../pass/place/gcell_buffer_tree.hpp">the existing timed tree search</a>
+to retain a bounded set of alternatives by required time, load presented upstream, area and site use.
+Reuse the branch alternatives across candidate driver strengths. Include the current solution, direct drive,
+collapse with a stronger parent, stronger or weaker retained buffers, urgent sinks moved up, isolation of
+less urgent sinks and additional repeaters. Preserve polarity, structural constraints, fanout, slew and
+capacitance. Check all occurrences of shared definitions together.</li>
+<li><strong>Confirm the best choices.</strong> Check the stronger driver's extra input capacitance on its
+predecessors, every sibling load and the downstream effect of output slew. Use the incremental timer with
+both transitions and the applicable corners. If adjacent choices depend on each other, evaluate the small
+connected group as one change. Batch independent changes. On a failure, isolate the edits affecting the
+failed checks or contested sites, then recheck the rest. Restore the previous verified state if needed.</li>
+<li><strong>Reopen only on new information.</strong> Store the relevant loads, input slew, required times,
+available masters, sites, RC and timing objective with each decision. Coalesce updates. Reconsider a choice
+only when a change could affect feasibility, the best alternative or critical-window membership. A new
+WNS alone does not invalidate every driver. Re-rank endpoints entering the window. Keep a bounded retry
+budget and report unresolved opportunities. A single pass can revisit a changed neighbour. It cannot
+guarantee a global optimum with reconvergent paths and contested resources.</li>
+</ol>
+
+<h3 id="objective">Timing and area in the same selection</h3>
+<p>Use the same timing objective for early logic sizing and joint sizing at realization. For each setup
+relation, use the existing <a href="../../pass/timing/window.hpp">timing window</a>.
+With worst slack <i>w</i>, budget <i>P</i> and fraction <i>f</i>, freeze
+<code>g = min(0, w) + f × (P − min(0, w))</code> while comparing alternatives. A path is in the window
+when its slack is at most <i>g</i>. Recompute <i>g</i> for scheduling after accepting a batch.
+For critical paths improve WNS first. At equal WNS reduce <code>sum(max(0, g − slack))</code> over distinct
+endpoint checks, including any that enter the band. This rewards speeding up one of many tied paths.
+Accept extra area or a deeper tree for a measurable timing gain within growth and physical limits.
+Outside the band, defer area recovery until joint sizing, then minimize area while preserving the achieved
+timing guards. Protect other setup relations, TNS, hold and electrical limits. Compare alternatives under
+the same constraints and RC model.</p>
+
+<p>For example, a gate drives one urgent sink and a cluster with slack. During placement the timer can price
+a direct connection to the urgent sink and a buffer for the cluster. In GR, compare that plan with a stronger
+gate driving everything and with two repeaters on the long branch. If DR detours the long branch, reopen that
+branch and its driver, including the urgent sink in the check. The rest of the design keeps its choices.</p>
+
+<h3>Local scope and correctness</h3>
+<p>Limit the <em>search</em> to changed drivers, branches, nearby resource conflicts and affected paths.
+Timing propagation must follow actual dependencies until arrival, slew, load and required time settle,
+including reconvergence. For DR, collect all nets moved by a
+<a href="../../pass/route/route.cpp">route repair</a> and their coupling neighbours. Coalesce changes at
+a repair boundary so that every tentative wire rip-up does not launch sizing. Prefer local master changes
+on fixed routes. If a branch must change topology, return just that region to GR, update the sites and guides,
+reroute the affected nets and recheck extraction, setup, hold, connectivity and routing legality.
+Keep known-good metal and cells on rollback. Validate the complete handoff once the queue drains.</p>
+
+<h3>Budgets and evidence</h3>
+<p>Separate optional BSYN search calls, incremental timer work, physical repair and required handoff checks.
+Reserve enough of the existing allowance for the winner before spending on more alternatives.
+When optional work runs out, keep feasible choices and report remaining opportunities. Never publish an
+unresolved virtual branch as a real connection. Record the stage, cost model, cause of each revisit, unique
+drivers covered, trial and commit counts, rollbacks, elapsed time and stop reason. Compare predicted and
+realized load, slew, sink delay, area and stage count at fixed RC, then measure the change from better RC
+separately. Count definitions and instances separately.</p>
+
+<h2 id="synth">Current synthesis flow</h2>
+<p>Source review at <code>e7b35f444</code>. The main path here is constrained native BSYN with fast STA.
+The driver is <a href="../../lhd/lhd_kernel_synth.cpp">lhd_kernel_synth.cpp</a>. Stage names and function names
+below distinguish repeated calls. A mapped input skips mapping and backward synthesis. A placement requested
+in the same invocation can still run the synthesis steps.</p>
+<table>
+<thead><tr><th>Stage</th><th>Decisions and limits</th></tr></thead>
+<tbody>
+<tr><td>Region cover</td><td><a href="../../pass/tmap/mapper.cpp">Mapper</a> prices drive and fanout. With a target
+or required times the <a href="../../pass/tmap/sizer.cpp">region sizer</a> can upsize, swap equivalent pins and
+downsize against estimated boundaries (up to three delay and two area sweeps). In mapper mode the mapper builds
+trees. The shared <a href="../../pass/synth/region_driver.cpp">region driver</a> can instead build
+<a href="../../pass/synth/fanout_trees.cpp">post-mapping trees</a> with shallow branches for urgent loads,
+inverter phases and root choices. Cap-only mode limits this to over-cap buffering. The alternative
+<a href="../../pass/abc/pass_abc.cpp">ABC mapper</a> has its own regional buffering and sizing scripts and
+<a href="../../pass/abc/abc_boundary.cpp">boundary resizing</a>.</td></tr>
+<tr><td>Whole design and covers</td><td><a href="../../pass/tmap/design_fanout.cpp">bound_design_fanout</a>
+sees crossings, entry isolation, input and output loads and electrical limits. <a href="../../pass/tmap/tree_widths.cpp">Tree widths</a>
+can trade an extra stage for shorter estimated wires. With placement, wire-driven synthesis repair focuses on
+library violations. The <a href="../../pass/timing/virtual_tree.hpp">virtual model</a> prices deferred loads without
+creating graph cells. Under auto with SDC, fast STA, post trees and a data cap, BSYN normally builds real trees
+even with placement. Explicit deferral changes this path. After shrinking, the sizer can strengthen a driver
+to eliminate a non-boundary virtual stage within the fanout limit, if total virtual plus driver area and
+setup do not worsen. This saving has no physical deletion to count.</td></tr>
+<tr><td><code>pass.tmap.size</code></td><td><a href="../../pass/tmap/design_sizer.cpp">size_design</a> times the
+hierarchy per candidate. Normally up to 12 delay and two area sweeps. It tries pin swaps, critical sink hoists,
+polarity changes and up to two estimated faster strengths per cell. Ordinary delay moves need a WNS or TNS gain
+over 0.05 ps with the other protected. On a failing design a sweep gaining under both 1 ps WNS and 0.5% of the
+TNS deficit ends delay search. Area sweeps shrink gates and can dissolve stages. Depth feedback can run a
+bounded extra delay sweep. Multiple full calls may belong to different covers. Replay can restrict the search.</td></tr>
+<tr><td>Backward search</td><td><a href="../../synth/bsyn/backsynth.cpp">BSYN</a> can restructure, split loads and
+duplicate drivers from mapped seeds. Timing may use an intermediate reachable target. Cover scoring and this
+search consume calls before final cell selection. Ordinary search defaults to four rounds. This count is
+independent of the sizer sweeps and physical replans.</td></tr>
+<tr><td><code>pass.tmap.realize</code></td><td><code>build_trees</code> materializes deferred trees or adds
+isolation even below the cap. Urgent loads can remain direct. The sizer tries new branches first, then eligible
+existing stages, including crossings. It can fold inverters, resize registers, shrink sibling branches and size
+loaded outputs. In the common-driver bypass trial it tries the unchanged driver first, then the first legal
+size whose added area fits the removed stage. It stops at a safe option. A faster, costlier alternative can
+therefore go untested. Separate speed sweeps can grow cells. A new aim can repeat realization and the
+area–delay comparison can discard that result.</td></tr>
+<tr><td>Final entries and cell rounds</td><td><code>finalize</code> enforces the fanout policy. Entry sizing can run
+even without a new entry (up to four delay sweeps or one area sweep, no topology changes). The winning design
+can then receive <a href="../../synth/bsyn/cell_choices.md">cell rounds</a>. In <code>Scheduler::run</code> the
+<code>choices</code> branch calls <code>select</code> and continues before the later identity-cell exclusion.
+A buffer can change strength or disappear inside a legal logic window. Shared readers can keep a cell alive.
+The <a href="../../synth/bsyn/backrequest.cpp">function index</a> omits identity forms. The sweep protects
+a loaded port's last buffer. This search does not enumerate new distribution trees.</td></tr>
+<tr><td>Final recovery and audit</td><td>After dead gates, eligible real-tree runs call <code>size_design</code>
+with zero delay sweeps and two guarded area sweeps under the actual constraints. Collapse keeps the upstream
+master. Loaded outputs, virtual nets, insufficient margin or missing exact relation data can prevent edits.
+Full checks can revert the pass. <code>settle_design_fanout</code> can put mandatory buffers back. Count the
+published graph after that audit.</td></tr>
+</tbody></table>
+
+<h2 id="physical">Current placement and route</h2>
+<p>Check the recipe before attributing work to a stage. The normal late path needs full placement, timing, resize,
+an active global buffer plan and permission for sizing. Automatic late realization also depends on routing,
+virtual buffers, the real-capacity gate verdict and the edit policy. Without the late route a full placement
+can keep a virtual estimate to the end. An early expansion is possible when requested.</p>
+<table>
+<thead><tr><th>Stage</th><th>Decisions and limits</th></tr></thead>
+<tbody>
+<tr><td>Placement input</td><td>When synthesis built trees with constraints it marks the top
+<code>timed_buffers</code>. Automatic <a href="../../pass/place/repair.cpp">remove_synthesis_buffers</a>
+then keeps the entire set. Explicit <code>synth.place.buffer_cleanup=true</code> can strip eligible trees and
+inverter pairs before placement. It can lose useful isolation and is a poor estimate of final removable area.
+The cleanup cap of 256 counts loads and applies only without virtual trees. Anchors and protected nets stay.</td></tr>
+<tr><td>Other non-clock cells</td><td><a href="../../pass/place/reset_tree.hpp">Reset and feedthrough trees</a>
+handle structural fanout and port connectivity. Reset can instead use clustered or late distribution.
+Placed sizing can separate urgent reset loads. Keep these, constant distribution, paired cells and intentional
+hold delay distinct in the audit. Check register data drivers against compatible register families.</td></tr>
+<tr><td>Placement estimates</td><td>Virtual models feed placement timing. The
+<a href="../../pass/place/place.cpp">placer</a> also has conditional floorplan resize and native GP
+<a href="../../pass/place/buffering/checkpoint.hpp">reservation callbacks</a>. These require explicit internal
+configuration. They are separate from the normal global-route planner. <a href="../../pass/place/wirelength_resynth.cpp">Wirelength
+resynthesis</a> can duplicate logic and compare expanded alternatives. Color and cone remapping can change fanout again.</td></tr>
+<tr><td><code>final_plan.size</code></td><td>With native mapping, fast STA, constraints and a wire estimate,
+<a href="../../lhd/placed_sizing.cpp">size_placed</a> uses the design sizer on placed RC for up to three rounds,
+fits changed cells and re-times. It can resize registers and gates. When buffers are coming after global route,
+the driver leaves the sizer's topology cap at zero, disabling ordinary bypass and hoist here. The second
+<code>global_router.size</code> requires changed wires, no late buffers and no physical clock yet.</td></tr>
+<tr><td>Early repair branch</td><td>Outside late sizing, the default <a href="../../pass/place/repair.cpp">legacy
+repair</a> separates sizing, tree repair, optional iterations and electrical cleanup. The alternative
+<a href="../../pass/place/resize_engine.cpp">new engine</a> tries incremental sizing and buffering, then physical
+recovery. Its recovery loop starts with groups of 16 and limits attempts and accepted groups. The final polish
+can shrink, swap pins and clone. The ordinary late path bypasses these early repair and polish calls.
+Placement evaluation allowances are independent of synthesis timer calls.</td></tr>
+<tr><td><code>global_router.resize</code></td><td>On a stable route, before expanding its repeaters,
+<code>resize_at_global_route</code> tries up to 32 master changes, retrying with four if a larger batch fails.
+It considers stress, critical delay and shrinking. Growth in footprint needs at least 1 ps WNS gain.
+Right-hand free sites, row and tile bounds constrain widening. Guides and capacity are checked again.</td></tr>
+<tr><td>Plan and realize</td><td><a href="../../pass/place/legroute_plan.cpp">Global routing</a> allocates
+room for repeaters. <a href="../../pass/place/legroute_buffer_plan.cpp">choose_buffer_tree</a> can select
+alternative routes, direct critical sinks, isolation, extra stages and different strengths. The timed search
+falls back to the counted tree above 1,024 sinks. <code>expand_virtual_buffers</code> builds the plan.
+When applicable, <code>size_realized_trees</code> considers adjacent combinational drivers and new buffers.
+Only new identity leaves can be bypassed, within the area of the parent plus leaf and a local drive-cost test.
+Standalone strengthening is triggered by electrical stress or fit. The changed set faces one timing and
+capacity decision. Paired realization can skip this step.</td></tr>
+<tr><td>Replan</td><td><a href="../../pass/place/buffer_rounds.cpp">revise_buffer_plan</a> defaults to at most
+four timed revisions for speed and another four for room, with separate congestion retries. Speed runs while
+setup fails and can add area. Nets below 2% of the period in slack may be reconsidered for speed. Room targets
+noncritical nets. Decisions use clipped slack, tolerances and a minimum area saving of 1% of planned repeater
+area when speed does not improve. A rejected plan can identify bad trees to freeze before replanning.
+Other good trees in that trial do not commit independently.</td></tr>
+<tr><td>After realization</td><td>In order, <code>synth.place.meet_limits</code> (off) repairs electrical limits,
+<code>synth.place.path_size</code> (zero trials) calls <code>size_worst_paths</code> on a stable late route,
+and <code>synth.place.recover_area</code> (off) shrinks in place. Path sizing already ranks by WNS then total
+deficit below WNS plus 5% of achieved delay, including passing paths. It tries master changes with room and
+growth checks, then evaluates prefixes with refreshed RC. None of these three changes tree connectivity.</td></tr>
+<tr><td>Detailed route</td><td><a href="../../pass/place/post_route_hold.hpp">Hold repair</a> can add shared
+or individual delay chains. On late sizing runs, <a href="../../pass/place/post_route_size.cpp">final sizing</a>
+defaults on after hold, one round, up to 200 setup candidates shortlisted and at most eight total picks (<code>synth.dr.post_size_cells</code>), electrical
+first. It considers paths within 10% of a period of the worst and also recovers area. Positive net footprint
+growth needs at least 0.1 ps WNS gain. Changed nets are rerouted and verified. Outside late sizing,
+<code>synth.dr.post_size</code> defaults off and runs before hold when enabled, with two rounds of up to 100 picks by default.</td></tr>
+</tbody></table>
+
+<h2 id="limits">Reading four passes and a removal plateau</h2>
+<ul>
+<li><strong>Identify the four records first.</strong> <code>sizing calls</code> counts full, local and replay
+invocations for mapping candidates. <code>design sizing</code>, <code>realized sizing</code>,
+<code>final entry sizing</code> and <code>final area recovery</code> have different move sets. Repeated
+<code>realized sizing</code> lines may follow a moving aim. <code>late buffer plan</code> lines belong to physical
+replanning. Read the before and after area, WNS, TNS, reversions and final audit alongside the edit counters.</li>
+<li><strong>Check incremental work.</strong> <code>synth.timing.work_per_pin=auto</code> gives BSYN
+<code>max(64,000,000, 1536 × bound pins)</code> per independent design sizing call. An explicit value removes
+the minimum, and zero means unlimited incremental work. The <a href="../../pass/timing/engine.cpp">engine</a>
+charges touched pins, arcs and slack maintenance including rolled-back trials. Full evaluation does not refund
+work. The delay loop leaves one eighth for area when enabled. Its earlier stop can also set
+<code>work_limited</code>. The joint branch scan precedes this reservation and can use the whole balance.
+<code>--stats</code> prints the work, limit and flag for design and realized sizing, with less detail in later calls.</li>
+<li><strong>Separate admissions from deletions.</strong> Negative estimated WNS in <code>build_trees</code>
+installs a 256-admission callback for the paths that poll it. The main joint branch scan checks work directly.
+A separate 256 is the maximum batch size for area bypass. Batches can repeat. The data fanout cap defaults to 48, and SDC, Liberty and isolation rules can constrain the merge further. The default 10% timing window
+and 10% cell-change ceiling serve different purposes. The latter bounds changes per delay sweep. There is no
+general 2,000-removal ceiling in this path. Even unlimited work leaves locality, shared uses, isolation,
+electrical, slack, scope, physical and rollback gates intact.</li>
+<li><strong>Reconcile counts.</strong> At graph write-back a full dissolve increments both
+<code>removed</code> and <code>dissolved</code>. The former also counts stages emptied by hoists.
+<code>size_placed</code> adds the two in its report, counting dissolves twice. Definition counts can represent
+many instances. Realized sizing prints only some kinds of edits and placement cleanup counts a different graph.
+Count unique physical instances by role as well as definition changes. Do not sum these fields across passes.</li>
+<li><strong>Check full timer calls independently.</strong> <code>synth.backsynth.calls</code> defaults to 110.
+<code>cell_round_options</code> needs four remaining, so 107 spent already prevents entry. Cover calls are
+included. A generated comparison can consume the balance including two checks before the second admission test.
+DEF feedback, replay mode, inactive rounds and zero cell work can also skip entry. The cell phase has its own
+4,000,000 window credits and up to 64 rounds per aim. Internal checks reserve calls for rebind and verification.
+Read <code>qor.bsyn.cell_choices[].stop</code> when present. A missing array differs from a started round
+ending with <code>calls</code>.</li>
+<li><strong>Read the period labels.</strong> The driver can print <code>aim after</code> before it checks
+whether another round can run. “Reaches” is the measured period and “works towards” is a target.
+A target alone gives no evidence that a candidate at that period exists. Compare actual before and after
+slacks under identical constraints, units, corners and endpoint coverage.</li>
+</ul>
+
+<h2 id="test">Evaluation</h2>
+<h3>Does sizing change which cones BSYN optimizes?</h3>
+<ul>
+<li>Use three independent cones and one setup relation. Express slack as a fraction of the timing budget.
+With a 10% window, start A at −20%, B at −5% and C at +20%. Only A is inside the initial limit of −8%.
+Let a legal strength change move A to +8%. The new limit is +5.5%. Check that BSYN selects B, skips
+restructuring A and spends no sizing trials on C. Check that the gate change persists with zero automatic
+buffers materialized.</li>
+<li>Repeat with a smaller gain that leaves A worst. Verify that BSYN sees the improved timing and still
+considers A. Tie two endpoints and improve one to test progress at unchanged WNS. Also switch the limiting
+path at a single endpoint and verify that its new cone gets considered.</li>
+<li>Increase the input load on a shared predecessor enough to spoil a sibling path. Reject a trial that
+violates a guard and check that rollback restores the gate, predicted trees, slacks and ranking. Tighten
+the aim and check that only newly relevant or invalidated choices need work.</li>
+<li>At equal effort compare sizing only at handoff, local sizing before cone selection and the existing
+flow. Record cone rankings before and after sizing, accepted gate changes, structural trials, incremental
+work, full timer calls and wall time. Compare WNS, TNS and area at export and after routing. Check the
+incremental ranking against a fresh evaluation of the same mapping and virtual loads.</li>
+</ul>
+
+<h3>Does each path get the right fix?</h3>
+<p>All delays include clock to output and setup. The period is 100 ps and the credit cap is 5 ps.</p>
+<ul>
+<li>A stage of 116 ps in front of one of 70 ps, where one weak gate costs 20 ps. Sizing alone must close it. Check that no credit and no
+register move remains.</li>
+<li>The same with 104 ps and no weak gate. A credit must close it, and area recovery must leave the second stage the 4 ps it lent. With
+116 ps the credit is not enough, and a register has to move.</li>
+<li>A loop of 130 and 90 ps. Check that the report says 110 ps, that clock arrival reaches it, and that no work goes into retiming below
+it.</li>
+<li>A memory behind its own ICG that feeds an output and internal registers. Check that the ICG or its buffer gets stronger, and the
+readers get a later clock only where hold allows it. Repeat with a slow enable, and with an ICG that also feeds registers.</li>
+<li>Time an output path with an ideal port, then with a latency of 30 ps on its virtual clock. The setup slack must grow by 30 ps, also
+with the clock tree built. With the latency marked as included it must not change.</li>
+<li>Make a requested arrival impossible. Check that PCRS reports the difference, and that the path is sized again.</li>
+<li>Prove every netlist with moved registers, with and without reset. Include a backward move without a valid initial value.</li>
+<li>Repeat the <a href="#measured">table of measured gains</a> after routing, and compare the shift that each leaf got with the one it asked for.</li>
+<li>On partitions c and o of the NVDLA (<a class="xref" href="2b-bsyn.html#evaluation">2b</a>), compare sizing alone, then with clock
+arrival, then with retiming, then with both. List the shortest period, area, clock power, hold buffers and runtime after routing.</li>
+</ul>
+
+<h3>Checks for the proposed flow</h3>
+<ul>
+<li>Run through GR with and without a synthesis side export. Check identical input to placement, no automatic
+data buffers materialized on the continuing graph before GR and no placement resize sweeps. Check that a
+standalone export matches the side export and that a second write of the same state makes no new edits.</li>
+<li>Realize one branch of a shared driver, then the rest. Check every sink, load and area contribution against
+the same fully materialized plan. A partially realized checkpoint must resume with the same accounting.
+Test both clock-build orders and verify clock sink loads after the pre-PCRS decision.</li>
+<li>Reroute a net that displaces another net and changes coupling to a third. Check the set of reopened
+drivers, compare incremental timing to a fresh full evaluation, and force a failed repair to test rollback.
+Separate the cost of timing propagation from the number of optimization trials.</li>
+<li>Measure how many changes a diagnostic second full pass would still find at identical RC and constraints.
+Compare the missed WNS, band deficit and area gains with its cost. An unchanged queue must drain without
+launching another sweep. Compare gains at GR with those that survive DR.</li>
+</ul>
+
+<h3>Baseline checks on the current implementation</h3>
+<p>To isolate the limits, use <code>lhdfake2n/base</code>, a 64-bit registered result
+<code>q &lt;= (a &amp; {64{s}}) ^ b</code> and a registered select <code>s &lt;= sel</code> on the same rising edge.
+Use zero input and output delays, fanout cap 8, covers disabled, replay off, incremental off, separate workdirs,
+<code>--stats</code>, <code>--result-json</code> and <code>synth.fanout.audit=true</code>. These are small
+control-flow checks. They cannot estimate the number of redundant buffers on a large design.</p>
+<table>
+<thead><tr><th>Requested period</th><th>Work per pin / calls</th><th>Observed on this example</th></tr></thead>
+<tbody>
+<tr><td>40 ps</td><td>auto / 110 and 0 / 110</td><td>Both used 59,251 work units in the first sizing call for 84 trials.
+Four cell rounds converged with zero commits. Final WNS was −19.26 ps.</td></tr>
+<tr><td>40 ps</td><td>1 / 110</td><td>The first call stopped after three trials, charging 1,173 against 941
+because the last edit finished. Cell rounds still ran. Same final WNS.</td></tr>
+<tr><td>40 ps</td><td>auto / 8</td><td>Seven calls were spent before cell selection. No cell rounds ran.
+The aim moved from a measured 59.3 ps toward 53 ps. The final report still measured 59.3 ps.</td></tr>
+<tr><td>60 ps</td><td>auto / 110 and auto / 8</td><td>The first run had 64 cell commits and gave back
+0.49 ps of positive WNS for area. The second skipped the cell phase. Both reported zero removals in final
+recovery. A removal count alone misses the difference.</td></tr>
+</tbody></table>
+<p>For the 40 ps case, also stop at <code>--until global_router</code> with placement and routing on,
+the synthetic wireframe LEFs, empty RC extraction rules, utilization 0.30, grid density 8, 80 iterations
+and <code>synth.backsynth.virtual_buffers=true</code>. With both 0 and 256 <code>synth.place.path_size</code>
+trials allowed, nine realized roots used 21 buffers. One replan tried 22, tied WNS at displayed precision
+and lost about 5 ps TNS. The previous plan stayed. The enabled path sizer recorded zero trials and zero
+crowded candidates. The report does not identify the screening reason. This comparison ends before detailed routing.</p>
+
+<h3>Measure the opportunity on each design</h3>
+<ol>
+<li>Compare the original run against one changed limit at a time in fresh workdirs with identical inputs,
+build, placement seed and clock settings. Try unlimited incremental sizing work as a diagnostic, then separately
+test a larger BSYN call allowance, replanning off versus on, and the existing path sizer. Check the chosen
+cover and mapped graph before attributing differences to a late pass. For physical comparisons start from
+the same saved frame where the step supports it. Repeat the control to measure variation.</li>
+<li>At synthesis export, before expansion, after expansion and after route, count candidate stages by role and
+source. Record structural eligibility, legal fanout after merge, electrical feasibility, slack and hold,
+site availability, rejected batch, never reached and reinserted. A set of individually legal deletions
+can overload a shared driver when combined. Measure compatible edits together and compare to the
+current tree, joint resizing and an additional isolation stage.</li>
+<li>Inspect <code>synth/fanout.json</code>, <code>qor.place.sizing</code> and, when emitted, the files under
+<code>synth/place/</code> including <code>buffer_cleanup.jsonl</code>, <code>gr_resize.json</code>,
+<code>tree_shapes_realized.tsv</code>, <code>buffer_refusals.tsv</code>, <code>path_size.json</code> and
+<code>fanout_routed.json</code>. Check <code>synth/route/post_hold.json</code> and <code>post_size.json</code>
+against final timing. Record wall time, incremental work, full timer calls, WNS, TNS, band deficit, failing
+endpoints, area, cell count, electrical excess, route completion and new violations. Require functional
+equivalence and consistent endpoint coverage. Report cold and repeated warm runs separately.</li>
+</ol>
+<p>Exercise a shared driver with competing siblings, tied paths, hierarchy crossings, loaded outputs, a needed
+hold chain, a case where adding a stage wins, and a large set of disjoint removable branches. For small trees
+enumerate legal driver and branch combinations as a reference. For large ones compare coverage and routed
+gain per second at the same budget.</p>
+</main>
+<footer>LiveHD TODO</footer>
+</body>
+</html>
