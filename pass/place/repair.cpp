@@ -3464,6 +3464,7 @@ static std::vector<const Buffer*> strengths(const Buffer& from, const Inventory&
 // on their final geometry, including electrically screened leaf removals.
 class Tree_trials {
   livehd::timing::Whatif* timer;
+  std::ofstream trace;
   const Result& placed;
   const Wire_rc wire;
   Virtual_expansion& stats;
@@ -3479,6 +3480,9 @@ public:
       , stats(counts)
       , area(design_area) {
     if (timer) {
+      if (debug::env<"LHD_REPAIR_TRACE">() && !options.output_dir.empty()) {
+        trace.open(options.output_dir + "/tree_stages.tsv", std::ios::app);
+      }
       base = timer->mark();
       worst = timer->wns();
       total = timer->tns();
@@ -3493,6 +3497,13 @@ public:
     }
   }
   bool active() const { return timer != nullptr; }
+  void candidate(const std::string& driver, const Buffer& from, const Buffer& selected, double load, double slack, double band,
+                 bool critical, size_t choices, double width) {
+    if (trace.is_open()) {
+      trace << driver << '\t' << from.name << '\t' << selected.name << '\t' << load << '\t' << slack << '\t' << band
+            << "\tstage\t" << critical << '\t' << choices << '\t' << width << '\n';
+    }
+  }
 
   // Another master for a cell, none: the one it has, and the wires of the output that takes over the loads of some leaves, none: they stay.
   // These loads leave the nets they were on, so a removed leaf drives nothing from then on.
@@ -3557,7 +3568,13 @@ public:
     // Reading an endpoint's hold slack here runs a full early walk after
     // every edit. Check all endpoints together on the extracted frame
     // below, including paths through logic beyond these immediate loads.
-    const auto undo = [&] {
+    const auto decision = [&](std::string_view reason) {
+      if (trace.is_open()) {
+        trace << driver << '\t' << from.name << '\t' << to.name << '\t' << loads.size() << '\t' << joins << '\t' << added << '\t' << reason << '\n';
+      }
+    };
+    const auto undo = [&](std::string_view reason) {
+      decision(reason);
       timer->rollback(mark);
       return false;
     };
@@ -3565,33 +3582,35 @@ public:
       const livehd::timing::Whatif::Group group(*timer);
       change(std::string(node.get_name()), &from != &to ? to.name : "", driver, joins ? std::span(loads) : std::span<const std::string>{});
     } catch (const std::invalid_argument&) {
-      return undo();
+      return undo("invalid");
     } catch (const std::domain_error&) {
-      return undo();
+      return undo("domain");
     }
     const auto after = timer->electrical(pins);
     if (after.first > electrical.first || after.second > electrical.second + 1e-6) {
-      return undo();
+      return undo("electrical");
     }
     if (defer_setup && joins && &from == &to) {
       // The driver and its input load stay unchanged. Only its output
       // tree changes. Avoid walking every downstream clock path for
       // each off-critical leaf. Publish only after the full frame check.
       timer->rollback(mark);
+      decision("deferred");
       ++stats.deferred_setup;
       ++stats.stage_kept;
       return true;
     }
     const auto wns = timer->wns(), tns = timer->tns();
     if (!(wns >= worst && tns >= total)) {
-      return undo();
+      return undo(wns < worst ? "wns" : "tns");
     }
     // Growth has to take off at least as large a share of the longest delay, or of the missing setup time, as it adds to the area.
     const double delay = timer->clock_period() - worst;
     const double gain = std::max(delay > 0 ? (wns - worst) / delay : 0., total < 0 ? (tns - total) / -total : 0.);
     if (after >= electrical && ((!joins && added >= 0 && gain <= 0) || gain * area < added)) {
-      return undo();
+      return undo("gain");
     }
+    decision("accepted");
     worst = wns;
     total = tns;
     ++stats.stage_kept;
@@ -4181,6 +4200,7 @@ static void size_realized_trees(Repair_result& result, const Options& options, c
           }
         }
       }
+      trials.candidate(driver, *from, *selected, ff, pin->slack.value_or(0.), band, critical, choices.size(), widest);
       if (trials.active() && (!retired.empty() || selected != from)) {
         stats.leaf_candidates += retired.size();
         const auto joint = joint_loads(tree, loads, retired, index, cells);

@@ -467,6 +467,11 @@ std::set<std::string> back_out_hold_fixes(const ph::Technology& tech, const ph::
   return again;
 }
 
+static bool touches_conflict(const Hold_trial_fix& fix, const std::set<std::string>& conflicts) {
+  const auto touches = [&](const std::string& net) { return conflicts.contains(net); };
+  return std::ranges::any_of(fix.nets, touches) || std::ranges::any_of(fix.over, touches);
+}
+
 size_t hold_failing_pins(const Timing_feedback& timing, double target_ps) {
   size_t n = 0;
   timing.for_each_pin([&](const auto&, const Timing_feedback::Pin& p) { n += p.hold_slack && !p.clock && *p.hold_slack * timing.time_unit_ps < target_ps; });
@@ -487,18 +492,18 @@ std::vector<Hold_fix> smaller_hold_batch(const std::vector<Hold_fix>& fixes, con
       active.push_back(i);
     }
   }
-  const auto limit = active.size() / 2;
-  if (reason == Hold_retry::extraction) {
-    if (!conflicts.empty()) {
-      const auto touches = [&](const std::string& net) { return conflicts.contains(net); };
-      std::erase_if(active, [&](size_t i) {
-        const auto& f = trial.fixes[i];
-        return std::ranges::any_of(f.nets, touches) || std::ranges::any_of(f.over, touches);
-      });
-    }
-    std::ranges::stable_sort(active, [&](size_t a, size_t b) { return fixes[a].need_ps > fixes[b].need_ps; });
+  const auto count = active.size();
+  if (reason == Hold_retry::extraction && !conflicts.empty()) {
+    std::erase_if(active, [&](size_t i) { return touches_conflict(trial.fixes[i], conflicts); });
   }
-  active.resize(std::min(limit, active.size()));
+  // Removing the implicated fixes already guarantees progress. Preserve the
+  // other sites' allocation order on replay. Bisect only an unattributed failure.
+  if (active.size() == count) {
+    if (reason == Hold_retry::extraction) {
+      std::ranges::stable_sort(active, [&](size_t a, size_t b) { return fixes[a].need_ps > fixes[b].need_ps; });
+    }
+    active.resize(count / 2);
+  }
   std::vector<Hold_fix> batch;
   batch.reserve(active.size());
   for (const auto i : active) {
@@ -1042,6 +1047,12 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       }
     }
     only = trial.moved;
+    const auto saved_rc = placed.parasitics;
+    const bool can_retry_rcx = io.extract_rcx && (!saved_rc->approximate || io.complete_routed_baseline);
+    std::shared_ptr<ph::Parasitics> rc;
+    Trial_rcx_result extraction;
+    std::string extract_error;
+    unsigned local_rcx_retries = 0;
     while (!routed_ok && active_fixes() > 0 && route_calls < io.route_attempts) {
       std::filesystem::create_directories(io.dir);
       const auto list = io.dir + std::format("/post_hold_{}.nets", round);
@@ -1083,6 +1094,39 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       call_findings += std::format("{}{}", route_calls > 1 ? "," : "", fresh.size());
       unrouted_after = unrouted_nets(trial.floorplan);
       if (fresh.empty() && unrouted_after <= unrouted_before) {
+        // A routed frame has all driver labels needed for extraction. Keep
+        // the graph intact until the trial's metal passes the RC checks.
+        rc = std::make_shared<ph::Parasitics>(*saved_rc);
+        if (io.extract_rcx) {
+          for (const auto& fix : trial.fixes) {
+            if (fix.active) {
+              for (const auto& edit : fix.edits) {
+                rc->nets.emplace_back().driver = ph::connection_label(edit.cell.name.str(), edit.output);
+              }
+            }
+          }
+          extraction = io.extract_rcx(trial.floorplan, *rc, trial.moved);
+          if (!extraction.comparable) {
+            if (can_retry_rcx && retries_left && route_calls < io.route_attempts && !extraction.conflicts.empty()) {
+              const size_t affected = std::ranges::count_if(trial.fixes, [&](const auto& f) { return f.active && touches_conflict(f, extraction.conflicts); });
+              if (affected && affected < active_fixes()) {
+                // Restore only the conflicting metal. Even an empty work
+                // list goes through the router's whole-frame verification.
+                if (extraction.rollback_rcx) {
+                  extraction.rollback_rcx();
+                }
+                only = back_out_hold_fixes(tech, routed, trial, extraction.conflicts);
+                rc.reset();
+                --retries_left;
+                ++local_rcx_retries;
+                continue;
+              }
+            }
+            extract_error = "incomplete trial RCX";
+            report += std::format(R"(,"rcx_conflict_nets":{})", extraction.conflicts.size());
+          }
+          report += std::format(R"(,"trial_rc":"{}","local_rcx_retries":{})", rc->identity, local_rcx_retries);
+        }
         routed_ok = true;
         break;
       }
@@ -1138,7 +1182,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     std::vector<Applied> applied;
     size_t round_cells = 0;
     double round_area = 0;
-    for (size_t f = 0; f < fixes.size(); ++f) {
+    for (size_t f = 0; extract_error.empty() && f < fixes.size(); ++f) {
       if (!trial.fixes[f].active) {
         continue;
       }
@@ -1191,24 +1235,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       }
     }
     // --- RC of the nets routed again (and of the new ones) from their wires
-    auto saved_rc = placed.parasitics;
-    auto rc = std::make_shared<ph::Parasitics>(*placed.parasitics);
-    std::string extract_error;
     size_t star_nets = 0;
-    Trial_rcx_result extraction;
-    if (io.extract_rcx) {
-      // The extractor matches DEF nets by driver. Register the new outputs
-      // only on the trial copy. A missing wire cannot inherit an old tree.
-      for (const auto& edit : applied) {
-        rc->nets.emplace_back().driver = ph::connection_label(std::string(edit.cell.get_name()), buffer->output);
-      }
-      extraction = io.extract_rcx(result, *rc, trial.moved);
-      if (!extraction.comparable) {
-        extract_error = "incomplete trial RCX";
-        report += std::format(R"(,"rcx_conflict_nets":{})", extraction.conflicts.size());
-      }
-      report += std::format(R"(,"trial_rc":"{}")", rc->identity);
-    } else {
+    if (!io.extract_rcx) {
       std::unordered_map<std::string, size_t> net_of_driver;
       for (size_t i = 0; i < rc->nets.size(); ++i) {
         net_of_driver.emplace(rc->nets[i].driver.str(), i);
@@ -1364,7 +1392,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       // budget. Every retry still has to route, extract and pass both timing checks.
       // A complete routed frame can still be approximate when metal loops
       // were cut. A smaller edit may leave those trees and couplings intact.
-      if (io.extract_rcx && !extract_error.empty() && (!saved_rc->approximate || io.complete_routed_baseline) && retries_left > 0) {
+      if (can_retry_rcx && !extract_error.empty() && retries_left > 0) {
         retry_fixes = smaller_hold_batch(fixes, trial, frame_net, Hold_retry::extraction, extraction.conflicts);
         if (!retry_fixes.empty()) {
           report += std::format(R"(,{{"retry_after_rcx":{}}})", retry_fixes.size());

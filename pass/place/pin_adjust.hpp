@@ -58,5 +58,6 @@ private:
 // the pin and the rest of each net (pin_detour), so pins leave the edge stretches a macro shadows.
 Pin_adjust_stats adjust_fp_pins(DreamPlace::native::Design& design, physical::Floorplan& floorplan, const std::vector<std::string>& buses,
                                 const std::vector<int>& bits, double pitch, double step_fraction, double improvement, bool initialize,
-                                std::optional<std::pair<double, double>> track_capacity = std::nullopt, std::vector<Io_slot> slots = {});
+                                std::optional<std::pair<double, double>> track_capacity = std::nullopt, std::vector<Io_slot> slots = {},
+                                bool inherited_start = false);
 }  // namespace livehd::placement

@@ -167,8 +167,9 @@ public:
       return c.bit_test(i) ? Val::one() : Val::zero();
     }
     // A graph input can hold anything its width allows, a pin whose width nobody stamped anything at all.
-    const bool narrow = gu::bits_of(pin) > 0 && i >= gu::bits_of(pin) && gu::is_unsign(pin);
-    if (gu::is_graph_input_pin(pin) || gu::bits_of(pin) <= 0) {
+    const int width = gu::bits_of(pin);
+    const bool narrow = width > 0 && i >= width && gu::is_unsign(pin);
+    if (gu::is_graph_input_pin(pin) || width <= 0) {
       return narrow ? Val::zero() : Val::anything();
     }
     const auto& v = vec(pin, depth);
@@ -430,19 +431,43 @@ private:
       }
       amounts.push_back(c.to_just_i64());
     } else if (gu::bits_of(b) > 0 && gu::bits_of(b) <= 12 && gu::is_unsign(b)) {
-      // a narrow amount: every value consistent with the bits already known
-      std::vector<Val> bits(static_cast<size_t>(gu::bits_of(b)));
-      for (size_t t = 0; t < bits.size(); ++t) {
-        bits[t] = bit(b, static_cast<int>(t), depth);
-      }
-      for (uint64_t cand = 0; cand < (uint64_t{1} << bits.size()); ++cand) {
-        if (consistent_with(cand, bits)) {
-          amounts.push_back(static_cast<int64_t>(cand));
+      // Join the two choices of each unknown shift bit in turn. Shifting
+      // distributes over the pointwise join, so this gives the same set of
+      // values per lane as enumerating every compatible shift amount.
+      int base = 0, variable = 0;
+      const int bw = gu::bits_of(b);
+      for (int t = 0; t < bw; ++t) {
+        const auto amount = bit(b, t, depth);
+        if (!amount.known()) {
+          variable |= 1 << t;
+        } else if (amount.is_one()) {
+          base |= 1 << t;
         }
       }
-      if (amounts.empty()) {
-        return v;
+      // A right shift can expose source lanes above the result, including
+      // the source's sign extension. Keep those lanes until their last use.
+      if (!left) {
+        v.resize(v.size() + variable);
       }
+      for (int j = 0; j < static_cast<int>(v.size()); ++j) {
+        v[j] = left && j < base ? Val::zero() : bit(a, left ? j - base : j + base, depth);
+      }
+      for (int step = 1; step <= variable; step *= 2) {
+        if (!(variable & step)) {
+          continue;
+        }
+        if (left) {
+          for (int j = w - 1; j >= 0; --j) {
+            v[j] = join(v[j], j < step ? Val::zero() : v[j - step]);
+          }
+        } else {
+          for (size_t j = 0; j + step < v.size(); ++j) {
+            v[j] = join(v[j], v[j + step]);
+          }
+          v.resize(v.size() - step);
+        }
+      }
+      return v;
     } else {
       const auto chain = livehd::synth::affine_chain(b);
       if (!chain) {

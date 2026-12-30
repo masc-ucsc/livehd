@@ -1677,6 +1677,8 @@ void restore_imported_rows(ph::Floorplan& frame, const View& v) {
   if (v.original_row_frame) {
     frame.rows = v.original_row_frame->rows;
     frame.blockages = v.original_row_frame->blockages;
+    const auto& cells = v.original_row_frame->physical_cells;
+    frame.components.insert(frame.components.end(), cells.begin(), cells.end());
   }
 }
 }  // namespace
@@ -1927,13 +1929,13 @@ namespace place_impl {
 void snapshot_frame(ph::Floorplan& frame, const Geometry_view& geometry) {
   const auto& v = geometry.view;
   frame = v.fp;
-  restore_imported_rows(frame, v);
   snapshot_nets(frame, v);
   frame.components.clear();
   for (size_t i = 0; i < v.cells.size(); ++i) {
     const auto& c = v.cells[i];
     frame.components.push_back({c.name, c.macro, geometry.pose(i)});
   }
+  restore_imported_rows(frame, v);
 }
 }  // namespace place_impl
 namespace {
@@ -5100,54 +5102,6 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
   }
   return !passthrough;
 }
-// The position nearest to (tx, ty) (Manhattan, DBU) on the site/row lattice through it, inside [x0, x1] x [y0, y1], that
-// `free` accepts: rows by distance from the target; in each row walk left and right from the target column until a free
-// site or the best distance so far is passed.
-template <class Free>
-std::optional<std::pair<int64_t, int64_t>> nearest_free_slot(int64_t tx, int64_t ty, int64_t x0, int64_t x1, int64_t y0, int64_t y1, int64_t sw, int64_t rh,
-                                                             const Free& free) {
-  int64_t bx = 0, by = 0, best = std::numeric_limits<int64_t>::max();
-  for (int64_t k = 0;; ++k) {
-    bool any_row = false;
-    for (const int64_t sign : {1, -1}) {
-      const int64_t y = ty + sign * k * rh;
-      if (y < y0 || y > y1 || (k == 0 && sign == -1)) {
-        continue;
-      }
-      any_row = true;
-      const int64_t dy = std::abs(y - ty);
-      if (dy >= best) {
-        continue;
-      }
-      for (int64_t j = 0;; ++j) {
-        bool any_col = false;
-        for (const int64_t dir : {1, -1}) {
-          const int64_t x = tx + dir * j * sw;
-          if (x < x0 || x > x1 || (j == 0 && dir == -1)) {
-            continue;
-          }
-          any_col = true;
-          const int64_t dist = dy + std::abs(x - tx);
-          if (dist < best && free(x, y)) {
-            best = dist;
-            bx = x;
-            by = y;
-          }
-        }
-        if (!any_col || std::abs(j * sw) + dy >= best) {
-          break;
-        }
-      }
-    }
-    if (!any_row || (best != std::numeric_limits<int64_t>::max() && k * rh >= best)) {
-      break;
-    }
-  }
-  if (best == std::numeric_limits<int64_t>::max()) {
-    return std::nullopt;
-  }
-  return std::pair{bx, by};
-}
 }  // namespace
 namespace place_impl {
 // The legal origin nearest to (wx, wy) for the macro of cell `self`: on the site/row lattice, its halo inside the core,
@@ -5182,10 +5136,22 @@ std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& 
     why = "it does not fit in the core with its halo";
     return std::nullopt;
   }
-  struct Obstacle {
-    int64_t xl, yl, xh, yh;  // the body grown by the spacing it needs
-  };
-  std::vector<Obstacle> obstacles;
+  std::vector<Macro_origin_box> obstacles, windows;
+  // Touching an edge is legal. Convert open body intersections and closed
+  // containment constraints to inclusive bounds on integer origins.
+  if (regions) {
+    for (const auto& r : *regions) {
+      windows.push_back({int64_t(std::ceil(r[0])), int64_t(std::ceil(r[1])), int64_t(std::floor(r[2])) - width, int64_t(std::floor(r[3])) - height});
+    }
+    for (const auto& b : v.fp.blockages) {
+      if (!b.soft) {
+        for (const auto& r : b.rectangles) {
+          obstacles.push_back(
+              {int64_t(std::floor(r.xl)) - width + 1, int64_t(std::floor(r.yl)) - height + 1, int64_t(std::ceil(r.xh)) - 1, int64_t(std::ceil(r.yh)) - 1});
+        }
+      }
+    }
+  }
   std::vector<ph::Component> frame;
   for (const auto& k : keep) {
     if (k.cell == self || k.cell >= v.cells.size()) {
@@ -5199,7 +5165,7 @@ std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& 
     const bool standard = master.klass.starts_with("CORE");
     const int64_t sx = standard ? hx : std::max(v.channel_x, 2 * hx), sy = standard ? hy : std::max(v.channel_y, 2 * hy);
     const auto& p = frame.back().place;
-    obstacles.push_back({p.x - sx, p.y - sy, p.x + p.width + sx, p.y + p.height + sy});
+    obstacles.push_back({p.x - sx - width + 1, p.y - sy - height + 1, p.x + p.width + sx - 1, p.y + p.height + sy - 1});
   }
   const auto admitted = [&](int64_t x, int64_t y) {
     if (!regions) {
@@ -5210,17 +5176,11 @@ std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& 
            && std::ranges::none_of(
                v.fp.blockages, [&](const auto& b) { return !b.soft && std::ranges::any_of(b.rectangles, [&](const auto& r) { return r.overlaps(body); }); });
   };
-  const auto free_at = [&](int64_t x, int64_t y) {
-    if (!admitted(x, y)) {
-      return false;
-    }
-    return std::ranges::none_of(obstacles, [&](const auto& o) { return x < o.xh && x + width > o.xl && y < o.yh && y + height > o.yl; });
-  };
   const auto snap = [](double want, int64_t lo, int64_t hi, int64_t origin, int64_t step) {
     const double sites = std::clamp((want - double(origin)) / double(step), -1e15, 1e15);
     return std::clamp<int64_t>(origin + std::llround(sites) * step, lo, hi);
   };
-  const auto slot = nearest_free_slot(snap(wx, x0, x1, row0.x, sw), snap(wy, y0, y1, row0.y, rh), x0, x1, y0, y1, sw, rh, free_at);
+  const auto slot = nearest_free_slot(snap(wx, x0, x1, row0.x, sw), snap(wy, y0, y1, row0.y, rh), sw, rh, {x0, y0, x1, y1}, std::move(obstacles), windows);
   if (!slot) {
     why = "no free place for it in the core";
     return std::nullopt;
@@ -7015,6 +6975,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     }
     return 2 * std::ranges::count_if(v.cells, [&](const auto& c) { return old.contains(c.name.view()); }) >= std::ptrdiff_t(v.cells.size());
   }();
+  std::vector<ph::Component> imported_physical_cells;
   if (options.floorplan.empty() && previous) {
     v.fp = *previous;
   } else if (options.floorplan.empty()) {
@@ -7204,6 +7165,10 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     for (const auto& imported : v.fp.components) {
       const auto it = by_name.find(imported.name);
       if (it == by_name.end()) {
+        if (const auto master = tech.macros.find(imported.macro); master != tech.macros.end() && fixed_physical_cell(imported, master->second)) {
+          imported_physical_cells.push_back(imported);
+          continue;
+        }
         if (imported.place.status == Status::FIXED) {
           throw std::runtime_error("fixed DEF component absent from mapped netlist: " + imported.name);
         }
@@ -7234,7 +7199,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       }
     }
   }
-  v.original_row_frame = prepare_rows(tech, v.fp);
+  v.original_row_frame = prepare_rows(tech, v.fp, std::move(imported_physical_cells));
   if (automatic_options && (!options.die.empty() || !options.core.empty() || (!options.floorplan.empty() && !options.own_frame))) {
     // A frame this run did not size can be as full as the requested GP target density, or fuller: the overflow goal
     // is then out of reach, GP spends its iterations spreading and never trades density for wirelength. Target what
@@ -8138,16 +8103,6 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   if (options.gui && !v.fp.rows.empty()) {
     const auto moved = options.gui->macro_moves();
     const auto& row0 = v.fp.rows.front();
-    const auto free_at = [&](const Cell* macro, int64_t x, int64_t y) {
-      for (const auto& o : pack_obstacles) {
-        const auto& c = *o.cell;
-        if (&c != macro && x < c.place.x + c.place.width + o.sx && x + macro->place.width + o.sx > c.place.x && y < c.place.y + c.place.height + o.sy
-            && y + macro->place.height + o.sy > c.place.y) {
-          return false;
-        }
-      }
-      return true;
-    };
     std::vector<Cell*> by_recency;
     for (auto* macro : macros) {
       if (moved.contains(macro->name) && macro->place.status != Status::LOCKED) {  // the user's pose overrides an input FIXED one
@@ -8166,7 +8121,14 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         return std::clamp<int64_t>(origin + std::llround((want - double(origin)) / double(step)) * step, lo, hi);
       };
       const int64_t tx = snap(it->second[0], x0, x1, row0.x, sw), ty = snap(it->second[1], y0, y1, row0.y, rh);
-      const auto slot = nearest_free_slot(tx, ty, x0, x1, y0, y1, sw, rh, [&](int64_t x, int64_t y) { return free_at(macro, x, y); });
+      std::vector<Macro_origin_box> obstacles;
+      for (const auto& o : pack_obstacles) {
+        if (o.cell != macro) {
+          const auto& p = o.cell->place;
+          obstacles.push_back({p.x - o.sx - macro->place.width + 1, p.y - o.sy - macro->place.height + 1, p.x + p.width + o.sx - 1, p.y + p.height + o.sy - 1});
+        }
+      }
+      const auto slot = nearest_free_slot(tx, ty, sw, rh, {x0, y0, x1, y1}, std::move(obstacles));
       if (!slot) {
         continue;  // no legal spot near the drop: the macro stays for the normal packing below
       }
@@ -9055,11 +9017,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     // The next stage can freeze these IOs. Keep automatic pins on routing
     // tracks and switch their metal when they move to a perpendicular edge.
     const bool use_tracks = options.route_handoff || !options.io_layers.empty() || chunk_handoff;
+    auto& history = macro ? macro_pin_history : fp_pin_history;
     const auto stats = adjust_fp_pins(d, v.fp, v.io_buses, v.io_bits, io_pitch, macro ? options.macro_pin_step : options.fp_pin_step,
                                       macro ? options.macro_pin_improvement : options.fp_pin_improvement, initialize,
                                       options.io_macro_detour ? std::optional{lef_track_capacity(tech)} : std::nullopt,
-                                      use_tracks ? available_io_slots(v, tech, options) : std::vector<Io_slot>{});
-    auto& history = macro ? macro_pin_history : fp_pin_history;
+                                      use_tracks ? available_io_slots(v, tech, options) : std::vector<Io_slot>{}, history.empty());
     const auto stage = macro ? "macro" : "fp";
     const bool first = history.empty();
     history.emplace_back(iteration, stats);
@@ -10247,11 +10209,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       view.design = physical;
       capture(view, tech, legal);
       auto frame = view.fp;
-      restore_imported_rows(frame, view);
       frame.components.clear();
       for (const auto& c : view.cells) {
         frame.components.push_back({c.name, c.macro, c.place});
       }
+      restore_imported_rows(frame, view);
       // DEF PINS and NETS must name the same connection. In particular, a
       // renamed clock net must not leave its top-level terminal on an empty net.
       snapshot_nets(frame, view, options.buffers_after_gr ? &options : nullptr);
@@ -14755,6 +14717,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     blocks.flush();
   }
   v.fp.components.insert(v.fp.components.end(), handoff_cells.begin(), handoff_cells.end());
+  restore_imported_rows(v.fp, v);
   // Internal array order depends on which cells were cache-locked. Keep the
   // exported frame identical for the same physical placement.
   std::ranges::sort(v.fp.components, {}, &ph::Component::name);
@@ -14808,7 +14771,6 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   // Apply minimum metal rules throughout a routing handoff, including its macro
   // plan. A short track stub can end before the first usable via landing.
   shape_io_perimeter_pins(v.fp, options.buffers_after_gr || options.route_handoff ? &tech : nullptr);
-  restore_imported_rows(v.fp, v);
   // The rows the placer used. The handoff rows below are cut under the macros: a view built on them would call every
   // macro's own footprint an excluded area, and refuse to move anything over it.
   const auto placement_rows = options.gui ? v.fp.rows : std::vector<ph::Row>{};

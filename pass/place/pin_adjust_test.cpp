@@ -133,6 +133,24 @@ TEST(PinAdjust, OrderedInitializationAndMovementPreserveConnectivity) {
   EXPECT_EQ(f.d.flat_net2pin, nets);
 }
 
+TEST(PinAdjust, FirstUpdateCanReorderAnInheritedBusAroundFixedPins) {
+  Fixture f;
+  f.fp.terminals[0].status = physical::Status::FIXED;
+  f.fp.terminals[4].status = physical::Status::FIXED;
+  f.bus[4] = "scalar";
+  f.bits[4] = 0;
+  std::swap(f.fp.terminals[1].y, f.fp.terminals[2].y);
+  std::swap(f.d.node_y[f.d.num_movable + 1], f.d.node_y[f.d.num_movable + 2]);
+  const auto before = f.fp.terminals;
+  EXPECT_THROW(adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .05, .001, false), std::runtime_error);
+  adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .05, .001, false, std::nullopt, {}, true);
+  f.check();
+  adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .05, .001, false);
+  f.check();
+  EXPECT_EQ(before[0], f.fp.terminals[0]);
+  EXPECT_EQ(before[4], f.fp.terminals[4]);
+}
+
 TEST(PinAdjust, PartialFixedBusAndInterleavedScalarKeepPositions) {
   Fixture f;
   // LEF/DEF pin centers can be half a shape inside the die, not on its edge.

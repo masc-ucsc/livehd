@@ -2,6 +2,7 @@
 #include "macro_seed.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <numeric>
 #include <tuple>
@@ -9,6 +10,78 @@
 #include "quadratic_seed.hpp"
 
 namespace livehd::placement {
+std::optional<std::pair<int64_t, int64_t>> nearest_free_slot(int64_t tx, int64_t ty, int64_t sw, int64_t rh, Macro_origin_box core,
+                                                             std::vector<Macro_origin_box> blocked, const std::vector<Macro_origin_box>& regions) {
+  // A nearest legal row is either the closest row of its region or the first
+  // row past an obstacle. Otherwise one step toward ty keeps the same x legal.
+  const auto down = [](int64_t v, int64_t origin, int64_t step) {
+    const auto rem = (v - origin) % step;
+    return v - (rem < 0 ? rem + step : rem);
+  };
+  const auto up = [&](int64_t v, int64_t origin, int64_t step) { return down(v + step - 1, origin, step); };
+  std::ranges::sort(blocked, {}, &Macro_origin_box::xl);
+  std::optional<std::pair<int64_t, int64_t>> best;
+  // Preserve the row walk's ties: smaller vertical distance, then +y, then +x.
+  const auto rank = [&](int64_t x, int64_t y) { return std::tuple{std::abs(y - ty) + std::abs(x - tx), std::abs(y - ty), -y, -x}; };
+  const auto search = [&](Macro_origin_box region) {
+    const auto xl = up(std::max(core.xl, region.xl), tx, sw), xh = down(std::min(core.xh, region.xh), tx, sw);
+    const auto yl = up(std::max(core.yl, region.yl), ty, rh), yh = down(std::min(core.yh, region.yh), ty, rh);
+    if (xl > xh || yl > yh) {
+      return;
+    }
+    std::vector<int64_t> rows{std::clamp(ty, yl, yh)};
+    for (const auto& b : blocked) {
+      if (b.xh < xl || b.xl > xh || b.yh < yl || b.yl > yh) {
+        continue;
+      }
+      if (b.yl > yl) {
+        rows.push_back(down(b.yl - 1, ty, rh));
+      }
+      if (b.yh < yh) {
+        rows.push_back(up(b.yh + 1, ty, rh));
+      }
+    }
+    const auto closest = std::clamp(tx, xl, xh);
+    std::ranges::sort(rows, {}, [&](int64_t y) { return rank(closest, y); });
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    for (const int64_t y : rows) {
+      if (best && rank(closest, y) >= rank(best->first, best->second)) {
+        break;
+      }
+      // Subtract the sorted blocked intervals, considering just the nearest
+      // site of each gap. Cost is independent of the number of sites in a gap.
+      int64_t left = xl;
+      const auto gap = [&](int64_t right) {
+        if (left <= right) {
+          const auto x = std::clamp(tx, left, right);
+          if (!best || rank(x, y) < rank(best->first, best->second)) {
+            best = {x, y};
+          }
+        }
+      };
+      for (const auto& b : blocked) {
+        if (left > xh || b.xl > xh) {
+          break;
+        }
+        if (b.xh < left || b.yl > y || b.yh < y) {
+          continue;
+        }
+        gap(down(b.xl - 1, tx, sw));
+        left = up(b.xh + 1, tx, sw);
+      }
+      gap(xh);
+    }
+  };
+  if (regions.empty()) {
+    search(core);
+  } else {
+    for (const auto& region : regions) {
+      search(region);
+    }
+  }
+  return best;
+}
+
 std::vector<std::pair<double, double>> macro_seed_targets(const DreamPlace::native::Design& d, const std::vector<std::string>& colors,
                                                           const std::vector<std::string>& names, bool hierarchy_spread,
                                                           const std::vector<std::array<double, 4>>& boxes) {

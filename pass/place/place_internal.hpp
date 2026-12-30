@@ -254,6 +254,10 @@ struct Explore_scope {
 Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, const Options& requested, const std::function<void()>& release_source,
                           bool& notify_after_stage, const Options* probe_source = nullptr);  // place.cpp
 void limit_probe(Options& trial, const Options& source, int cap);  // learn.cpp
+struct Learn_work {
+  unsigned synthesis, placement, trial, limit;
+};
+Learn_work estimate_learning(const Options& options, const Learn_phase& phase, bool macros);
 
 struct Tie_cell {
   liberty::Constant_cell cell;
@@ -454,6 +458,7 @@ struct Input_row_frame {
   std::vector<ph::Row> rows;
   std::vector<ph::Placement_blockage> blockages;
   std::vector<ph::Rect> routing_gaps;
+  std::vector<ph::Component> physical_cells;
 };
 struct View;
 struct Density_study {
@@ -675,7 +680,7 @@ void make_arrays(View& v, const ph::Technology& tech);                          
 Dead_space_limits dead_space_limits(const View& v, const ph::Technology& tech, const dp::Design& physical, const Dead_space_options& o);  // place.cpp
 bool apply_row_orientation(Cell& c, const ph::Technology& tech, Orientation row);                                                         // place.cpp
 void capture(View& v, const ph::Technology& tech, bool full);                                                                             // place.cpp
-std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, ph::Floorplan& fp);                                       // place_io.cpp
+std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, ph::Floorplan& fp, std::vector<ph::Component> physical_cells = {});
 void warn_pins_off_tracks(const View&, const ph::Technology&, std::string_view route_layers);                                             // place_io.cpp
 void warn_macros_off_tracks(const View&, const ph::Technology&);                                                                          // place_io.cpp
 std::vector<Io_slot> available_io_slots(const View&, const ph::Technology&, const Options&);

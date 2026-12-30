@@ -108,6 +108,22 @@ TEST(JobManager, OwnLoadDoesNotDrainCapacityTwice) {
   host.load = 1;
   EXPECT_TRUE(manager.try_acquire(Job_class::sim_compile));
 }
+TEST(JobManager, PinnedWorkersShareMachineLoadButRespectAffinity) {
+  auto host = roomy();
+  host.cpus = 4;
+  host.online_cpus = 32;
+  host.load = 12;
+  Job_manager manager([&] { return host; });
+  manager.configure(8);
+  EXPECT_EQ(manager.try_batch(Job_class::place_explore, 8, 1, 1 << 20, 0).size(), 4u);
+  EXPECT_TRUE(manager.try_acquire(Job_class::place_explore, 1, 0, true, 1, 3));
+  EXPECT_FALSE(manager.try_acquire(Job_class::place_explore, 1, 0, true, 1, 4));
+  host.load = 30;
+  EXPECT_EQ(manager.try_batch(Job_class::place_explore, 4, 1, 1 << 20, 0).size(), 2u);
+  host.load = 30.5;
+  EXPECT_TRUE(manager.try_batch(Job_class::place_explore, 4, 1, 1 << 20, 0).empty());
+  EXPECT_FALSE(manager.try_acquire(Job_class::place_explore, 1, 0, true, 1));
+}
 TEST(JobManager, MemoryPredictionLearnsAndQueues) {
   Job_manager manager(roomy);
   manager.configure(1);

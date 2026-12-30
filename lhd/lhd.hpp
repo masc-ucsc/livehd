@@ -945,10 +945,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "synthesis colors, separated by commas, whose cells ask for one more site on each side in the global placement; all of "
      "them together get 1% of the movable cell area, or each up to 5% of its own while a core search plans the macros again. "
      "place_difficulties.json names the colors in crowded places"},
+    {"place.learn.work_percent", "75", Synth_set_option::Kind::file,
+     "automatic placement learning budget as a percentage of estimated synthesis and placement work, excluding global routing. "
+     "Values above 100 allow extended comparisons. A trial that starts finishes. Zero disables placement trials"},
     {"place.learn.trials", "4", Synth_set_option::Kind::integer,
-     "maximum trial placements before the last one, including the control (1..4, 0 disables). Unless there are macros to arrange, "
-     "another trial follows only while a short global route of the best one lacks tracks or space. Set explicitly to include "
-     "placements of fewer than 40 iterations"},
+     "explicitly set to override the estimated work budget with a maximum trial count including the control (1..4, 0 disables). "
+     "Also bounds the alternatives per chunk. An explicit count includes placements of fewer than 40 iterations"},
     {"place.learn.iterations", "500", Synth_set_option::Kind::integer,
      "GP iteration cap per solve of a trial (1..10000), also bounded by the requested stage length. Unset uses 1500 for large densely "
      "connected macro banks. The last placement of the cells starts from the selected trial"},

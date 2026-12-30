@@ -459,6 +459,30 @@ TEST(SweepState, DroppedHypothesisReachesBothDataAndEnableThroughSharedLogic) {
   EXPECT_EQ(count_op(*graph, Ntype_op::Flop), 3u);
 }
 
+TEST(SweepState, PartiallyKnownShiftAmountsOnlyFoldInvariantLanes) {
+  auto graph = make_graph("lgdb_sweep_shifts", "shifts", 8);
+  // Every odd amount is possible, including shifts past the data width.
+  // Shifting a single set bit at either end can reach just four lanes.
+  auto amount = gu::create_typed_node(*graph, Ntype_op::Or);
+  gu::set_ubits(graph->get_input_pin("d"), 8);
+  gu::setup_sink_by_name(amount, "as").connect_driver(graph->get_input_pin("d"));
+  gu::setup_sink_by_name(amount, "as").connect_driver(constant(*graph, 1));
+  const auto b = amount.create_driver_pin(0);
+  gu::set_ubits(b, 8);
+  for (const bool left : {false, true}) {
+    auto shift = gu::create_typed_node(*graph, left ? Ntype_op::SHL : Ntype_op::SRA);
+    gu::setup_sink_by_name(shift, "a").connect_driver(constant(*graph, left ? 1 : 128));
+    gu::setup_sink_by_name(shift, "b").connect_driver(b);
+    const auto out = shift.create_driver_pin(0);
+    gu::set_ubits(out, 8);
+    auto flop = make_flop(*graph, 8, 0, out);
+    flop.get_driver_pin(0).connect_sink(graph->get_output_pin(left ? "q" : "r"));
+  }
+  const auto stats = livehd::sweep::sweep_state(*graph);
+  EXPECT_EQ(stats.const_bits, 8u);
+  EXPECT_EQ(stats.dead_bits, 0u);
+}
+
 TEST(SweepState, RegisterThatLoadsAnInputIsLeftAlone) {
   auto graph = make_graph("lgdb_sweep_live", "live", 4);
   auto flop = make_flop(*graph, 4, 0, graph->get_input_pin("d"));

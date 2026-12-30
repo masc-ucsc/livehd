@@ -168,6 +168,10 @@ Host_resources host_resources() {
     h.load = 0;
   }
 #ifdef __linux__
+  const auto online = sysconf(_SC_NPROCESSORS_ONLN);
+  if (online > 0) {
+    h.online_cpus = static_cast<unsigned>(online);
+  }
   h.ram = static_cast<uint64_t>(sysconf(_SC_PHYS_PAGES)) * static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
   for (const char* file : {"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"}) {
     const auto cap = read_number(file);
@@ -242,6 +246,11 @@ struct Job_manager::Shared {
       }
     }
   }
+  bool fits_cpu(const Host_resources& h, uint64_t additional) const {
+    // Affinity bounds our own work. Compare the machine-wide load to
+    // machine-wide capacity, counting active slots only once.
+    return active + additional <= std::min(h.cpus, ceiling) && std::max(h.load, double(active)) + additional <= std::max(h.cpus, h.online_cpus);
+  }
   bool fits(const Host_resources& h, uint64_t prediction, bool& memory, unsigned threads) const {
     if (threads > ceiling) {
       return false;
@@ -249,14 +258,7 @@ struct Job_manager::Shared {
     if (!active && threads == 1) {
       return true;  // one job globally, even if its prediction exceeds RAM
     }
-    if (threads > ceiling - std::min(active, ceiling)) {
-      return false;
-    }
-    // loadavg already includes our running work. Remove that occupancy before
-    // estimating spare capacity, so our own jobs do not shrink the pool twice.
-    const double external = std::max(0.0, h.load - active);
-    const auto capacity = std::max(1.0, static_cast<double>(h.cpus) - std::ceil(external));
-    if (active + threads > capacity) {
+    if (!fits_cpu(h, threads)) {
       return false;
     }
     uint64_t actual = getpid() == root ? h.rss : rss_of(root);
@@ -426,10 +428,9 @@ Job_slot Job_manager::try_admit(const Host_resources& host, Job_class cls, uint6
     prediction = stat.predicted_bytes(units);
   }
   bool memory = false;
-  const bool reserved = reserve_cpus
-                        && (uint64_t(shared_->active) + reserve_cpus + threads > std::min(host.cpus, shared_->ceiling) || prediction > host.available
-                            || sat_add(host.rss, prediction) > host.ram / 2
-                            || std::max(0.0, host.load - shared_->active) + shared_->active + reserve_cpus + threads > host.cpus);
+  const bool reserved
+      = reserve_cpus
+        && (!shared_->fits_cpu(host, uint64_t(reserve_cpus) + threads) || prediction > host.available || sat_add(host.rss, prediction) > host.ram / 2);
   if (reserved || !shared_->fits(host, prediction, memory, threads)) {
     if (record_queue) {
       ++stat.queued;
@@ -497,6 +498,9 @@ std::vector<Job_slot> Job_manager::try_batch(Job_class cls, unsigned count, uint
     }
     slot.detach();
     result.push_back(std::move(slot));
+    // This batch takes one load sample before dispatch. Its new slots
+    // cannot yet be part of that sample, even though they are active.
+    h.load += 1;
   }
   if (result.size() < 2) {
     result.clear();

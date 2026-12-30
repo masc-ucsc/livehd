@@ -10,6 +10,34 @@
 
 namespace livehd::placement {
 namespace {
+TEST(Learn, EstimatesPreRouteWorkIndependentlyOfThreadCountAndRouting) {
+  Options o;
+  o.iterations = 1500;
+  o.final_iterations = 1000;
+  o.io_iterations = 500;
+  o.fp_place = false;
+  Learn_phase phase;
+  phase.synthesis = true;
+  const auto cold = place_impl::estimate_learning(o, phase, true);
+  EXPECT_EQ(cold.synthesis, 500u);
+  EXPECT_EQ(cold.placement, 3000u);
+  EXPECT_EQ(cold.trial, 1000u);
+  EXPECT_EQ(cold.limit, 3u);
+  o.threads = 4;
+  o.legroute = !o.legroute;
+  o.legroute_options.global_rounds = 50;
+  EXPECT_EQ(place_impl::estimate_learning(o, phase, true).limit, cold.limit);
+  phase.synthesis = false;
+  EXPECT_EQ(place_impl::estimate_learning(o, phase, false).synthesis, 0u);
+  phase.work_percent = 250;
+  EXPECT_GT(place_impl::estimate_learning(o, phase, true).limit, 4u);
+  phase.iterations = 1000;
+  EXPECT_LT(place_impl::estimate_learning(o, phase, true).limit, 5u);
+  phase.force = true;
+  phase.trials = 2;
+  EXPECT_EQ(place_impl::estimate_learning(o, phase, true).limit, 2u);
+}
+
 TEST(Learn, ATrialLacksRoomWithTooManyTracksOverOrFullGcells) {
   Legroute_plan_report plan;
   plan.occupied_gcells = 1000;

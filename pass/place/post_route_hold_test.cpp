@@ -182,6 +182,15 @@ TEST(PostRouteHold, IncompleteExtractionRetriesOnlyActiveFixesOnRestoredNets) {
   EXPECT_EQ(worst[1].net, 21u);
   trial.fixes[4].nets = {"new_chain", "displaced"};
   trial.fixes[3].over = {"coupled"};
+  const auto selective = smaller_hold_batch(fixes, trial, frame_net, Hold_retry::extraction, {"coupled"});
+  ASSERT_EQ(selective.size(), 3u);
+  EXPECT_EQ(selective[0].net, 38u);
+  EXPECT_EQ(selective[1].net, 13u);
+  EXPECT_EQ(selective[2].net, 9u);
+  const auto unknown = smaller_hold_batch(fixes, trial, frame_net, Hold_retry::extraction, {"other"});
+  ASSERT_EQ(unknown.size(), 2u);
+  EXPECT_EQ(unknown[0].net, 9u);
+  EXPECT_EQ(unknown[1].net, 21u);
   const auto clean = smaller_hold_batch(fixes, trial, frame_net, Hold_retry::extraction, {"displaced", "coupled"});
   ASSERT_EQ(clean.size(), 2u);
   EXPECT_EQ(clean[0].net, 38u);

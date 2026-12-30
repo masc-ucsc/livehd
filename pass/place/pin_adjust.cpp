@@ -171,7 +171,7 @@ double Pin_detour_index::operator()(double px, double py, double xl, double yl, 
 
 Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const std::vector<std::string>& buses, const std::vector<int>& bits, double pitch,
                                 double step_fraction, double improvement, bool initialize, std::optional<std::pair<double, double>> track_capacity,
-                                std::vector<Io_slot> slots) {
+                                std::vector<Io_slot> slots, bool inherited_start) {
   const size_t count = fp.terminals.size();
   if (buses.size() != count || bits.size() != count || count > d.node_x.size() || !std::isfinite(pitch) || pitch <= 0 || !std::isfinite(step_fraction)
       || step_fraction <= 0 || step_fraction > .5 || !std::isfinite(improvement) || improvement < 0 || improvement >= 1) {
@@ -386,6 +386,15 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
     if (std::all_of(group.begin(), group.end(), fixed)) {
       continue;
     }
+    // A restart can inherit unordered positions from the ordinary pin
+    // assignment. Only the first update can establish the missing order.
+    // Keep the fixed lanes and every other bus reserved during that solve.
+    const bool reorder = !initialize && inherited_start && !ordered(group);
+    if (reorder) {
+      for (int pin : group) {
+        occupied[pin] = fixed(pin);
+      }
+    }
     // Mark occupied perimeter intervals once per bus, rather than checking
     // every other pin inside the lane-by-slot dynamic program.
     std::vector<int> blocked(slots.size()), blocker(slots.size(), -1);
@@ -419,7 +428,7 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       }
     }
     const auto clear = [&](size_t slot, int pin) { return !blocked[slot] || (blocked[slot] == 1 && blocker[slot] == pin); };
-    if (initialize) {
+    if (initialize || reorder) {
       // Ordered assignment by prefix-min dynamic programming. Other buses may
       // occupy intervening slots. A fixed lane anchors the circular cut; free
       // buses try the perimeter origin and their first lane's preferred slot.

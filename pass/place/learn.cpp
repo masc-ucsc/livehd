@@ -420,6 +420,8 @@ void recall_failure(const Failures& failures, Trial& t) {
 Advice recall(const Learn_phase& phase, const V& runs) {
   Advice result;
   auto& [prior_density, prior, preferred, failures] = result;
+  std::vector<const V*> completed;
+  const V* last_frame = nullptr;
   for (const auto& run : runs.GetArray()) {
     if (!run.IsObject() || !run.HasMember("selected") || !run["selected"].IsString() || !run.HasMember("outcome") || !run["outcome"].IsObject()) {
       continue;
@@ -448,11 +450,17 @@ Advice recall(const Learn_phase& phase, const V& runs) {
     const bool failed = stopped
                         || (outcome.HasMember("global_route") && outcome["global_route"].IsObject() && outcome["global_route"].HasMember("verdict")
                             && outcome["global_route"]["verdict"] == "failed");
-    const auto same
-        = [&](const char* key, const std::string& value) { return !phase.refresh && !value.empty() && run.HasMember(key) && run[key] == value.c_str(); };
+    const auto same = [&](const char* key, const std::string& value) { return !value.empty() && run.HasMember(key) && run[key] == value.c_str(); };
     const bool exact = same("identity", phase.identity);
+    // A fresh comparison still knows which starts failed in production.
+    // Only automatic reuse or a restart can skip the comparison entirely.
     if (exact) {
-      prior = !failed || (phase.restart && !stopped) ? &run : nullptr;
+      last_frame = stopped ? nullptr : &run;
+      if (failed) {
+        std::erase_if(completed, [&](const V* earlier) { return (*earlier)["selected"] == run["selected"]; });
+      } else {
+        completed.push_back(&run);
+      }
     }
     if (exact || same("command", phase.command)) {
       // What the record of difficulties adds to the options of a failed run is an attempt to help it, not another command. A start that
@@ -460,7 +468,7 @@ Advice recall(const Learn_phase& phase, const V& runs) {
       const std::string start = run["selected"].GetString();
       if (failed) {
         failures[start] |= exact;
-      } else if (const auto it = failures.find(start); it != failures.end() && !it->second) {
+      } else if (const auto it = failures.find(start); it != failures.end() && (exact || !it->second)) {
         failures.erase(it);
       }
     }
@@ -483,6 +491,26 @@ Advice recall(const Learn_phase& phase, const V& runs) {
         preferred.emplace(run["bank_key"].GetString());
       }
     }
+  }
+  // A longer search can lose to the first production route. Keep the
+  // better measured start for the next run, taking the latest on ties.
+  // Restarting an explicit measurement must continue its latest frame.
+  const auto rank = [](const V& run) {
+    const auto& out = run["outcome"];
+    const auto* gr = out.HasMember("global_route") && out["global_route"].IsObject() ? &out["global_route"] : nullptr;
+    const bool routed = gr && gr->HasMember("verdict") && (*gr)["verdict"] == "passed";
+    const auto slack = routed && gr->HasMember("wns_ps") && (*gr)["wns_ps"].IsNumber() ? (*gr)["wns_ps"].GetDouble() : std::numeric_limits<double>::lowest();
+    return std::pair{routed, slack};
+  };
+  if (!phase.refresh) {
+    for (const auto* run : completed) {
+      if (!prior || rank(*run) >= rank(*prior)) {
+        prior = run;
+      }
+    }
+  }
+  if (!prior && phase.restart) {
+    prior = last_frame;
   }
   return result;
 }
@@ -595,14 +623,18 @@ std::vector<Bank_plan> find_banks(const Options& o, const Result& macro, const p
   return plans;
 }
 
-V& start_record(const Learn_phase& phase, V& runs, Alloc& a, std::string_view kind, unsigned limit, const Bank_plan* bank = nullptr) {
+V& start_record(const Learn_phase& phase, V& runs, Alloc& a, std::string_view kind, const place_impl::Learn_work& work, const Bank_plan* bank = nullptr) {
   while (runs.Size() >= 8) {
     runs.Erase(runs.Begin());
   }
   runs.PushBack(V(rapidjson::kObjectType), a);
   auto& run = runs[runs.Size() - 1];
   run.AddMember("identity", str(phase.identity, a), a).AddMember("command", str(phase.command, a), a).AddMember("kind", str(std::string(kind), a), a);
-  run.AddMember("limit", limit, a).AddMember("iterations", phase.iterations, a);
+  run.AddMember("limit", work.limit, a).AddMember("iterations", phase.iterations, a).AddMember("chunk_limit", phase.trials, a);
+  V estimate(rapidjson::kObjectType);
+  estimate.AddMember("synthesis", work.synthesis, a).AddMember("placement", work.placement, a).AddMember("trial", work.trial, a);
+  estimate.AddMember("percent", phase.work_percent, a).AddMember("explicit_trials", phase.force, a);
+  run.AddMember("estimated_work", estimate, a);
   run.AddMember("trials", V(rapidjson::kArrayType), a);
   if (!phase.macro_colors.empty()) {
     V colors(rapidjson::kObjectType);
@@ -941,6 +973,24 @@ void place_impl::limit_probe(Options& trial, const Options& source, int cap) {
   trial.min_iterations = std::min(source.min_iterations, trial.iterations);
 }
 
+place_impl::Learn_work place_impl::estimate_learning(const Options& o, const Learn_phase& phase, bool macros) {
+  // All candidates place the same design, so the number of cells cancels.
+  // Price a fresh mapping conservatively at one ordinary quick solve. Setting
+  // a deeper trial cap must not increase the credit for synthesis.
+  const unsigned synthesis = phase.synthesis ? Learn_phase::quick_iterations : 0;
+  const int cells = macros && o.final_iterations > 0 ? o.final_iterations : o.iterations;
+  const int floorplan = o.fp_place ? o.fp_iterations : 0;
+  const int coarse = macros ? o.iterations : 0;
+  const unsigned placement = cells + floorplan + coarse + o.io_iterations;
+  // Charge a complete comparison before admitting the next one. The IO
+  // prototype is shared. Routing the production design earns no credit.
+  const unsigned trial
+      = std::max(1, std::min(cells, phase.iterations) + std::min(floorplan, phase.iterations) + std::min(coarse, macro_cap(o, phase.iterations)));
+  const double slots = (synthesis + placement) * (phase.work_percent / 100.) / trial;
+  const unsigned limit = phase.force ? phase.trials : static_cast<unsigned>(std::clamp(std::ceil(slots), 1., double(std::numeric_limits<unsigned>::max())));
+  return {synthesis, placement, trial, limit};
+}
+
 bool Learn_phase::deepen(size_t components, size_t macros, size_t pairs) {
   // A large bank with at least half of all macro pairs connected by
   // dataflow needs time for its cells to spread before comparing seeds.
@@ -1016,7 +1066,8 @@ bool place_impl::learn_start(hhds::Graph& source, Options& o, Macro_stage* macro
   const bool reuse = !recipes.empty();
   const int cap = reuse ? (*prior)["iterations"].GetInt() : phase.iterations;
   // The chunks compared as many starts as the recorded run allowed.
-  const unsigned chunk_trials = reuse && prior->HasMember("limit") && (*prior)["limit"].IsUint() ? (*prior)["limit"].GetUint() : phase.trials;
+  const auto chunk_key = reuse && prior->HasMember("chunk_limit") ? "chunk_limit" : "limit";
+  const unsigned chunk_trials = reuse && prior->HasMember(chunk_key) && (*prior)[chunk_key].IsUint() ? (*prior)[chunk_key].GetUint() : phase.trials;
   const int bins = std::min(o.bin_max, quick_bins(std::min(o.iterations, cap)));
   if (!reuse) {
     recipes.push_back({"control", bins, o.seed, {}});
@@ -1031,7 +1082,8 @@ bool place_impl::learn_start(hhds::Graph& source, Options& o, Macro_stage* macro
   if (study) {
     study->in_reservations = experiment;
   }
-  auto& run = start_record(phase, runs, a, "cells", phase.trials);
+  const auto work = estimate_learning(o, phase, false);
+  auto& run = start_record(phase, runs, a, "cells", work);
   const auto keep_journal = [&] {
     if (!reuse) {
       save(phase, doc);
@@ -1051,7 +1103,7 @@ bool place_impl::learn_start(hhds::Graph& source, Options& o, Macro_stage* macro
   size_t best = 0;
   const double margin = o.arrangement_search_margin_pct / 100;
   double slack_margin = 0;  // ps, of the critical path of the first trial
-  for (size_t next = 0; next < recipes.size() && (reuse || next < phase.trials); ++next) {
+  for (size_t next = 0; next < recipes.size() && (reuse || next < work.limit); ++next) {
     auto recipe = recipes[next];
     if (next && !reuse) {
       if (!trials[best].improvable() && !(experiment && !recipe.densities.empty())) {
@@ -1079,7 +1131,7 @@ bool place_impl::learn_start(hhds::Graph& source, Options& o, Macro_stage* macro
     if (stage) {
       quick_solve(settings, cap);
     } else {
-      exploring->watchdog.stage(std::format("trial {}/{} ({})", next + 1, phase.trials, recipe.name));
+      exploring->watchdog.stage(std::format("trial {}/{} ({})", next + 1, work.limit, recipe.name));
       keep_journal();
       if (macro) {
         bound(settings, cap, dir);
@@ -1279,7 +1331,6 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
     return false;
   }
   const auto size = macro->floorplan.components.size();
-  const bool large = size >= Learn_phase::large_frame;
   const int macro_limit = macro_cap(o, phase.iterations);
   std::vector<std::string> names{"control"};
   std::vector<Bank_plan> plans;
@@ -1309,15 +1360,12 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
   }
   phase.started = true;
   phase.selected = "control";
-  // Very large frames normally pay for two solves. A fixed bank needs
-  // both controls. When both bank experiments fit, compare them together.
   const auto* bank = plans.empty() ? nullptr : &plans.front();
   const bool fixed_bank = bank && !bank->poses.empty();
-  const unsigned large_limit = fixed_bank ? (movable.empty() ? 3 : 4) : 2;
-  const unsigned automatic = large ? large_limit : free_poses.size() >= Learn_phase::min_bank ? 4 : 3;
-  const unsigned limit = phase.force ? phase.trials : std::min(automatic, phase.trials);
+  const auto estimate = estimate_learning(o, phase, true);
+  const unsigned limit = estimate.limit;
   // If the bank has no distinct movable start, measure cell seed noise.
-  if (limit == 4 && phase.repeat_seed && fixed_bank && movable.empty()) {
+  if (limit >= 4 && phase.repeat_seed && fixed_bank && movable.empty()) {
     names.insert(names.begin() + 3, "repeat");
   }
   // A movable start compares directly to the free control. The fixed
@@ -1344,7 +1392,7 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
     }
     return trial;
   };
-  auto& run = start_record(phase, runs, a, "macros", limit, bank);
+  auto& run = start_record(phase, runs, a, "macros", estimate, bank);
   if (phase.affinity_macros) {
     run.AddMember("depth_reason", "macro_affinity", a)
         .AddMember("affinity_macros", uint64_t(phase.affinity_macros), a)
@@ -1615,8 +1663,9 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
       .AddMember("seconds", elapsed(start), a)
       .AddMember("wire_margin", margin, a)
       .AddMember("slack_margin_ps", slack_margin, a);
-  phase.pending = trials.size() > 1 && trials.front().ready
-                  && std::ranges::any_of(trials.begin() + 1, trials.end(), [](const auto& trial) { return trial.ready && trial.name != "repeat"; });
+  // A small budget can fund just the control. Its production route is
+  // evidence for the next comparison even if no challenger finished.
+  phase.pending = selected.ready && selected.seed;
   save(phase, doc);
   diag::stat("pass.place", "place-learn", "progress")
       .msg("placement learning: {} trials in {:.2f} s, selected {}", trials.size(), elapsed(start), phase.selected)

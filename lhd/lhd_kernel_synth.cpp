@@ -3966,6 +3966,10 @@ static void synth_command_flow(Options& opts, Result& res) {
       throw Lhd_error{"usage", "synth.place.learn.color_density must be auto, off, local or replan", ""};
     }
     const auto trials = placement_number(opts, "place.learn.trials", "4");
+    const auto work_percent = placement_number(opts, "place.learn.work_percent", "75");
+    if (!std::isfinite(work_percent) || work_percent < 0) {
+      throw Lhd_error{"usage", "synth.place.learn.work_percent must be finite and nonnegative", ""};
+    }
     const auto iterations = placement_number(opts, "place.learn.iterations", "500");
     if (trials < 0 || trials > 4 || trials != std::trunc(trials)) {
       throw Lhd_error{"usage", "synth.place.learn.trials must be an integer from 0 to 4", ""};
@@ -3974,18 +3978,21 @@ static void synth_command_flow(Options& opts, Result& res) {
       throw Lhd_error{"usage", "synth.place.learn.iterations must be an integer from 1 to 10000", ""};
     }
     const auto automatic = [&](std::string_view key) { return std::ranges::none_of(opts.sets, [&](const auto& item) { return item.first == key; }); };
-    if (learn != "off" && trials && !opts.gui && synth_set(opts, "place.gui.replay", "").empty() && synth_set(opts, "place.chunk.run", "flow") == "flow"
-        && synth_set(opts, "place.macro.seed_method", "auto") == "auto" && synth_set(opts, "place.macro.arrangement_search", "auto") == "auto"
-        && !truthy(synth_set(opts, "clock.preview", "false"))) {
+    if (learn != "off" && trials && work_percent > 0 && !opts.gui && synth_set(opts, "place.gui.replay", "").empty()
+        && synth_set(opts, "place.chunk.run", "flow") == "flow" && synth_set(opts, "place.macro.seed_method", "auto") == "auto"
+        && synth_set(opts, "place.macro.arrangement_search", "auto") == "auto" && !truthy(synth_set(opts, "clock.preview", "false"))) {
       learn_phase = std::make_shared<livehd::placement::Learn_phase>();
       learn_phase->trials = static_cast<unsigned>(trials);
+      learn_phase->work_percent = work_percent;
+      learn_phase->synthesis = !mapped_input(opts);
       learn_phase->color_density = color_density;
       learn_phase->iterations = static_cast<int>(iterations);
       learn_phase->automatic_iterations = automatic("synth.place.learn.iterations");
       learn_phase->force = !automatic("synth.place.learn.trials");
-      // A restart must repeat the recorded placement, so it takes that run's lesson whatever the reuse mode.
-      learn_phase->refresh = measure && !step_restart;
+      // A restart before placement may compare new starts on the saved
+      // mapping. A restart within the placement must retain its frame.
       learn_phase->restart = continues_frame(opts);
+      learn_phase->refresh = measure;
       learn_phase->incremental = can_reuse || step_restart;
       learn_phase->repeat_seed = automatic("synth.place.gp_seed");
       learn_phase->generators_only = !automatic("synth.place.macro.arrangement_search.candidates");
@@ -5203,8 +5210,8 @@ std::string adjustment_key(std::vector<std::pair<std::string, std::string>> sets
 // Options that say how much to measure, not what to place.
 bool only_learning(std::string_view key) {
   return key == "synth.place.tune" || key == "synth.place.learn" || key == "synth.place.learn.extra" || key == "synth.place.watchdog_s"
-         || key == "synth.place.learn.iterations" || key == "synth.place.learn.trials" || key == "synth.place.virtual_buffers.learn"
-         || key == "synth.place.legroute.plan.learn";
+         || key == "synth.place.learn.iterations" || key == "synth.place.learn.trials" || key == "synth.place.learn.work_percent"
+         || key == "synth.place.virtual_buffers.learn" || key == "synth.place.legroute.plan.learn";
 }
 // What the options of a command say about its placement. Those of the later steps do not count.
 std::string placement_key(const Options& opts) {
@@ -17378,6 +17385,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 const auto snapshot = livehd::rcx::detailed_route(frame, rtech, rc, model, *routed_access, place_options.rcx_rules.get());
                 livehd::placement::Trial_rcx_result trial;
                 trial.comparable = snapshot.apply(rc, livehd::physical::Parasitics::Stage::detailed_route, extracted ? &*extracted : nullptr, &trial.conflicts);
+                if (!trial.comparable && livehd::diag::enabled("pass.route", "trial-rcx")) {
+                  for (const auto& [name, reason] : snapshot.failed) {
+                    livehd::diag::info("pass.route", "trial-rcx", "time").msg("net {} extraction failed: {}", name, reason).emit();
+                  }
+                  for (const auto& name : trial.conflicts) {
+                    livehd::diag::info("pass.route", "trial-rcx", "time")
+                        .msg("conflict on {} net {}", changed.contains(name) ? "edited" : "untouched", name)
+                        .emit();
+                  }
+                }
                 std::erase_if(trial.conflicts, [&](const auto& name) { return !changed.contains(name); });
                 if (rc.approximate) {
                   const auto loops = std::ranges::count_if(snapshot.nets, [](const auto& n) { return !n.parallel.empty(); });

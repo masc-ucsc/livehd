@@ -874,10 +874,13 @@ a start from which the placement can be routed, including on a scratch
 run. A trial places the cells in at most `synth.place.learn.iterations=500`
 iterations without timing, then a short global route tells whether the
 wires and their repeaters have room. The full placement starts from the
-trial with the most room. Most designs need one trial. Another follows
-while there is none with room, up to `synth.place.learn.trials=4`. Zero
-disables learning. Trial count, solver iterations and routing search
-limits bound the work. Elapsed time is reported for diagnostics. The
+trial with the most room. Most designs need one trial. With movable
+macros the learner also compares different arrangements.
+`synth.place.learn.work_percent=75` budgets these comparisons against
+estimated synthesis and placement work. Global routing adds no credit.
+Values above 100 allow a longer search. Setting `synth.place.learn.trials`
+explicitly overrides the estimate with a trial count from one to four.
+Zero on either setting disables placement trials. Elapsed time is reported for diagnostics. The
 placement watchdog (`synth.place.watchdog_s`) fails a stalled run. No
 learning trial goes beyond global routing.
 

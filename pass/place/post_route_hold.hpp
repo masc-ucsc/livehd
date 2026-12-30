@@ -87,9 +87,9 @@ struct Hold_trial {
   std::vector<Hold_trial_fix> fixes;
   std::set<std::string> moved;  // nets whose metal is not that of the frame the batch went into, the new nets included
 };
-// A setup retry keeps the planner's order. After an extraction failure
-// exclude fixes touching the conflict and retain the largest remaining
-// deficits, breaking ties in planner order. Retain at most half the active fixes.
+// Exclude fixes touching an extraction conflict, preserving planner order.
+// If the failure cannot be attributed, halve the batch, keeping planner
+// order for setup and prioritizing the largest deficits for extraction.
 // The next trial starts from the restored floorplan, whose net indices differ from the planner's.
 enum class Hold_retry { setup, extraction };
 std::vector<Hold_fix> smaller_hold_batch(const std::vector<Hold_fix>& fixes, const Hold_trial& trial, const std::vector<size_t>& frame_net, Hold_retry reason,

@@ -121,7 +121,7 @@ def check(work, limit, names=None):
     return runs
 
 
-for invalid in ("trials=-1", "trials=5", "iterations=0", "iterations=10001", "seconds=30"):
+for invalid in ("trials=-1", "trials=5", "iterations=0", "iterations=10001", "work_percent=-1", "seconds=30"):
     run(root / "invalid", "synth.place.learn." + invalid, reject=True)
 
 # A scratch run still explores by default. Only a named
@@ -143,6 +143,7 @@ assert cold["qor"]["place"]["global_route"]["verdict"] == "passed"
 first = check(work, 2, ["control"])
 assert len(first) == 1 and first[0]["iterations"] == 40 and first[0]["kind"] == "cells"
 assert first[0]["outcome"]["global_route"]["verdict"] == "passed"
+assert first[0]["limit"] == 2 and first[0]["estimated_work"]["explicit_trials"]
 direct = work / "synth/place"
 start = json.loads((direct / "learned_seed.json").read_text())
 # From the cells of the quick solve the wires draw the logic to the flops, which stay. From there the full solve spreads them in balance.
@@ -188,13 +189,13 @@ assert "pass.place.learn" in handoff["recipe"], handoff["recipe"]
 assert handoff["qor"]["place"]["route"]["unrouted"] == 0, handoff["qor"]["place"]["route"]
 
 # Do not accept a purported winner without its completed observation.
-def resume(name, change):
+def resume(name, change, options=settings):
     folder = root / name
     folder.mkdir()
     journal = json.loads(saved)
     change(journal["runs"][0])
     (folder / "place_lessons.json").write_text(json.dumps(journal))
-    result = run(folder, *settings, until=True)
+    result = run(folder, *options, until=True)
     assert "pass.place.learn" in result["recipe"], result["recipe"]
     return folder, check(folder, 2)
 
@@ -209,6 +210,37 @@ def unrouted(r):
 
 def stopped(r):
     r["outcome"] = {"candidate": "control", "stopped": "the cells do not fit"}
+
+
+# Re-measure after a failed production route. A larger budget must keep
+# its evidence and allow the successful retry to seed a later ordinary run.
+extended, (before, after) = resume("extended", unrouted, ("synth.route=true", "synth.place.learn=on", "synth.place.learn.work_percent=250"))
+assert after["identity"] == before["identity"] and after["selected"] == "reseed", after
+assert after["estimated_work"]["percent"] == 250 and after["limit"] > 4 and not after["estimated_work"]["explicit_trials"], after
+assert "pass.place.learn.reuse" in run(extended, *settings, until=True)["recipe"]
+
+# A subsequent experiment can route but lose timing. The automatic run
+# and a restart of that run must both pick the better earlier measurement.
+lessons_path = extended / "place_lessons.json"
+journal = json.loads(lessons_path.read_text())
+early, late = (r["outcome"]["global_route"] for r in journal["runs"])
+early.update(verdict="passed", wns_ps=-1)
+late.update(verdict="passed", wns_ps=-2)
+lessons_path.write_text(json.dumps(journal))
+for restart in (None, "fp_plan.frame"):
+    best = run(extended, *settings, start=restart, until=True)
+    assert "pass.place.learn.trials=1.selected=control" in best["recipe"], best["recipe"]
+
+# A deliberate second search starts from the saved mapping. A later
+# frame checkpoint instead continues the measured placement.
+rerun = root / "extend-mapping"
+refresh_settings = ("synth.route=true", "synth.place.learn=on")
+run(rerun, *refresh_settings, until=True)
+run(rerun, *refresh_settings, "synth.place.learn.work_percent=250", start="fp_plan.boundary_resynth", until=True)
+normal, larger = check(rerun, 1)
+assert normal["identity"] == larger["identity"] and normal["limit"] < larger["limit"], larger
+replay = run(rerun, *refresh_settings, "synth.place.learn.work_percent=250", start="fp_plan.frame", until=True)
+assert "pass.place.learn.reuse" in replay["recipe"] and len(check(rerun, 1)) == 2
 
 
 for name, change in (("unrouted", unrouted), ("stopped", stopped)):
@@ -297,6 +329,8 @@ pinned = run(root / "pinned", *tight, "synth.place.gp_seed=1000", until=True)
 assert len(check(root / "pinned", 4, ["control"])[-1]["trials"]) == 1
 disabled = root / "disabled"
 run(disabled, "synth.place.learn.trials=0")
+assert not (disabled / "place_lessons.json").exists()
+run(disabled, "synth.place.learn.work_percent=0")
 assert not (disabled / "place_lessons.json").exists()
 
 

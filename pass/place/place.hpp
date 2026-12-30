@@ -171,12 +171,15 @@ struct Learn_phase {
   static constexpr size_t large_frame = 150000;
   static constexpr size_t min_bank = 8;
   static constexpr int deep_iterations = 1500;
+  static constexpr int quick_iterations = 500;
   bool automatic_iterations = false;
   bool macro_comparison = true;  // The control plan can rule out every local arrangement.
   size_t affinity_macros = 0, affinity_pairs = 0;
   bool deepen(size_t components, size_t macros, size_t pairs);
-  unsigned trials = 4;
-  int iterations = 500;
+  unsigned trials = 4;  // Chunk alternatives and the explicit whole-design override.
+  int iterations = quick_iterations;
+  double work_percent = 75;
+  bool synthesis = false;
   bool force = false, refresh = false, incremental = false;
   bool repeat_seed = true, generators_only = false;
   std::string file;

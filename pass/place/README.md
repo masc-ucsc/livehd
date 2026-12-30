@@ -116,9 +116,33 @@ and ends with longer wires.
   space of the grid, so that trial needs some. No start helps when more
   than half of the gcells have more cells than sites. Then one trial is
   all, unless an earlier run failed from it.
-* `synth.place.learn.trials` limits the number of trials (1 to 4, default
-  4). Zero turns learning off. Set explicitly, it includes placements of
-  fewer than 40 iterations.
+* `synth.place.learn.work_percent` defaults to 75 percent of estimated
+  synthesis and placement work. The estimate counts whole-design global
+  placement iterations. Mapping RTL earns the equivalent of one ordinary
+  short solve (500 iterations). A mapped input earns none. The estimate
+  adds the requested I/O, floorplan, macro and cell solves that apply to
+  this stage. Global and detailed routing add no credit.
+  Each trial costs the sum of its capped placement solves. A trial
+  admitted while credit remains finishes even if it crosses the budget.
+  The journal records the inputs under `estimated_work` and the resulting
+  number of slots under `limit`. The search can end sooner when it runs
+  out of useful alternatives.
+* A larger percentage lets a fresh comparison test more alternatives.
+  Use `--set synth.place.learn=on --set synth.place.learn.work_percent=250
+  --until global_router` with a named workdir to collect the routing
+  outcome. To try a larger budget on the same mapping, keep
+  `synth.place.learn=on` and restart at `--from fp_plan.boundary_resynth`
+  with the new percentage. Start this command after the first one exits
+  so they never write the same workdir concurrently.
+  Automatic reuse prefers a compatible start that passed global routing,
+  then better measured setup WNS and finally the more recent measurement.
+  A failed start drops out until it succeeds again. A restart inside
+  placement continues the recorded frame.
+* An explicit `synth.place.learn.trials` overrides the estimate with
+  a maximum of one to four whole-design trials, including the control.
+  It also includes placements of fewer than 40 iterations. The per-chunk
+  limit stays at four unless a smaller count is requested. Zero on
+  either setting disables placement trials.
 * The trial that lacks fewer tracks wins, then the one with fewer full
   gcells. Between trials with room the setup deficit and the wirelength
   decide, provided that both have spread their cells.
@@ -146,10 +170,11 @@ Supply the usual source, technology and timing inputs.
 
 #### Arranging movable macros
 
-Automatic placement normally uses two trials on very large designs, three
-on others and up to four with eight or more movable macros. On a very
-large design a fixed bank proposal gets a third slot, and a distinct
-movable bank start can get a fourth.
+The same work estimate applies to movable macros. Even a single control
+records its production outcome. A fresh comparison (`synth.place.learn=on`)
+uses past global route failures when ranking starts, while measuring the
+current alternatives again. A later successful route for the same start
+and settings clears that failure.
 
 * The free plan supplies the control. The `fixed` trial holds the same
   macros in place for a second solve. The `bank` trial fixes two columns

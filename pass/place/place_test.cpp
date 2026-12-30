@@ -9313,6 +9313,25 @@ END LIBRARY
   auto imported_options = options;
   imported_options.handoff_taps = false;
   EXPECT_NO_THROW(check_legality(tech, result.floorplan, imported_options));
+  // Read the physical handoff back against the original graph, which has no
+  // tap nodes. The cells reserve their sites without adding DEF blockages.
+  imported_options.core.clear();
+  imported_options.die.clear();
+  imported_options.preserve_imported_io = true;
+  imported_options.floorplan = (dir / "fixed.def").string();
+  imported_options.output_dir = (dir / "replayed").string();
+  physical::write_def(result.floorplan, imported_options.floorplan);
+  hhds::GraphLibrary replay_library;
+  const auto replay = place(*graph, replay_library, imported_options);
+  EXPECT_NO_THROW(check_legality(tech, replay.floorplan, imported_options));
+  EXPECT_EQ(replay.floorplan.components.size(), result.floorplan.components.size());
+  EXPECT_EQ(replay.floorplan.blockages, result.floorplan.blockages);
+  for (auto cell : result.floorplan.components) {
+    if (cell.macro == "row_anchor") {
+      cell.place.status = physical::Status::FIXED;
+      EXPECT_NE(std::ranges::find(replay.floorplan.components, cell), replay.floorplan.components.end());
+    }
+  }
   auto overlapping = result.floorplan;
   auto tap = std::find_if(overlapping.components.begin(), overlapping.components.end(), [](const auto& c) { return c.macro == "row_anchor"; });
   ASSERT_NE(tap, overlapping.components.end());

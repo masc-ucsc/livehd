@@ -57,7 +57,7 @@ void validate_rows(const ph::Technology& tech, ph::Floorplan& fp) {
 }
 }  // namespace
 namespace place_impl {
-std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, ph::Floorplan& fp) {
+std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, ph::Floorplan& fp, std::vector<ph::Component> physical_cells) {
   auto rows = fp.rows;
   std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.y < b.y; });
   bool rectangular = !rows.empty() && tech.sites.contains(rows.front().site);
@@ -69,23 +69,44 @@ std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, 
       rectangular &= row.x == first.x && row.count == first.count && row.y == first.y + static_cast<int64_t>(i) * rh;
     }
   }
-  if (rectangular) {
+  if (rectangular && physical_cells.empty()) {
     validate_rows(tech, fp);
     return {};
   }
   // The shared adapter validates the lattice and turns absent sites into hard
   // exclusions. Keep these masks private: original rows encode them in DEF.
   auto original = std::make_shared<Input_row_frame>();
-  ph::Floorplan solver;
-  try {
-    solver = ph::rectangular_placement_frame(fp, tech, &original->routing_gaps);
-  } catch (const std::invalid_argument& error) {
-    throw std::runtime_error(error.what());  // Preserve the placer import error contract.
+  if (rectangular) {
+    original->rows = fp.rows;
+    original->blockages = fp.blockages;
+  } else {
+    ph::Floorplan solver;
+    try {
+      solver = ph::rectangular_placement_frame(fp, tech, &original->routing_gaps);
+    } catch (const std::invalid_argument& error) {
+      throw std::runtime_error(error.what());  // Preserve the placer import error contract.
+    }
+    original->rows = std::move(fp.rows);
+    original->blockages = std::move(fp.blockages);
+    fp.rows = std::move(solver.rows);
+    fp.blockages = std::move(solver.blockages);
   }
-  original->rows = std::move(fp.rows);
-  original->blockages = std::move(fp.blockages);
-  fp.rows = std::move(solver.rows);
-  fp.blockages = std::move(solver.blockages);
+  // Fixed taps and spacers have no signal node. Reserve their sites in the
+  // solver and restore their actual masters and poses in physical frames.
+  if (!physical_cells.empty()) {
+    auto& obstacles = fp.blockages.emplace_back().rectangles;
+    for (auto& cell : physical_cells) {
+      const auto& master = tech.macros.at(cell.macro);
+      auto& p = cell.place;
+      p.width = std::llround(master.width * tech.dbu);
+      p.height = std::llround(master.height * tech.dbu);
+      if (ph::swaps_axes(p.orientation)) {
+        std::swap(p.width, p.height);
+      }
+      obstacles.push_back({double(p.x), double(p.y), double(p.x + p.width), double(p.y + p.height)});
+    }
+    original->physical_cells = std::move(physical_cells);
+  }
   validate_rows(tech, fp);
   return original;
 }
