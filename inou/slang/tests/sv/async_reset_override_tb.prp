@@ -1,0 +1,19 @@
+const dut = import("lg:async_reset_override")
+
+test override.reset {
+  mut acc = dut
+  mut cycle:U32 = 0
+  tick 4 {
+    acc.rst_n = cycle == 2
+    acc.data = 0x12345678
+    step
+    if cycle == 2 {
+      assert(acc.status == 0x12345678 and acc.wide == 0x12345678)
+      assert(acc.last == 0x78 and acc.queued == 0x78)
+    } else {
+      assert(acc.status == 3 and acc.wide == 0xff1ab4ffffffffffffff)
+      assert(acc.last == 0x42 and acc.queued == 0xa5)
+    }
+    wrap cycle += 1
+  }
+}
