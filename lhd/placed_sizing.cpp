@@ -335,16 +335,23 @@ Placed_resize meet_placed_limits(const placement::Result& placed, const placemen
 }
 
 Placed_resize recover_placed_area(const placement::Result& placed, const placement::Timing_feedback& before, const placement::Options& options,
-                                  const placement::Evaluate& evaluate, Placed_sizing setup, double margin_percent) {
+                                  const placement::Evaluate& evaluate, Placed_sizing setup, double margin_percent, bool at_target) {
   const auto aim = [&](hhds::Graph& graph, Placed_sizing& recovery) {
     auto& timing = recovery.timing;
     if (timing.critical_targets) {
       timing.critical_targets->window_percent = margin_percent;
     }
+    recovery.sizing.recover_area();
+    recovery.sizing.register_ladders = {};
+    timing.setup_periods.clear();
+    if (at_target) {
+      // The route can change which paths are limiting. Keep the original
+      // setup checks and skip the separate solve for achievable periods.
+      return;
+    }
     // A path that fails is seen from the period its clock reaches: the one that the worst full cycle needs. What has less than a cycle
     // may still fail there, and does not get worse. The paths of the ports have a period of their own, since how far they miss often
     // says more about the constraints of the ports than about the design.
-    timing.setup_periods.clear();
     {
       timing::fast::Synth_timing session(graph, timing);
       const auto& engine = session.engine();
@@ -365,8 +372,6 @@ Placed_resize recover_placed_area(const placement::Result& placed, const placeme
         timing.setup_periods[timing::fast::port_period_key(clocks[c].name, clocks)] = ports;
       }
     }
-    recovery.sizing.recover_area();
-    recovery.sizing.register_ladders = {};
   };
   return resize_in_place(placed, before, options, evaluate, std::move(setup), aim, "no cell has slack to spare");
 }

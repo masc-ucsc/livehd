@@ -183,6 +183,17 @@ for n in was:
     assert was[n][2] == now[n][2] and abs(center[0] - center[1]) <= 1, (n, was[n], now[n])
 
 
+# At the requested period these same drivers have less time to spare.
+# Keep the numeric mode as a control on exactly the same placement.
+_, protected, _ = synth("protected", *placed, *routed, "synth.place.meet_limits=off", "synth.place.recover_area=auto",
+                        until="global_router", clock=tight)
+guarded = protected["place"]["sizing"][-1]
+assert guarded["step"] == "recover_area" and guarded["wns_before_ps"] < 0, guarded
+assert protected["place"]["sizing"][:-1] == plain["place"]["sizing"], guarded
+assert guarded["downsized"] < last["downsized"] and guarded["area_after"] >= last["area_after"], guarded
+assert guarded["tns_after_ps"] >= guarded["tns_before_ps"] - 1, guarded
+
+
 # The step before the recovery ends what exceeds an electrical limit. With half of each limit to stay free that is a good part of the
 # drivers. They get stronger where they are, and the recovery does not take the strength back.
 steps, met, _ = synth("met", *placed, *routed, "synth.place.meet_limits=50", "synth.place.recover_area=5", until="global_router", clock=tight)

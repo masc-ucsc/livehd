@@ -54,6 +54,7 @@ struct Hold_plan_options {
   size_t max_cells = 0;            // cells per round at most (0: no cap)
   bool last_resort = false;        // start-net chains below min_share, for the endpoints without any other fix
   bool after_last_resort = false;  // a start-only round has run, so newly exposed paths can be repaired too
+  bool by_coverage = false;        // spend a binding cell budget on violations closed per cell
 };
 struct Hold_fix {
   size_t net = 0;
@@ -63,6 +64,7 @@ struct Hold_fix {
   std::vector<std::string> endpoints;  // failing endpoints it serves
   bool shared = false;
   bool last_resort = false;
+  size_t closed = 0;  // negative slacks estimated to reach zero with this chain
 };
 // The cheapest chain (area) whose estimated delay covers `need_ps` and whose setup delay does not exceed `room_ps`; when
 // none covers it, the largest delay that fits. Empty when not even one cell fits.

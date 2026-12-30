@@ -121,220 +121,6 @@ def check(work, limit, names=None):
     return runs
 
 
-for invalid in ("trials=-1", "trials=5", "iterations=0", "iterations=10001", "work_percent=-1", "seconds=30"):
-    run(root / "invalid", "synth.place.learn." + invalid, reject=True)
-
-# A scratch run still explores by default. Only a named
-# workdir exposes a journal for later invocations.
-scratch = run(None)
-assert "pass.place.learn" in scratch["recipe"] and scratch["qor"]["place"]["cells_legalized"]
-# One quick solve is enough where a router has room for it.
-assert "pass.place.learn.trials=1.selected=control" in scratch["recipe"], scratch["recipe"]
-assert "place_lessons.json" not in str(scratch["outputs"])
-
-# Stop before detailed routing to exercise reuse independently of a
-# completed physical-cache generation.
-work = root / "routed"
-lessons = work / "place_lessons.json"
-settings = ("synth.route=true", "synth.place.learn.trials=2", "synth.place.learn.iterations=40")
-cold = run(work, *settings, until=True)
-assert "pass.place.learn" in cold["recipe"] and "detail_router.route" not in cold["recipe"], cold["recipe"]
-assert cold["qor"]["place"]["global_route"]["verdict"] == "passed"
-first = check(work, 2, ["control"])
-assert len(first) == 1 and first[0]["iterations"] == 40 and first[0]["kind"] == "cells"
-assert first[0]["outcome"]["global_route"]["verdict"] == "passed"
-assert first[0]["limit"] == 2 and first[0]["estimated_work"]["explicit_trials"]
-direct = work / "synth/place"
-start = json.loads((direct / "learned_seed.json").read_text())
-# From the cells of the quick solve the wires draw the logic to the flops, which stay. From there the full solve spreads them in balance.
-history = json.loads((direct / "gp_history.json").read_text())
-assert start["flops"] > 0 and start["cells"] > 0 and start["quadratic_rounds"] == 5, start
-assert start["flops"] + start["cells"] == first[0]["seed_components"], start
-assert start["movable_macros"] == start["fixed_macros"] == 0 and start["fixed_ios"] == first[0]["fixed_ios"] == 26
-assert history["initial_density_weight"] == 1 and not history["density_weight_seeded"], history["initial_density_weight"]
-assert not (direct / "macro").exists()
-saved = lessons.read_bytes()
-# The next run makes the same start again and measures nothing. Without the explicit limits it still does.
-for limits in (settings, ("synth.route=true", "synth.place.watchdog_s=0")):
-    warm = run(work, *limits, until=True)
-    assert "pass.place.learn.reuse" in warm["recipe"], warm["recipe"]
-    assert "pass.place.learn.trials=1.selected=control" in warm["recipe"], warm["recipe"]
-    assert warm["qor"]["place"]["global_route"]["verdict"] == "passed" and "detail_router.route" not in warm["recipe"]
-    assert warm["qor"]["place"]["hpwl_um"] == cold["qor"]["place"]["hpwl_um"]
-    assert lessons.read_bytes() == saved
-ignored = run(work, *settings, "synth.place.learn=off", until=True)
-assert not any(step.startswith("pass.place.learn") for step in ignored["recipe"]), ignored["recipe"]
-assert lessons.read_bytes() == saved
-
-# Explicit measurement retains both observations, and removes what a killed one has left.
-(direct / ".learn-killed/control").mkdir(parents=True)
-run(work, *settings, "synth.place.learn=on", until=True)
-again = check(work, 2)
-assert len(again) == 2 and again[0] == first[0], again
-assert not list(work.rglob(".learn-*"))
-# A timing edit invalidates reuse even when the SDC path did not change.
-clock.write_text("create_clock -name clk -period 2 [get_ports clk]\n")
-edited = run(work, *settings, until=True)
-assert "pass.place.learn" in edited["recipe"], edited["recipe"]
-assert check(work, 2)[-1]["identity"] != again[-1]["identity"]
-# A nonincremental measurement discards prior observations.
-run(work, *settings, "synth.place.learn=on", "lhd.incremental=false", until=True)
-assert len(check(work, 2)) == 1
-
-clock.write_text("create_clock -name clk -period 1 [get_ports clk]\n")
-
-# The learned pins stay fixed in production. With the router's own legalization they must be on its LEF tracks.
-handoff = run(root / "handoff", "synth.route=true", "synth.place.legalize=false", f"synth.lef={tech}/tech.lef,{tech}/cells.lef")
-assert "pass.place.learn" in handoff["recipe"], handoff["recipe"]
-assert handoff["qor"]["place"]["route"]["unrouted"] == 0, handoff["qor"]["place"]["route"]
-
-# Do not accept a purported winner without its completed observation.
-def resume(name, change, options=settings):
-    folder = root / name
-    folder.mkdir()
-    journal = json.loads(saved)
-    change(journal["runs"][0])
-    (folder / "place_lessons.json").write_text(json.dumps(journal))
-    result = run(folder, *options, until=True)
-    assert "pass.place.learn" in result["recipe"], result["recipe"]
-    return folder, check(folder, 2)
-
-
-assert len(resume("partial", lambda r: r.pop("outcome"))[1]) == 2
-
-
-# A start that led to a placement without a route, or to none, is not used again while there is another one.
-def unrouted(r):
-    r["outcome"]["global_route"]["verdict"] = "failed"
-
-
-def stopped(r):
-    r["outcome"] = {"candidate": "control", "stopped": "the cells do not fit"}
-
-
-# Re-measure after a failed production route. A larger budget must keep
-# its evidence and allow the successful retry to seed a later ordinary run.
-extended, (before, after) = resume("extended", unrouted, ("synth.route=true", "synth.place.learn=on", "synth.place.learn.work_percent=250"))
-assert after["identity"] == before["identity"] and after["selected"] == "reseed", after
-assert after["estimated_work"]["percent"] == 250 and after["limit"] > 4 and not after["estimated_work"]["explicit_trials"], after
-assert "pass.place.learn.reuse" in run(extended, *settings, until=True)["recipe"]
-
-# A subsequent experiment can route but lose timing. The automatic run
-# and a restart of that run must both pick the better earlier measurement.
-lessons_path = extended / "place_lessons.json"
-journal = json.loads(lessons_path.read_text())
-early, late = (r["outcome"]["global_route"] for r in journal["runs"])
-early.update(verdict="passed", wns_ps=-1)
-late.update(verdict="passed", wns_ps=-2)
-lessons_path.write_text(json.dumps(journal))
-for restart in (None, "fp_plan.frame"):
-    best = run(extended, *settings, start=restart, until=True)
-    assert "pass.place.learn.trials=1.selected=control" in best["recipe"], best["recipe"]
-
-# A deliberate second search starts from the saved mapping. A later
-# frame checkpoint instead continues the measured placement.
-rerun = root / "extend-mapping"
-refresh_settings = ("synth.route=true", "synth.place.learn=on")
-run(rerun, *refresh_settings, until=True)
-run(rerun, *refresh_settings, "synth.place.learn.work_percent=250", start="fp_plan.boundary_resynth", until=True)
-normal, larger = check(rerun, 1)
-assert normal["identity"] == larger["identity"] and normal["limit"] < larger["limit"], larger
-replay = run(rerun, *refresh_settings, "synth.place.learn.work_percent=250", start="fp_plan.frame", until=True)
-assert "pass.place.learn.reuse" in replay["recipe"] and len(check(rerun, 1)) == 2
-
-
-for name, change in (("unrouted", unrouted), ("stopped", stopped)):
-    folder, (before, after) = resume(name, change)
-    assert after["identity"] == before["identity"]
-    assert [t["name"] for t in after["trials"]] == ["control", "reseed"], after
-    assert after["trials"][0]["room"] and after["selected"] == "reseed", after
-    # The full solve starts from the flops of the selected trial. The placement that failed does not come back.
-    assert after["outcome"]["hpwl_um"] != first[0]["outcome"]["hpwl_um"], after["outcome"]
-    kept = (folder / "place_lessons.json").read_bytes()
-    repeated = run(folder, *settings, until=True)
-    assert "pass.place.learn.trials=1.selected=reseed" in repeated["recipe"], repeated["recipe"]
-    assert "pass.place.learn.reuse" in repeated["recipe"] and (folder / "place_lessons.json").read_bytes() == kept
-
-# After an agent has changed an option the outcome could be another one. Another start that has room still goes first.
-adjusted = root / "adjusted"
-adjusted.mkdir()
-
-
-def fail_latest(journal):
-    unrouted(journal["runs"][-1])
-    (adjusted / "place_lessons.json").write_text(json.dumps(journal))
-
-
-fail_latest(json.loads(saved))
-record = json.loads((work / "place_difficulties.json").read_text())
-record["adjustments"].append({"status": "active", "source": "agent", "options": {"synth.place.stop_overflow": "0.2"}})
-(adjusted / "place_difficulties.json").write_text(json.dumps(record))
-moved = run(adjusted, *settings, until=True)
-before, after = check(adjusted, 2, ["control", "reseed"])
-assert after["command"] == before["command"] and after["identity"] != before["identity"], after
-assert after["trials"][0]["room"] and after["selected"] == "reseed", after
-# Whoever goes on from the frame of a run asks about its later steps. The placement comes back even when its route has failed.
-fail_latest(json.loads((adjusted / "place_lessons.json").read_text()))
-kept = (adjusted / "place_lessons.json").read_bytes()
-resumed = run(adjusted, *settings, start="fp_plan.frame", until=True)
-assert "pass.place.learn.reuse" in resumed["recipe"], resumed["recipe"]
-assert resumed["qor"]["place"]["hpwl_um"] == moved["qor"]["place"]["hpwl_um"]
-assert (adjusted / "place_lessons.json").read_bytes() == kept
-
-# Who goes back to the netlist with another option has to learn again, exactly as a new run does.
-varied = root / "varied"
-run(varied, *settings, until=True)
-other = (*settings, "synth.place.density=0.4")
-measured = run(varied, *other, start="fp_plan.boundary_resynth", until=True)
-assert "pass.place.learn.reuse" not in measured["recipe"] and len(check(varied, 2)) == 2, measured["recipe"]
-expected = run(root / "expected", *other, until=True)
-assert measured["qor"]["place"]["hpwl_um"] == expected["qor"]["place"]["hpwl_um"] != cold["qor"]["place"]["hpwl_um"]
-
-# A file that cannot be written says nothing about the start.
-blocked = root / "blocked"
-obstacle = blocked / "synth/place/learned_seed.json"
-obstacle.mkdir(parents=True)
-broken = run(blocked, *settings, until=True, stops=True)
-assert broken["error"]["class"] == "io", broken["error"]
-assert not json.loads((blocked / "place_lessons.json").read_text())["runs"][-1].get("outcome")
-obstacle.rmdir()
-mended = run(blocked, *settings, until=True)
-assert check(blocked, 2, ["control"])[-1]["selected"] == "control"
-assert mended["qor"]["place"]["hpwl_um"] == cold["qor"]["place"]["hpwl_um"]
-
-# Without room for the wires learning looks for another start, says what is missing, and leaves its limit alone.
-tight = ("synth.route=true", "synth.place.legroute.real_share=0.05", "synth.place.allow_increase_area=false")
-crowded = run(root / "crowded", *tight, until=True)
-lacking = check(root / "crowded", 4, ["control", "reseed"])[-1]
-assert not any(t["room"] for t in lacking["trials"]) and lacking["outcome"]["global_route"]["verdict"] == "failed", lacking
-assert "none of 2 trial placements has room" in crowded["warnings"], crowded["warnings"][-2000:]
-least = min(lacking["trials"], key=lambda t: t["capacity"]["overflow_tracks"])
-assert lacking["selected"] == least["name"], lacking
-# The next run takes up what the record of difficulties proposes. It is still the same command for learning.
-run(root / "crowded", *tight, until=True)
-before, after = check(root / "crowded", 4)[-2:]
-assert after["command"] == before["command"] and after["identity"] != before["identity"], after
-# A run that ends because its core may not grow again is an outcome too. Without new options the next one takes another start.
-outgrown = root / "outgrown"
-for stop in ("control", "reseed"):
-    run(outgrown, *tight[:2], "synth.place.area_restarts=0", until=True, stops=True)
-    ended = check(outgrown, 4, ["control", "reseed"])[-1]
-    assert ended["selected"] == stop and "larger core" in ended["outcome"]["stopped"], ended
-    (outgrown / "place_difficulties.json").unlink()
-# Without fillers in the density grid another seed changes nothing.
-run(root / "unfilled", *tight, "synth.place.virtual_fillers=false", until=True)
-assert not check(root / "unfilled", 4, ["control"])[-1]["trials"][0]["room"]
-# Explicit choices are not up for trial.
-pinned = run(root / "pinned", *tight, "synth.place.gp_seed=1000", until=True)
-assert len(check(root / "pinned", 4, ["control"])[-1]["trials"]) == 1
-disabled = root / "disabled"
-run(disabled, "synth.place.learn.trials=0")
-assert not (disabled / "place_lessons.json").exists()
-run(disabled, "synth.place.learn.work_percent=0")
-assert not (disabled / "place_lessons.json").exists()
-
-
-# A changed watchdog must leave the cold comparison and placement unchanged.
 def comparison(work, *settings, source=core):
     result = run(work, *settings, source=source, until=True)
     latest = check(work, 4)[-1]
@@ -342,9 +128,238 @@ def comparison(work, *settings, source=core):
     return measures, latest["selected"], result["qor"]["place"]["hpwl_um"]
 
 
-watched = [comparison(root / f"watchdog-{limit}", *tight, f"synth.place.watchdog_s={limit}") for limit in (0, 3600)]
-assert watched[0] == watched[1] and len(watched[0][0]) == 2, watched
-run(root / "stalled", "synth.place.watchdog_s=0.000000001", watchdog=True)
+tight = ("synth.route=true", "synth.place.legroute.real_share=0.05", "synth.place.allow_increase_area=false")
+
+
+def check_cells():
+    for invalid in ("trials=-1", "trials=5", "iterations=0", "iterations=10001", "work_percent=-1", "seconds=30"):
+        run(root / "invalid", "synth.place.learn." + invalid, reject=True)
+
+    # A scratch run still explores by default. Only a named
+    # workdir exposes a journal for later invocations.
+    scratch = run(None)
+    assert "pass.place.learn" in scratch["recipe"] and scratch["qor"]["place"]["cells_legalized"]
+    # One quick solve is enough where a router has room for it.
+    assert "pass.place.learn.trials=1.selected=control" in scratch["recipe"], scratch["recipe"]
+    assert "place_lessons.json" not in str(scratch["outputs"])
+
+    # Stop before detailed routing to exercise reuse independently of a
+    # completed physical-cache generation.
+    work = root / "routed"
+    lessons = work / "place_lessons.json"
+    settings = ("synth.route=true", "synth.place.learn.trials=2", "synth.place.learn.iterations=40")
+    cold = run(work, *settings, until=True)
+    assert "pass.place.learn" in cold["recipe"] and "detail_router.route" not in cold["recipe"], cold["recipe"]
+    assert cold["qor"]["place"]["global_route"]["verdict"] == "passed"
+    first = check(work, 2, ["control"])
+    assert len(first) == 1 and first[0]["iterations"] == 40 and first[0]["kind"] == "cells"
+    assert first[0]["outcome"]["global_route"]["verdict"] == "passed"
+    assert first[0]["limit"] == 2 and first[0]["estimated_work"]["explicit_trials"]
+    direct = work / "synth/place"
+    start = json.loads((direct / "learned_seed.json").read_text())
+    # From the cells of the quick solve the wires draw the logic to the flops, which stay. From there the full solve spreads them in balance.
+    history = json.loads((direct / "gp_history.json").read_text())
+    assert start["flops"] > 0 and start["cells"] > 0 and start["quadratic_rounds"] == 5, start
+    assert start["flops"] + start["cells"] == first[0]["seed_components"], start
+    assert start["movable_macros"] == start["fixed_macros"] == 0 and start["fixed_ios"] == first[0]["fixed_ios"] == 26
+    assert history["initial_density_weight"] == 1 and not history["density_weight_seeded"], history["initial_density_weight"]
+    assert not (direct / "macro").exists()
+    saved = lessons.read_bytes()
+    # The next run makes the same start again and measures nothing. Without the explicit limits it still does.
+    for limits in (settings, ("synth.route=true", "synth.place.watchdog_s=0")):
+        warm = run(work, *limits, until=True)
+        assert "pass.place.learn.reuse" in warm["recipe"], warm["recipe"]
+        assert "pass.place.learn.trials=1.selected=control" in warm["recipe"], warm["recipe"]
+        assert warm["qor"]["place"]["global_route"]["verdict"] == "passed" and "detail_router.route" not in warm["recipe"]
+        assert warm["qor"]["place"]["hpwl_um"] == cold["qor"]["place"]["hpwl_um"]
+        assert lessons.read_bytes() == saved
+    ignored = run(work, *settings, "synth.place.learn=off", until=True)
+    assert not any(step.startswith("pass.place.learn") for step in ignored["recipe"]), ignored["recipe"]
+    assert lessons.read_bytes() == saved
+
+    # Explicit measurement retains both observations, and removes what a killed one has left.
+    (direct / ".learn-killed/control").mkdir(parents=True)
+    run(work, *settings, "synth.place.learn=on", until=True)
+    again = check(work, 2)
+    assert len(again) == 2 and again[0] == first[0], again
+    assert not list(work.rglob(".learn-*"))
+    # A timing edit invalidates reuse even when the SDC path did not change.
+    clock.write_text("create_clock -name clk -period 2 [get_ports clk]\n")
+    edited = run(work, *settings, until=True)
+    assert "pass.place.learn" in edited["recipe"], edited["recipe"]
+    assert check(work, 2)[-1]["identity"] != again[-1]["identity"]
+    # A nonincremental measurement discards prior observations.
+    run(work, *settings, "synth.place.learn=on", "lhd.incremental=false", until=True)
+    assert len(check(work, 2)) == 1
+
+    clock.write_text("create_clock -name clk -period 1 [get_ports clk]\n")
+
+    # The learned pins stay fixed in production. With the router's own legalization they must be on its LEF tracks.
+    handoff = run(root / "handoff", "synth.route=true", "synth.place.legalize=false", f"synth.lef={tech}/tech.lef,{tech}/cells.lef")
+    assert "pass.place.learn" in handoff["recipe"], handoff["recipe"]
+    assert handoff["qor"]["place"]["route"]["unrouted"] == 0, handoff["qor"]["place"]["route"]
+
+    # Do not accept a purported winner without its completed observation.
+    def resume(name, change, options=settings):
+        folder = root / name
+        folder.mkdir()
+        journal = json.loads(saved)
+        change(journal["runs"][0])
+        (folder / "place_lessons.json").write_text(json.dumps(journal))
+        result = run(folder, *options, until=True)
+        assert "pass.place.learn" in result["recipe"], result["recipe"]
+        return folder, check(folder, 2)
+
+
+    assert len(resume("partial", lambda r: r.pop("outcome"))[1]) == 2
+
+
+    # A start that led to a placement without a route, or to none, is not used again while there is another one.
+    def unrouted(r):
+        r["outcome"]["global_route"]["verdict"] = "failed"
+
+
+    def stopped(r):
+        r["outcome"] = {"candidate": "control", "stopped": "the cells do not fit"}
+
+
+    # Re-measure after a failed production route. A larger budget must keep
+    # its evidence and allow the successful retry to seed a later ordinary run.
+    extended, (before, after) = resume("extended", unrouted, ("synth.route=true", "synth.place.learn=on", "synth.place.learn.work_percent=250"))
+    assert after["identity"] == before["identity"] and after["selected"] == "reseed", after
+    assert after["estimated_work"]["percent"] == 250 and after["limit"] > 4 and not after["estimated_work"]["explicit_trials"], after
+    assert "pass.place.learn.reuse" in run(extended, *settings, until=True)["recipe"]
+
+    # A subsequent experiment can route but lose timing. The automatic run
+    # and a restart of that run must both pick the better earlier measurement.
+    lessons_path = extended / "place_lessons.json"
+    journal = json.loads(lessons_path.read_text())
+    early, late = (r["outcome"]["global_route"] for r in journal["runs"])
+    early.update(verdict="passed", wns_ps=-1)
+    late.update(verdict="passed", wns_ps=-2)
+    lessons_path.write_text(json.dumps(journal))
+    for restart in (None, "fp_plan.frame"):
+        best = run(extended, *settings, start=restart, until=True)
+        assert "pass.place.learn.trials=1.selected=control" in best["recipe"], best["recipe"]
+
+    # A deliberate second search starts from the saved mapping. A later
+    # frame checkpoint instead continues the measured placement.
+    rerun = root / "extend-mapping"
+    refresh_settings = ("synth.route=true", "synth.place.learn=on")
+    run(rerun, *refresh_settings, until=True)
+    run(rerun, *refresh_settings, "synth.place.learn.work_percent=250", start="fp_plan.boundary_resynth", until=True)
+    normal, larger = check(rerun, 1)
+    assert normal["identity"] == larger["identity"] and normal["limit"] < larger["limit"], larger
+    replay = run(rerun, *refresh_settings, "synth.place.learn.work_percent=250", start="fp_plan.frame", until=True)
+    assert "pass.place.learn.reuse" in replay["recipe"] and len(check(rerun, 1)) == 2
+
+
+    for name, change in (("unrouted", unrouted), ("stopped", stopped)):
+        folder, (before, after) = resume(name, change)
+        assert after["identity"] == before["identity"]
+        assert [t["name"] for t in after["trials"]] == ["control", "reseed"], after
+        assert after["trials"][0]["room"] and after["selected"] == "reseed", after
+        # The full solve starts from the flops of the selected trial. The placement that failed does not come back.
+        assert after["outcome"]["hpwl_um"] != first[0]["outcome"]["hpwl_um"], after["outcome"]
+        kept = (folder / "place_lessons.json").read_bytes()
+        repeated = run(folder, *settings, until=True)
+        assert "pass.place.learn.trials=1.selected=reseed" in repeated["recipe"], repeated["recipe"]
+        assert "pass.place.learn.reuse" in repeated["recipe"] and (folder / "place_lessons.json").read_bytes() == kept
+
+    # After an agent has changed an option the outcome could be another one. Another start that has room still goes first.
+    adjusted = root / "adjusted"
+    adjusted.mkdir()
+
+
+    def fail_latest(journal):
+        unrouted(journal["runs"][-1])
+        (adjusted / "place_lessons.json").write_text(json.dumps(journal))
+
+
+    fail_latest(json.loads(saved))
+    record = json.loads((work / "place_difficulties.json").read_text())
+    record["adjustments"].append({"status": "active", "source": "agent", "options": {"synth.place.stop_overflow": "0.2"}})
+    (adjusted / "place_difficulties.json").write_text(json.dumps(record))
+    moved = run(adjusted, *settings, until=True)
+    before, after = check(adjusted, 2, ["control", "reseed"])
+    assert after["command"] == before["command"] and after["identity"] != before["identity"], after
+    assert after["trials"][0]["room"] and after["selected"] == "reseed", after
+    # Whoever goes on from the frame of a run asks about its later steps. The placement comes back even when its route has failed.
+    fail_latest(json.loads((adjusted / "place_lessons.json").read_text()))
+    kept = (adjusted / "place_lessons.json").read_bytes()
+    resumed = run(adjusted, *settings, start="fp_plan.frame", until=True)
+    assert "pass.place.learn.reuse" in resumed["recipe"], resumed["recipe"]
+    assert resumed["qor"]["place"]["hpwl_um"] == moved["qor"]["place"]["hpwl_um"]
+    assert (adjusted / "place_lessons.json").read_bytes() == kept
+
+    # Who goes back to the netlist with another option has to learn again, exactly as a new run does.
+    varied = root / "varied"
+    run(varied, *settings, until=True)
+    other = (*settings, "synth.place.density=0.4")
+    measured = run(varied, *other, start="fp_plan.boundary_resynth", until=True)
+    assert "pass.place.learn.reuse" not in measured["recipe"] and len(check(varied, 2)) == 2, measured["recipe"]
+    expected = run(root / "expected", *other, until=True)
+    assert measured["qor"]["place"]["hpwl_um"] == expected["qor"]["place"]["hpwl_um"] != cold["qor"]["place"]["hpwl_um"]
+
+    # A file that cannot be written says nothing about the start.
+    blocked = root / "blocked"
+    obstacle = blocked / "synth/place/learned_seed.json"
+    obstacle.mkdir(parents=True)
+    broken = run(blocked, *settings, until=True, stops=True)
+    assert broken["error"]["class"] == "io", broken["error"]
+    assert not json.loads((blocked / "place_lessons.json").read_text())["runs"][-1].get("outcome")
+    obstacle.rmdir()
+    mended = run(blocked, *settings, until=True)
+    assert check(blocked, 2, ["control"])[-1]["selected"] == "control"
+    assert mended["qor"]["place"]["hpwl_um"] == cold["qor"]["place"]["hpwl_um"]
+
+    # Without room for the wires learning looks for another start, says what is missing, and leaves its limit alone.
+    crowded = run(root / "crowded", *tight, until=True)
+    lacking = check(root / "crowded", 4, ["control", "reseed"])[-1]
+    assert not any(t["room"] for t in lacking["trials"]) and lacking["outcome"]["global_route"]["verdict"] == "failed", lacking
+    assert "none of 2 trial placements has room" in crowded["warnings"], crowded["warnings"][-2000:]
+    least = min(lacking["trials"], key=lambda t: t["capacity"]["overflow_tracks"])
+    assert lacking["selected"] == least["name"], lacking
+    # The next run takes up what the record of difficulties proposes. It is still the same command for learning.
+    run(root / "crowded", *tight, until=True)
+    before, after = check(root / "crowded", 4)[-2:]
+    assert after["command"] == before["command"] and after["identity"] != before["identity"], after
+    # A run that ends because its core may not grow again is an outcome too. Without new options the next one takes another start.
+    outgrown = root / "outgrown"
+    for stop in ("control", "reseed"):
+        run(outgrown, *tight[:2], "synth.place.area_restarts=0", until=True, stops=True)
+        ended = check(outgrown, 4, ["control", "reseed"])[-1]
+        assert ended["selected"] == stop and "larger core" in ended["outcome"]["stopped"], ended
+        (outgrown / "place_difficulties.json").unlink()
+    # Without fillers in the density grid another seed changes nothing.
+    run(root / "unfilled", *tight, "synth.place.virtual_fillers=false", until=True)
+    assert not check(root / "unfilled", 4, ["control"])[-1]["trials"][0]["room"]
+    # Explicit choices are not up for trial.
+    pinned = run(root / "pinned", *tight, "synth.place.gp_seed=1000", until=True)
+    assert len(check(root / "pinned", 4, ["control"])[-1]["trials"]) == 1
+    disabled = root / "disabled"
+    run(disabled, "synth.place.learn.trials=0")
+    assert not (disabled / "place_lessons.json").exists()
+    run(disabled, "synth.place.learn.work_percent=0")
+    assert not (disabled / "place_lessons.json").exists()
+
+
+    # A changed watchdog must leave the cold comparison and placement unchanged.
+    watched = [comparison(root / f"watchdog-{limit}", *tight, f"synth.place.watchdog_s={limit}") for limit in (0, 3600)]
+    assert watched[0] == watched[1] and len(watched[0][0]) == 2, watched
+    run(root / "stalled", "synth.place.watchdog_s=0.000000001", watchdog=True)
+
+
+# The cell and macro experiments share inputs only. A direct invocation
+# still runs both, with separate run directories for every experiment.
+shards = int(os.environ.get("TEST_TOTAL_SHARDS", 1))
+assert shards in (1, 2)
+if shards > 1:
+    Path(os.environ["TEST_SHARD_STATUS_FILE"]).touch()
+if int(os.environ.get("TEST_SHARD_INDEX", 0)) == 0:
+    check_cells()
+    if shards > 1:
+        raise SystemExit(0)
 
 memory = ("synth.memory=sram", "synth.memory.max_bits=257", "synth.place.halo_tracks=0.5", "synth.place.legroute=false")
 # A sole SRAM receives its legal location in the quick solve. The full solve

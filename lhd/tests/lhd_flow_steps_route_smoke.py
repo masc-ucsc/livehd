@@ -156,4 +156,22 @@ assert stats['fill_price_updates'] > 0 and stats['nets_failed'] == 0, stats
 assert ref_files['route/stats.json'].get('settle_cells', 0) == 0, ref_files['route/stats.json']
 run([lhd, 'synth', '--workdir', str(w), '--from', 'detail_router.route', '--until', 'detail_router.route', '--set', 'synth.dr.sites_first=false'], 'late')
 assert files()['route/stats.json']['settle_cells'] > 0
+
+# Under a missed setup target, one slot must reach a legal drive even
+# when the first estimated gain would lose a pin on a long routed net.
+# Tighten the library limits to put electrical repairs in contention.
+tight = root / 'tight'
+lib = root / 'tight.lib'
+lib.write_text(re.sub(r'(max_capacitance : )([.0-9]+);', lambda m: m[1] + str(round(float(m[2]) / 4, 7)) + ';',
+                      (data / 'cells.lib').read_text()))
+clock = root / 'tight.sdc'
+clock.write_text('create_clock -name clk -period 0.055 [get_ports clk]\n')
+replace = {str(w): str(tight), f'synth.liberty={data}/cells.lib': f'synth.liberty={lib}', f'synth.sdc={sdc}': f'synth.sdc={clock}'}
+run([replace.get(a, a) for a in full] + [
+    '--set', 'synth.dr.post_size_cells=1', '--set', 'synth.dr.hold_repair=false',
+    '--set', 'synth.place.utilization=0.25', '--set', 'synth.place.allow_increase_area=false',
+    '--set', 'synth.dr.short_search=true'], 'tight')
+trial = json.loads((tight / 'synth/route/post_size.json').read_text())['rounds'][0]
+assert trial['cells'] == trial['setup'] == 1 and trial.get('route_calls', 0) > 0, trial
+assert trial['new_findings'] == 0 and trial['unrouted_after'] == 0, trial
 print('flow steps route smoke: ok')

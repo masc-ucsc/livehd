@@ -75,6 +75,15 @@ delivered = (root / 'fixed_def/out.def').read_text()
 assert '__pcrs_hold_' in delivered, 'the delay cells are in the delivered DEF'
 print('ok', report['added_cells'], first)
 
+# Short searches also apply to the fixed-site reroutes of the delay chains.
+short = run('short', ['--set', 'synth.dr.short_search=true', '--set', 'synth.dr.budget_retry_mult=4',
+                      '--set', 'synth.dr.hweight=1.2', '--set', 'synth.dr.hold_by_coverage=true',
+                      '--set', 'synth.dr.hold_target_percent=10', '--set', 'synth.dr.hold_keep_wns=false'])
+route = short['qor']['place']['route']
+assert route['complete'] and not route['unrouted'] and not route['findings'], route
+short_hold = json.loads((root / 'short/synth/route/post_hold.json').read_text())
+assert any(r.get('kept') and r['route_calls'] and not r['new_findings'] for r in short_hold['rounds']), short_hold
+
 # PCRS on both sides of global routing. With timed RCX, a hold trial
 # changes the coupling of neighbouring nets as well as the new chains.
 # The last accepted round must already have timed the delivered wires.

@@ -4115,6 +4115,7 @@ sh_test(
 sh_test(
     name = "lhd_place_learn_smoke",
     size = "small",
+    shard_count = 2,
     timeout = "moderate",
     srcs = ["lhd_place_learn_smoke.py"],
     data = [

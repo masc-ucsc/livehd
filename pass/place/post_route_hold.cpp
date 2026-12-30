@@ -104,6 +104,9 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
   std::vector<Hold_fix> fixes;
   std::vector<char> covered(ends.size(), 0), net_used(nets.size(), 0);
   const auto need_of = [&](const Hold_end& e) { return options.target_ps - e.hold_ps; };
+  const auto closed = [&](const std::vector<size_t>& group, double delay) {
+    return std::ranges::count_if(group, [&](size_t e) { return ends[e].hold_ps < 0 && ends[e].hold_ps + delay >= 0; });
+  };
   const auto room_of = [&](size_t net) {
     double room = kInf;
     for (const auto s : nets[net].sink_setup_ps) {
@@ -165,6 +168,7 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
       }
       Hold_fix fix{best, nets[best].sinks, std::move(chain), 0, need, room, {}, true};
       fix.delay_ps = chain_delay(cells, fix.chain);
+      fix.closed = closed(served[best], fix.delay_ps);
       for (const auto e : served[best]) {
         cover(e);
         fix.endpoints.push_back(ends[e].label);
@@ -239,6 +243,7 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
     fix.need_ps = need;
     fix.room_ps = room;
     fix.delay_ps = chain_delay(cells, fix.chain);
+    fix.closed = closed(served_here, fix.delay_ps);
     std::ranges::for_each(served_here, cover);
     local.push_back(std::move(fix));
   }
@@ -265,6 +270,24 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
     }
   }
   if (options.max_cells) {
+    // Keep the worst affordable deficit first. For the remaining slots
+    // prefer fixes predicted to close more actual violations per cell.
+    // Margin-only and setup-limited partial fixes still get spare slots.
+    if (options.by_coverage && !options.last_resort) {
+      size_t total = 0;
+      auto worst = fixes.end();
+      for (auto it = fixes.begin(); it != fixes.end(); ++it) {
+        total += it->chain.size();
+        if (it->chain.size() <= options.max_cells && (worst == fixes.end() || worse(*it, *worst))) {
+          worst = it;
+        }
+      }
+      if (total > options.max_cells && worst != fixes.end()) {
+        std::rotate(fixes.begin(), worst, worst + 1);
+        std::stable_sort(fixes.begin() + 1, fixes.end(),
+                         [](const Hold_fix& a, const Hold_fix& b) { return a.closed * b.chain.size() > b.closed * a.chain.size(); });
+      }
+    }
     std::vector<Hold_fix> capped;
     size_t used = 0;
     for (auto& f : fixes) {
@@ -1107,17 +1130,17 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
           }
           extraction = io.extract_rcx(trial.floorplan, *rc, trial.moved);
           if (!extraction.comparable) {
-            if (can_retry_rcx && retries_left && route_calls < io.route_attempts && !extraction.conflicts.empty()) {
+            if (can_retry_rcx && route_calls < io.route_attempts && !extraction.conflicts.empty()) {
               const size_t affected = std::ranges::count_if(trial.fixes, [&](const auto& f) { return f.active && touches_conflict(f, extraction.conflicts); });
               if (affected && affected < active_fixes()) {
-                // Restore only the conflicting metal. Even an empty work
-                // list goes through the router's whole-frame verification.
+                // Restore only the conflicting metal. Like a DRC rollback,
+                // this uses a route attempt. No batch has been timed yet.
+                // Even an empty list still gets full-frame verification.
                 if (extraction.rollback_rcx) {
                   extraction.rollback_rcx();
                 }
                 only = back_out_hold_fixes(tech, routed, trial, extraction.conflicts);
                 rc.reset();
-                --retries_left;
                 ++local_rcx_retries;
                 continue;
               }

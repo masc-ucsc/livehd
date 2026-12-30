@@ -168,11 +168,26 @@ its layout would have.
 `lhd_route_legal_verdict_smoke_detail` turns the option off. It needs an open
 net at 79% full, and the option closes it.
 
+Signal routing, final sizing and hold repair share the search weight
+`synth.dr.hweight` (1.05). Increasing it favors shorter estimated distance
+to the target and can change which tracks are available to later nets.
+`synth.dr.short_search=true` estimates the remaining horizontal and
+vertical distances at their respective layer prices. Local reroutes then
+use the same retry multiplier as the main search.
+
 The synthesis flow runs up to three verification repair rounds by default.
 Set `synth.dr.verify_repair=0` to disable them. They can reroute disconnected
-signal wires and signals named in geometry findings. A round must reduce
+signal wires and signals named in geometry findings. If the only findings
+are a small number of unwired signals, the first round can retry them
+outside the global guides on the settled placement. This needs partial
+rip-up, uses the remaining search budget and skips partial routes
+and pin-window handoffs. Clocks stay routed on their original tracks.
+A round must reduce
 the total finding count, preserve existing connections and avoid increasing
 the geometry count. A rejected round restores the DEF and findings report.
+When recovering an existing DEF with `route.adopt=true`, the writer keeps
+the original paths of untouched nets. Rebuilding these paths from track
+occupancy can lose pin contacts or combine metal from different nets.
 
 ## Replaying placement and clock routing
 

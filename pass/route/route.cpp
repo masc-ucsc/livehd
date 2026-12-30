@@ -306,8 +306,8 @@ struct Net {
   int same_fails = 0;
   std::string fail_sig;
   bool hopeless = false;
-  // Wire ledger, statistics only: the phase whose route the net holds (Routed_by) and, after
-  // write_def, its routed length in DBU.
+  // The phase whose route the net holds (Routed_by). An adopted route retains the
+  // original DEF paths until replaced. The wire ledger counts its length at write_def.
   int8_t routed_by = -1;
   int64_t wire_dbu = 0;
 };
@@ -1777,7 +1777,7 @@ struct Router {
   // ---------- setup ----------
   // `input`: without a frame, the parse of `def` is also handed back, for a check of the same text that follows.
   void setup(const std::vector<std::string>& lefs, const std::string& def, const ph::Floorplan* frame = nullptr,
-             std::shared_ptr<ph::Floorplan>* input = nullptr) {
+             std::shared_ptr<ph::Floorplan>* input = nullptr, const Router* previous = nullptr) {
     tech = ph::read_lef(lefs);
     if (opt.pin_guard_span_tracks > 0) {
       signal_pitch_um = ph::signal_track_pitch(tech);
@@ -2162,6 +2162,21 @@ struct Router {
       spaced_rules.insert(rule);
     }
     const ph::Route_components route_cells(fp);
+    // Input DEF wires stay fixed. Keep our own clocks as routed nets so the
+    // recovered net list and pin reservations still account for them. The
+    // clock flag excludes them from rip-up and their original paths survive.
+    const auto adopt = [&](size_t i) {
+      if (previous) {
+        if (i >= previous->nets.size()) {
+          return false;
+        }
+        const auto& old = previous->nets[i];
+        if (!old.routed || old.skip || old.held || old.clock != nets[i].clock || old.name != fp.nets[i].name.view()) {
+          return false;
+        }
+      }
+      return adopt_this(fp.nets[i], route_cells);
+    };
     std::set<std::string> only;  // a partial run routes the listed nets alone
     if (!opt.only.empty()) {
       std::ifstream f(opt.only);
@@ -2196,7 +2211,7 @@ struct Router {
         if (!n.wires.empty()) {
           cinfo[ci].settled = true;
         }
-        if (!n.wires.empty() && !adopt_this(n, route_cells)) {
+        if (!n.wires.empty() && !adopt(ni)) {
           cinfo[ci].fixed_wire = true;
           cinfo[ci].movable = false;  // its existing conductor stays at this pin
         } else if (route_cells.needs_route(tech, n)) {
@@ -2368,7 +2383,7 @@ struct Router {
       if (opt.repair_access && requested) {
         continue;  // Include previously routed nets named by a protected failure report.
       }
-      if (adopt_this(n, route_cells)) {
+      if (adopt(ni)) {
         adopted.push_back(int(ni));  // its wires become its route once its pins are known (adopt_wires)
       } else if (!n.wires.empty()) {
         ph::visit_route_geometry(tech, fp, n, [&](const ph::Shape& s) { obstacle(s.layer, s.rect, frame_wire); });
@@ -6819,10 +6834,11 @@ struct Router {
   // How far back along its own path a via looks for another cut of the same layer.
   int clash_reach = 0;
   std::vector<const Cand*> goal_cands;
-  double run_began = -1;   // CPU time the routing loop started at (stats and trace lines only)
-  int64_t run_e0 = -1;     // expansions when the routing loop started, for opt.work_limit
-  double watch_t0 = -1;    // wall time the routing loop started at, for opt.watchdog_s
-  int64_t run_popped = 0;  // queue pops of the running loop (named by the watchdog)
+  double run_began = -1;              // CPU time the routing loop started at (stats and trace lines only)
+  int64_t run_e0 = -1;                // expansions when the routing loop started, for opt.work_limit
+  int64_t recovery_left = INT64_MAX;  // unspent repair expansions available to verification
+  double watch_t0 = -1;               // wall time the routing loop started at, for opt.watchdog_s
+  int64_t run_popped = 0;             // queue pops of the running loop (named by the watchdog)
   int run_pass = 0;        // pass of the running loop (0: route-first)
   // opt.work_limit: the routing loop has spent its expansions (deterministic: the same count on any machine and load).
   bool work_spent(double share = 1.0) const { return opt.work_limit > 0 && run_e0 >= 0 && double(expansions - run_e0) > share * double(opt.work_limit); }
@@ -10761,6 +10777,7 @@ struct Router {
     stat["first_retries"] = first_retries;
     stat["nets_routed"] = done;
     stat["nets_failed"] = failed;
+    recovery_left = recover_cap == INT64_MAX ? INT64_MAX : recover_cap - (expansions - repair_pass_start);
     opt.max_expand = base_budget;
   }
 
@@ -13922,18 +13939,25 @@ struct Router {
   // by the placement DEF writer: the same text a file handoff would have read.
   void write_def(const std::string& in, const std::string& output_path, const ph::Floorplan* frame = nullptr) {
     std::stringstream ss;
-    if (frame) {
-      ph::write_def(*frame, ss);
-    } else if (!adopted.empty()) {  // adopted wires are written from the router's floorplan
-      auto copy = fp;
+    if (!adopted.empty()) {
+      // Tracks are a search index. They can merge a wire with a pin obstruction
+      // or omit an off-grid macro stub. Keep the original paths of every net
+      // that still owns them, including after a transaction rolls back.
+      auto copy = frame ? *frame : fp;
       for (int ni : adopted) {
-        copy.nets[ni].wires.clear();
+        if (!nets[ni].routed || nets[ni].routed_by != rb_adopted) {
+          copy.nets[ni].wires.clear();
+        }
       }
-      copy.components.resize(fp.components.size() - gap_width.size());  // the row-gap pseudo cells are not in the DEF
-      for (size_t i = 0; i < copy.components.size(); ++i) {
-        copy.components[i].place = def_place[i];  // the records are matched against the input poses below
+      if (!frame) {
+        copy.components.resize(fp.components.size() - gap_width.size());  // the row-gap pseudo cells are not in the DEF
+        for (size_t i = 0; i < copy.components.size(); ++i) {
+          copy.components[i].place = def_place[i];  // the records are matched against the input poses below
+        }
       }
       ph::write_def(copy, ss);
+    } else if (frame) {
+      ph::write_def(*frame, ss);
     } else {
       std::ifstream f(in);
       ss << f.rdbuf();
@@ -13950,13 +13974,29 @@ struct Router {
     for (auto& n : nets) {
       n.wire_dbu = 0;  // the wire ledger's routed length, summed with the layer totals below
     }
+    ph::Route_via_cache input_vias;
+    for (int ni : adopted) {
+      auto& n = nets[ni];
+      if (n.routed && n.routed_by == rb_adopted) {
+        ph::visit_route_pieces(
+            tech, fp, fp.nets[ni],
+            [&](const ph::Shape& shape) {
+              const auto& r = shape.rect;
+              const auto length = int64_t(std::max(r.xh - r.xl, r.yh - r.yl));
+              stat["wl_" + shape.layer] += length;
+              n.wire_dbu += length;
+            },
+            [](auto, const auto&) {}, false, nullptr, &input_vias);
+      }
+    }
+    const auto emit_route = [&](int ni) { return nets[ni].routed && nets[ni].routed_by != rb_adopted; };
     // Keep terminal contacts in the DEF topology even when their metal was
     // merged into a single interval. RC extraction needs distinct wire
     // points for pins that share a track.
     using Contact = std::tuple<int, int, int, int>;  // net, layer, track, along
     std::vector<Contact> contacts;
     for (size_t i = 0; i < nets.size(); ++i) {
-      if (!nets[i].routed) {
+      if (!emit_route(i)) {
         continue;
       }
       for (const auto& pin : nets[i].pins) {
@@ -13980,7 +14020,7 @@ struct Router {
       const auto& ly = L[l];
       for (size_t t = 0; t < ly.tc.size(); ++t) {
         for (const auto& s : ly.tr[t].s) {
-          if (s.net < 0 || !nets[s.net].routed) {
+          if (s.net < 0 || !emit_route(s.net)) {
             continue;
           }
           if (unused_pin_strap(s, int(l), int(t))) {
@@ -14007,7 +14047,7 @@ struct Router {
       const auto& sb = stubs[i];
       const auto& net = nets[sb.net];
       const auto& pin = net.pins[sb.pin];
-      if (!net.routed || pin.used < 0 || pin.cands[pin.used].stub != int(i) || (sb.lo == sb.pin_lo && sb.hi == sb.pin_hi)) {
+      if (!emit_route(sb.net) || pin.used < 0 || pin.cands[pin.used].stub != int(i) || (sb.lo == sb.pin_lo && sb.hi == sb.pin_hi)) {
         continue;
       }
       // Emit the selected extension in full. If the via lands directly on existing pin metal, the LEF already
@@ -14021,7 +14061,7 @@ struct Router {
       ++stat["edge_pin_stub_wires"];
     }
     for (size_t i = 0; i < nets.size(); ++i) {  // pin jogs: across the first layer's direction
-      if (!nets[i].routed) {
+      if (!emit_route(i)) {
         continue;
       }
       for (const auto& b : nets[i].bars) {
@@ -14042,7 +14082,7 @@ struct Router {
       }
     }
     for (const auto& j : jogs) {  // across the layer's direction, centre line to centre line
-      if (!nets[j.net].routed) {
+      if (!emit_route(j.net)) {
         continue;
       }
       const auto& ly = L[j.l];
@@ -14108,9 +14148,11 @@ struct Router {
       auto all_vias = nets[i].vias;
       all_vias.insert(all_vias.end(), resv[i].begin(), resv[i].end());
       for (const auto& v : all_vias) {
-        auto& o = wires[i];
-        o += o.empty() ? "\n      + ROUTED " : "\n      NEW ";
-        o += lower(v.cl) + " ( " + std::to_string(v.x) + " " + std::to_string(v.y) + " ) " + CL[v.cl].via;
+        if (emit_route(i)) {
+          auto& o = wires[i];
+          o += o.empty() ? "\n      + ROUTED " : "\n      NEW ";
+          o += lower(v.cl) + " ( " + std::to_string(v.x) + " " + std::to_string(v.y) + " ) " + CL[v.cl].via;
+        }
         ++stat["vias_" + CL[v.cl].name];
         if (CL[v.cl].lonely > 0 && alone(v.cl, v.x, v.y)) {
           ++stat["vias_alone_" + CL[v.cl].name];
@@ -14629,7 +14671,10 @@ bool preserves_connections(const Router& before, const Router& after) {
   }
   for (size_t i = 0; i < before.nets.size(); ++i) {
     const auto& n = before.nets[i];
-    if (!n.skip && n.routed && !after.nets[i].routed) {
+    if (n.name != after.nets[i].name || (!n.skip && n.routed && !after.nets[i].routed)) {
+      return false;
+    }
+    if (!before.opt.adopt && after.opt.adopt && !n.skip && n.clock && n.routed && after.nets[i].routed_by != rb_adopted) {
       return false;
     }
   }
@@ -14668,6 +14713,69 @@ std::set<int> verified_repair_nets(const Router& r) {
     }
   }
   return victims;
+}
+
+// There is nothing to rip on an unwired net. Once a guided route has stalled with
+// just a few such signals, the recovery router can search outside the guide on
+// the settled placement. Leave partial designs and pin-window handoffs alone.
+int64_t unwired_repair_budget(const Router& r) {
+  const auto& opt = r.opt;
+  if (r.verify_found.empty() || !opt.partial_ripup || !opt.gcell_bind || !r.hints || opt.recovery_only || opt.adopt || opt.final_passes <= 0 || opt.clock_stage
+      || opt.legalize_only || opt.post_atomic_terminals > 0 || !opt.only.empty() || opt.limit >= 0 || r.stop_hit || !opt.chunk_region.empty()
+      || !std::ranges::all_of(r.verify_found, [](const auto& f) { return f.kind == "no-wires"; })) {
+    return 0;
+  }
+  size_t missing = 0;
+  for (const auto& n : r.nets) {
+    if (n.skip || n.held || n.routed) {
+      continue;
+    }
+    if (!n.selected || n.clock || n.hopeless || n.calls == 0) {
+      return 0;
+    }
+    ++missing;
+  }
+  // Use the same small residual as the final window searches.
+  if (missing != r.verify_found.size() || double(missing) > std::max(50.0, opt.sat_left * double(r.routed_selected + missing))) {
+    return 0;
+  }
+  const auto left = opt.work_limit > 0 ? opt.work_limit - (r.expansions - r.run_e0) : INT64_MAX;
+  return std::max<int64_t>(0, std::min(left, r.recovery_left));
+}
+
+// Start recovery at the delivered sites with the actual wires as obstacles.
+// Reusing the earlier search state also reuses its exhausted transactions,
+// pin reservations and movement origins from before legalization.
+void recover_unwired(Router& r, const Router& before, const livehd::routing::Frame& frame, int64_t budget) {
+  r.opt = before.opt;
+  r.opt.adopt = true;
+  r.opt.recovery_only = true;
+  r.opt.prelegal = false;
+  r.opt.flop_reach = 0;
+  r.opt.gcell_report.clear();  // keep the original route-first feedback
+  r.opt.work_limit = budget == INT64_MAX ? 0 : budget;
+  r.keep_written = before.keep_written;
+  r.keep_parse = before.keep_parse;
+  r.hints = before.hints;
+  r.pin_slack = frame.pin_slack;
+  r.drives = before.drives;
+  r.pin_ff = before.pin_ff;
+  r.kept_stubs = before.kept_stubs;
+  {
+    const auto placed = before.read_delivered(frame.output_def, false);
+    r.setup(frame.lefs, frame.output_def, &placed, nullptr, &before);
+  }
+  r.run();
+  r.write_def(frame.output_def, frame.output_def);
+  r.verify(frame.output_def);
+  r.stat["vrepair_unwired_expansions"] = r.expansions;
+  r.expansions += before.expansions;
+  // Preserve the work of the main route and report quality from the new DEF.
+  for (const auto& [key, value] : before.stat) {
+    if (!key.starts_with("verify_") && !key.starts_with("wl_") && !key.starts_with("ledger_") && key != "nets_routed" && key != "nets_failed") {
+      r.stat[key] = value;
+    }
+  }
 }
 
 void run(Router& r, const livehd::routing::Frame& frame, const std::string& report, bool agent, std::ostream& summary, ph::Floorplan* routed_frame) {
@@ -14914,20 +15022,28 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
   for (int round = 0; r.opt.verify && round < r.opt.verify_repair; ++round) {
     const auto geometry = [&] { return std::count_if(r.verify_found.begin(), r.verify_found.end(), [](const auto& f) { return !f.layer.empty(); }); };
     const auto victims = verified_repair_nets(r);
-    if (victims.empty()) {
+    const auto budget = round == 0 && victims.empty() && !agent ? unwired_repair_budget(r) : 0;
+    if (victims.empty() && !budget) {
       break;
     }
     const auto before = r.verify_found.size();
     const auto geometry_before = geometry();
     const double w0 = now_s(), c0r = cpu_s();
     r.drop_parse();  // the round changes the route: neither it nor the undo copy hold the verified text's parse
-    auto keep = std::make_unique<Router>(r);
-    for (const int ni : victims) {
-      r.rip(ni);
+    std::unique_ptr<Router> keep;
+    if (budget) {
+      keep = std::make_unique<Router>(std::move(r));
+      r = Router{};
+      recover_unwired(r, *keep, frame, budget);
+    } else {
+      keep = std::make_unique<Router>(r);
+      for (const int ni : victims) {
+        r.rip(ni);
+      }
+      r.run(true);
+      r.write_def(frame.input_def, frame.output_def, frame.floorplan.get());
+      r.verify(frame.output_def);
     }
-    r.run(true);
-    r.write_def(frame.input_def, frame.output_def, frame.floorplan.get());
-    r.verify(frame.output_def);
     const auto after = r.verify_found.size();
     const bool kept = after < before && geometry() <= geometry_before && preserves_connections(*keep, r);
     if (!kept) {  // back to the state, the DEF and the findings of before the round
@@ -14939,7 +15055,7 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
       }
       r = std::move(*keep);
       r.stat = std::move(counters);
-      r.write_def(frame.input_def, frame.output_def, frame.floorplan.get());
+      std::ofstream(frame.output_def, std::ios::binary | std::ios::trunc) << *r.written;
       r.write_verify_report();
     }
     r.stat["vrepair_rounds"] += 1;

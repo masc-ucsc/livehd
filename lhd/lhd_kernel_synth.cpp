@@ -6142,7 +6142,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // The slack that the last sizing step before the route leaves on every path. Empty: no such step.
   const auto percent_or_off
       = [&](std::string_view key) { return synth_set(opts, key) == "off" ? std::nullopt : std::optional(timing_percent(key, synth_default(key))); };
-  const auto recovery_margin = percent_or_off("place.recover_area");
+  const bool recover_at_target = synth_set(opts, "place.recover_area") == "auto";
+  const auto recovery_margin = recover_at_target ? std::optional<double>(target_policy.window_percent) : percent_or_off("place.recover_area");
   // The part of each electrical limit that the gates over it, or close to it, leave free after the late buffers. Empty: they stay.
   const auto limit_margin = percent_or_off("place.meet_limits");
   if (limit_margin && *limit_margin > 50) {
@@ -16071,7 +16072,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         if (runs(recovery_margin.has_value(), "recover_area", "", !synth_given(opts, "place.recover_area"))) {
           resize_in_place("recover_area", [&](livehd::Placed_sizing setup) {
-            return livehd::recover_placed_area(placed, *finalized.timing, place_options, evaluate, std::move(setup), *recovery_margin);
+            return livehd::recover_placed_area(placed, *finalized.timing, place_options, evaluate, std::move(setup), *recovery_margin, recover_at_target);
           });
         }
         report_global_route(placed, place_options, finalized.timing, evaluate, planned_roots, realized_roots, inserted_buffers, bypassed_buffers,
@@ -16556,9 +16557,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (const auto proxy = fs::path(root) / "place/memory_proxies.lef"; fs::is_regular_file(proxy)) {
           request.lefs.push_back(proxy.string());
         }
-        std::vector<std::string> args{"--hweight",
-                                      "1.05",
-                                      "--via-cost",
+        std::vector<std::string> args{"--via-cost",
                                       synth_set(opts, "dr.via_cost", "120"),
                                       "--pd-alpha",
                                       "0.3",
@@ -16622,9 +16621,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (const auto space = synth_set(opts, "dr.space_frac", "0"); space != "0") {
           args.insert(args.end(), {"--space-frac", space});
         }
-        if (truthy(synth_set(opts, "dr.short_search", "false"))) {
-          args.emplace_back("--short-search");
-        }
+        const auto signal_search = [&](std::vector<std::string>& flags, bool trial) {
+          flags.insert(flags.end(), {"--hweight", synth_set(opts, "dr.hweight", "1.05")});
+          if (truthy(synth_set(opts, "dr.short_search", "false"))) {
+            flags.emplace_back("--short-search");
+          } else if (trial) {
+            return;  // retain the repair router's normal search budget
+          }
+          if (const auto mult = synth_set(opts, "dr.budget_retry_mult", "10"); mult != "0") {
+            flags.insert(flags.end(), {"--budget-retry-mult", mult});
+          }
+        };
+        signal_search(args, false);
         if (const auto guard = synth_set(opts, "dr.pin_guard", "10"); guard != "0") {
           args.insert(args.end(), {"--pin-guard", guard});
           if (const auto span = synth_set(opts, "dr.pin_guard_span_tracks", "0"); span != "0") {
@@ -16750,9 +16758,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           if (name == "recover_expansion_after_retry") {
             return "1";
           }
-          if (name == "budget_retry_mult") {
-            return "10";
-          }
           if (name == "leftover_tube") {
             return "2";
           }
@@ -16783,8 +16788,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             args.push_back(a);
           }
         }
-        for (const char* number : {"recover_expansion_ratio", "recover_expansion_after_retry", "post_atomic_stop", "budget_retry_mult", "leftover_tube",
-                                   "pocket_rip", "shared_pin_first", "retry_branch_history", "seed", "elastic", "elastic_moves",
+        for (const char* number : {"recover_expansion_ratio", "recover_expansion_after_retry", "post_atomic_stop", "leftover_tube", "pocket_rip",
+                                   "shared_pin_first", "retry_branch_history", "seed", "elastic", "elastic_moves",
                                    "verify_repair",  // rounds of the last rip-and-reroute pass (0: off)
                                    // the post-route via reduction (0: off; its knobs unset keep the router's)
                                    "via_reduce", "via_reduce_cost", "via_reduce_wire", "via_reduce_work",
@@ -17061,9 +17066,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // as a failed round, so a fired watchdog is also recorded here and fails the run after them.
         const std::string route_watchdog = synth_set(opts, "dr.watchdog_s", "86400");
         std::string route_watchdog_fired;
-        const auto watched_route = [&](const livehd::routing::Frame& f, const std::vector<std::string>& rargs, livehd::physical::Floorplan& routed) {
+        const auto watched_route = [&](const livehd::routing::Frame& f, std::vector<std::string> rargs, livehd::physical::Floorplan& routed) {
+          // A post-size or hold trial routes just the changed nets. Carry the
+          // signal router's search policy into these fixed-placement searches.
+          signal_search(rargs, true);
           try {
-            return livehd::routing::route_frame(f, synth_route_settings(opts, rargs, place_options), &routed);
+            return livehd::routing::route_frame(f, synth_route_settings(opts, std::move(rargs), place_options), &routed);
           } catch (const livehd::routing::Watchdog_error& e) {
             route_watchdog_fired = e.what();
             throw;
@@ -17384,6 +17392,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 auto saved_access = livehd::rcx::take_changed_access(*routed_access, changed);
                 const auto snapshot = livehd::rcx::detailed_route(frame, rtech, rc, model, *routed_access, place_options.rcx_rules.get());
                 livehd::placement::Trial_rcx_result trial;
+                const auto expected_nets = rc.nets.size();
                 trial.comparable = snapshot.apply(rc, livehd::physical::Parasitics::Stage::detailed_route, extracted ? &*extracted : nullptr, &trial.conflicts);
                 if (!trial.comparable && livehd::diag::enabled("pass.route", "trial-rcx")) {
                   for (const auto& [name, reason] : snapshot.failed) {
@@ -17399,8 +17408,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 if (rc.approximate) {
                   const auto loops = std::ranges::count_if(snapshot.nets, [](const auto& n) { return !n.parallel.empty(); });
                   livehd::diag::stat("pass.route", "trial-rcx", "time")
-                      .msg("repair extraction: {} of {} nets, {} failed, {} loop nets ({} before), comparable={}", snapshot.nets.size(), rc.nets.size(),
-                           snapshot.failed.size(), loops, rc_loop_nets, trial.comparable)
+                      .msg("repair extraction: {} of {} nets, {} failed, {} loop nets ({} before), comparable={}, {} conflicts with edited nets",
+                           snapshot.nets.size(), expected_nets, snapshot.failed.size(), loops, rc_loop_nets, trial.comparable, trial.conflicts.size())
                       .emit();
                 }
                 trial.rollback_rcx = [&, saved = std::move(saved_access), previous = active_repair_si]() mutable {
@@ -17460,8 +17469,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 // Restoring a wire on rollback requires both endpoints at their original sites.
                 // A deterministic budget: two repair passes, one rip-up, 100k expansions a search; the whole written design is
                 // verified (--verify), so new metal is checked against every fixed net and every cell, changed ones included.
-                std::vector<std::string> rargs{"--hweight",        "1.05",
-                                               "--via-cost",       "120",
+                std::vector<std::string> rargs{"--via-cost",       "120",
                                                "--pd-alpha",       "0.3",
                                                "--budget",         "100000",
                                                "--shift",          "0",
@@ -17481,7 +17489,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                "--verify",         "--watchdog-s",
                                                route_watchdog};
                 livehd::placement::Route_check check;
-                for (auto& f : watched_route(frame, rargs, check.routed.emplace()).verify_findings) {
+                for (auto& f : watched_route(frame, std::move(rargs), check.routed.emplace()).verify_findings) {
                   check.findings.push_back({std::move(f.kind), std::move(f.nets), f.xl, f.yl, f.xh, f.yh});
                 }
                 return check;
@@ -17560,6 +17568,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               io.plan.max_chain = static_cast<unsigned>(std::max(1., number("hold_max_chain", "16")));
               io.plan.min_share = static_cast<unsigned>(std::max(1., number("hold_min_share", "2")));
               io.plan.max_cells = static_cast<size_t>(std::max(0., number("hold_max_cells", "0")));
+              io.plan.by_coverage = truthy(synth_set(opts, "dr.hold_by_coverage", "false"));
               io.protect_fanout = static_cast<size_t>(std::max(0., number("hold_protect_fanout", "0")));
               io.buffer = synth_set(opts, "dr.hold_buffer", "auto");
               io.route_attempts = static_cast<unsigned>(std::clamp(number("hold_route_attempts", "8"), 1., double(UINT_MAX)));
@@ -17581,15 +17590,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 frame.floorplan = std::make_shared<const livehd::physical::Floorplan>(std::move(fp));
                 // Both shift and atomic recovery must keep the sites fixed. Taking
                 // back a chain restores old metal right up to the original pin.
-                std::vector<std::string> rargs{"--hweight", "1.05", "--via-cost", "120", "--pd-alpha", "0.3", "--budget", "100000", "--shift", "0", "--chain",
-                                               "0", "--recover-moves", "0", "--flop-reach", "0", "--ripup", "1", "--rip-width", "6", "--final-passes", "2", "--reserve",
-                                               "--recovery-only", "--only", only, "--retry-frac", "2", "--repair-retries", "2", "--repair-floor", "0.2",
-                                               "--ladder", "2", "--pin-guard", "10",
+                std::vector<std::string> rargs{"--via-cost", "120", "--pd-alpha", "0.3", "--budget", "100000", "--shift", "0", "--chain", "0",
+                                               "--recover-moves", "0", "--flop-reach", "0", "--ripup", "1", "--rip-width", "6", "--final-passes", "2",
+                                               "--reserve", "--recovery-only", "--only", only, "--retry-frac", "2", "--repair-retries", "2", "--repair-floor",
+                                               "0.2", "--ladder", "2", "--pin-guard", "10",
                                                // a deterministic cap (was 300 CPU s; 2,000,000 expansions per old CPU
                                                // second): a net left unrouted is a finding and its fix goes back
                                                "--work-limit", "600000000", "--watchdog-s", route_watchdog, "--verify"};
                 livehd::placement::Route_check check;
-                for (auto& f : watched_route(frame, rargs, check.routed.emplace()).verify_findings) {
+                for (auto& f : watched_route(frame, std::move(rargs), check.routed.emplace()).verify_findings) {
                   check.findings.push_back({std::move(f.kind), std::move(f.nets), f.xl, f.yl, f.xh, f.yh});
                 }
                 return check;

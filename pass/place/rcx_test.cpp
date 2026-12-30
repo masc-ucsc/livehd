@@ -622,6 +622,57 @@ TEST(Rcx, ShortGuideUsesPinSpanAndKeepsSymmetricCoupling) {
   EXPECT_NEAR(capacitance(b.tree) + 2 * to_a[0].ff, 4, 1e-12);
 }
 
+TEST(Rcx, CrossingThatChangesOnlyGroundCapacitanceIdentifiesTheEditedNet) {
+  Rules rules;
+  for (int i = 1; i <= 2; ++i) {
+    auto& layer = rules.layers[i == 1 ? "bottom" : "top"];
+    layer.metal = i;
+    layer.width = .02;
+    layer.substrate = {
+        {.08, 0, 1}
+    };
+  }
+  rules.layers["bottom"].contexts[{
+      0, 2
+  }] = {{.08, 0, 3}};
+  const auto extract_loop = [&](int cross) {
+    Snapshot out;
+    for (const auto* name : {"loop", "crossing", "far"}) {
+      auto& net = out.nets.emplace_back();
+      net.name = name;
+      net.tree.driver = Pin_label(std::string(name) + ":Y");
+      net.tree.nodes.resize(2);
+      net.tree.edges.push_back({0, 1, 1});
+    }
+    out.nets[0].parallel.push_back({0, 1, 2});
+    std::vector<Metal> wires{
+        {0,     {"bottom", true, 0, 0, 1000, 0, 1, 20}},
+        {1, {"top", false, cross, -200, 200, 0, 1, 20}},
+        {2,  {"top", false, 3000, -200, 200, 0, 1, 20}},
+    };
+    extract_metal(out, rules, wires, 1000);
+    return out;
+  };
+  const auto bare = extract_loop(2000);
+  const auto crossed = extract_loop(500);
+  ASSERT_TRUE(crossed.couplings(0).empty());
+  ASSERT_NE(capacitance(bare.nets[0].tree), capacitance(crossed.nets[0].tree));
+  ph::Parasitics timed;
+  for (const auto& net : bare.nets) {
+    timed.nets.push_back(net.tree);
+  }
+  const auto stage = ph::Parasitics::Stage::detailed_route;
+  ASSERT_FALSE(bare.apply(timed, stage));
+  std::set<std::string> conflicts;
+  const std::set<std::string> expected{"loop", "crossing"};
+  EXPECT_FALSE(crossed.apply(timed, stage, &bare, &conflicts));
+  EXPECT_EQ(conflicts, expected);
+  EXPECT_FALSE(bare.apply(timed, stage, &crossed, &conflicts));
+  EXPECT_EQ(conflicts, expected);
+  EXPECT_TRUE(bare.apply(timed, stage, &bare, &conflicts));
+  EXPECT_TRUE(conflicts.empty());
+}
+
 TEST(Rcx, ReflectedDiagonalAndCrossing) {
   Rules rules;
   for (int i = 1; i <= 2; ++i) {

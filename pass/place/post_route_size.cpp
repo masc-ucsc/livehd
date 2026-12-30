@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -52,7 +53,8 @@ struct Pick {
   const Buffer* to = nullptr;
   enum class Goal { electrical, setup, area };
   Goal goal;
-  double priority = 0;  // electrical stress, setup deficit or recoverable area per connected pin
+  double priority = 0;                                           // electrical stress, setup deficit or recoverable area per connected pin
+  double setup_slack = std::numeric_limits<double>::infinity();  // worse slack first for a useful change in the setup window
 };
 bool inside_tiles(const ph::Rect& r, const gcell::Hints& grid, const std::set<int>& tiles) {
   const int tile = grid.gcell_of(std::floor(r.xl), std::floor(r.yl));
@@ -396,11 +398,19 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     for (size_t i = 0; i < routed.components.size(); ++i) {
       comp_of.emplace(routed.components[i].name.view(), i);
     }
+    const double target = io.setup_target_ps / score.time_unit_ps;
+    const bool setup_first = io.grid && !timed && score.wns && *score.wns < target;
+    const bool check_access = timed || setup_first;
+    std::vector<std::vector<uint32_t>> nets_of(check_access ? routed.components.size() : 0);
     std::vector<size_t> pin_count(routed.components.size());
-    for (const auto& net : routed.nets) {
+    for (uint32_t index = 0; index < routed.nets.size(); ++index) {
+      const auto& net = routed.nets[index];
       for (const auto& pin : net.connections) {
         if (const auto it = comp_of.find(pin.instance.view()); it != comp_of.end()) {
           ++pin_count[it->second];
+          if (check_access && !net.wires.empty()) {
+            nets_of[it->second].push_back(index);
+          }
         }
       }
     }
@@ -443,24 +453,16 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       return std::none_of(v.begin(), v.end(), [&](const auto& s) { return s.first < hi && lo < s.second; });
     };
     const double period = score.clock_period > 0 ? score.clock_period : 0;
-    const double target = io.setup_target_ps / score.time_unit_ps;
     std::vector<Pick> picks;
     std::vector<Pick> setup, recovery;
-    // For the trials: the masters that fit on the free sites behind a cell in its gcell, and whose pins its wires reach. A net that
+    // The masters that fit on the free sites behind a cell in its gcell, and whose pins its wires reach. A net that
     // lies within the gcell as a whole can also be routed anew.
-    std::vector<std::vector<uint32_t>> nets_of(timed ? routed.components.size() : 0);
     std::optional<ph::Route_components> placed_cells;
-    if (timed) {
+    if (check_access) {
       placed_cells.emplace(routed);
-      for (uint32_t n = 0; n < routed.nets.size(); ++n) {
-        for (const auto& pin : routed.nets[n].connections) {
-          if (const auto it = comp_of.find(pin.instance.view()); it != comp_of.end() && !routed.nets[n].wires.empty()) {
-            nets_of[it->second].push_back(n);
-          }
-        }
-      }
     }
     std::unordered_map<std::string, std::vector<std::string>> fitting;
+    ph::Route_via_cache via_cache;
     const std::vector<std::string> none;
     const auto masters = [&](const std::string& name) -> const std::vector<std::string>& {
       const auto node = nodes.find(name);
@@ -482,7 +484,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       const std::set<int> tile{io.grid->gcell_of(old.place.x + std::llround(m.width * routed.dbu / 2), old.place.y + std::llround(m.height * routed.dbu / 2))};
       const auto reaches = [&](uint32_t n) {
         const auto& net = routed.nets[n];
-        if (ph::check_route_connectivity(tech, routed, net, &*placed_cells).connected) {
+        if (ph::check_route_connectivity(tech, routed, net, &*placed_cells, nullptr, &via_cache).connected) {
           return true;
         }
         bool contained = true;
@@ -532,6 +534,9 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       const double now = drive_cost(*c, load);
       const double deficit = ((io.grid && score.wns ? std::max(target, *score.wns + .1 * period) : target) - slack) * score.time_unit_ps;
       std::vector<const Buffer*> ladder;
+      // Check the critical drivers before assigning the limited batch slots.
+      // An unreachable pin can otherwise crowd out a smaller legal drive.
+      const auto* legal = timed || (setup_first && on_worst) ? &masters(name) : nullptr;
       for (const auto* variant : family->second) {
         const auto& cand = *variant;
         const auto& m = tech.macros.at(cand.name);
@@ -539,7 +544,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
           continue;
         }
         const auto w = std::llround(m.width * routed.dbu);
-        if (timed ? std::ranges::find(masters(name), cand.name) == masters(name).end()
+        if (legal ? std::ranges::find(*legal, cand.name) == legal->end()
                   : io.grid && (!limits.contains(name) || w > limits.at(name) || (recover && w >= old_w))) {
           continue;
         }
@@ -607,16 +612,24 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       if (recover) {
         const double saved_area = (old_m.width - tech.macros.at(to->name).width) * old_m.height;
         recovery.push_back({name, n, c, to, Pick::Goal::area, saved_area / pins});
-      } else if (stress > 1) {
-        picks.push_back({name, n, c, to, Pick::Goal::electrical, stress / pins});
       } else {
-        setup.push_back({name, n, c, to, Pick::Goal::setup, deficit / pins});
+        const bool electrical = stress > 1;
+        auto& pick = (electrical ? picks : setup)
+                         .emplace_back(name, n, c, to, electrical ? Pick::Goal::electrical : Pick::Goal::setup, (electrical ? stress : deficit) / pins);
+        // A driver can be both electrically stressed and on the limiting path.
+        // Give it one slot, ordered by slack and then delay saved per pin.
+        if (setup_first && on_worst) {
+          if (const double gain = now - drive_cost(*to, load); gain > 0) {
+            pick.setup_slack = slack;
+            pick.priority = gain / pins;
+          }
+        }
       }
     }
     const auto shortlist = [](std::vector<Pick>& candidates, size_t limit) {
       const auto keep = std::min(candidates.size(), limit);
       std::partial_sort(candidates.begin(), candidates.begin() + keep, candidates.end(), [](const Pick& a, const Pick& b) {
-        return std::tie(b.priority, a.instance) < std::tie(a.priority, b.instance);
+        return std::tie(a.setup_slack, b.priority, a.instance) < std::tie(b.setup_slack, a.priority, b.instance);
       });
       candidates.resize(keep);
     };
@@ -626,9 +639,19 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     std::erase_if(picks, refused);
     std::erase_if(setup, refused);
     std::erase_if(recovery, refused);
+    // As in the timed search, leave up to half the batch for electrical
+    // repairs. A full batch of off-path changes can displace every useful
+    // setup change, but the opposite can starve load and slew repair.
+    if (setup_first) {
+      setup.resize(std::min(setup.size(), max_cells - std::min(picks.size(), max_cells / 2)));
+      picks.insert(picks.end(), setup.begin(), setup.end());
+      setup.clear();
+    }
     shortlist(picks, max_cells);
     if (timed) {
-      Swap_search search{.masters = masters, .around = [&](const std::string& cell) { return pins_around(nodes.at(cell)); }, .max_swaps = max_cells,
+      Swap_search search{.masters = masters,
+                         .around = [&](const std::string& cell) { return pins_around(nodes.at(cell)); },
+                         .max_swaps = max_cells,
                          .max_trials = io.max_trials};
       for (const auto& p : picks) {
         search.electrical.push_back({p.instance, p.to->name});

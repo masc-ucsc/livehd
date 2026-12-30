@@ -2,6 +2,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <map>
 #include <ostream>
 #include <set>
 #include <span>
@@ -56,6 +57,9 @@ struct Snapshot {
   std::map<std::string, size_t> fallback;
   std::vector<std::pair<std::string, std::string>> failed;
   std::map<Name, std::string> verilog_instances;
+  // A crossing or shield can change a loop's ground capacitance without
+  // creating a mutual capacitor. Only loop nets need this reverse index.
+  std::map<std::pair<size_t, unsigned>, std::set<size_t>> loop_context;
   void add(const Wire_pair&);  // to both nets
   // Every coupling capacitor of the net.
   [[nodiscard]] std::vector<Coupling> couplings(size_t net) const;

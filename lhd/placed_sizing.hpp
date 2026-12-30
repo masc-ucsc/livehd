@@ -74,12 +74,12 @@ Placed_resize meet_placed_limits(const placement::Result& placed, const placemen
 // changes wires and clock arrivals. This one follows the last edit of the netlist. A gate gets the smallest strength that leaves all
 // its paths `margin_percent` of the period in slack, or as much as they have now if that is less.
 //
-// The period is the one that the placement reaches, for a clock that misses the requested one: seen from there most paths have time to
+// At the requested periods, failing paths have no slack to spend. A numeric margin uses the periods the placement reaches. Most paths have time to
 // spare, although they fail. So the total slack at the requested period gets worse, and the worst slack stays. The paths from and to the
 // ports and those between registers reach a period of their own, and neither get slower for the sake of the others.
 //
 // No cell moves, and those of the clock tree and the registers keep their strengths.
 Placed_resize recover_placed_area(const placement::Result& placed, const placement::Timing_feedback& before, const placement::Options& options,
-                                  const placement::Evaluate& evaluate, Placed_sizing setup, double margin_percent);
+                                  const placement::Evaluate& evaluate, Placed_sizing setup, double margin_percent, bool at_target);
 
 }  // namespace livehd

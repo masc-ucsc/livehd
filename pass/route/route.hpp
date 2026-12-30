@@ -132,8 +132,8 @@ struct Settings {
   int recover_expansion_after_retry = 0;
   int post_atomic_stop = 0;
   int post_atomic_terminals = 0;  // hand a stalled best pass to pin-window repair if its open terminals fit
-  // Rounds of one last pass after the verify (needs verify). The nets each geometry finding names are
-  // ripped and routed again; a round is kept only when the geometry findings drop and no net is lost (0: off).
+  // Verification repair rounds (0: off). Retry signals with missing wires or reroute those named by geometry or
+  // connectivity findings. Require fewer findings with no increase in geometry violations or new opens.
   int verify_repair = 0;
   // Post-route via reduction (Router::via_reduce): small routed signal nets with many vias per pin are routed again one
   // at a time against every other net, with vias priced via_reduce_cost times higher. A new route stays only with fewer

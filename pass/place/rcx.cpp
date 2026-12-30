@@ -709,6 +709,7 @@ std::vector<Coupling> Snapshot::couplings(size_t i) const {
 }
 
 void Snapshot::drop_rc() {
+  loop_context.clear();
   pairs = std::vector<Wire_pair>();
   bundles = std::vector<Bundle>();
   for (auto& net : nets) {
@@ -777,13 +778,26 @@ bool Snapshot::apply(ph::Parasitics& rc, ph::Parasitics::Stage stage, const Snap
       unchanged = false;
       if (conflicts && covered) {
         conflicts->insert(net.name);
-        if (same_loop && previous->nodes.size() == target.nodes.size()) {
-          // An untouched loop can gain or lose a neighbour. Snapshot net
-          // indices are local, so look up each partner on its own side.
+        if (old != old_loops.end() && previous->nodes.size() == target.nodes.size() && old->second->parallel == net.parallel
+            && old->second->tree.edges == net.tree.edges) {
+          // An untouched loop can gain or lose a neighbour. The neighbour
+          // can also change its ground capacitance, so comparing the entire
+          // original tree here would miss exactly those conflicts.
           const auto neighbours = [&](const Snapshot& frame, const Net& loop) {
-            for (const auto& c : frame.couplings(size_t(&loop - frame.nets.data()))) {
+            const auto index = size_t(&loop - frame.nets.data());
+            for (const auto& c : frame.couplings(index)) {
               if (previous->nodes.at(c.node).capacitance_ff != target.nodes.at(c.node).capacitance_ff) {
                 conflicts->insert(frame.nets.at(c.other_net).name);
+              }
+            }
+            for (unsigned node = 0; node < target.nodes.size(); ++node) {
+              if (previous->nodes[node].capacitance_ff == target.nodes[node].capacitance_ff) {
+                continue;
+              }
+              if (const auto nearby = frame.loop_context.find({index, node}); nearby != frame.loop_context.end()) {
+                for (const auto other : nearby->second) {
+                  conflicts->insert(frame.nets.at(other).name);
+                }
               }
             }
           };

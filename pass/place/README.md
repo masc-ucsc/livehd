@@ -670,6 +670,24 @@ incident coupling once. Fast timing can then adjust that charge using the
 switching windows. The detailed SPEF keeps explicit two-node capacitors.
 Set `synth.timing=false` to request the files without the signoff report.
 
+During hold repair, a wire crossing an existing metal loop can change the
+loop's ground capacitance even when the two wires have no mutual capacitor.
+For each loop, extraction records nearby signals at the ends of its wire
+segments. If the reduced tree changes, repair uses the old and new
+neighbours to identify edits to undo. The remaining edits must still pass
+full routing verification, extraction and timing. Use `-d trial-rcx` to
+inspect conflicts and `route/post_hold.json` to see how many local retries
+each batch used.
+
+When the area or cell limit prevents installing every delay chain,
+`synth.dr.hold_by_coverage=true` reserves the first chain for the worst
+deficit that fits. It then favors chains expected to bring more negative
+hold slacks to zero per cell. A positive slack below the requested margin
+does not count as a violation. The last-resort start-net round keeps its
+original order. This option is off by default. Compare the failing endpoint
+count, worst slack and total negative slack after extraction because fewer
+failing endpoints can still leave a larger total deficit.
+
 ### Choosing an extraction deck
 
 When both Liberty and LEF are supplied, explicitly set `synth.rcx_rules`.
@@ -1643,9 +1661,24 @@ netlist or a request for early realization retain their protection.
   area. A tree that the revision before had as well keeps what was found
   for it while its slacks stay within 1% of the period of those it was
   tried at.
+  The last area recovery step can change these strengths after the clock
+  and path optimizations. With `synth.place.recover_area=auto` it uses
+  the requested periods and reserves `synth.timing.window_percent` of
+  the period. This protects paths already missing setup against further
+  delay. With a numeric percentage it reserves that share of the reached
+  period when the design misses setup. Register paths and paths involving
+  ports have separate reached periods. Use `off` to keep the strengths
+  chosen before area recovery.
   `tree_size.json` distinguishes the number of local trials
   and provisional changes from the accepted resizes and bypasses, and
   `kept_trees` counts the trees that needed no trial.
+  For diagnosis, `LHD_REPAIR_TRACE=1` appends the choices of each revision
+  to `tree_stages.tsv`. A row with `stage` in column seven gives the
+  driver, current and proposed masters, load, slack, criticality threshold,
+  marker, critical flag, number of choices and available width. A trial row
+  gives the same first three fields followed by the load count, whether a
+  leaf was merged, area change and the local decision. The final batch
+  check can still reject an edit that passed locally.
   `deferred_setup` counts leaf removals that pass local electrical checks
   with an unchanged driver and positive slack outside the critical window.
   These share the extracted frame's setup check. A critical path or a
@@ -1670,6 +1703,15 @@ netlist or a request for early realization retain their protection.
   paths as long as it pays, with local sizing and late data realization. An
   explicit count is a limit and zero disables the trials. Route repair re-extracts displaced
   nets and the coupling neighbours at both the old and new wire locations.
+  When final sizing uses delay estimates and setup misses its target, it
+  checks pin access before spending a batch slot on a critical driver.
+  A long wire must still reach the new pin. A wire inside the driver's
+  global routing cell can be rerouted there. Drivers with a predicted
+  improvement on the worst paths go first, ordered by setup slack and
+  then by estimated delay saved per connected pin. Up to half of the
+  slots are reserved for pending electrical repairs. Either group can
+  use spare slots. The batch still has to pass whole-design
+  verification and extracted timing.
   `synth.clock.tree.schedule=true` independently enables signed clock
   requests. PCRS tries compatible same-site gate strengths and leaf drives
   before extra delay. A leaf without a driver of the strength asked for keeps

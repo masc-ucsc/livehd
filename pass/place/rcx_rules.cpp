@@ -273,6 +273,14 @@ struct Sweep {
   std::vector<Exposure> exposures;
   std::vector<Event> events;
   std::vector<int> over;  // by layer, how many wires of it are over or under the place that the sweep is at
+  Snapshot* loop = nullptr;
+
+  void context(const Metal& a, const Metal& b) const {
+    if (loop && b.net != Metal::supply && b.net != a.net) {
+      loop->loop_context[{a.net, a.span.from}].insert(b.net);
+      loop->loop_context[{a.net, a.span.to}].insert(b.net);
+    }
+  }
 
   void add(double lo, double hi, Exposure e) {
     if (hi > lo) {
@@ -315,6 +323,7 @@ struct Sweep {
       for (auto it = plane.lines.lower_bound(int64_t(std::ceil(s.lo - reach))); it != plane.lines.end() && it->first <= s.hi + reach; ++it) {
         visit(it->second, s.cross, s.cross, [&](const Metal& wire) {
           const double half = wire.span.width / 2 + around;
+          context(a, wire);
           add(std::max<double>(s.lo, it->first - half), std::min<double>(s.hi, it->first + half), other);
         });
       }
@@ -345,8 +354,10 @@ struct Sweep {
           const auto& t = wire.span;
           const double gap = std::abs(cross - s.cross) - (s.width + t.width) / 2;
           if (!same && covers(t, s, around)) {
+            context(a, wire);
             add(std::max(s.lo, t.lo), std::min(s.hi, t.hi), other);
           } else if (pairs && !(same && cross == s.cross) && gap / dbu <= pairs->back().gap) {
+            context(a, wire);
             add(std::max(s.lo, t.lo), std::min(s.hi, t.hi), Exposure{&wire, face, other, std::max(0., gap / dbu), pairs});
             covered = t.lo <= covered ? std::max(covered, t.hi) : covered;
             farthest = std::max(farthest, gap);
@@ -494,6 +505,7 @@ void extract_metal(Snapshot& out, const Rules& rules, std::vector<Metal>& metal,
       continue;
     }
     const auto& layer = rules.layers.at(wire.span.layer);
+    sweep.loop = out.nets[wire.net].parallel.empty() ? nullptr : &out;
     for (const auto& [key, plane] : planes) {
       sweep.candidates(wire, layer, plane, std::get<1>(key) == wire.span.horizontal, dbu);
     }

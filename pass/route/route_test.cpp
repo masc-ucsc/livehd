@@ -1070,6 +1070,21 @@ TEST(RouteRepair, LegalizationStartsAdoptedWiresAtTheirExistingPins) {
     EXPECT_FALSE(cell.fixed_wire);
     EXPECT_FALSE(pin.cands.empty());
   }
+  // The search tracks can merge adjacent intervals, and do not record
+  // every contact. The next DEF must still carry exactly the input paths.
+  const auto original = ph::read_def(output);
+  const auto delivered = (tmp_dir() / "adopt-delivered.def").string();
+  for (bool in_memory : {false, true}) {
+    retry.write_def(output, delivered, in_memory ? &original : nullptr);
+    const auto result = ph::read_def(delivered);
+    EXPECT_EQ(result.nets.at(net).wires, original.nets.at(net).wires);
+    EXPECT_TRUE(ph::check_route_connectivity(retry.tech, result, result.nets.at(net)).connected);
+    EXPECT_GT(retry.nets[net].wire_dbu, 0);
+  }
+  // If a repair rips the net, the original paths no longer belong to it.
+  retry.set_routed(retry.nets[net], false);
+  retry.write_def(output, delivered, &original);
+  EXPECT_TRUE(ph::read_def(delivered).nets.at(net).wires.empty());
 }
 
 TEST(RouteRules, PartialRouteProtectsCellPinsOutsideTheCohort) {
@@ -2704,6 +2719,95 @@ TEST(RouteViaReduce, NeverTouchesClockOrFixedNets) {
     EXPECT_EQ(r.stat["via_reduce_tried"], 0);
     EXPECT_EQ(sorted_segs(r, a), segs);
   }
+}
+
+TEST(RouteRepair, UnwiredRetryNeedsGuidedSignalsAndRemainingWork) {
+  Router r;
+  r.opt.partial_ripup = true;
+  r.opt.gcell_bind = true;
+  r.opt.final_passes = 3;
+  r.hints = std::make_shared<livehd::gcell::Hints>();
+  r.nets.resize(1);
+  auto& n = r.nets.front();
+  n.name = "a";
+  n.selected = true;
+  n.calls = 1;
+  r.verify_found.push_back({"no-wires", "", "a"});
+  EXPECT_TRUE(verified_repair_nets(r).empty());
+  EXPECT_EQ(unwired_repair_budget(r), INT64_MAX);
+  r.run_e0 = 10;
+  r.expansions = 30;
+  r.opt.work_limit = 25;
+  EXPECT_EQ(unwired_repair_budget(r), 5);
+  r.recovery_left = 3;
+  EXPECT_EQ(unwired_repair_budget(r), 3);
+  r.recovery_left = 0;
+  EXPECT_EQ(unwired_repair_budget(r), 0);
+  r.recovery_left = 3;
+  r.expansions += 5;
+  EXPECT_EQ(unwired_repair_budget(r), 0);
+  r.opt.work_limit = 0;
+  n.clock = true;
+  EXPECT_EQ(unwired_repair_budget(r), 0);
+  n.clock = false;
+  r.opt.only = "subset";
+  EXPECT_EQ(unwired_repair_budget(r), 0);
+  r.opt.only.clear();
+  r.opt.partial_ripup = false;
+  EXPECT_EQ(unwired_repair_budget(r), 0);
+  r.opt.partial_ripup = true;
+  r.opt.recovery_only = true;
+  EXPECT_EQ(unwired_repair_budget(r), 0);
+  r.opt.recovery_only = false;
+  EXPECT_EQ(unwired_repair_budget(r), 3);
+  r.verify_found.front().kind = "open";
+  EXPECT_EQ(unwired_repair_budget(r), 0);
+}
+
+TEST(RouteRepair, RebuildsRecoveryFromTheDeliveredPlacement) {
+  livehd::routing::Frame request;
+  request.lefs = lefs();
+  auto signals = kNets;
+  signals.replace(signals.find("USE SIGNAL"), 10, "USE CLOCK");
+  request.input_def = write("unwired.def", frame(kMux, signals));
+  request.output_def = (tmp_dir() / "unwired-out.def").string();
+  Router before;
+  before.opt = livehd::routing::parse_settings({"--verify", "--final-passes", "3"});
+  before.keep_written = true;
+  before.setup(request.lefs, request.input_def);
+  before.run();
+  const int missing = net_index(before, "s0");
+  const int kept = net_index(before, "a2");
+  ASSERT_GE(missing, 0);
+  ASSERT_GE(kept, 0);
+  ASSERT_TRUE(before.nets[missing].routed);
+  ASSERT_TRUE(before.nets[kept].routed);
+  before.rip(missing);
+  before.write_def(request.input_def, request.output_def);
+  before.verify(request.output_def);
+  ASSERT_EQ(before.verify_found.size(), 1u);
+  ASSERT_EQ(before.verify_found.front().kind, "no-wires");
+  const auto old = ph::read_def(request.output_def);
+  Router repaired;
+  recover_unwired(repaired, before, request, INT64_MAX);
+  EXPECT_TRUE(preserves_connections(before, repaired));
+  EXPECT_TRUE(repaired.nets[kept].clock);
+  EXPECT_EQ(repaired.nets[kept].routed_by, rb_adopted);
+  EXPECT_TRUE(repaired.verify_found.empty());
+  EXPECT_EQ(repaired.stat["nets_failed"], 0);
+  EXPECT_EQ(repaired.stat["verify_nets_without_wires"], 0);
+  EXPECT_EQ(repaired.expansions, before.expansions + repaired.stat["vrepair_unwired_expansions"]);
+  const auto now = ph::read_def(request.output_def);
+  EXPECT_EQ(now.nets[kept].wires, old.nets[kept].wires);
+  EXPECT_TRUE(ph::check_route_connectivity(repaired.tech, now, now.nets[missing]).connected);
+
+  // Even an adoptable input wire is fixed if the initial route didn't own it.
+  before.nets[kept].skip = true;
+  Router fixed;
+  fixed.opt.adopt = true;
+  fixed.setup(request.lefs, request.output_def, &old, nullptr, &before);
+  EXPECT_TRUE(fixed.nets[kept].skip);
+  EXPECT_TRUE(fixed.adopted.empty());
 }
 
 TEST(RouteRepair, RetainsEachConnectedNetAndRestoresItsReport) {

@@ -521,6 +521,36 @@ TEST(PostRouteHold, AStartNetServesOneEndpointAsTheLastResort) {
                   .empty());
 }
 
+TEST(PostRouteHold, CoverageKeepsTheWorstAndClosesMoreViolationsUnderTheCellCap) {
+  const std::vector<Hold_net> nets{
+      {"a", {"a:D"}, {100}},
+      {"b", {"b:D"}, {100}},
+      {"c", {"c:D"}, {100}},
+      {"d", {"d:D"}, {100}}
+  };
+  const std::vector<Hold_end> ends{
+      {"a:D", 0, -30, 100, {}},
+      {"b:D", 1, -20, 100, {}},
+      {"c:D", 2, -10, 100, {}},
+      {"d:D", 3, -10, 100, {}}
+  };
+  Hold_plan_options opt;
+  opt.max_cells = 5;
+  const auto ordinary = plan_post_route_hold(nets, ends, kCells, opt);
+  ASSERT_EQ(ordinary.size(), 2u);
+  EXPECT_EQ(ordinary.back().net, 1u);
+  opt.by_coverage = true;
+  const auto fixes = plan_post_route_hold(nets, ends, kCells, opt);
+  ASSERT_EQ(fixes.size(), 3u);
+  EXPECT_EQ(fixes[0].net, 0u);
+  EXPECT_EQ(fixes[1].net, 2u);
+  EXPECT_EQ(fixes[2].net, 3u);
+  opt.max_cells = 7;
+  const auto all = plan_post_route_hold(nets, ends, kCells, opt);
+  ASSERT_EQ(all.size(), 4u);
+  EXPECT_EQ(all[1].net, 1u);
+}
+
 TEST(PostRouteHold, CellCapSkipsAChainThatDoesNotFit) {
   const std::vector<Hold_end> ends{
       {"d:D", 1,  -2, 60, {}},

@@ -2091,6 +2091,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"dr.hold_capture_after_shared", "false", Synth_set_option::Kind::boolean,
      "after a shared launch-side delay is accepted, repair any remaining hold deficit at each affected endpoint"},
     {"dr.hold_max_cells", "0", Synth_set_option::Kind::integer, "with dr.hold_repair: delay cells per round at most (0: no cap)"},
+    {"dr.hold_by_coverage", "false", Synth_set_option::Kind::boolean,
+     "with a binding hold area or cell limit, address the worst affordable deficit first, then maximize estimated violations closed per cell"},
     {"dr.hold_protect_fanout", "0", Synth_set_option::Kind::integer,
      "with dr.hold_repair: preserve existing routed signal nets with at least this many loads (0 disables)"},
     {"dr.hold_route_attempts", "8", Synth_set_option::Kind::integer,
@@ -2295,6 +2297,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "the wire, and the resistance of the wire times half the load): a layer that costs the driver more than the lowest one of its "
      "direction gets dearer in proportion, and a long branch takes a higher layer only where that is faster behind this driver. "
      "false: by the resistance and capacitance of the wires alone"},
+    {"dr.hweight", "1.05", Synth_set_option::Kind::file,
+     "with route: weight of estimated remaining cost in signal searches and local reroutes. A higher weight favors progress toward the target"},
     {"dr.short_search", "false", Synth_set_option::Kind::boolean,
      "with route: a search that expands fewer stops. It estimates what is left of a connection with the price of the cheapest layer "
      "in each direction, and the later attempts of a connection get dr.budget_retry_mult times the budget of its first one (12,000 "
@@ -2444,9 +2448,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "enough free sites around them stay. All of them keep within the allowance of place.growth.electrical. Needs a full placement with "
      "BSYN, the native timer and an SDC, whose cells have no sites yet: elsewhere the default does nothing"},
     {"place.recover_area", "2", Synth_set_option::Kind::file,
-     "off|PERCENT: after the last edit of the netlist before the route (global_router.recover_area), give every gate the smallest "
-     "strength that leaves its paths this percentage of the clock period in setup slack, or the slack they have if that is less. The "
-     "period is the one the placement reaches when it misses the requested one: the worst slack stays, and other failing paths may get "
+     "off|auto|PERCENT: after the last netlist edit before detailed routing, recover area on paths with slack to spare. "
+     "auto keeps the requested periods and protects the synth.timing.window_percent margin. A numeric value reserves that percentage "
+     "of the period the placement reaches when it misses the requested one. The worst slack stays, and other failing paths may get "
      "slower up to there. Paths between registers and paths of ports reach a period each. No cell moves. Clock tree cells and registers "
      "keep their strengths. Needs a full placement with BSYN, the native timer and an SDC: elsewhere the default does nothing"},
     {"adder", "auto", Synth_set_option::Kind::file,
