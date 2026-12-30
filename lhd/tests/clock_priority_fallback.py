@@ -50,7 +50,8 @@ settings = [
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
-    "synth.dr.hold_target_percent=0.9",
+    # Give the policy trial enough repair margin to clear the reserve after routing.
+    "synth.dr.hold_target_percent=1.5" if sys.argv[1:] == ["policy"] else "synth.dr.hold_target_percent=0.9",
     "synth.backsynth.clock_balance=true",
     "synth.backsynth.calls=80",
     "synth.backsynth.work=4000000",

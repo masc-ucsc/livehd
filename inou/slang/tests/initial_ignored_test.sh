@@ -20,13 +20,13 @@ fail() {
   exit 1
 }
 
-# <name> <initial-block body>: a module with a 4-entry memory m and a register q.
+# <name> <initial-block body> [extra declarations]
 fixture() {
   cat >"$W/$1.v" <<SV
 module $1(input clk, input we, input [1:0] wa, ra, input [7:0] wd, d, output [7:0] rd, cnt);
   reg [7:0] m [0:3];
   reg [7:0] q;
-  integer k;
+  integer k;${3:+ $3}
   initial begin
     $2
   end
@@ -70,8 +70,7 @@ grep -Eq "INIT\([0-9]+'sh13021100\)" "$W/kept_body_counter_out.v" || fail "kept_
 # A plain variable of the block carries a value from one statement to the next.
 # <name> <declarations> <initial-block body> <INIT, as m[3]m[2]m[1]m[0]>
 kept_scratch() {
-  fixture "$1" "$3"
-  sed -i "s/^  integer k;/  integer k; $2/" "$W/$1.v"
+  fixture "$1" "$3" "$2"
   compile "$1"
   if grep -q '"initial-ignored"' "$W/$1.jsonl" 2>/dev/null; then
     cat "$W/$1.jsonl" >&2
@@ -101,7 +100,12 @@ if grep -q '"initial-ignored"' "$W/deep.jsonl" 2>/dev/null; then
   cat "$W/deep.jsonl" >&2
   fail "deep: the contents of an 8192-entry memory were ignored"
 fi
-grep -Eq "INIT\([0-9]+'sh0?a{2047}[0-9a-f]\)" "$W/deep_out.v" || fail "deep: wrong memory contents"
+# The alternating bits fill 2048 hex digits, beyond some grep repetition limits.
+python3 - "$W/deep_out.v" <<'CHECK' || fail "deep: wrong memory contents"
+import re, sys
+with open(sys.argv[1]) as src:
+    sys.exit(not re.search(r"INIT\([0-9]+'sh0?a{2048}\)", src.read()))
+CHECK
 
 # Verilog functions default to static lifetime. This table uses only scratch
 # locals assigned on every path. A read of retained state must still warn.

@@ -1203,6 +1203,28 @@ END DESIGN
   EXPECT_THROW(read_def_text(text, "bad_track.def"), std::runtime_error);
 }
 
+TEST(Physical, ComponentsWithoutPlacementDoNotInheritThePreviousPose) {
+  const auto fp = read_def_text(R"(VERSION 5.8 ;
+DESIGN demo ;
+UNITS DISTANCE MICRONS 1000 ;
+DIEAREA ( 0 0 ) ( 100 100 ) ;
+COMPONENTS 3 ;
+- anchor CELL + FIXED ( 17 23 ) FS ;
+- implicit CELL ;
+- explicit CELL + UNPLACED ;
+END COMPONENTS
+END DESIGN
+)",
+                                "poses.def");
+  ASSERT_EQ(fp.components.size(), 3u);
+  EXPECT_EQ(fp.components[0].place.orientation, Orientation::FS);
+  EXPECT_EQ(fp.components[1].place, Ann_place{});
+  EXPECT_EQ(fp.components[2].place, Ann_place{});
+  std::ostringstream out;
+  write_def(fp, out);
+  EXPECT_NO_THROW(verify_def_roundtrip(fp, read_def_text(out.str(), "roundtrip.def")));
+}
+
 TEST(Physical, DefNameWithDividerRoundtrip) {
   // A flattened netlist names instances with `/`. The writer escapes it (it is the DIVIDERCHAR), and the reader
   // gives the name back as it was.

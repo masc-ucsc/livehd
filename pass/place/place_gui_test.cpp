@@ -37,7 +37,15 @@ struct PartitionedView : testing::Test {
     d.pin2node = {1, 2, 2, 3};
     d.flat_net2pin = {0, 1, 2, 3};
     d.flat_net2pin_start = {0, 2, 4};
-    d.pin_offset_x = d.pin_offset_y = std::vector<double>(4);
+    rebuild_maps();
+  }
+
+  void rebuild_maps() {
+    auto& d = v.design;
+    // build_maps preserves nonempty masks and weights, even after nets are added.
+    d.net_mask.clear();
+    d.net_weights.clear();
+    d.pin_offset_x = d.pin_offset_y = std::vector<double>(d.pin2node.size());
     d.build_maps();
   }
 };
@@ -72,15 +80,14 @@ TEST_F(PartitionedView, BuffersBetweenTwoHomesBelongToNone) {
   d.pin2node.insert(d.pin2node.end(), {1, 5, 5, 6, 6, 0});
   d.flat_net2pin.insert(d.flat_net2pin.end(), {4, 5, 6, 7, 8, 9});
   d.flat_net2pin_start.insert(d.flat_net2pin_start.end(), {6, 8, 10});
-  d.pin_offset_x = d.pin_offset_y = std::vector<double>(d.pin2node.size());
-  d.build_maps();
+  rebuild_maps();
   const auto& homes = *v.chunk_homes;
   const std::vector<std::string_view> owner{"L", "R", "R", "R", "L", "", ""};
   EXPECT_EQ(chunk_membership(v, homes), owner);
   EXPECT_FALSE(chunk_fence_box(v, homes, 5));
   // A later edit that leaves b4 between cells of one home does not bind it.
   d.pin2node.back() = 1;
-  d.build_maps();
+  rebuild_maps();
   EXPECT_EQ(chunk_membership(v, homes), owner);
 }
 
@@ -91,8 +98,7 @@ TEST_F(PartitionedView, GeneratedTiesFollowTheirLoads) {
   d.pin2node.insert(d.pin2node.end(), {4, 1});
   d.flat_net2pin.insert(d.flat_net2pin.end(), {4, 5});
   d.flat_net2pin_start.push_back(6);
-  d.pin_offset_x = d.pin_offset_y = std::vector<double>(d.pin2node.size());
-  d.build_maps();
+  rebuild_maps();
   EXPECT_EQ(chunk_membership(v, *v.chunk_homes), (std::vector<std::string_view>{"L", "R", "R", "R", "R", "L", ""}));
 }
 
@@ -111,8 +117,7 @@ TEST_F(PartitionedView, CellsThatLeadToAPortOrAFixedMacroBelongToNone) {
   d.pin2node.insert(d.pin2node.end(), {4, 0, 3, port});
   d.flat_net2pin.insert(d.flat_net2pin.end(), {4, 5, 6, 7});
   d.flat_net2pin_start.insert(d.flat_net2pin_start.end(), {6, 8});
-  d.pin_offset_x = d.pin_offset_y = std::vector<double>(d.pin2node.size());
-  d.build_maps();
+  rebuild_maps();
   EXPECT_EQ(chunk_membership(v, *v.chunk_homes), (std::vector<std::string_view>{"", "R", "", "", "", "L", ""}));
 }
 

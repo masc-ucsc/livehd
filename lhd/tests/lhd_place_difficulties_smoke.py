@@ -232,7 +232,7 @@ def check_memories():
     assert re.search(r"with 0 measured colors\n(.*\n)*macro replan: .* in 1 colors, [1-9]\d* temporarily padded cells", again.log), again.log[-3000:]
 
     # Memories without a gap: the wires between them break rules, and nets stay open at their pins.
-    dense = Run(root / "dense", *MEMORIES[:2], "synth.place.gp_seed=6", "synth.place.halo_tracks=0", "synth.place.io_resynth=0", "synth.place.utilization=0.6",
+    dense = Run(root / "dense", *MEMORIES[:2], "synth.place.gp_seed=6", "synth.place.halo_tracks=0", "synth.place.io_resynth=0", "synth.place.utilization=0.65",
                 "synth.place.allow_increase_area=false", source=bank, until=()).expect(0, "detailed_route", "failed", 1)
     for kind, result in (("open", "open_nets"), ("rule", "rule_findings")):
         listed = [d for d in dense.record["difficulties"] if d["kind"] == kind]

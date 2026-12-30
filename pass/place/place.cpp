@@ -6633,10 +6633,10 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   if (v.nets.contains(Endpoint{{}, {}, 0}) || v.nets.contains(Endpoint{{}, {}, 1})) {
     tie_cells = find_tie_cells(options, tech, site_name);
   }
-  // A large design has thousands of constant inputs. Index the cells once instead of scanning the whole design for each of them.
+  // Index the mapped cells once for constant inputs and matching a supplied frame.
   // Owning names and vector indices stay valid when tie cells grow v.cells;
   // make_arrays rebuilds this same index after sorting the completed cells.
-  if (tie_cells[0] || tie_cells[1] || !characterized_ties.empty()) {
+  if (input_frame || tie_cells[0] || tie_cells[1] || !characterized_ties.empty()) {
     for (size_t i = 0; i < v.cells.size(); ++i) {
       v.cell.try_emplace(v.cells[i].name, i);
     }
@@ -7158,23 +7158,26 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     if (v.fp.design != graph.get_name()) {
       throw std::runtime_error("floorplan DEF DESIGN differs from selected top");
     }
-    std::unordered_map<std::string_view, Cell*> by_name;
-    for (auto& c : v.cells) {
-      by_name.emplace(c.name, &c);
-    }
+  }
+  if (input_frame) {
+    // Physical-only obstacles survive both DEF import and subsequent in-memory
+    // snapshots. An ECO can change the mapped cells, which are matched below.
     for (const auto& imported : v.fp.components) {
-      const auto it = by_name.find(imported.name);
-      if (it == by_name.end()) {
+      const auto it = v.cell.find(imported.name);
+      if (it == v.cell.end()) {
         if (const auto master = tech.macros.find(imported.macro); master != tech.macros.end() && fixed_physical_cell(imported, master->second)) {
           imported_physical_cells.push_back(imported);
           continue;
         }
-        if (imported.place.status == Status::FIXED) {
+        if (imported_frame && imported.place.status == Status::FIXED) {
           throw std::runtime_error("fixed DEF component absent from mapped netlist: " + imported.name);
         }
         continue;
       }
-      auto& c = *it->second;
+      if (!imported_frame) {
+        continue;
+      }
+      auto& c = v.cells[it->second];
       if (imported.macro != c.macro) {
         // a two-row cell's rail twin (the frame's rows decided it in an earlier stage): the same cell, taken as is
         const auto t = options.multirow_templates.find(c.macro);
@@ -7186,7 +7189,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           }
           throw std::runtime_error("floorplan cell master mismatch: " + c.name);
         }
-        take_rail_twin(v, size_t(&c - v.cells.data()), imported.macro);
+        take_rail_twin(v, it->second, imported.macro);
       }
       if (imported.place.status == Status::FIXED) {
         auto p = imported.place;
@@ -7897,6 +7900,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     std::map<std::string, const ph::Component*> old;
     for (const auto& c : previous->components) {
       old.emplace(c.name, &c);
+    }
+    if (v.original_row_frame) {
+      for (const auto& c : v.original_row_frame->physical_cells) {
+        old.erase(c.name.str());
+      }
     }
     if (old.size() != v.cells.size()) {
       throw std::runtime_error("timing snapshot component count differs from netlist");

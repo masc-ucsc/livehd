@@ -34,6 +34,8 @@ options = [
     "synth.place.grid.density=9",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
+    # Keep the nominal feedback route below reserve when repair would cost setup slack.
+    "synth.dr.hold_setup_tolerance_percent=0.1",
     "synth.clock.tree.skew_period_fraction=0.06",  # the feedback trial moves the clock by about 105 ps
 ]
 

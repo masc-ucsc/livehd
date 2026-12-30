@@ -9332,6 +9332,26 @@ END LIBRARY
       EXPECT_NE(std::ranges::find(replay.floorplan.components, cell), replay.floorplan.components.end());
     }
   }
+  // A timing snapshot of the imported placement must keep its physical-only cells too.
+  auto retained = imported_options;
+  retained.floorplan.clear();
+  retained.previous = std::make_shared<physical::Floorplan>(replay.floorplan);
+  retained.retain_placement = true;
+  retained.output_dir = (dir / "retained").string();
+  hhds::GraphLibrary retained_library;
+  const auto timing = place(*replay.graph, retained_library, retained);
+  EXPECT_EQ(timing.floorplan.components, replay.floorplan.components);
+  EXPECT_EQ(timing.floorplan.blockages, replay.floorplan.blockages);
+  EXPECT_EQ(timing.floorplan.rows, replay.floorplan.rows);
+  auto extra = std::make_shared<physical::Floorplan>(replay.floorplan);
+  const auto logic = std::ranges::find_if(extra->components, [](const auto& c) { return c.macro != "row_anchor"; });
+  ASSERT_NE(logic, extra->components.end());
+  extra->components.push_back(*logic);
+  extra->components.back().name = "unmapped";
+  extra->components.back().place.status = physical::Status::FIXED;
+  retained.previous = extra;
+  hhds::GraphLibrary invalid;
+  EXPECT_THROW(place(*replay.graph, invalid, retained), std::runtime_error);
   auto overlapping = result.floorplan;
   auto tap = std::find_if(overlapping.components.begin(), overlapping.components.end(), [](const auto& c) { return c.macro == "row_anchor"; });
   ASSERT_NE(tap, overlapping.components.end());

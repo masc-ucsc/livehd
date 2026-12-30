@@ -1722,9 +1722,14 @@ int component_cb(defrCallbackType_e, defiComponent *component,
                  defiUserData data) {
   auto &c = *static_cast<DefContext *>(data);
   Ann_place p;
-  p.x = component->placementX();
-  p.y = component->placementY();
-  p.orientation = parse_orientation(component->placementOrientStr());
+  // The parser reuses the component and resets only its status when
+  // placement is omitted. Plain UNPLACED has no location either, but
+  // older DEF versions allow an explicit pose with UNPLACED.
+  if (component->placementStatus() && component->placementOrient() >= 0) {
+    p.x = component->placementX();
+    p.y = component->placementY();
+    p.orientation = parse_orientation(component->placementOrientStr());
+  }
   p.status = component->isFixed() || component->isCover() ? Status::FIXED
              : component->isPlaced()                      ? Status::PLACED
                                                           : Status::UNPLACED;
