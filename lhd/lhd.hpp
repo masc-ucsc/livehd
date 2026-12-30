@@ -2113,7 +2113,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"dr.hold_min_gain_percent", "0", Synth_set_option::Kind::file,
      "with dr.hold_repair: after a kept round that raised the hold WNS by less than this percentage of the critical path delay and cut the failing endpoints by less than hold_min_gain_frac of them, no further round (0: off)"},
     {"dr.hold_min_gain_frac", "0", Synth_set_option::Kind::file,
-     "with dr.hold_repair: the failing-endpoint share a round must cut to run another when its hold WNS gain is below hold_min_gain_ps (0: off)"},
+     "with dr.hold_repair: the failing-endpoint share a round must cut to run another when its hold WNS gain is below the hold_min_gain_percent threshold (0: off)"},
     {"dr.hold_buffer", "auto", Synth_set_option::Kind::file,
      "with dr.hold_repair: the delay cell; auto: the smallest-area buffer of the Liberty that is not dont_use"},
     {"dr.timing", "true", Synth_set_option::Kind::boolean,

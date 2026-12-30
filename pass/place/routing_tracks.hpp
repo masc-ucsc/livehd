@@ -33,7 +33,7 @@ Track_pattern lef_track_pattern(const physical::Technology&, const physical::Lay
 // Automatic perimeter anchors use actual tracks when available, retaining the
 // site-pitch spread only on axes without imported track data.
 // IO pin spacing on the die edge (OpenROAD place_pins defaults: two routing tracks between pins, and no pin
-// within 15 tracks -- at most 1 um -- of a die corner). spread_dbu widens the pitch beyond the tracks so a bus
+// within 15 tracks, capped at 40 signal pitches, of a die corner). spread_dbu widens the pitch beyond the tracks so a bus
 // spans its edge instead of packing every track (0: the track spacing alone).
 struct Io_slot_spacing {
   double min_tracks = 1;     // pins at least this many slot-layer tracks apart

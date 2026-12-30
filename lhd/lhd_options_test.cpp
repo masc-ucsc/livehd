@@ -1297,6 +1297,33 @@ TEST(LhdOptions, AutomaticValuesAreSpelledAuto) {
   }
 }
 
+TEST(LhdOptions, TimingAndGeometryUseTechnologyRelativeDefaults) {
+  const auto listed = lhd::list_set_options();
+  for (const auto& [name, value] : std::map<std::string_view, std::string_view>{
+           {"synth.clock.fallback.hold_percent", "1"},
+           {"synth.clock.tree.max_slew_percent", "0"},
+           {"synth.clock.tree.hold_area_inverters", "0"},
+           {"synth.place.core_margin_tracks", "auto"},
+           {"synth.place.floorplan", ""},
+           {"synth.place.die", ""},
+           {"synth.place.core", ""},
+           {"synth.place.window.move", ""},
+           {"synth.memory.inverters_per_bit", "auto"},
+           {"synth.memory.access_fo4", "auto"},
+           {"synth.reg_margin_percent", "auto"},
+  }) {
+    const auto option = std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; });
+    ASSERT_NE(option, listed.end()) << name;
+    EXPECT_EQ(option->default_value, value) << name;
+  }
+  // Reject old names so a saved physical value cannot silently become a percentage or a track count.
+  for (const auto* name : {"synth.dr.hold_target_ps", "synth.dr.hold_setup_tolerance_ps", "synth.dr.hold_setup_tolerance_frac",
+                           "synth.place.halo", "synth.place.macro.channel", "synth.place.learn.area_um2", "synth.clock.tree.max_slew_ps",
+                           "synth.clock.tree.hold_area_um2", "synth.memory.um2_per_bit", "synth.reg_margin"}) {
+    EXPECT_TRUE(std::none_of(listed.begin(), listed.end(), [&](const auto& option) { return option.name == name; })) << name;
+  }
+}
+
 // Every memory and disk limit is spelled in GiB; the old MiB names are refused with the new one.
 TEST(LhdOptions, SizeLimitsAreInGiB) {
   const auto listed = lhd::list_set_options();

@@ -1121,6 +1121,7 @@ TEST_F(PhysicalSession, PrerouteTimingChecksMarginsAndRestoresAcceptedAndRejecte
   auto& timer = session.whatif();
   const auto original = circuit.rc->nets.at(1);
   livehd::placement::Preroute_timing_limits limits;
+  limits.setup_margin_ps = .01 * timer.critical_path();
   limits.hold_margin_ps = 0;
   const auto mark = timer.mark();
   const auto wns = timer.wns();
@@ -1441,6 +1442,7 @@ TEST_F(PhysicalSession, RepeaterTimingValidatesTopologyAndRestoresCellsAndWires)
   };
   std::vector<livehd::physical::Rc_net> branches{repeated.rc->nets.at(1), repeated.rc->nets.at(2)};
   pl::Preroute_timing_limits limits;
+  limits.setup_margin_ps = .01 * timer.critical_path();
   limits.hold_margin_ps = 0;
   limits.work = livehd::placement::Work_budget("test", 100000000);
   timer.resize("u", "sky130_fd_sc_hd__buf_2");
@@ -1568,6 +1570,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
   opt.demand.model = dp::RudyModel::rsmt;
   opt.demand.macro_blockages = opt.demand.pin_access = true;
   opt.timing.work = livehd::placement::Work_budget("test", 100000000);
+  opt.timing.setup_margin_ps = .01 * timer.critical_path();
   opt.timing.hold_margin_ps = 0;
   pl::Route_technology_rc wire;
   wire.layers["M2"] = {1, .001};

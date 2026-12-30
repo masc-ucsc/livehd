@@ -741,14 +741,15 @@ def check_macro_backoff():
     # once more recovers the 26% case, while 5% exhausts the budget.
     # Spread the bus over the available tracks so a single crowded IO
     # tile does not limit every core size in the backoff search.
+    # A narrow frame keeps the recovery case congested through the first retry with track-based clearance.
     fixed = ['place.utilization=0.3875']
-    for case, share, flags in [('grow', .05, []), ('recover', .26, ['place.area_search.start=0.75']), ('fixed', .05, ['place.die=0,0,25,25']),
+    for case, share, flags in [('grow', .05, []), ('recover', .26, ['place.area_search.start=0.75', 'place.aspect=0.6']), ('fixed', .05, ['place.die=0,0,25,25']),
                                ('untimed', .05, fixed), ('calibrated', .05, fixed + ['place.learn=on'])]:
         work = root / case
         cmd = ['lhd/lhd', 'synth', str(source), '--top', 'top', '--workdir', str(work), '--until', 'global_router',
                '--result-json', str(root / (case + '.json'))]
         for opt in [f'liberty={library}', 'rcx_rules=', f'lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}',
-                    'flat_sweep=false', 'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo_tracks=0.5',
+                    'flat_sweep=false', 'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo_tracks=2',
                     'place.io.spread=true', 'place.iterations=30', 'place.area_restarts=3', f'place.legroute.real_share={share}',
                     'place.legroute.plan.tile_rounds=1', 'place.legroute.area_restarts=0', *flags]:
             cmd += ['--set', 'synth.' + opt]
@@ -787,7 +788,7 @@ def check_stored_search():
         design.write_text(text.replace('mid ^ {5{we}}', logic))
         cmd = ['lhd/lhd', 'synth', str(design), '--top', 'top', '--workdir', str(work), '--result-json', str(root / (name + '.json'))]
         for opt in [f'liberty={library}', 'rcx_rules=', f'lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}', 'flat_sweep=false',
-                    'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo_tracks=0.5', 'place.io.spread=true',
+                    'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo_tracks=2', 'place.aspect=0.6', 'place.io.spread=true',
                     # the first core is too small for cells that push each other apart
                     'place.iterations=30', 'place.cell_repulsion.weight=1', 'place.area_restarts=3', 'place.legroute.real_share=0.24',
                     'place.legroute.plan.tile_rounds=1', 'place.legroute.area_restarts=0']:

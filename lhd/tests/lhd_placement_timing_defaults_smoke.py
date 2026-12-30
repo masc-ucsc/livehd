@@ -220,7 +220,7 @@ assert not fp['timing_after_density'] and fp['timing_density_schedule'], fp
 assert all(p['overflow'] > .2 for p in fp['timing_density_schedule']), fp
 # A coarse grid makes this two-gate fixture density-feasible so it exercises
 # ranking after density, complementing the milestone-gated case above.
-gated_result = run('fp_gated', ['--set', 'synth.place=true', '--set', 'synth.place.core_margin_tracks=3', '--set', 'synth.place.halo_tracks=0',
+gated_result = run('fp_gated', ['--set', 'synth.place=true', '--set', 'synth.place.halo_tracks=0',
                  '--set', 'synth.place.fp=true', '--set', 'synth.place.fp.colors=true', '--set', 'synth.place.fp.minimum=0',
                  '--set', 'synth.place.fp.iterations=120', '--set', 'synth.place.utilization=0.1',
                  '--set', 'synth.place.fp.timing_after_density=true',

@@ -9428,8 +9428,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         fp_control.checkpoint_interval = options.fp_timing_interval;
         fp_control.checkpoint_final = options.fp_timing_movement > 0;
         fp_control.checkpoint_after_density = options.fp_timing_after_density;
-        if (options.gp_rank && !options.fp_resize) {
-          fp_control.checkpoint_after_density = false;
+        // Overflow milestones must respect an explicit request to defer timing until the density target.
+        if (options.gp_rank && !options.fp_resize && !fp_control.checkpoint_after_density) {
           fp_control.checkpoint_overflow_milestones = options.timing_milestones;
         }
         fp_control.checkpoint_observer = [&](const dp::GpCheckpointSample& sample) { fp_checkpoint_forced = sample.forced; };
@@ -9701,7 +9701,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       // Ranking is needed as the placement spreads into feasible density,
       // including mixed-size macro GP. The interval samples overflow; it must
       // not run a full ranking update at every sample on large macro designs.
-      if ((final_timing || options.gp_rank) && !options.native_gp_timing) {
+      if ((final_timing || options.gp_rank) && !options.native_gp_timing && !options.fp_timing_after_density) {
         control.checkpoint_after_density = false;
         control.checkpoint_overflow_milestones = options.timing_milestones;
       }

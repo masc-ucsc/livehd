@@ -90,7 +90,7 @@ std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, 
   return original;
 }
 // Pitch floor for automatic edge pins: about a quarter of each movable pin's share of the die perimeter, capped
-// at 0.5 um, for designs with at least 64 movable pins. A wide bus then spans its edge instead of packing every
+// at 20 signal tracks, for designs with at least 64 movable pins. A wide bus then spans its edge instead of packing every
 // track, so the logic and the hold/repair buffers it pulls in are not piled into a few microns at the die edge.
 // Shared by the initial assignment and the floorplan pin adjustment.
 double io_spread_dbu(const ph::Floorplan& fp, double signal_pitch_dbu) {
@@ -269,7 +269,7 @@ std::vector<Io_slot> available_io_slots(const View& v, const ph::Technology& tec
   const double pitch = std::min(l.site_width, l.row_height);
   const auto banks = io_banks(tech, options);
   // Spacing like OpenROAD's place_pins defaults: two tracks between pins and no pin within 15 tracks (at most
-  // 1 um) of a corner. A wide bus must also SPAN its edge rather than pack every second track: with a few hundred
+  // 40 signal tracks) of a corner. A wide bus must also SPAN its edge rather than pack every second track: with a few hundred
   // pins next to each other the logic and the hold/repair buffers they pull in pile up in a strip a few microns
   // long at the die edge (vortex: 115 pins in 12 um, thousands of ORFS hold buffers that did not legalize); see
   // io_spread_dbu. The spacing relaxes step by step when the edges cannot hold every pin.

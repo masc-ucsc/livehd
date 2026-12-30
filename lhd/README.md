@@ -263,11 +263,14 @@ with their defaults.
 
 ## Timing, spacing and area units
 
-Timing options ending in `_percent` accept `1` and `1%` as one percent.
+Slack and delay options ending in `_percent` accept `1` and `1%` as one percent.
 The reference delay is the achieved critical path, the capture period minus
 setup slack. Both positive and negative slack count. When placement timing
 is unavailable, initial clock planning uses the shortest constrained period.
-A zero clock slew target uses the Liberty transition limit.
+A zero clock slew target uses the Liberty transition limit. Before mapping,
+`synth.reg_margin_percent=auto` uses the register's Liberty clock-to-Q and
+setup delays. A numeric override reserves a percentage of the requested
+region delay budget, since that region has no measured path yet.
 
 Hold repair starts with a 1% hold target and a 1% setup margin.
 `synth.dr.hold_setup_tolerance_percent` limits cumulative setup loss to
