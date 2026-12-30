@@ -2800,6 +2800,15 @@ TEST(RouteRepair, RebuildsRecoveryFromTheDeliveredPlacement) {
   const auto now = ph::read_def(request.output_def);
   EXPECT_EQ(now.nets[kept].wires, old.nets[kept].wires);
   EXPECT_TRUE(ph::check_route_connectivity(repaired.tech, now, now.nets[missing]).connected);
+  // The report must include vias on both the adopted clock and the repaired signal.
+  int64_t delivered_vias = 0, reported_vias = 0;
+  for (const auto& net : now.nets) {
+    ph::visit_route_pieces(repaired.tech, now, net, [](const auto&) {}, [&](auto, const auto&) { ++delivered_vias; });
+  }
+  for (const auto& cut : repaired.CL) {
+    reported_vias += repaired.stat["vias_" + cut.name];
+  }
+  EXPECT_EQ(reported_vias, delivered_vias);
 
   // Even an adoptable input wire is fixed if the initial route didn't own it.
   before.nets[kept].skip = true;

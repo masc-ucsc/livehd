@@ -14772,7 +14772,8 @@ void recover_unwired(Router& r, const Router& before, const livehd::routing::Fra
   r.expansions += before.expansions;
   // Preserve the work of the main route and report quality from the new DEF.
   for (const auto& [key, value] : before.stat) {
-    if (!key.starts_with("verify_") && !key.starts_with("wl_") && !key.starts_with("ledger_") && key != "nets_routed" && key != "nets_failed") {
+    if (!key.starts_with("verify_") && !key.starts_with("wl_") && !key.starts_with("vias_") && !key.starts_with("ledger_") && key != "nets_routed"
+        && key != "nets_failed") {
       r.stat[key] = value;
     }
   }
